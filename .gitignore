@@ -14,3 +14,4 @@ Thumbs.db
 .vscode/*.log
 .claude/
 .serena/
+/mutants.out*/
