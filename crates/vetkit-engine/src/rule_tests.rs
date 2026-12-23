@@ -47,9 +47,10 @@ pub fn run_inline_rule_tests(
     config: &VetkitConfig,
 ) -> Result<RuleTestReport> {
     let mut report = RuleTestReport::default();
-    if !test_dir.exists() {
-        return Ok(report);
-    }
+    anyhow::ensure!(
+        test_dir.is_dir(),
+        "missing rule fixture directory {test_dir}"
+    );
 
     let mut fixtures = Vec::new();
     collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
@@ -62,6 +63,10 @@ pub fn run_inline_rule_tests(
         run_single_fixture(test_dir, &abs_path, linters, config, &mut report)?;
     }
 
+    anyhow::ensure!(
+        report.files_tested > 0,
+        "no rule fixtures found in {test_dir}"
+    );
     Ok(report)
 }
 
@@ -93,8 +98,9 @@ fn run_single_fixture(
 
     report.files_tested += 1;
 
+    let effective_cfg = apply_fixture_targets(config, &text);
     let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes.clone());
-    let actual_by_line = collect_actual_rules_by_line(&ctx, linters, config);
+    let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg);
 
     verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
     verify_ok_assertions(&rel_path, &expectations.ok, &actual_by_line, report);
@@ -106,11 +112,39 @@ fn run_single_fixture(
             bytes,
             &fixed_golden,
             linters,
-            config,
+            &effective_cfg,
             report,
         )?;
     }
     Ok(())
+}
+
+/// Applies optional `vetkit-target: key=version` directives declared inside a fixture file
+/// so engine- or version-gated rule fixtures can test cleanly regardless of workspace `[targets]`.
+fn apply_fixture_targets(base: &VetkitConfig, text: &str) -> VetkitConfig {
+    let mut overrides = Vec::new();
+    for line in text.lines().take(20) {
+        if let Some(pos) = line.find("vetkit-target:") {
+            let rest = &line[pos + "vetkit-target:".len()..];
+            for entry in rest.split(',') {
+                if let Some((k, v)) = entry.split_once('=') {
+                    let key = k.trim();
+                    let val = v.trim();
+                    if !key.is_empty() && !val.is_empty() {
+                        overrides.push((key.to_string(), val.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    if overrides.is_empty() {
+        return base.clone();
+    }
+    let mut cfg = base.clone();
+    for (k, v) in overrides {
+        cfg.targets.insert(k, v);
+    }
+    cfg
 }
 
 fn collect_actual_rules_by_line(
@@ -208,7 +242,8 @@ fn verify_fixed_golden(
         DEFAULT_MAX_FIX_PASSES,
     );
     let actual_fixed = String::from_utf8_lossy(&result.final_bytes).into_owned();
-    if actual_fixed != expected_fixed {
+    anyhow::ensure!(result.converged, "autofix failed to converge on {rel_path}");
+    if result.final_bytes != expected_fixed.as_bytes() {
         report.failures.push(RuleTestFailure {
             fixture: rel_path.to_path_buf(),
             line: None,

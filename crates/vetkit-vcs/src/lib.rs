@@ -102,7 +102,7 @@ fn run_vcs_cmd(bin: &str, root: &Utf8Path, args: &[&str]) -> Result<String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!("`{bin} {}` failed: {}", args.join(" "), stderr.trim());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    String::from_utf8(output.stdout).context("VCS returned non-UTF-8 paths")
 }
 
 /// Plain filesystem fallback when running outside any VCS.
@@ -154,50 +154,123 @@ impl VcsProvider for GitProvider {
 
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
         let mut files = BTreeSet::new();
+        let mut collect = |args: &[&str]| -> Result<()> {
+            let raw = run_vcs_cmd("git", &self.root, args)?;
+            files.extend(raw.split_terminator('\0').map(Utf8PathBuf::from));
+            Ok(())
+        };
         match scope {
             ChangeScope::WorkingTree => {
-                let out = run_vcs_cmd("git", &self.root, &["status", "--porcelain=v1", "-uall"])?;
-                for line in out
-                    .lines()
-                    .filter(|l| l.len() >= 4 && !l[..2].contains('D'))
-                {
-                    let path_part = line[3..].trim();
-                    let rel = path_part
-                        .rsplit_once(" -> ")
-                        .map_or(path_part, |(_, new_p)| new_p)
-                        .trim_matches('"');
-                    files.insert(Utf8PathBuf::from(rel));
-                }
+                collect(&["diff", "--name-only", "-z", "--diff-filter=ACMR"])?;
+                collect(&[
+                    "diff",
+                    "--cached",
+                    "--name-only",
+                    "-z",
+                    "--diff-filter=ACMR",
+                ])?;
+                collect(&["ls-files", "--others", "--exclude-standard", "-z"])?;
             }
-            ChangeScope::Staged => {
-                let out = run_vcs_cmd(
-                    "git",
-                    &self.root,
-                    &["diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-                )?;
-                files.extend(
-                    out.lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(Utf8PathBuf::from),
-                );
-            }
-            ChangeScope::SinceRef(base) => {
-                let range = format!("{base}...HEAD");
-                let out = run_vcs_cmd(
-                    "git",
-                    &self.root,
-                    &["diff", "--name-only", "--diff-filter=ACMR", &range],
-                )?;
-                files.extend(
-                    out.lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(Utf8PathBuf::from),
-                );
-            }
+            ChangeScope::Staged => collect(&[
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--diff-filter=ACMR",
+            ])?,
+            ChangeScope::SinceRef(base) => collect(&[
+                "diff",
+                "--name-only",
+                "-z",
+                "--diff-filter=ACMR",
+                "--end-of-options",
+                &format!("{base}...HEAD"),
+                "--",
+            ])?,
         }
         Ok(files.into_iter().collect())
+    }
+}
+
+/// Own a temporary, read-only analysis view until report snippets have been rendered.
+#[derive(Debug, Clone)]
+pub struct GitSnapshot {
+    _dir: std::sync::Arc<tempfile::TempDir>,
+    pub root: Utf8PathBuf,
+    pub paths: Vec<Utf8PathBuf>,
+}
+
+impl GitSnapshot {
+    pub fn staged(
+        git_root: &Utf8Path,
+        project: &Utf8Path,
+        filter: &vetkit_core::PathFilter,
+    ) -> Result<Self> {
+        // Raw records carry immutable blob IDs. Neither checkout filters nor subsequent
+        // working-tree edits should affect the contents of a staged check.
+        let raw = run_vcs_cmd(
+            "git",
+            git_root,
+            &[
+                "diff",
+                "--cached",
+                "--raw",
+                "--no-abbrev",
+                "--no-renames",
+                "-z",
+                "--diff-filter=AMT",
+            ],
+        )?;
+        let dir = tempfile::tempdir()?;
+        let root = Utf8PathBuf::try_from(dir.path().to_path_buf())?;
+        let mut paths = Vec::new();
+        let mut records = raw.split_terminator('\0');
+        while let Some(header) = records.next() {
+            let rel = Utf8Path::new(records.next().context("missing staged path")?);
+            anyhow::ensure!(
+                rel.as_std_path()
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
+                "invalid staged path {rel}"
+            );
+            let full = git_root.join(rel);
+            let Ok(path) = full.strip_prefix(project) else {
+                continue;
+            };
+            if !filter.matches(path) {
+                continue;
+            }
+            let mut fields = header.split_whitespace();
+            let mode = fields.nth(1).context("missing staged mode")?;
+            let oid = fields.nth(1).context("missing staged object")?;
+            if mode == "160000" {
+                continue;
+            }
+            anyhow::ensure!(
+                matches!(mode, "100644" | "100755"),
+                "unsupported staged file mode {mode} for {path}"
+            );
+            let dest = root.join(path);
+            std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
+            let output = std::fs::File::create_new(&dest)?;
+            let status = Command::new("git")
+                .current_dir(git_root)
+                .args(["cat-file", "blob", oid])
+                .stdout(output)
+                .status()?;
+            anyhow::ensure!(status.success(), "could not read staged blob for {path}");
+            #[cfg(unix)]
+            if mode == "100755" {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+            }
+            paths.push(path.to_path_buf());
+        }
+        Ok(Self {
+            _dir: std::sync::Arc::new(dir),
+            root,
+            paths,
+        })
     }
 }
 

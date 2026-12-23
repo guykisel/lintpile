@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -63,6 +64,12 @@ pub trait ReadOnlyFs: Send + Sync {
     fn exists(&self, rel_path: &Utf8Path) -> bool;
     fn metadata(&self, rel_path: &Utf8Path) -> Result<FileMetadata>;
     fn read_bytes(&self, rel_path: &Utf8Path) -> Result<Vec<u8>>;
+    /// Reads at most `max_bytes` from the start of a file (used for bounded header-only binary inspection).
+    fn read_prefix(&self, rel_path: &Utf8Path, max_bytes: usize) -> Result<Vec<u8>> {
+        let mut bytes = self.read_bytes(rel_path)?;
+        bytes.truncate(max_bytes);
+        Ok(bytes)
+    }
     fn read_dir(&self, rel_dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>>;
 }
 
@@ -98,6 +105,16 @@ impl ReadOnlyFs for OsReadOnlyFs {
     fn read_bytes(&self, rel_path: &Utf8Path) -> Result<Vec<u8>> {
         let abs = self.resolve(rel_path);
         fs::read(&abs).with_context(|| format!("failed to read `{abs}`"))
+    }
+
+    fn read_prefix(&self, rel_path: &Utf8Path, max_bytes: usize) -> Result<Vec<u8>> {
+        let abs = self.resolve(rel_path);
+        let file = File::open(&abs).with_context(|| format!("failed to open `{abs}`"))?;
+        let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
+        file.take(max_bytes as u64)
+            .read_to_end(&mut buf)
+            .with_context(|| format!("failed to read prefix of `{abs}`"))?;
+        Ok(buf)
     }
 
     fn read_dir(&self, rel_dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
@@ -160,6 +177,14 @@ impl ReadOnlyFs for MemoryReadOnlyFs {
         self.files
             .get(&key)
             .map(|(b, _)| b.clone())
+            .ok_or_else(|| anyhow::anyhow!("file not found in MemoryReadOnlyFs: `{key}`"))
+    }
+
+    fn read_prefix(&self, rel_path: &Utf8Path, max_bytes: usize) -> Result<Vec<u8>> {
+        let key = Self::normalize(rel_path);
+        self.files
+            .get(&key)
+            .map(|(b, _)| b[..b.len().min(max_bytes)].to_vec())
             .ok_or_else(|| anyhow::anyhow!("file not found in MemoryReadOnlyFs: `{key}`"))
     }
 

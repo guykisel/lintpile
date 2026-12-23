@@ -1,63 +1,37 @@
-# Vendoring & Standalone Distribution Guide
+# Distribution and offline builds
 
-`vetkit` is engineered so game studios and engineering teams can **vendor a single self-contained executable into Perforce, Epic's Lore, or Git** with zero runtime dependencies — or build/publish individual linters as standalone tools.
+Build from the workspace with Git, mise, the stable Rust compiler and a native C++ toolchain. The examples use PowerShell and the checkout-local target directory configured by [mise](../mise.toml). Run [quality checks](quality-standards.md) first.
 
----
-
-## 1. Zero-Dependency Single-Binary Vendoring (Perforce / Lore / CI)
-
-Built-in declarative YAML rule packs (`rules/ai-smells/*.yaml`) are embedded directly into `vetkit` at compile time (`include_str!`). Dropping a single release binary into `//Depot/Tools/Binaries/Win64/vetkit.exe` works with:
-- **Zero** external Python, Node.js, or DLL runtimes
-- **Zero** companion `rules/` folders required on disk (on-disk `rule_dirs` in `vetkit.toml` remain optional overrides/extensions)
-- **Zero** network access or runtime auto-downloads
-- Automatic `p4 edit` / `lore edit` checkout before writing files during `vetkit fix`
-
-### Building a Static Windows Binary (No VCRedist Dependency)
+## Single executable
 
 ```powershell
-# Full umbrella binary (files + multi-language AI smells + architecture)
-$env:RUSTFLAGS = "-C target-feature=+crt-static"
-mise exec -- cargo build --release --locked -p vetkit-cli
+mise exec -- cargo build --locked --release -p vetkit-cli
+mise exec -- cargo build --locked --release -p vetkit-cli --no-default-features --features "files,arch"
 ```
 
-### Building a Custom Subset into `vetkit`
+The first command enables files, YAML, architecture and Unreal. The second builds a smaller variant without tree-sitter. They write the same executable name. Copy each artifact before building the other variant.
 
-Because `vetkit-cli` gates every linter behind Cargo features (`default = ["files", "yaml", "arch"]`), teams can compile only the linters they need:
+Embedded YAML packs require no companion directory. Configured local rules can override them. VCS operations require the corresponding external client. To test the packaging contract, copy only the resulting executable into an empty directory, list rules, check a small fixture and inspect a dry run with networking disabled. Verify runtime dependencies on each supported OS before distributing an artifact.
+
+## Standalone binaries
 
 ```powershell
-# Example: file hygiene + architecture only (skips all tree-sitter grammars -> tiny binary!)
-mise exec -- cargo build --release --no-default-features --features "files,arch" -p vetkit-cli
+mise exec -- cargo build --locked --release -p vetkit-files --features standalone --bin vetkit-files
+mise exec -- cargo build --locked --release -p vetkit-arch --features standalone --bin vetkit-arch
+mise exec -- cargo build --locked --release -p vetkit-yaml --features standalone --bin vetkit-smells
+mise exec -- cargo build --locked --release -p vetkit-unreal --features standalone --bin vetkit-unreal
 ```
 
----
+These binaries share the application runner and register only their pack. Validate the available IDs with `rules --format json`. The standalone Unreal binary does not include the declarative C++ pack.
 
-## 2. Standalone Linter Binaries (Independent Publishing)
+## Offline source bundle
 
-Every Tier-2 linter crate can be built and published as an independent CLI binary with the exact same CLI UX, VCS integration, SARIF/Agent output, baselines, and `--trace-perf` support via `vetkit-app`:
+1. In an isolated release copy, run `mise exec -- cargo vendor --locked vendor`. Capture the source-replacement TOML printed to stdout. Merge it into the release copy's Cargo configuration. Preserve existing target and registry settings.
+2. Include the workspace sources, lockfile, rule directories, configuration, vendor tree and required notices. Provision Rust, its components, the native compiler and build tools independently.
+3. In another clean environment with an empty Cargo home and no network, run `mise exec -- cargo build --release --frozen -p vetkit-cli`. Run the binary smoke tests. A populated developer cache can mask missing configuration.
 
-```powershell
-# Standalone file hygiene linter (no tree-sitter dependency)
-mise exec -- cargo build --release -p vetkit-files --features standalone --bin vetkit-files
+See [Cargo vendoring](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html) for the source configuration format.
 
-# Standalone architecture & dependency boundary linter
-mise exec -- cargo build --release -p vetkit-arch --features standalone --bin vetkit-arch
+## Registry status
 
-# Standalone multi-language AI smells / YAML structural linter
-mise exec -- cargo build --release -p vetkit-yaml --features standalone --bin vetkit-smells
-```
-
----
-
-## 3. Air-Gapped / Offline Source Vendoring (`cargo vendor`)
-
-For studios that vendor third-party Rust source crates into Perforce or an internal mirror:
-
-```powershell
-# Vendor all Cargo dependencies into ./vendor
-mise exec -- cargo vendor vendor
-
-# Verify completely offline, locked compilation
-mise exec -- cargo build --release --offline --locked -p vetkit-cli
-```
-
-All workspace dependency licenses and advisories are continuously audited via `deny.toml` (`cargo deny check`).
+Internal workspace dependencies declare versions. Publication still needs registry availability in dependency order, license texts and packaged YAML sources. The embedded files are currently outside the YAML crate directory. Review `cargo package --list` through mise and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).

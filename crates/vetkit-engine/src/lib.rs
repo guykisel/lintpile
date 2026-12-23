@@ -7,11 +7,11 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
 use rayon::prelude::*;
-use tracing::{debug, info_span, warn};
+use tracing::{debug, info_span};
 use vetkit_core::{
     Baseline, Diagnostic, FileContext, FileMetadata, Linter, OsReadOnlyFs, PathFilter,
     RuleMetadata, SuppressionIndex, VetkitConfig, WorkspaceContext, WorkspaceFileSummary,
@@ -19,7 +19,7 @@ use vetkit_core::{
 use vetkit_telemetry::{FileTiming, RunMetrics};
 use vetkit_vcs::{ChangeScope, VcsProvider};
 
-use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
+use crate::autofix::{converge_with_baseline, DEFAULT_MAX_FIX_PASSES};
 
 /// Options controlling a single vetkit execution pass.
 #[derive(Debug, Clone)]
@@ -75,6 +75,7 @@ pub struct RunResult {
     pub diagnostics: Vec<Diagnostic>,
     pub metrics: RunMetrics,
     pub fix_summaries: Vec<FileFixSummary>,
+    pub snapshot: Option<vetkit_vcs::GitSnapshot>,
 }
 
 /// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
@@ -112,27 +113,56 @@ impl Engine {
         let run_start = Instant::now();
         let mut metrics = RunMetrics::new_now();
 
-        let files = {
+        let staged = matches!(options.change_scope, Some(ChangeScope::Staged));
+        if options.change_scope.is_some() {
+            ensure!(
+                options.paths.is_empty(),
+                "use either explicit paths or a VCS scope"
+            );
+        }
+        ensure!(
+            !staged || !options.apply_fixes,
+            "staged files are read-only, use check --staged"
+        );
+        let snapshot = if staged && vcs.kind() == vetkit_core::VcsSetting::Git {
+            let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
+            Some(vetkit_vcs::GitSnapshot::staged(vcs.root(), root, &filter)?)
+        } else {
+            None
+        };
+        let root = snapshot.as_ref().map_or(root, |view| view.root.as_path());
+        let files = if let Some(view) = &snapshot {
+            view.paths
+                .iter()
+                .map(|path| (root.join(path), path.clone()))
+                .collect()
+        } else {
             let _disc = info_span!("vetkit::discover").entered();
             discover_files(root, config, vcs, options)?
         };
         debug!(count = files.len(), "discovered files to analyze");
 
         let linter_timings: Mutex<BTreeMap<String, Duration>> = Mutex::new(BTreeMap::new());
-        let use_cache = config.workspace.cache && !options.no_cache && !options.apply_fixes;
+        let use_cache =
+            !staged && config.workspace.cache && !options.no_cache && !options.apply_fixes;
         let cache_path =
             cache::DiskCache::cache_file_path(root, config.workspace.cache_dir.as_deref());
-        let config_hash = config.cache_fingerprint();
+        let config_hash = cache::analysis_key(config, &self.linters);
         let loaded_cache = if use_cache {
             cache::DiskCache::load(&cache_path, &config_hash)
         } else {
             cache::DiskCache::empty(config_hash.clone())
         };
-        let next_cache: Mutex<cache::DiskCache> = Mutex::new(cache::DiskCache::empty(config_hash));
+        let scoped = !options.paths.is_empty() || options.change_scope.is_some();
+        let next_cache = Mutex::new(if scoped {
+            loaded_cache.clone()
+        } else {
+            cache::DiskCache::empty(config_hash)
+        });
 
         let file_outputs: Vec<FileAnalysisOutput> = files
             .par_iter()
-            .filter_map(|(abs_path, rel_path)| {
+            .map(|(abs_path, rel_path)| {
                 self.analyze_single_file(
                     abs_path,
                     rel_path,
@@ -143,7 +173,7 @@ impl Engine {
                     &linter_timings,
                 )
             })
-            .collect();
+            .collect::<Result<_>>()?;
 
         if use_cache {
             if let Ok(updated_cache) = next_cache.into_inner() {
@@ -177,6 +207,7 @@ impl Engine {
         finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
 
         Ok(RunResult {
+            snapshot,
             diagnostics: all_diagnostics,
             metrics,
             fix_summaries,
@@ -193,13 +224,11 @@ impl Engine {
         loaded_cache: &cache::DiskCache,
         next_cache: &Mutex<cache::DiskCache>,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
-    ) -> Option<FileAnalysisOutput> {
+    ) -> Result<FileAnalysisOutput> {
         let _file_span = info_span!("vetkit::file", path = %rel_path).entered();
         let file_start = Instant::now();
 
-        let metadata = FileMetadata::from_path(abs_path)
-            .inspect_err(|err| warn!(path = %abs_path, "skipping inaccessible file: {err}"))
-            .ok()?;
+        let metadata = FileMetadata::from_path(abs_path)?;
 
         let skipped_large =
             !metadata.is_symlink && metadata.size > config.workspace.max_text_read_bytes;
@@ -218,7 +247,7 @@ impl Engine {
                 file_start,
                 skipped_large,
             ) {
-                return Some(hit);
+                return Ok(hit);
             }
         }
 
@@ -247,7 +276,7 @@ impl Engine {
             if let Ok(mut guard) = next_cache.lock() {
                 guard.insert(
                     rel_path,
-                    content_hash,
+                    content_hash.clone(),
                     &summary,
                     kept.clone(),
                     suppressed_count,
@@ -255,11 +284,12 @@ impl Engine {
             }
         }
 
-        Some(FileAnalysisOutput {
+        Ok(FileAnalysisOutput {
             summary,
             diagnostics: kept,
             suppressed_count,
             duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
+            content_hash,
             has_applicable_fix,
             cache_hit: false,
             skipped_large,
@@ -317,7 +347,7 @@ impl Engine {
 
     fn apply_converged_fixes(
         &self,
-        fix_candidates: Vec<(Utf8PathBuf, Utf8PathBuf, FileMetadata)>,
+        fix_candidates: Vec<FixCandidate>,
         config: &VetkitConfig,
         vcs: &dyn VcsProvider,
         options: &RunOptions,
@@ -325,10 +355,14 @@ impl Engine {
     ) -> Result<Vec<FileFixSummary>> {
         let _fix_span = info_span!("vetkit::autofix", files = fix_candidates.len()).entered();
         let mut fix_summaries = Vec::new();
-        for (abs_path, rel_path, meta) in fix_candidates {
+        for (abs_path, rel_path, meta, expected) in fix_candidates {
             let initial = fs::read(&abs_path)
                 .with_context(|| format!("failed to read `{abs_path}` for autofix"))?;
-            let conv = converge_file_fixes(
+            ensure!(
+                cache::DiskCache::file_fingerprint(&initial, &meta) == expected,
+                "source changed during analysis: {rel_path}"
+            );
+            let conv = converge_with_baseline(
                 &abs_path,
                 &rel_path,
                 initial,
@@ -337,14 +371,18 @@ impl Engine {
                 config,
                 options.unsafe_fixes,
                 options.max_fix_passes,
+                options.baseline.as_ref(),
+            );
+            ensure!(
+                conv.converged,
+                "autofix failed validation or did not converge for {rel_path} (oscillation: {})",
+                conv.oscillated
             );
             if !conv.changed {
                 continue;
             }
             if !options.dry_run {
-                vcs.prepare_for_edit(&abs_path)?;
-                fs::write(&abs_path, conv.final_bytes)
-                    .with_context(|| format!("failed to write autofixed file `{abs_path}`"))?;
+                replace_file(&abs_path, &meta, &expected, &conv.final_bytes, vcs)?;
             }
             metrics.fixes_applied += conv.edits_applied;
             metrics.fix_passes_total += conv.passes;
@@ -361,20 +399,45 @@ impl Engine {
     }
 }
 
+fn replace_file(
+    path: &Utf8Path,
+    meta: &FileMetadata,
+    expected: &str,
+    bytes: &[u8],
+    vcs: &dyn VcsProvider,
+) -> Result<()> {
+    use std::io::Write;
+    let parent = path.parent().context("missing file parent")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "expected regular file: {path}"
+    );
+    vcs.prepare_for_edit(path)?;
+    let permissions = fs::symlink_metadata(path)?.permissions();
+    ensure!(!permissions.readonly(), "read-only file: {path}");
+    tmp.as_file().set_permissions(permissions)?;
+    ensure!(
+        fs::symlink_metadata(path)?.is_file()
+            && cache::DiskCache::file_fingerprint(&fs::read(path)?, meta) == expected,
+        "source changed before write: {path}"
+    );
+    tmp.persist(path)
+        .with_context(|| format!("cannot replace {path}"))?;
+    Ok(())
+}
+
 fn read_file_guarded(
     abs_path: &Utf8Path,
     metadata: &FileMetadata,
     skipped_large: bool,
-) -> Option<Vec<u8>> {
-    if skipped_large {
-        return Some(Vec::new());
+) -> Result<Vec<u8>> {
+    if skipped_large || metadata.is_symlink {
+        return Ok(Vec::new());
     }
-    if metadata.is_symlink {
-        return Some(fs::read(abs_path).unwrap_or_default());
-    }
-    fs::read(abs_path)
-        .inspect_err(|err| warn!(path = %abs_path, "skipping unreadable file: {err}"))
-        .ok()
+    fs::read(abs_path).with_context(|| format!("cannot read {abs_path}"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -410,6 +473,7 @@ fn lookup_cache_hit(
         diagnostics: cached.diagnostics.clone(),
         suppressed_count: cached.suppressed_count,
         duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
+        content_hash: content_hash.to_owned(),
         has_applicable_fix: cached.diagnostics.iter().any(|d| d.fix.is_some()),
         cache_hit: true,
         skipped_large,
@@ -438,7 +502,7 @@ fn filter_diagnostics(
     (kept, suppressed_count)
 }
 
-type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata);
+type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata, String);
 
 fn aggregate_file_outputs(
     file_outputs: Vec<FileAnalysisOutput>,
@@ -469,11 +533,12 @@ fn aggregate_file_outputs(
             path: out.summary.rel_path.to_string(),
             duration_ms: out.duration_ms,
         });
-        if apply_fixes && out.has_applicable_fix {
+        if apply_fixes && out.has_applicable_fix && !out.summary.metadata.is_symlink {
             fix_candidates.push((
                 out.summary.abs_path.clone(),
                 out.summary.rel_path.clone(),
                 out.summary.metadata.clone(),
+                out.content_hash,
             ));
         }
         ws_summaries.push(out.summary);
@@ -493,7 +558,7 @@ fn apply_baseline_and_sort(
 ) {
     if let Some(base) = baseline {
         let before = all_diagnostics.len();
-        all_diagnostics.retain(|d| !base.contains(&d.fingerprint));
+        base.filter(all_diagnostics);
         metrics.diagnostics_baselined = before - all_diagnostics.len();
     }
     all_diagnostics.sort_by(|a, b| {
@@ -533,6 +598,7 @@ struct FileAnalysisOutput {
     diagnostics: Vec<Diagnostic>,
     suppressed_count: usize,
     duration_ms: u64,
+    content_hash: String,
     has_applicable_fix: bool,
     cache_hit: bool,
     skipped_large: bool,
@@ -553,7 +619,7 @@ fn discover_files(
     let targets = resolve_discovery_targets(root, &options.paths);
     let mut results = Vec::new();
     for target in targets {
-        discover_walk_target(root, &target, &filter, &mut results);
+        discover_walk_target(root, &target, &filter, &mut results)?;
     }
     results.sort_by(|a, b| a.1.cmp(&b.1));
     results.dedup_by(|a, b| a.1 == b.1);
@@ -576,9 +642,10 @@ fn discover_vcs_changed(
         if !abs.is_file() {
             continue;
         }
-        let norm_rel = abs
-            .strip_prefix(root)
-            .map_or_else(|_| rel.clone(), Utf8Path::to_path_buf);
+        let Ok(path) = abs.strip_prefix(root) else {
+            continue;
+        };
+        let norm_rel = path.to_path_buf();
         if filter.matches(&norm_rel) {
             results.push((abs, norm_rel));
         }
@@ -607,15 +674,17 @@ fn discover_walk_target(
     target: &Utf8Path,
     filter: &PathFilter,
     results: &mut Vec<(Utf8PathBuf, Utf8PathBuf)>,
-) {
-    if target.is_file() {
+) -> Result<()> {
+    let metadata =
+        fs::symlink_metadata(target).with_context(|| format!("cannot inspect {target}"))?;
+    if metadata.is_file() || metadata.is_symlink() {
         let rel = target
             .strip_prefix(root)
             .map_or_else(|_| target.to_path_buf(), Utf8Path::to_path_buf);
         if filter.matches(&rel) {
             results.push((target.to_path_buf(), rel));
         }
-        return;
+        return Ok(());
     }
 
     let mut walker = WalkBuilder::new(target.as_std_path());
@@ -624,16 +693,15 @@ fn discover_walk_target(
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true);
-    for entry in walker.build().flatten() {
+    for entry in walker.build() {
+        let entry = entry?;
         let is_file_or_symlink = entry
             .file_type()
             .is_some_and(|ft| ft.is_file() || ft.is_symlink());
         if !is_file_or_symlink {
             continue;
         }
-        let Ok(abs) = Utf8PathBuf::from_path_buf(entry.into_path()) else {
-            continue;
-        };
+        let abs = Utf8PathBuf::try_from(entry.into_path()).context("non-UTF-8 workspace path")?;
         let rel = abs
             .strip_prefix(root)
             .map_or_else(|_| abs.clone(), Utf8Path::to_path_buf);
@@ -641,6 +709,7 @@ fn discover_walk_target(
             results.push((abs, rel));
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -660,7 +729,7 @@ mod tests {
         let sample = root.join("demo.rs");
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
         // Nested dbg!(dbg!(7)) requires 2 passes to converge cleanly!
-        bytes.extend_from_slice(b"fn f() -> i32 {   \r\n    dbg!(dbg!(7))\r\n}");
+        bytes.extend_from_slice(b"fn f() -> i32 {\r\n    dbg!(dbg!(7))\r\n}");
         fs::write(&sample, bytes).unwrap();
 
         let yaml = r"

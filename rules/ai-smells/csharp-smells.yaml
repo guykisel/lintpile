@@ -58,7 +58,7 @@ rule:
 vetkit:
   category: smell
   confidence: high
-  triggers: ["Assert."]
+  triggers: ["Assert"]
   tags: [ai-smells, csharp, testing, tautology]
   hint:
     message: Assert against an independent expected value rather than a tautology.

@@ -2,13 +2,13 @@
 - id: vetkit-check
   name: vetkit check
   description: Run vetkit static analysis checks on changed files
-  entry: vetkit check
+  entry: vetkit check --no-cache --
   language: system
   pass_filenames: true
 
 - id: vetkit-fix
   name: vetkit fix
   description: Run vetkit safe autofixes on changed files
-  entry: vetkit fix
+  entry: vetkit fix --
   language: system
   pass_filenames: true

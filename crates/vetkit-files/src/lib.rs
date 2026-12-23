@@ -652,8 +652,8 @@ fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
                 .with_category(RuleCategory::Hygiene)
                 .with_context_fingerprint(content)
                 .with_fix(Fix {
-                    message: "Remove trailing whitespace".to_string(),
-                    safety: FixSafety::Safe,
+                    message: "Remove trailing whitespace (review literal contents)".to_string(),
+                    safety: FixSafety::Unsafe,
                     edits: vec![TextEdit {
                         span,
                         replacement: String::new(),

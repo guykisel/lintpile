@@ -31,6 +31,7 @@ public class BuildToolExample {
         throw new NotImplementedException("fill in later");
     }
 
+    // ok: smells/csharp-not-implemented
     private void DoWork() {}
 
     public void TestTautology(int actual) {

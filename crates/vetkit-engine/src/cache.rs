@@ -5,7 +5,31 @@ use std::fs;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
-use vetkit_core::{Diagnostic, FileMetadata, WorkspaceFileSummary};
+use vetkit_core::{Diagnostic, FileMetadata, Linter, VetkitConfig, WorkspaceFileSummary};
+
+pub fn analysis_key(config: &VetkitConfig, linters: &[Box<dyn Linter>]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(config.cache_fingerprint().as_bytes());
+    for linter in linters {
+        for input in [linter.name(), linter.cache_key()] {
+            hasher.update(blake3::hash(input.as_bytes()).as_bytes());
+        }
+    }
+    // Local rebuilds often retain the same package version.
+    if let Ok(exe) = env::current_exe() {
+        hasher.update(exe.as_os_str().as_encoded_bytes());
+        if let Ok(meta) = exe.metadata() {
+            hasher.update(&meta.len().to_le_bytes());
+            if let Ok(time) = meta.modified().and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_err(std::io::Error::other)
+            }) {
+                hasher.update(&time.as_nanos().to_le_bytes());
+            }
+        }
+    }
+    hasher.finalize().to_hex().to_string()
+}
 
 const CACHE_SCHEMA_VERSION: u32 = 1;
 

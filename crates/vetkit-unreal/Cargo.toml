@@ -1,0 +1,27 @@
+[package]
+name = "vetkit-unreal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+standalone = ["dep:vetkit-app"]
+
+[[bin]]
+name = "vetkit-unreal"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[dependencies]
+camino.workspace = true
+petgraph.workspace = true
+roxmltree.workspace = true
+vetkit-app = { workspace = true, optional = true }
+vetkit-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

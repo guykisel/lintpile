@@ -52,6 +52,10 @@ const BUILTIN_RULE_FILES: &[(&str, &str)] = &[
         "ai-smells/lua-smells.yaml",
         include_str!("../../../rules/ai-smells/lua-smells.yaml"),
     ),
+    (
+        "unreal/unreal-cpp.yaml",
+        include_str!("../../../rules/unreal/unreal-cpp.yaml"),
+    ),
 ];
 
 /// Common AI-generated code omission/truncation markers that accidentally get pasted into commits.
@@ -67,7 +71,7 @@ const AI_PLACEHOLDER_PHRASES: &[&str] = &[
 
 /// Optional vetkit-specific metadata block inside any YAML structural rule file.
 #[derive(Debug, Default, Clone, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct VetkitRuleExt {
     pub safety: Option<FixSafety>,
     pub category: Option<RuleCategory>,
@@ -99,6 +103,44 @@ struct CompiledYamlRule {
     prefilter: Option<AhoCorasick>,
 }
 
+/// Resolves the `tree-sitter` language for a file, upgrading ambiguous `.h` headers
+/// to `Cpp` when C++/Unreal syntax or `[targets]` indicate C++.
+fn detect_ast_lang(rel_path: &Utf8Path, text: &str, config: &VetkitConfig) -> Option<SupportLang> {
+    let lang = SupportLang::from_path(rel_path.as_std_path())?;
+    if lang == SupportLang::C
+        && rel_path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("h"))
+        && is_cpp_header(text, config)
+    {
+        return Some(SupportLang::Cpp);
+    }
+    Some(lang)
+}
+
+fn is_cpp_header(text: &str, config: &VetkitConfig) -> bool {
+    const CPP_HEADER_MARKERS: &[&str] = &[
+        "class ",
+        "namespace ",
+        "using namespace",
+        "template<",
+        "template <",
+        "UCLASS",
+        "USTRUCT",
+        "GENERATED_BODY",
+        "nullptr",
+        "public:",
+        "private:",
+        "protected:",
+        "::",
+    ];
+    config
+        .targets
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("cpp") || k.eq_ignore_ascii_case("unreal"))
+        || CPP_HEADER_MARKERS.iter().any(|m| text.contains(m))
+}
+
 /// Checks whether a `tree-sitter`-supported file contains any parse/syntax `ERROR` nodes.
 /// Used for metamorphic post-fix parse validity testing (`fix` must never introduce syntax errors).
 pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
@@ -110,7 +152,7 @@ pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
 fn node_has_error(
     node: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
 ) -> bool {
-    if node.is_error() || node.kind() == "ERROR" {
+    if node.is_error() || node.is_missing() {
         return true;
     }
     node.children().any(|c| node_has_error(&c))
@@ -121,6 +163,7 @@ fn node_has_error(
 /// Branching, and Winnowing clone detection).
 pub struct YamlRuleLinter {
     rules: Vec<CompiledYamlRule>,
+    source_hash: String,
 }
 
 impl YamlRuleLinter {
@@ -134,8 +177,10 @@ impl YamlRuleLinter {
         let globals = GlobalRules::default();
         let mut by_id: BTreeMap<String, CompiledYamlRule> = BTreeMap::new();
 
+        let mut inputs = blake3::Hasher::new();
         if use_builtins {
             for (name, content) in BUILTIN_RULE_FILES {
+                inputs.update(blake3::hash(content.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(content, &globals)
                     .with_context(|| format!("failed to parse embedded built-in rule `{name}`"))?;
                 for rule in loaded {
@@ -168,20 +213,28 @@ impl YamlRuleLinter {
             )?;
             yaml_files.sort();
 
+            let mut local_ids = std::collections::BTreeSet::new();
             for file_path in yaml_files {
                 let raw = fs::read_to_string(&file_path).with_context(|| {
                     format!("failed to read YAML rule file `{}`", file_path.display())
                 })?;
+                inputs.update(blake3::hash(raw.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(&raw, &globals).with_context(|| {
                     format!("failed to parse YAML rule file `{}`", file_path.display())
                 })?;
                 for rule in loaded {
+                    anyhow::ensure!(
+                        local_ids.insert(rule.config.id.clone()),
+                        "duplicate rule ID '{}' in directory {abs_dir}",
+                        rule.config.id
+                    );
                     by_id.insert(rule.config.id.clone(), rule);
                 }
             }
         }
 
         Ok(Self {
+            source_hash: inputs.finalize().to_hex().to_string(),
             rules: by_id.into_values().collect(),
         })
     }
@@ -195,7 +248,10 @@ impl YamlRuleLinter {
     pub fn from_yaml_str(yaml: &str) -> Result<Self> {
         let globals = GlobalRules::default();
         let rules = parse_yaml_rule_file(yaml, &globals)?;
-        Ok(Self { rules })
+        Ok(Self {
+            rules,
+            source_hash: blake3::hash(yaml.as_bytes()).to_hex().to_string(),
+        })
     }
 }
 
@@ -210,8 +266,21 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
             continue;
         }
         if value.is_mapping() {
-            let env = RuleExtEnvelope::deserialize(&value).unwrap_or_default();
+            let env = RuleExtEnvelope::deserialize(&value).with_context(|| {
+                format!(
+                    "invalid metadata for rule {}",
+                    value
+                        .get("id")
+                        .and_then(serde_yaml::Value::as_str)
+                        .unwrap_or("<missing>")
+                )
+            })?;
             if !env.id.is_empty() {
+                anyhow::ensure!(
+                    !ext_by_id.contains_key(&env.id),
+                    "duplicate rule ID {}",
+                    env.id
+                );
                 ext_by_id.insert(env.id.clone(), env);
             }
             if let Some(map) = value.as_mapping_mut() {
@@ -329,6 +398,21 @@ impl Linter for YamlRuleLinter {
         LINTER_NAME
     }
 
+    fn cache_key(&self) -> &str {
+        &self.source_hash
+    }
+
+    fn accepts_rewrite(&self, before: &FileContext, after: &str, config: &VetkitConfig) -> bool {
+        let Some(original) = before.text() else {
+            return true;
+        };
+        let Some(lang) = detect_ast_lang(&before.rel_path, original, config) else {
+            return true;
+        };
+        !node_has_error(&lang.ast_grep(after).root())
+            || node_has_error(&lang.ast_grep(original).root())
+    }
+
     fn rules(&self) -> Vec<RuleMetadata> {
         let mut out: Vec<RuleMetadata> = self
             .rules
@@ -388,7 +472,7 @@ impl Linter for YamlRuleLinter {
             &mut diagnostics,
         );
 
-        let Some(lang) = SupportLang::from_path(ctx.rel_path.as_std_path()) else {
+        let Some(lang) = detect_ast_lang(&ctx.rel_path, text, config) else {
             return diagnostics;
         };
 
@@ -496,16 +580,20 @@ fn build_yaml_fix(
         .iter()
         .map(|fixer| {
             let edit = matched.make_edit(&rule.matcher, fixer);
-            let replacement = String::from_utf8(edit.inserted_text).unwrap_or_else(|e| {
-                warn!(rule = %rule.id, "non-utf8 fix replacement: {e}");
-                String::new()
-            });
-            TextEdit {
-                span: Span::new(edit.position, edit.position + edit.deleted_length),
+            let replacement = String::from_utf8(edit.inserted_text)
+                .inspect_err(|e| {
+                    warn!(rule = %rule.id, "non-utf8 fix replacement: {e}");
+                })
+                .ok()?;
+            Some(TextEdit {
+                span: Span::new(
+                    edit.position,
+                    edit.position.checked_add(edit.deleted_length)?,
+                ),
                 replacement,
-            }
+            })
         })
-        .collect();
+        .collect::<Option<_>>()?;
     Some(Fix {
         message: format!("Apply structural rewrite for `{}`", rule.id),
         safety: safety.unwrap_or(FixSafety::Unsafe),

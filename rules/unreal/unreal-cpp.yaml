@@ -1,0 +1,70 @@
+# Declarative Tier-1 Unreal Engine C++ structural rules (ast-grep / tree-sitter).
+# Version-gated via `requires: { unreal: ">=5.0" }` so they activate on Unreal projects only.
+id: unreal/cpp-include-engine-h
+language: Cpp
+severity: warning
+message: Monolithic `#include "Engine.h"` slows Unreal compile times (include `"CoreMinimal.h"` and minimal headers instead)
+rule:
+  kind: preproc_include
+  has:
+    kind: string_literal
+    pattern: '"Engine.h"'
+vetkit:
+  category: performance
+  confidence: high
+  requires:
+    unreal: ">=5.0"
+  triggers: ["Engine.h"]
+  tags: [unreal, cpp, build-time, iwyu]
+  hint:
+    message: Follow Unreal Engine's Include-What-You-Use (IWYU) convention instead of including monolithic `Engine.h`.
+    steps:
+      - Replace `#include "Engine.h"` with `#include "CoreMinimal.h"` plus the specific headers you reference.
+---
+id: unreal/cpp-using-namespace-header
+language: Cpp
+severity: error
+files:
+  - "**/*.h"
+  - "**/*.hpp"
+  - "**/*.hh"
+  - "**/*.hxx"
+message: "`using namespace` inside a header pollutes Unreal Unity/jumbo build translation units"
+rule:
+  pattern: using namespace $NS;
+vetkit:
+  category: correctness
+  confidence: high
+  requires:
+    unreal: ">=5.0"
+  triggers: ["namespace"]
+  tags: [unreal, cpp, unity-build, headers]
+  hint:
+    message: Remove `using namespace` from headers and qualify symbols explicitly or restrict `using` to `.cpp` function scopes.
+---
+id: unreal/cpp-tick-synchronous-load
+language: Cpp
+severity: warning
+message: Synchronous `LoadObject`/`StaticLoadObject` inside `Tick` causes frame hitches
+rule:
+  any:
+    - pattern: StaticLoadObject($$$)
+    - pattern: LoadObject<$T>($$$)
+  inside:
+    kind: function_definition
+    stopBy: end
+    has:
+      kind: function_declarator
+      has:
+        stopBy: end
+        kind: identifier
+        regex: "^(Tick|TickComponent)$"
+vetkit:
+  category: performance
+  confidence: high
+  requires:
+    unreal: ">=5.0"
+  triggers: ["LoadObject", "StaticLoadObject"]
+  tags: [unreal, cpp, performance, tick]
+  hint:
+    message: Preload or asynchronously stream assets via `FStreamableManager` / `TSoftObjectPtr` outside `Tick()`.

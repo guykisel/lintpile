@@ -551,7 +551,10 @@ where
     write_report_destination(
         args.output.as_deref(),
         format,
-        &root,
+        result
+            .snapshot
+            .as_ref()
+            .map_or(root.as_path(), |view| view.root.as_path()),
         &rules,
         &result.diagnostics,
         &result.metrics,
@@ -632,6 +635,12 @@ where
     let options = RunOptions {
         paths: args.scope.paths,
         change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
+        baseline: cfg
+            .workspace
+            .baseline
+            .as_ref()
+            .map(|p| Baseline::load(&root.join(p)))
+            .transpose()?,
         apply_fixes: true,
         unsafe_fixes: args.unsafe_fixes,
         dry_run: args.dry_run,

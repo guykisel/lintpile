@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use camino::Utf8Path;
 use tracing::{debug, info_span, warn};
 use vetkit_core::{
-    FileContext, FileMetadata, FixSafety, Linter, SuppressionIndex, TextEdit, VetkitConfig,
+    Baseline, FileContext, FileMetadata, FixSafety, Linter, SuppressionIndex, TextEdit,
+    VetkitConfig,
 };
 
 /// Default upper bound on fix passes per file to guarantee termination (Ruff pattern).
@@ -77,6 +78,31 @@ pub fn converge_file_fixes(
     allow_unsafe: bool,
     max_passes: usize,
 ) -> FileConvergenceResult {
+    converge_with_baseline(
+        abs_path,
+        rel_path,
+        initial_bytes,
+        metadata,
+        linters,
+        config,
+        allow_unsafe,
+        max_passes,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn converge_with_baseline(
+    abs_path: &Utf8Path,
+    rel_path: &Utf8Path,
+    initial_bytes: Vec<u8>,
+    metadata: &FileMetadata,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+    allow_unsafe: bool,
+    max_passes: usize,
+    baseline: Option<&Baseline>,
+) -> FileConvergenceResult {
     let _span = info_span!("vetkit::autofix_converge", path = %rel_path).entered();
     let cap = max_passes.max(1);
     let mut current = initial_bytes;
@@ -96,7 +122,10 @@ pub fn converge_file_fixes(
             current.clone(),
             meta,
         );
-        let pass_edits = collect_pass_edits(&ctx, linters, config, allow_unsafe);
+        let Some(pass_edits) = collect_pass_edits(&ctx, linters, config, allow_unsafe, baseline)
+        else {
+            break;
+        };
 
         if pass_edits.is_empty() {
             return FileConvergenceResult {
@@ -121,6 +150,16 @@ pub fn converge_file_fixes(
             };
         }
 
+        if ctx.text().is_some()
+            && !std::str::from_utf8(&next).is_ok_and(|after| {
+                linters
+                    .iter()
+                    .all(|l| l.accepts_rewrite(&ctx, after, config))
+            })
+        {
+            warn!(path = %rel_path, "rejecting rewrite that introduces a syntax error");
+            break;
+        }
         passes = pass;
         total_edits += applied;
         changed = true;
@@ -149,7 +188,7 @@ pub fn converge_file_fixes(
     warn!(
         path = %rel_path,
         max_passes = cap,
-        "autofix did not converge within max_passes"
+        "autofix failed validation or exhausted its pass budget"
     );
     FileConvergenceResult {
         final_bytes: current,
@@ -166,32 +205,63 @@ fn collect_pass_edits(
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
     allow_unsafe: bool,
-) -> Vec<TextEdit> {
+    baseline: Option<&Baseline>,
+) -> Option<Vec<TextEdit>> {
     let suppressions = ctx.text().map(SuppressionIndex::parse);
-    let mut pass_edits = Vec::new();
-    for linter in linters {
-        for diag in linter.check_file(ctx, config) {
-            if config
-                .effective_severity(&diag.rule_id, diag.severity)
-                .is_none()
-            {
-                continue;
-            }
-            let line = diag.location.line_col.map(|lc| lc.line);
-            if suppressions
-                .as_ref()
-                .is_some_and(|s| s.is_suppressed(&diag.rule_id, line))
-            {
-                continue;
-            }
-            let Some(fix) = diag.fix else { continue };
-            if fix.safety == FixSafety::Unsafe && !allow_unsafe {
-                continue;
-            }
-            pass_edits.extend(fix.edits);
-        }
+    let raw = linters
+        .iter()
+        .flat_map(|l| l.check_file(ctx, config))
+        .collect();
+    let (mut kept, _) = super::filter_diagnostics(raw, config, suppressions.as_ref());
+    if let Some(base) = baseline {
+        base.filter(&mut kept);
     }
-    pass_edits
+    let groups = kept
+        .into_iter()
+        .filter_map(|d| d.fix)
+        .filter(|fix| allow_unsafe || fix.safety == FixSafety::Safe)
+        .map(|fix| fix.edits);
+    select_groups(ctx, groups)
+}
+
+fn valid_edit_range(span: vetkit_core::Span, len: usize, text: Option<&str>) -> bool {
+    span.start <= span.end
+        && span.end <= len
+        && text.is_none_or(|s| s.get(span.start..span.end).is_some())
+}
+
+/// Reject malformed groups. Defer a whole competing fix to the next pass.
+fn select_groups(
+    ctx: &FileContext,
+    groups: impl IntoIterator<Item = Vec<TextEdit>>,
+) -> Option<Vec<TextEdit>> {
+    let mut selected = BTreeMap::<usize, TextEdit>::new();
+    for mut group in groups {
+        group.sort_by_key(|e| e.span.start);
+        if group
+            .iter()
+            .any(|e| !valid_edit_range(e.span, ctx.bytes.len(), ctx.text()))
+            || group.windows(2).any(|pair| {
+                pair[0].span.end > pair[1].span.start || pair[0].span.start == pair[1].span.start
+            })
+        {
+            return None;
+        }
+        if group.iter().any(|e| {
+            let span = e.span;
+            selected.contains_key(&span.start)
+                || selected
+                    .range(..span.end)
+                    .next_back()
+                    .is_some_and(|(_, other)| {
+                        other.span.end > span.start || other.span.start >= span.start
+                    })
+        }) {
+            continue;
+        }
+        selected.extend(group.into_iter().map(|edit| (edit.span.start, edit)));
+    }
+    Some(selected.into_values().collect())
 }
 
 #[cfg(test)]
@@ -210,7 +280,29 @@ mod proptests {
         })
     }
 
+    #[test]
+    fn competing_edit_groups_are_indivisible() {
+        let ctx = FileContext::from_bytes("x".into(), "x".into(), b"abcd".to_vec());
+        let edit = |a, b| TextEdit {
+            span: Span::new(a, b),
+            replacement: "X".into(),
+        };
+        let selected =
+            select_groups(&ctx, [vec![edit(0, 2)], vec![edit(1, 2), edit(3, 4)]]).unwrap();
+        assert_eq!(selected, vec![edit(0, 2)]);
+        assert!(select_groups(&ctx, [vec![edit(0, 1), edit(3, 5)]]).is_none());
+    }
+
     proptest! {
+        #[test]
+        fn edit_groups_preserve_utf8_boundaries(start in 0usize..8, end in 0usize..8) {
+            let original = "aé日";
+            let ctx = FileContext::from_bytes("file".into(),"file".into(),original.as_bytes().to_vec());
+            let edit = TextEdit { span: Span { start, end }, replacement:"x".into() };
+            let selected = select_groups(&ctx,[vec![edit]]);
+            prop_assert_eq!(selected.is_some(), original.get(start..end).is_some());
+        }
+
         #[test]
         fn resolve_edits_is_sorted_in_bounds_and_non_overlapping(
             byte_len in 0usize..128,
@@ -296,6 +388,19 @@ mod kani_proofs {
     use vetkit_core::Span;
 
     use super::*;
+
+    #[kani::proof]
+    fn validated_text_edits_respect_multibyte_boundaries() {
+        let span = Span {
+            start: kani::any(),
+            end: kani::any(),
+        };
+        let text = "aé";
+        assert_eq!(
+            valid_edit_range(span, text.len(), Some(text)),
+            span.start <= span.end && span.end <= 3 && span.start != 2 && span.end != 2
+        );
+    }
 
     /// Mathematically proves for all bounded 2-edit combinations on a buffer of arbitrary length
     /// `0..=8` that `resolve_non_overlapping_edits` returns strictly sorted, in-bounds,

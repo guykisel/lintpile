@@ -5,21 +5,19 @@ import "hk:/Builtins.pkl"
 
 hooks {
   ["pre-commit"] {
-    fix = true
+    fix = false
     stash = "git"
     steps {
       ["cargo-fmt"] {
         glob = "*.rs"
         check = "cargo fmt --all -- --check"
-        fix = "cargo fmt --all"
       }
       ["vetkit-self-check"] {
-        check = "cargo run --quiet -p vetkit-cli -- check {{files}}"
-        fix = "cargo run --quiet -p vetkit-cli -- fix {{files}}"
+        check = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache -- {{files}}"
       }
       ["vetkit-test-rules"] {
         glob = "rules/**"
-        check = "cargo run --quiet -p vetkit-cli -- test-rules"
+        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules"
       }
       ["detect-private-key"] = Builtins.detect_private_key
       ["gitleaks"] = Builtins.gitleaks
@@ -34,7 +32,6 @@ hooks {
       }
       ["typos"] {
         check = "typos --force-exclude {{files}}"
-        fix = "typos --force-exclude --write-changes {{files}}"
       }
     }
   }
@@ -42,10 +39,10 @@ hooks {
   ["pre-push"] {
     steps {
       ["cargo-clippy"] {
-        check = "cargo clippy --workspace --all-targets -- -D warnings"
+        check = "cargo clippy --locked --workspace --all-targets -- -D warnings"
       }
       ["cargo-test"] {
-        check = "cargo nextest run --workspace"
+        check = "cargo nextest run --locked --workspace"
       }
       ["cargo-deny"] {
         check = "cargo deny check"
@@ -54,10 +51,10 @@ hooks {
         check = "cargo machete"
       }
       ["vetkit-test-rules"] {
-        check = "cargo run --quiet -p vetkit-cli -- test-rules"
+        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules"
       }
       ["vetkit-self-check"] {
-        check = "cargo run --quiet -p vetkit-cli -- check --no-cache --stats"
+        check = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"
       }
     }
   }

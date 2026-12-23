@@ -8,6 +8,7 @@ members = [
     "crates/vetkit-files",
     "crates/vetkit-yaml",
     "crates/vetkit-arch",
+    "crates/vetkit-unreal",
     "crates/vetkit-engine",
     "crates/vetkit-app",
     "crates/vetkit-cli",
@@ -56,6 +57,7 @@ owo-colors = "4"
 petgraph = "0.8.3"
 proptest = "1.12.0"
 rayon = "1"
+roxmltree = "0.21"
 schemars = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde-sarif = "0.8.0"
@@ -67,12 +69,13 @@ tracing = "0.1"
 tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
-vetkit-core = { path = "crates/vetkit-core" }
-vetkit-vcs = { path = "crates/vetkit-vcs" }
-vetkit-telemetry = { path = "crates/vetkit-telemetry" }
-vetkit-output = { path = "crates/vetkit-output" }
-vetkit-files = { path = "crates/vetkit-files" }
-vetkit-yaml = { path = "crates/vetkit-yaml" }
-vetkit-arch = { path = "crates/vetkit-arch" }
-vetkit-engine = { path = "crates/vetkit-engine" }
-vetkit-app = { path = "crates/vetkit-app" }
+vetkit-core = { version = "0.1.0", path = "crates/vetkit-core" }
+vetkit-vcs = { version = "0.1.0", path = "crates/vetkit-vcs" }
+vetkit-telemetry = { version = "0.1.0", path = "crates/vetkit-telemetry" }
+vetkit-output = { version = "0.1.0", path = "crates/vetkit-output" }
+vetkit-files = { version = "0.1.0", path = "crates/vetkit-files" }
+vetkit-yaml = { version = "0.1.0", path = "crates/vetkit-yaml" }
+vetkit-arch = { version = "0.1.0", path = "crates/vetkit-arch" }
+vetkit-unreal = { version = "0.1.0", path = "crates/vetkit-unreal" }
+vetkit-engine = { version = "0.1.0", path = "crates/vetkit-engine" }
+vetkit-app = { version = "0.1.0", path = "crates/vetkit-app" }

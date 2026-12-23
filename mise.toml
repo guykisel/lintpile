@@ -1,58 +1,84 @@
 [env]
-CARGO_TARGET_DIR = "{{ env.USERPROFILE }}/.cargo-target"
+CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 [tools]
 rust = "stable"
-gh = "latest"
-ripgrep = "latest"
-ast-grep = "latest"
-cargo-binstall = "latest"
-cargo-nextest = "latest"
-cargo-insta = "latest"
-cargo-deny = "latest"
-"aqua:bnjbvr/cargo-machete" = "latest"
-hk = "latest"
-taplo = "latest"
-actionlint = "latest"
-jq = "latest"
-gitleaks = "latest"
-typos = "latest"
-sccache = "latest"
+gh = "2.108.0"
+ripgrep = "16.0.0"
+ast-grep = "0.51.4"
+cargo-binstall = "1.31.0"
+cargo-nextest = "0.9.154"
+cargo-insta = "1.49.0"
+cargo-deny = "0.22.3"
+"aqua:bnjbvr/cargo-machete" = "0.10.1"
+hk = "2.18.0"
+taplo = "0.10.0"
+actionlint = "1.7.12"
+arbitre = "3.1.0"
+shellcheck = "0.12.0"
+jq = "1.8.2"
+gitleaks = "8.30.1"
+typos = "1.53.0"
+sccache = "0.22.0"
 
 [tasks.check]
 description = "Run cargo check across the workspace"
-run = "cargo check --workspace --all-targets"
+run = "cargo check --locked --workspace --all-targets"
 
 [tasks.test]
 description = "Run workspace unit, property, and snapshot tests with cargo-nextest"
-run = "cargo nextest run --workspace"
+run = "cargo nextest run --locked --workspace"
 
 [tasks.test-rules]
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
-run = "cargo run --quiet -p vetkit-cli -- test-rules"
+run = "cargo run --quiet --locked -p vetkit-cli -- test-rules"
 
 [tasks.lint]
 description = "Run rustfmt, clippy, cargo-deny, vetkit rule tests, and vetkit self-check"
 run = [
   "cargo fmt --all -- --check",
-  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo clippy --locked --workspace --all-targets -- -D warnings",
   "cargo deny check",
-  "cargo run --quiet -p vetkit-cli -- test-rules",
-  "cargo run --quiet -p vetkit-cli -- check --stats",
+  "cargo machete",
+  "taplo check",
+  "actionlint",
+  "arbitre .github/workflows/ci.yml",
+  "typos",
+  "cargo run --quiet --locked -p vetkit-cli -- test-rules",
+  "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats",
 ]
 
 [tasks.vet]
 description = "Dogfood vetkit against this repository"
-run = "cargo run --quiet -p vetkit-cli -- check --stats"
+run = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
-run = "cargo run --quiet -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra"
 
 [tasks.schema]
 description = "Regenerate JSON Schemas for vetkit config"
-run = "cargo run --quiet -p vetkit-cli -- schema --output schemas/vetkit.config.schema.json"
+run = "cargo run --quiet --locked -p vetkit-cli -- schema --output schemas/vetkit.config.schema.json"
+
+[tasks.install-mutants]
+description = "Install the optional mutation testing tool"
+run = "cargo install --locked cargo-mutants --version 27.1.0"
 
 [tasks.mutants]
 description = "Run mutation testing on core vetkit crates (requires cargo-mutants)"
-run = "cargo mutants -p vetkit-core -p vetkit-arch --test-tool nextest --in-place=false"
+run = "cargo mutants -p vetkit-core -p vetkit-arch --test-tool nextest"
+
+[tasks.schema-check]
+description = "Verify the checked-in configuration schema without overwriting local edits"
+run = "cargo test --locked -p vetkit-cli --test regression checked_in_schema"
+
+[tasks.features]
+description = "Check standalone targets and a reduced umbrella CLI"
+run = [
+  "cargo check --workspace --locked --all-targets --all-features",
+  "cargo check --locked -p vetkit-cli --no-default-features --features files,arch",
+]
+
+[tasks.workflow]
+description = "Check workflow conventions with arbitre"
+run = "arbitre .github/workflows/ci.yml"

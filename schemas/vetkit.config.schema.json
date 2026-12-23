@@ -44,6 +44,32 @@
           "max_path_length": 220,
           "require_final_newline": true
         },
+        "unreal": {
+          "aliases": {
+            "property_macros": [
+              "UPROPERTY"
+            ],
+            "reflected_type_macros": [
+              "UCLASS",
+              "USTRUCT"
+            ]
+          },
+          "check_buildgraph": true,
+          "check_cpp_cook": true,
+          "check_ini": true,
+          "check_uasset": true,
+          "enabled": true,
+          "forbid_object_redirectors": true,
+          "forbid_shipping_cvars": [
+            "r.ForceDebugViewModes",
+            "p.Chaos.DebugDraw",
+            "s.AllowTestCommands",
+            "net.AllowCheats",
+            "AllowCheats"
+          ],
+          "uasset_max_hard_imports": 150,
+          "uasset_max_header_read_bytes": 524288
+        },
         "yaml": {
           "enabled": true,
           "rule_dirs": [
@@ -145,6 +171,7 @@
       ]
     }
   },
+  "additionalProperties": false,
   "definitions": {
     "ArchLinterConfig": {
       "description": "Configuration for the cross-language architecture linter (`vetkit-arch`).",
@@ -186,7 +213,8 @@
           ],
           "format": "double"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Confidence": {
       "description": "Signal precision of a finding (lets CI gate on `high` while agents triage `medium`/`low`).",
@@ -228,7 +256,8 @@
             "null"
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "FilesLinterConfig": {
       "type": "object",
@@ -351,7 +380,8 @@
             "type": "string"
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "LineEndingStyle": {
       "type": "string",
@@ -401,6 +431,39 @@
             }
           ]
         },
+        "unreal": {
+          "default": {
+            "aliases": {
+              "property_macros": [
+                "UPROPERTY"
+              ],
+              "reflected_type_macros": [
+                "UCLASS",
+                "USTRUCT"
+              ]
+            },
+            "check_buildgraph": true,
+            "check_cpp_cook": true,
+            "check_ini": true,
+            "check_uasset": true,
+            "enabled": true,
+            "forbid_object_redirectors": true,
+            "forbid_shipping_cvars": [
+              "r.ForceDebugViewModes",
+              "p.Chaos.DebugDraw",
+              "s.AllowTestCommands",
+              "net.AllowCheats",
+              "AllowCheats"
+            ],
+            "uasset_max_hard_imports": 150,
+            "uasset_max_header_read_bytes": 524288
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/UnrealLinterConfig"
+            }
+          ]
+        },
         "yaml": {
           "default": {
             "enabled": true,
@@ -426,7 +489,8 @@
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "OutputConfig": {
       "type": "object",
@@ -439,7 +503,8 @@
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "OutputFormat": {
       "type": "string",
@@ -492,7 +557,8 @@
           "default": false,
           "type": "boolean"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "RuleCategory": {
       "description": "Semantic category of a rule, separating deterministic bugs from advisory code smells.",
@@ -588,7 +654,8 @@
           "format": "uint",
           "minimum": 0.0
         }
-      }
+      },
+      "additionalProperties": false
     },
     "TelemetryConfig": {
       "type": "object",
@@ -603,6 +670,115 @@
             "string",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UnrealAliasesConfig": {
+      "description": "Studio-fork macro and symbol extensions for `vetkit-unreal`.",
+      "type": "object",
+      "properties": {
+        "property_macros": {
+          "description": "Property reflection macros recognized as GC-tracked (defaults to `[\"UPROPERTY\"]`).",
+          "default": [
+            "UPROPERTY"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reflected_type_macros": {
+          "description": "Class/struct declaration macros whose members require GC tracking (`UCLASS`, `USTRUCT`).",
+          "default": [
+            "UCLASS",
+            "USTRUCT"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "UnrealLinterConfig": {
+      "description": "Configuration for the Unreal Engine linter pack (`vetkit-unreal`).",
+      "type": "object",
+      "properties": {
+        "aliases": {
+          "description": "Studio-fork macro & type aliases so rules understand custom engine wrappers.",
+          "default": {
+            "property_macros": [
+              "UPROPERTY"
+            ],
+            "reflected_type_macros": [
+              "UCLASS",
+              "USTRUCT"
+            ]
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/UnrealAliasesConfig"
+            }
+          ]
+        },
+        "check_buildgraph": {
+          "description": "Enable `BuildGraph` XML semantic DAG validation.",
+          "default": true,
+          "type": "boolean"
+        },
+        "check_cpp_cook": {
+          "description": "Enable Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, and incremental-cook checks.",
+          "default": true,
+          "type": "boolean"
+        },
+        "check_ini": {
+          "description": "Enable Unreal-dialect `.ini` parser and config hygiene rules.",
+          "default": true,
+          "type": "boolean"
+        },
+        "check_uasset": {
+          "description": "Enable pure-Rust header-only `.uasset`/`.umap` static package analysis.",
+          "default": true,
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_object_redirectors": {
+          "description": "Forbid unfixed `ObjectRedirector` assets left in Content/.",
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_shipping_cvars": {
+          "description": "Dev/cheat `CVars` forbidden from being enabled in `Default*.ini` or `Shipping*.ini`.",
+          "default": [
+            "r.ForceDebugViewModes",
+            "p.Chaos.DebugDraw",
+            "s.AllowTestCommands",
+            "net.AllowCheats",
+            "AllowCheats"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uasset_max_hard_imports": {
+          "description": "Warn when a single `.uasset`/`.umap` pulls in more than this many hard package imports.",
+          "default": 150,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "uasset_max_header_read_bytes": {
+          "description": "Maximum bounded prefix bytes read per `.uasset`/`.umap` header (never reads bulk data).",
+          "default": 524288,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
         }
       }
     },
@@ -672,7 +848,8 @@
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "YamlLinterConfig": {
       "type": "object",
@@ -714,7 +891,8 @@
           "default": true,
           "type": "boolean"
         }
-      }
+      },
+      "additionalProperties": false
     }
   }
 }

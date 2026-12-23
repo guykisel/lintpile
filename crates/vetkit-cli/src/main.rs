@@ -18,6 +18,9 @@ fn main() -> ExitCode {
             #[cfg(feature = "arch")]
             linters.push(Box::new(vetkit_arch::ArchLinter::new()));
 
+            #[cfg(feature = "unreal")]
+            linters.push(Box::new(vetkit_unreal::UnrealLinter::new()));
+
             #[cfg(feature = "yaml")]
             if cfg.linters.yaml.enabled {
                 let yaml_linter = vetkit_yaml::YamlRuleLinter::load_with_builtins(

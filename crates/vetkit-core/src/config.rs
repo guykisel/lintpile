@@ -10,7 +10,7 @@ use crate::{Confidence, RuleCategory, Severity};
 
 /// Root configuration loaded from `vetkit.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct VetkitConfig {
     /// Optional JSON Schema pointer for editor autocompletion.
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
@@ -32,7 +32,7 @@ pub struct VetkitConfig {
 
 /// CI gating & advisory rollout policy separating hard failures from agent hints.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PolicyConfig {
     /// Minimum severity required to fail the CLI exit code.
     pub fail_on_severity: Severity,
@@ -96,7 +96,7 @@ pub enum VcsSetting {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorkspaceConfig {
     pub vcs: VcsSetting,
     pub include: Vec<String>,
@@ -131,11 +131,80 @@ impl Default for WorkspaceConfig {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct LintersConfig {
     pub files: FilesLinterConfig,
     pub yaml: YamlLinterConfig,
     pub arch: ArchLinterConfig,
+    pub unreal: UnrealLinterConfig,
+}
+
+/// Configuration for the Unreal Engine linter pack (`vetkit-unreal`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct UnrealLinterConfig {
+    pub enabled: bool,
+    /// Enable Unreal-dialect `.ini` parser and config hygiene rules.
+    pub check_ini: bool,
+    /// Enable `BuildGraph` XML semantic DAG validation.
+    pub check_buildgraph: bool,
+    /// Enable Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, and incremental-cook checks.
+    pub check_cpp_cook: bool,
+    /// Enable pure-Rust header-only `.uasset`/`.umap` static package analysis.
+    pub check_uasset: bool,
+    /// Forbid unfixed `ObjectRedirector` assets left in Content/.
+    pub forbid_object_redirectors: bool,
+    /// Maximum bounded prefix bytes read per `.uasset`/`.umap` header (never reads bulk data).
+    pub uasset_max_header_read_bytes: usize,
+    /// Warn when a single `.uasset`/`.umap` pulls in more than this many hard package imports.
+    pub uasset_max_hard_imports: usize,
+    /// Dev/cheat `CVars` forbidden from being enabled in `Default*.ini` or `Shipping*.ini`.
+    pub forbid_shipping_cvars: Vec<String>,
+    /// Studio-fork macro & type aliases so rules understand custom engine wrappers.
+    pub aliases: UnrealAliasesConfig,
+}
+
+impl Default for UnrealLinterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            check_ini: true,
+            check_buildgraph: true,
+            check_cpp_cook: true,
+            check_uasset: true,
+            forbid_object_redirectors: true,
+            uasset_max_header_read_bytes: 512 * 1024,
+            uasset_max_hard_imports: 150,
+            forbid_shipping_cvars: vec![
+                "r.ForceDebugViewModes".to_string(),
+                "p.Chaos.DebugDraw".to_string(),
+                "s.AllowTestCommands".to_string(),
+                "net.AllowCheats".to_string(),
+                "AllowCheats".to_string(),
+            ],
+            aliases: UnrealAliasesConfig::default(),
+        }
+    }
+}
+
+/// Studio-fork macro and symbol extensions for `vetkit-unreal`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UnrealAliasesConfig {
+    /// Property reflection macros recognized as GC-tracked (defaults to `["UPROPERTY"]`).
+    pub property_macros: Vec<String>,
+    /// Class/struct declaration macros whose members require GC tracking (`UCLASS`, `USTRUCT`).
+    pub reflected_type_macros: Vec<String>,
+}
+
+impl Default for UnrealAliasesConfig {
+    fn default() -> Self {
+        Self {
+            property_macros: vec!["UPROPERTY".to_string()],
+            reflected_type_macros: vec!["UCLASS".to_string(), "USTRUCT".to_string()],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -192,7 +261,7 @@ impl Default for FilesLinterConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct YamlLinterConfig {
     pub enabled: bool,
     /// Load built-in YAML rule packs embedded inside the binary (enables zero-file vendoring).
@@ -216,7 +285,7 @@ impl Default for YamlLinterConfig {
 
 /// Configurable thresholds for structural polyglot code smells (advisory by default).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct StructuralSmellsConfig {
     pub enabled: bool,
     /// Advisory warning when a source file exceeds this line count.
@@ -255,7 +324,7 @@ impl Default for StructuralSmellsConfig {
 
 /// Configuration for the cross-language architecture linter (`vetkit-arch`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ArchLinterConfig {
     pub enabled: bool,
     pub check_circular_dependencies: bool,
@@ -282,6 +351,7 @@ impl Default for ArchLinterConfig {
 
 /// Forbids a crate/module matching `from` from depending on any target in `forbid`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DependencyBoundary {
     pub from: String,
     pub forbid: Vec<String>,
@@ -293,6 +363,7 @@ pub struct DependencyBoundary {
 
 /// Forbids specific API/import tokens inside files matching `files` globs.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ForbiddenImportRule {
     #[serde(default)]
     pub name: Option<String>,
@@ -317,13 +388,13 @@ pub enum OutputFormat {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
     pub format: OutputFormat,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct TelemetryConfig {
     pub enabled: bool,
     #[schemars(with = "Option<String>")]
@@ -340,7 +411,7 @@ impl VetkitConfig {
         explicit_path: Option<&Utf8Path>,
     ) -> Result<(Self, Option<Utf8PathBuf>)> {
         let found = if let Some(path) = explicit_path {
-            Some(path.to_path_buf())
+            Some(start_dir.join(path))
         } else {
             let mut current = Some(start_dir);
             let mut located = None;
@@ -389,7 +460,10 @@ impl VetkitConfig {
 }
 
 fn load_merged_toml(path: &Utf8Path, visited: &mut HashSet<String>) -> Result<toml::Value> {
-    let canonical = path.as_str().replace('\\', "/");
+    let canonical = path
+        .canonicalize_utf8()
+        .with_context(|| format!("cannot resolve config {path}"))?
+        .into_string();
     if !visited.insert(canonical.clone()) {
         bail!("circular `extends` reference involving `{path}`");
     }
@@ -414,6 +488,7 @@ fn load_merged_toml(path: &Utf8Path, visited: &mut HashSet<String>) -> Result<to
     }
 
     merge_toml_values(&mut base, child);
+    visited.remove(&canonical);
     Ok(base)
 }
 
@@ -453,6 +528,9 @@ unreal = "5.5"
 
 [linters.files]
 max_path_length = 160
+
+[linters.unreal]
+enabled = true
 "#
         }
         other => bail!(

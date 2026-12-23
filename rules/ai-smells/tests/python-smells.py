@@ -30,6 +30,10 @@ def run(task, cfg, path):
 
     # ruleid: smells/python-breakpoint
     breakpoint()
+    # ruleid: smells/python-breakpoint
+    value = breakpoint()
+    # ok: smells/python-breakpoint, smells/python-not-implemented, smells/python-lbyl-path-exists-open
+    print(value)
 
     # ruleid: smells/python-not-implemented
     raise NotImplementedError("todo")

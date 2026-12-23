@@ -1,9 +1,18 @@
 fn demo(input: i32) -> i32 {
     // ruleid: smells/rust-dbg-macro
-    let doubled = input * 2;
+    let doubled = dbg!(input * 2);
 
     // ok: smells/rust-dbg-macro
+    // ok: smells/rust-todo-macro, smells/rust-unimplemented-macro
     let clean = doubled + 1;
+    // ruleid: smells/rust-dbg-macro
+    let _pair = dbg!(1, 2);
+    // ruleid: smells/rust-dbg-macro
+    let _product = 2 * dbg!(1 + 2);
+    if clean == 0 {
+        // ruleid: smells/rust-unimplemented-macro
+        unimplemented!();
+    }
 
     if clean < 0 {
         // ruleid: smells/rust-todo-macro

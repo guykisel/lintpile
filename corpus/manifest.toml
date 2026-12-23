@@ -14,15 +14,15 @@ exclude = ["rules/**/tests/**"]
 name = "ripgrep"
 kind = "git"
 url = "https://github.com/BurntSushi/ripgrep.git"
-rev = "14.1.1"
+rev = "4649aa9700619f94cf9c66876e9549d83420e16c" # ripgrep 14.1.1
 optional = false
 
 # Optional local Unreal Engine Lyra Starter Game checkout
-# Set `VETKIT_LYRA_DIR` (or place at `C:/UnrealProjects/LyraStarterGame`) to include it automatically.
+# Set `VETKIT_LYRA_DIR` (or place at `${HOME}/UnrealProjects/LyraStarterGame`) to include it automatically.
 [[targets]]
 name = "unreal-lyra"
 kind = "local"
-path = "C:/UnrealProjects/LyraStarterGame"
+path = "${HOME}/UnrealProjects/LyraStarterGame"
 env_var = "VETKIT_LYRA_DIR"
 optional = true
 exclude = ["Intermediate/**", "Saved/**", "DerivedDataCache/**", "Binaries/**"]

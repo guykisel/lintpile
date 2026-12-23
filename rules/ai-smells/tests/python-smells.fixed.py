@@ -29,7 +29,11 @@ def run(task, cfg, path):
             use(f.read())
 
     # ruleid: smells/python-breakpoint
-    pass
+    breakpoint()
+    # ruleid: smells/python-breakpoint
+    value = breakpoint()
+    # ok: smells/python-breakpoint, smells/python-not-implemented, smells/python-lbyl-path-exists-open
+    print(value)
 
     # ruleid: smells/python-not-implemented
     raise NotImplementedError("todo")

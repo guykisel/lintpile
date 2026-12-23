@@ -4,6 +4,8 @@ This document synthesizes industry prior art, academic research, mathematical/CS
 
 ---
 
+> **Research notes.** This document explores designs and hypotheses. See the [roadmap](roadmap.md) for implementation status and the [benchmark guide](benchmarking.md) for measured evidence.
+
 ## 1. Severity Philosophy: Hard Errors vs. Advisory Smells with Agent Hints
 
 Not every static analysis finding should break a build. Mixing deterministic correctness bugs with heuristic code smells under the same hard-failure gate causes alert fatigue and causes teams to disable linters altogether.
@@ -96,10 +98,7 @@ Key engineering upgrades to implement as `vetkit` scales to AAA projects:
 
 ## 4. Code Smells & AI-Generated Code Smells (2024–2026 Empirical Research)
 
-Large-scale longitudinal studies of hundreds of millions of lines of production code (e.g., GitClear 2024–2026 analyses and academic LLM code-quality studies) identify a clear **"Maintainability Gap"** introduced by AI coding assistants:
-- **Short-term code churn** (code reverted or rewritten within 2 weeks) roughly doubled as AI adoption scaled.
-- **Copy-pasted/cloned blocks exceeded refactored ("moved") code** for the first time in Git history, alongside a ~70% drop in refactoring activity.
-- **Error-masking ("obfuscation") spiked**: AI assistants optimize for making immediate tests pass, frequently emitting broad `catch`/`except` blocks, silent fallbacks (`return None`/`return []`), and placeholder stubs that mask root failures.
+[GitClear 2025 analysis](https://www.gitclear.com/ai_assistant_code_quality_2025_research) describes increased duplication and less code movement in its sample. [A controlled maintenance study](https://arxiv.org/abs/2507.00788) found no systematic advantage or disadvantage on its tasks. Neither result supports inferring authorship from individual findings. Evaluate rule precision on observed behavior and publish the corpus, denominator and sampling method with measurements.
 
 ### High-Value Multi-Language Smell Catalog for `vetkit`
 
@@ -108,11 +107,11 @@ Large-scale longitudinal studies of hundreds of millions of lines of production 
 | **AI truncation/omission comments** (`... existing code ...`) | Universal (all text/code, incl. PowerShell & AngelScript) | `error` | `high` | Native comment scanner *(implemented)* |
 | **Unfinished stubs** (`todo!`, `unimplemented!`, UE `unimplemented()`, `NotImplementedError`, `NotImplementedException`, Lua `error("TODO")`) | Rust, C++/UE, C#, Python, Lua | `warning` | `high` | YAML AST *(implemented)* |
 | **Silent error swallowing** (empty `catch`, `except: pass`, broad catch returning default) | C++, C#, TS/JS, Python, PowerShell, Rust (`let _ = res`) | `warning` | `medium–high` | YAML AST *(partially implemented)* |
-| **Debug leftovers** (`dbg!`, `breakpoint()`, `debugger;`, `set -x`, `console.log`, `UE_LOG` temp spam) | Rust, Python, TS/JS, Bash, C++/UE | `warning` / `info` | `high` | YAML AST + safe autofix *(implemented)* |
-| **Copy-paste near-clones** (Type-2/Type-3 duplicate functions/blocks) | Polyglot (all tree-sitter langs) | `warning` + agent hint | `medium` | Winnowing / DECKARD AST vectors *(planned)* |
-| **Cognitive complexity hotspots** | Polyglot (tree-sitter CST walker) | `warning` + agent hint | `high` | Native CST nesting calculator *(planned)* |
-| **God classes, oversized files & overly complex configs** (high method/field count, LCOM4 cohesion > 1, excessive file LOC, deeply nested/monolithic JSON/YAML/TOML/INI settings) | Polyglot + config formats | `warning` / `hint` + agent hint | `medium–high` | CST class/file metrics + config depth/key-count parser *(planned)* |
-| **Stringly-typed branching** (repeated raw string comparisons on the same variable instead of `enum` / `FName` / `FGameplayTag` / constants) | C++, C#, Python, Rust, TS/JS, Lua | `warning` / `hint` + agent hint | `medium` | Structural AST `if`/`elif`/`switch` branch analyzer *(planned)* |
+| **Debug leftovers** (`dbg!`, `breakpoint()`, `debugger;`, `set -x`, `console.log`, `UE_LOG` temp spam) | Rust, Python, TS/JS, Bash, C++/UE | `warning` / `info` | `high` | YAML AST and manual guidance |
+| **Copy-paste near-clones** (Type-2/Type-3 duplicate functions/blocks) | Polyglot (all tree-sitter langs) | `warning` + agent hint | `medium` | Winnowing implemented, AST vectors proposed |
+| **Cognitive complexity hotspots** | Polyglot (tree-sitter CST walker) | `warning` + agent hint | `high` | Native CST nesting calculator implemented |
+| **God classes, oversized files & overly complex configs** (high method/field count, LCOM4 cohesion > 1, excessive file LOC, deeply nested/monolithic JSON/YAML/TOML/INI settings) | Polyglot + config formats | `warning` / `hint` + agent hint | `medium–high` | CST and configuration metrics partially implemented |
+| **Stringly-typed branching** (repeated raw string comparisons on the same variable instead of `enum` / `FName` / `FGameplayTag` / constants) | C++, C#, Python, Rust, TS/JS, Lua | `warning` / `hint` + agent hint | `medium` | Structural branching checks partially implemented |
 | **Non-idiomatic patterns (EAFP vs. LBYL & double lookups)** (`if k in d: d[k]`, `os.path.exists` + `open`, C# `ContainsKey` + `[]`, Rust `contains_key` + `[]`, C++ `find` + `[]`) | Python, C#, Rust, C++, TS/JS | `hint` / `warning` | `high` | Pure structural YAML AST *(Python & C# implemented!)* |
 | **Tautological & test-gaming smells** (tautological assertions `assert_eq!(x, x)` / `assert x == x` / `assert True` / `expect(x).toBe(x)` / `Assert.Equal(x, x)`, empty tests, unconditional skip without ticket, swallowing errors in tests) | Rust, Python, TS/JS, C#, C++ | `warning` + agent hint | `high` | Pure structural YAML AST (`$X == $X` metavariable equality!) |
 | **Hardcoded secrets & local endpoints** | Universal | `error` / `warning` | `medium–high` | Shannon entropy + AST key context *(planned)* |
@@ -212,12 +211,11 @@ Beyond the 9 rules already implemented in `vetkit-files`, high-leverage cross-pl
 Game studios frequently target specific **language versions** (C++17 vs C++20, Python 3.9 vs 3.12, C# 10 vs 12), **engine versions** (UE 5.4 vs 5.7, Unity 2022 LTS vs Unity 6, Godot 4.3), and **custom engine forks**. `vetkit` models all of these uniformly via a **`[targets]` version matrix**:
 
 ```toml
-# Example future vetkit.toml for a customized Unreal 5.5 + Python 3.12 studio project
+# Example configuration for an Unreal 5.5 and Python 3.12 studio project
 extends = [
   "preset:files-strict",
   "preset:ai-smells-advisory",
-  "preset:unreal-5.5",
-  "./config/studio-overrides.toml",
+  "preset:unreal-5",
 ]
 
 [targets]
@@ -230,17 +228,16 @@ typescript = "5.5"
 # Engine / framework versions
 unreal = "5.5.0"
 
-[engine.unreal.aliases]
-# Studio-fork macro & base-class extensions so rules understand custom engine wrappers
+[linters.unreal.aliases]
+# Reflection macros for custom engine wrappers
 property_macros = ["UPROPERTY", "STUDIO_PROPERTY"]
-uobject_bases = ["UObject", "UStudioObject"]
-runtime_modules_exclude = ["MyStudioTestHarness"]
+reflected_type_macros = ["UCLASS", "USTRUCT", "STUDIO_CLASS"]
 
 [policy]
 # Gate CI on correctness/security/architecture errors; keep smells advisory with agent hints
 fail_on_severity = "error"
 fail_on_categories = ["correctness", "security", "architecture", "hygiene"]
-min_confidence = "high"
+min_fail_confidence = "high"
 ```
 
 ### Core Extensibility Mechanisms
@@ -252,9 +249,9 @@ min_confidence = "high"
 
 ---
 
-## 9. Testing & Validation Strategy for the Framework and Rules
+## 9. Proposed validation strategy
 
-Beyond unit tests and `ruleid:`/`ok:` fixtures, `vetkit` combines five complementary automated verification methods:
+Beyond unit tests and `ruleid:`/`ok:` fixtures, `vetkit` aims to combine five complementary verification methods:
 - **Property-Based Testing (`proptest`)**: No-panic on arbitrary bytes/paths, span & UTF-8 boundary validity, autofix idempotence (`fix(fix(x)) == fix(x)`), parallel-vs-sequential determinism, and suppression soundness.
 - **Metamorphic Testing**:
   - **Post-fix parse validity**: If a file had 0 `tree-sitter` syntax errors before `vetkit fix`, it MUST have 0 syntax errors after `vetkit fix` (prevents broken YAML rewrites from ever corrupting source code).
@@ -265,12 +262,6 @@ Beyond unit tests and `ruleid:`/`ok:` fixtures, `vetkit` combines five complemen
 
 ---
 
-## 10. Recommended Implementation Roadmap
+## 10. Implementation roadmap
 
-| Phase | Focus | Key Deliverables |
-|---|---|---|
-| **Phase 1 (Complete)** | Core Framework + Dogfoodable Linters | `vetkit-core`, `vetkit-vcs` (Git/P4/Lore), `vetkit-output` (Human/Agent/SARIF/JSON/GH), `vetkit-telemetry` (`--trace-perf`, `trace-summary`), `vetkit-engine` (multi-pass convergence, `proptest`, `kani`, `ruleid:`/`ok:` runner), `vetkit-app`, `vetkit-files`, `vetkit-yaml` (8 langs embedded), `vetkit-arch` (`petgraph`), corpus harness. |
-| **Phase 2 (Next)** | **AAA Scale + Advisory Policy + Deeper Dogfooded Linters** | 1. Rule `category` & `confidence` + advisory smell defaults (`--fail-on-category`, `extends` presets).<br>2. Content-addressed incremental cache (`blake3` + local DB) + Aho-Corasick pre-filter + streaming size guard for multi-GB binaries.<br>3. File hygiene upgrades: Trojan Source BiDi, merge conflict markers, NFC/NFD normalization, executable-bit drift.<br>4. Smell upgrades: Cognitive Complexity CST rule + Winnowing copy-paste clone detector + test-gaming YAML rules.<br>5. `vetkit-arch` upgrades: Lakos $CCD$/$NCCD$, Martin Instability $I$, and C++/`.Build.cs`/`.asmdef` graph extractors. |
-| **Phase 3** | **Unreal Engine Pack (`vetkit-unreal`)** | Engine version profiles (`[engine]`), Unreal-dialect `.ini` parser, BuildGraph XML DAG linter, Unreal C++ GC/Cook rules (`UPROPERTY`/`TObjectPtr`/hardcoded `/Game/` paths), and pure-Rust header-only `.uasset` reference-graph & redirector analyzer (benchmarked on **Lyra**!). |
-| **Phase 4** | **Unity3D & Godot Packs (`vetkit-unity`, `vetkit-godot`)** | Unity `.meta` GUID index + missing script / duplicate GUID / `.asmdef` + C# hot-path rules; Godot `.tscn` ↔ `.gd` signal/path/UID cross-checker + `class_name` cycle detection + GDScript typing. |
-| **Phase 5** | **Deep Semantic & Ecosystem** | SCIP (`index.scip`) ingestion into `vetkit-arch` & Unreal Cook checks, AngelScript `tree-sitter` grammar, shader (HLSL/WGSL) checks, optional Tracy profiler feature, and WASM plugin host. |
+Use the [current milestones](roadmap.md) and [capability matrix](../README.md) when planning work. Policy filters, presets, file caching, structural metrics, clone checks, graph metrics and an experimental Unreal pack now exist. Corpus precision, production-scale latency and engine parity remain open. The design examples above include proposed schema fields and commands. Check the [generated schema](../schemas/vetkit.config.schema.json) before adopting them.

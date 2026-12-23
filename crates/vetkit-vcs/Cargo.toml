@@ -11,4 +11,5 @@ workspace = true
 anyhow.workspace = true
 camino.workspace = true
 tracing.workspace = true
+tempfile.workspace = true
 vetkit-core.workspace = true

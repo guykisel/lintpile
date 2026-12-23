@@ -5,37 +5,66 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check-and-test:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 35
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
           components: rustfmt, clippy
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Standalone binary builds
         run: |
-          cargo check -p vetkit-files --features standalone --bin vetkit-files
-          cargo check -p vetkit-arch --features standalone --bin vetkit-arch
-          cargo check -p vetkit-yaml --features standalone --bin vetkit-smells
+          cargo check --locked -p vetkit-files --features standalone --bin vetkit-files
+          cargo check --locked -p vetkit-arch --features standalone --bin vetkit-arch
+          cargo check --locked -p vetkit-yaml --features standalone --bin vetkit-smells
+          cargo check --locked -p vetkit-unreal --features standalone --bin vetkit-unreal
+      - name: Reduced CLI build
+        run: cargo check --locked -p vetkit-cli --no-default-features --features "files,arch"
       - name: Inline rule fixture tests
-        run: cargo run --quiet -p vetkit-cli -- test-rules
+        run: cargo run --quiet --locked -p vetkit-cli -- test-rules
       - name: Dogfood vetkit on itself
-        run: cargo run --quiet -p vetkit-cli -- check --no-cache --stats
+        run: cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned dependency checker
+        run: cargo install --locked cargo-deny --version 0.22.3
+      - name: Enforce dependency policy
+        run: cargo deny check
 
   kani-formal-verification:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: model-checking/kani-github-action@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
         with:
           args: --workspace

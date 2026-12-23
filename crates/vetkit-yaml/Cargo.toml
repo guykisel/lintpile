@@ -19,6 +19,7 @@ required-features = ["standalone"]
 [dependencies]
 aho-corasick.workspace = true
 anyhow.workspace = true
+blake3.workspace = true
 ast-grep-config.workspace = true
 ast-grep-core.workspace = true
 ast-grep-language.workspace = true

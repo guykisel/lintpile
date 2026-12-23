@@ -31,9 +31,7 @@ severity: error
 message: Leftover `debugger` statement in code
 rule:
   kind: debugger_statement
-fix: ""
 vetkit:
-  safety: safe
   triggers: ["debugger"]
   tags: [ai-smells, typescript, debug]
   hint:
@@ -51,7 +49,7 @@ rule:
 vetkit:
   category: smell
   confidence: high
-  triggers: ["expect("]
+  triggers: ["expect"]
   tags: [ai-smells, typescript, testing, tautology]
   hint:
     message: Compare actual output against an explicit expected value rather than itself.

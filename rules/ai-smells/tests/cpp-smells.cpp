@@ -3,11 +3,13 @@ void log_err();
 
 void example() {
     try {
+        // ok: smells/unreal-unimplemented-macro
         risky();
     // ruleid: smells/cpp-empty-catch
     } catch (...) {}
 
     try {
+        // ok: smells/unreal-unimplemented-macro
         risky();
     // ok: smells/cpp-empty-catch
     } catch (...) {

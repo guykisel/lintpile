@@ -1,0 +1,472 @@
+//! Span-preserving Unreal Engine dialect `.ini` parser and static rules.
+//!
+//! Supports Unreal's array mutation prefixes (`+`, `-`, `.`, `!`), `;` / `#` comments,
+//! `[Section]` headers, duplicate plain-key shadowing detection, dev/cheat `CVar` leakage
+//! checks in `Default*.ini` / `Shipping*.ini`, and `+CoreRedirects` / `+ClassRedirects` validation.
+
+use std::collections::HashMap;
+
+use vetkit_core::{
+    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span,
+    UnrealLinterConfig,
+};
+
+use crate::{
+    span_diag, text_with_ext, LINTER_NAME, RULE_INI_DEV_CVAR, RULE_INI_DUPLICATE_KEY,
+    RULE_INI_INVALID_REDIRECTOR, RULE_INI_SYNTAX_ERROR,
+};
+
+/// Array operator prefix in Unreal-dialect INI files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IniOp {
+    /// Plain assignment `Key=Value` (overwrites prior value in same section).
+    Set,
+    /// `+Key=Value` (add if unique).
+    AddUnique,
+    /// `.Key=Value` (add unconditionally).
+    AddAlways,
+    /// `-Key=Value` (remove matching value).
+    Remove,
+    /// `!Key=ClearArray` (clear array).
+    Clear,
+}
+
+#[derive(Debug, Clone)]
+pub struct IniEntry {
+    pub section: String,
+    pub op: IniOp,
+    pub key: String,
+    pub value: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct IniSyntaxError {
+    pub message: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Default)]
+pub struct ParsedIni {
+    pub entries: Vec<IniEntry>,
+    pub errors: Vec<IniSyntaxError>,
+}
+
+/// Parses an Unreal Engine `.ini` document preserving exact byte spans.
+pub fn parse_unreal_ini(text: &str) -> ParsedIni {
+    let mut parsed = ParsedIni::default();
+    let mut current_section: Option<String> = None;
+    let mut offset = 0usize;
+
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let line_len = line.len();
+        parse_ini_line(line, offset, line_len, &mut current_section, &mut parsed);
+        offset += raw_line.len();
+    }
+
+    parsed
+}
+
+fn parse_ini_line(
+    line: &str,
+    line_start: usize,
+    line_len: usize,
+    current_section: &mut Option<String>,
+    parsed: &mut ParsedIni,
+) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+        return;
+    }
+
+    let leading = line.len().saturating_sub(line.trim_start().len());
+    let span = Span::new(line_start + leading, line_start + line_len);
+
+    if trimmed.starts_with('[') {
+        if let Some(end_bracket) = trimmed.find(']') {
+            let section_name = trimmed[1..end_bracket].trim();
+            if section_name.is_empty() {
+                parsed.errors.push(IniSyntaxError {
+                    message: "Empty INI section header `[]`".to_string(),
+                    span,
+                });
+            } else {
+                *current_section = Some(section_name.to_string());
+            }
+        } else {
+            parsed.errors.push(IniSyntaxError {
+                message: "Unclosed INI section header (missing `]`)".to_string(),
+                span,
+            });
+        }
+        return;
+    }
+
+    let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
+        parsed.errors.push(IniSyntaxError {
+            message: format!("Malformed INI line missing `=`: `{trimmed}`"),
+            span,
+        });
+        return;
+    };
+
+    let Some(section) = current_section.clone() else {
+        parsed.errors.push(IniSyntaxError {
+            message: format!(
+                "INI key `{}` appears before any `[Section]` header",
+                raw_key.trim()
+            ),
+            span,
+        });
+        return;
+    };
+
+    let (op, key_name) = split_unreal_op(raw_key.trim());
+    if key_name.is_empty() {
+        parsed.errors.push(IniSyntaxError {
+            message: "INI entry has an empty key name".to_string(),
+            span,
+        });
+        return;
+    }
+
+    parsed.entries.push(IniEntry {
+        section,
+        op,
+        key: key_name.to_string(),
+        value: raw_val.trim().to_string(),
+        span,
+    });
+}
+
+fn split_unreal_op(raw_key: &str) -> (IniOp, &str) {
+    let mut chars = raw_key.chars();
+    match chars.next() {
+        Some('+') => (IniOp::AddUnique, chars.as_str().trim()),
+        Some('.') => (IniOp::AddAlways, chars.as_str().trim()),
+        Some('-') => (IniOp::Remove, chars.as_str().trim()),
+        Some('!') => (IniOp::Clear, chars.as_str().trim()),
+        _ => (IniOp::Set, raw_key),
+    }
+}
+
+/// Returns true if the file looks like an Unreal Engine `.ini` configuration file.
+pub fn is_unreal_ini_file(ctx: &FileContext) -> bool {
+    if !ctx
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ini"))
+    {
+        return false;
+    }
+    let normalized = ctx.rel_path.as_str().replace('\\', "/");
+    let lower = normalized.to_ascii_lowercase();
+    let name = ctx
+        .rel_path
+        .file_name()
+        .map_or_default(str::to_ascii_lowercase);
+
+    let in_config = lower.contains("/config/") || lower.starts_with("config/");
+    (in_config
+        && ["default", "base", "shipping"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix)))
+        || ctx.text().is_some_and(|t| {
+            t.lines().any(|line| {
+                let line = line.trim_start();
+                line.starts_with("[/Script/") || line.starts_with("[CoreRedirects]")
+            })
+        })
+}
+
+pub fn check_ini_file(ctx: &FileContext, cfg: &UnrealLinterConfig) -> Vec<Diagnostic> {
+    check_ini_for_target(ctx, cfg, false)
+}
+
+pub(crate) fn check_ini_for_target(
+    ctx: &FileContext,
+    cfg: &UnrealLinterConfig,
+    explicit_target: bool,
+) -> Vec<Diagnostic> {
+    let Some(text) = text_with_ext(ctx, cfg.check_ini, "ini") else {
+        return Vec::new();
+    };
+    if !explicit_target && !is_unreal_ini_file(ctx) {
+        return Vec::new();
+    }
+
+    let parsed = parse_unreal_ini(text);
+    let mut diagnostics = Vec::new();
+
+    for err in &parsed.errors {
+        diagnostics.push(
+            span_diag(
+                ctx,
+                RULE_INI_SYNTAX_ERROR,
+                Severity::Error,
+                RuleCategory::Correctness,
+                err.message.clone(),
+                err.span,
+            )
+            .with_hint(Hint::new(
+                "Ensure every section header is closed with `]` and every non-comment entry has `Key=Value` inside a section.",
+            )),
+        );
+    }
+
+    check_duplicate_keys(ctx, &parsed.entries, &mut diagnostics);
+    check_shipping_cvars(ctx, cfg, &parsed.entries, &mut diagnostics);
+    check_redirectors(ctx, &parsed.entries, &mut diagnostics);
+
+    diagnostics
+}
+
+fn check_duplicate_keys(
+    ctx: &FileContext,
+    entries: &[IniEntry],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut seen: HashMap<(String, String), Span> = HashMap::new();
+    for entry in entries {
+        if entry.op != IniOp::Set {
+            continue;
+        }
+        let map_key = (
+            entry.section.to_ascii_lowercase(),
+            entry.key.to_ascii_lowercase(),
+        );
+        if let Some(first_span) = seen.get(&map_key).copied() {
+            let loc = Location::file(ctx.rel_path.clone())
+                .with_span(entry.span, ctx.line_col(entry.span.start));
+            let first_loc = Location::file(ctx.rel_path.clone())
+                .with_span(first_span, ctx.line_col(first_span.start));
+            diagnostics.push(
+                Diagnostic::new(
+                    RULE_INI_DUPLICATE_KEY,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    format!(
+                        "Duplicate plain key `{}` in `[{}]` silently overwrites the previous assignment",
+                        entry.key, entry.section
+                    ),
+                    loc,
+                )
+                .with_category(RuleCategory::Correctness)
+                .with_confidence(Confidence::High)
+                .with_related(first_loc, "First assignment of this key in the same section")
+                .with_hint(
+                    Hint::new("Use Unreal's `+` or `.` array operator if both entries should be kept, or remove the shadowed duplicate.")
+                        .with_steps([
+                            format!("If `{}` is an array property, prefix entries with `+` (add unique) or `.` (add always).", entry.key),
+                            "If it is a scalar property, keep only the intended single assignment.".to_string(),
+                        ]),
+                ),
+            );
+        } else {
+            seen.insert(map_key, entry.span);
+        }
+    }
+}
+
+fn check_shipping_cvars(
+    ctx: &FileContext,
+    cfg: &UnrealLinterConfig,
+    entries: &[IniEntry],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let name = ctx
+        .rel_path
+        .file_name()
+        .map_or_default(str::to_ascii_lowercase);
+    let is_shipping_or_default = name.starts_with("default") || name.starts_with("shipping");
+    if !is_shipping_or_default || cfg.forbid_shipping_cvars.is_empty() {
+        return;
+    }
+
+    for entry in entries {
+        if !entry.section.eq_ignore_ascii_case("ConsoleVariables")
+            && !entry.section.eq_ignore_ascii_case("SystemSettings")
+            && !entry
+                .section
+                .to_ascii_lowercase()
+                .contains("consolevariables")
+        {
+            continue;
+        }
+        let is_forbidden = cfg
+            .forbid_shipping_cvars
+            .iter()
+            .any(|cvar| cvar.eq_ignore_ascii_case(&entry.key));
+        if !is_forbidden || !is_truthy_cvar_value(&entry.value) {
+            continue;
+        }
+        let loc = Location::file(ctx.rel_path.clone())
+            .with_span(entry.span, ctx.line_col(entry.span.start));
+        diagnostics.push(
+            Diagnostic::new(
+                RULE_INI_DEV_CVAR,
+                LINTER_NAME,
+                Severity::Error,
+                format!(
+                    "Debug/cheat CVar `{}` is enabled (`{}`) in `{}`",
+                    entry.key, entry.value, ctx.rel_path
+                ),
+                loc,
+            )
+            .with_category(RuleCategory::Security)
+            .with_confidence(Confidence::High)
+            .with_hint(
+                Hint::new("Disable debug/cheat CVars in Default/Shipping configs or move them to a non-shipping development profile.")
+                    .with_steps([
+                        format!("Set `{}=0` or remove it from `{}`.", entry.key, ctx.rel_path),
+                        "If needed locally, place it in a developer-only override INI excluded from Shipping builds.".to_string(),
+                    ]),
+            ),
+        );
+    }
+}
+
+fn is_truthy_cvar_value(val: &str) -> bool {
+    let cleaned = val.split(';').next().unwrap_or(val).trim();
+    if cleaned.eq_ignore_ascii_case("true") {
+        return true;
+    }
+    cleaned.parse::<f64>().is_ok_and(|n| n != 0.0)
+}
+
+fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut Vec<Diagnostic>) {
+    for entry in entries {
+        let is_redirect =
+            entry.section.eq_ignore_ascii_case("CoreRedirects") || entry.key.ends_with("Redirects");
+        if !is_redirect || entry.op == IniOp::Clear {
+            continue;
+        }
+        let val = entry.value.as_str();
+        let has_old = val.contains("OldName=");
+        let has_new = val.contains("NewName=");
+        let balanced_parens = val.starts_with('(') && val.ends_with(')');
+        if !(has_old && has_new && balanced_parens) {
+            let loc = Location::file(ctx.rel_path.clone())
+                .with_span(entry.span, ctx.line_col(entry.span.start));
+            diagnostics.push(
+                Diagnostic::new(
+                    RULE_INI_INVALID_REDIRECTOR,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    format!(
+                        "Malformed Unreal redirector `{}` (expected `(OldName=\"...\",NewName=\"...\")`)",
+                        entry.key
+                    ),
+                    loc,
+                )
+                .with_category(RuleCategory::Correctness)
+                .with_confidence(Confidence::High)
+                .with_hint(Hint::new(
+                    "Format CoreRedirects entries as `+ClassRedirects=(OldName=\"/Script/Old.Foo\",NewName=\"/Script/New.Foo\")`.",
+                )),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use camino::Utf8PathBuf;
+    use proptest::prelude::*;
+    use vetkit_core::{FileContext, UnrealLinterConfig};
+
+    use super::*;
+
+    #[test]
+    fn detects_duplicate_keys_dev_cvars_and_bad_redirectors() {
+        let ini = "\
+[/Script/Engine.Engine]
+bSmoothFrameRate=true
+bSmoothFrameRate=false
++ActiveGameNameRedirects=(OldName=\"/Script/Old\",NewName=\"/Script/New\")
++ActiveGameNameRedirects=(OldName=\"/Script/Broken\")
+
+[ConsoleVariables]
+r.ForceDebugViewModes=1
+net.AllowCheats=0
+";
+        let ctx = FileContext::from_bytes(
+            Utf8PathBuf::from("Config/DefaultEngine.ini"),
+            Utf8PathBuf::from("Config/DefaultEngine.ini"),
+            ini.as_bytes().to_vec(),
+        );
+        let diags = check_ini_file(&ctx, &UnrealLinterConfig::default());
+        let ids: Vec<&str> = diags.iter().map(|d| d.rule_id.as_str()).collect();
+        assert!(ids.contains(&RULE_INI_DUPLICATE_KEY), "ids={ids:?}");
+        assert!(ids.contains(&RULE_INI_DEV_CVAR), "ids={ids:?}");
+        assert!(ids.contains(&RULE_INI_INVALID_REDIRECTOR), "ids={ids:?}");
+        assert_eq!(diags.len(), 3);
+    }
+
+    #[test]
+    fn allows_unreal_array_operators_without_duplicate_warning() {
+        let ini = "\
+[/Script/Engine.GameEngine]
+!NetDriverDefinitions=ClearArray
++NetDriverDefinitions=(DefName=\"GameNetDriver\")
++NetDriverDefinitions=(DefName=\"DemoNetDriver\")
+.ServerActors=MyActorA
+.ServerActors=MyActorB
+-ServerActors=LegacyActor
+";
+        let ctx = FileContext::from_bytes(
+            Utf8PathBuf::from("Config/DefaultEngine.ini"),
+            Utf8PathBuf::from("Config/DefaultEngine.ini"),
+            ini.as_bytes().to_vec(),
+        );
+        let diags = check_ini_file(&ctx, &UnrealLinterConfig::default());
+        assert!(diags.is_empty(), "unexpected diags: {diags:?}");
+    }
+
+    #[test]
+    fn detects_unclosed_section_and_key_outside_section() {
+        let ini = "OrphanKey=1\n[BrokenSection\nGood=2\n";
+        let ctx = FileContext::from_bytes(
+            Utf8PathBuf::from("Config/DefaultGame.ini"),
+            Utf8PathBuf::from("Config/DefaultGame.ini"),
+            ini.as_bytes().to_vec(),
+        );
+        let diags = check_ini_file(&ctx, &UnrealLinterConfig::default());
+        assert!(
+            diags
+                .iter()
+                .filter(|d| d.rule_id == RULE_INI_SYNTAX_ERROR)
+                .count()
+                >= 2
+        );
+    }
+
+    #[test]
+    fn generic_config_needs_unreal_evidence_or_an_explicit_target() {
+        let ctx = FileContext::from_bytes(
+            "config/tool.ini".into(),
+            "config/tool.ini".into(),
+            b"name=test\n".to_vec(),
+        );
+        let cfg = UnrealLinterConfig::default();
+        assert_eq!(check_ini_file(&ctx, &cfg), [] as [Diagnostic; 0]);
+        assert!(check_ini_for_target(&ctx, &cfg, true)
+            .iter()
+            .any(|d| d.rule_id == RULE_INI_SYNTAX_ERROR));
+    }
+
+    proptest! {
+        #[test]
+        fn ini_parser_never_panics_and_spans_stay_in_bounds(input in ".*") {
+            let parsed = parse_unreal_ini(&input);
+            for entry in &parsed.entries {
+                prop_assert!(entry.span.start <= entry.span.end);
+                prop_assert!(entry.span.end <= input.len());
+            }
+            for err in &parsed.errors {
+                prop_assert!(err.span.start <= err.span.end);
+                prop_assert!(err.span.end <= input.len());
+            }
+        }
+    }
+}

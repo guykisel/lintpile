@@ -893,6 +893,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1843,10 +1852,13 @@ dependencies = [
 name = "vetkit-cli"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "tempfile",
  "vetkit-app",
  "vetkit-arch",
  "vetkit-core",
  "vetkit-files",
+ "vetkit-unreal",
  "vetkit-yaml",
 ]
 
@@ -1925,11 +1937,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vetkit-unreal"
+version = "0.1.0"
+dependencies = [
+ "camino",
+ "petgraph",
+ "proptest",
+ "roxmltree",
+ "vetkit-app",
+ "vetkit-core",
+]
+
+[[package]]
 name = "vetkit-vcs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "camino",
+ "tempfile",
  "tracing",
  "vetkit-core",
 ]
@@ -1943,6 +1968,7 @@ dependencies = [
  "ast-grep-config",
  "ast-grep-core",
  "ast-grep-language",
+ "blake3",
  "camino",
  "serde",
  "serde_json",

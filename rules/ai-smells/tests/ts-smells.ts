@@ -20,7 +20,12 @@ function run(fn: () => void) {
   // ruleid: smells/ts-debugger
   debugger;
 
+  // ruleid: smells/ts-debugger
+  if (fn) debugger; else fn();
+  // ok: smells/ts-debugger
   const res = 10;
+  // ruleid: smells/ts-tautological-assert
+  expect (res).toBe(res);
   // ruleid: smells/ts-tautological-assert
   expect(res).toBe(res);
   // ok: smells/ts-tautological-assert

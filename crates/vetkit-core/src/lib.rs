@@ -10,8 +10,8 @@ pub use baseline::Baseline;
 pub use config::{
     ArchLinterConfig, DependencyBoundary, FilesLinterConfig, ForbiddenImportRule, LineEndingStyle,
     LintersConfig, OutputConfig, OutputFormat, PolicyConfig, RuleSeverityOverride,
-    StructuralSmellsConfig, TelemetryConfig, VcsSetting, VetkitConfig, WorkspaceConfig,
-    YamlLinterConfig,
+    StructuralSmellsConfig, TelemetryConfig, UnrealAliasesConfig, UnrealLinterConfig, VcsSetting,
+    VetkitConfig, WorkspaceConfig, YamlLinterConfig,
 };
 pub use diagnostic::{
     Confidence, Diagnostic, Fix, FixSafety, Hint, LineCol, LineIndex, Location, RelatedLocation,

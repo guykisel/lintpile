@@ -28,9 +28,7 @@ severity: error
 message: Leftover `breakpoint()` debugger call in code
 rule:
   pattern: breakpoint($$$ARGS)
-fix: pass
 vetkit:
-  safety: safe
   tags: [ai-smells, python, debug]
   hint:
     message: Remove interactive `breakpoint()` calls before committing.
@@ -87,7 +85,7 @@ rule:
             - pattern: open($PATH, $$$ARGS)
           stopBy: end
 vetkit:
-  triggers: ["os.path.exists"]
+  triggers: ["exists"]
   tags: [smells, python, idiomatic, eafp, correctness]
   hint:
     message: "Prefer EAFP (`try: with open(path): ... except FileNotFoundError:`) to avoid a time-of-check/time-of-use race condition."

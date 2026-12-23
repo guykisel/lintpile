@@ -15,7 +15,7 @@ vetkit:
     message: Log, propagate, or explicitly comment why ignoring this exception is safe.
     steps:
       - Handle the failure or rethrow with `throw;`.
-      - If intentionally ignored, add an inline `// vetkit-ignore[smells/cpp-empty-catch]: <reason>` comment.
+      - "If intentionally ignored, add an inline `// vetkit-ignore[smells/cpp-empty-catch]: <reason>` comment."
 ---
 id: smells/unreal-unimplemented-macro
 language: Cpp
@@ -41,7 +41,7 @@ rule:
 vetkit:
   category: smell
   confidence: high
-  triggers: ["EXPECT_EQ", "ASSERT_EQ", "CHECK("]
+  triggers: ["EXPECT_EQ", "ASSERT_EQ", "CHECK"]
   tags: [ai-smells, cpp, testing, tautology]
   hint:
     message: Compare the system under test's output against an independent expected value.

@@ -4,6 +4,8 @@ This document captures key architectural lessons from modern static analysis too
 
 ---
 
+> **Design reference.** The [quality checklist](quality-standards.md) defines current gates. The [roadmap](roadmap.md) separates implemented checks from future work.
+
 ## 1. Prior Art Synthesis
 
 | Tool | Standout Architectural Ideas | What `vetkit` Adopts |
@@ -43,7 +45,7 @@ flowchart LR
 For a linter framework, two bugs are catastrophic: **panicking on unexpected files** and **corrupting user source code during `--fix`**. Our validation pyramid addresses both from day 1:
 
 ### Layer 1 — Inline Rule Tests (`ruleid:` / `ok:` + `.fixed`)
-- Borrowed from Semgrep: every YAML or native rule has fixture files annotated with `// ruleid: <rule-id>` (guards against false negatives) and `// ok: <rule-id>` (guards against false positives), plus optional `.fixed` files asserting exact autofix output.
+- Borrowed from Semgrep: declarative rules should have fixture files annotated with `// ruleid: <rule-id>` (guards against false negatives) and `// ok: <rule-id>` (guards against false positives), plus optional `.fixed` files asserting exact autofix output.
 
 ### Layer 2 — Snapshot Testing (`insta`)
 - Snapshot terminal diagnostic output, SARIF 2.1.0 JSON, and multi-edit diffs (`cargo insta review`).
@@ -61,7 +63,7 @@ Where formal verification genuinely pays off in a Rust linter (high leverage, bo
   - Selected edits are strictly non-overlapping and sorted.
   - Splicing in reverse order never panics, never overflows, and preserves output length invariants.
 - **`vetkit-core::LineIndex`**: Prove `line_col` never panics for any offset `0..=usize::MAX` and always returns `line >= 1, column >= 1`.
-- **Future binary parsers (`vetkit-unreal-asset`)**: Prove binary header/offset/count arithmetic (`FPackageFileSummary`, `NameMap`, `ImportMap`) is immune to integer overflow and out-of-bounds panics on untrusted `.uasset` bytes.
+- **Binary parser proof targets (`vetkit-unreal-asset`)**: Prove binary header/offset/count arithmetic (`FPackageFileSummary`, `NameMap`, `ImportMap`) is immune to integer overflow and out-of-bounds panics on untrusted `.uasset` bytes.
 - *Platform note*: Kani runs natively on Linux/macOS/WSL2 and in GitHub Actions Linux CI; harnesses live under `#[cfg(kani)]` so Windows `cargo test` compiles cleanly without requiring Kani locally.
 
 ### Layer 5 — Mutation Testing (`cargo-mutants`)
@@ -69,7 +71,7 @@ Where formal verification genuinely pays off in a Rust linter (high leverage, bo
 
 ### Layer 6 — Ecosystem / Corpus Regression Harness (GitHub Repos + Unreal Lyra)
 - Inspired by `ruff_ecosystem`: maintain a `corpus/manifest.toml` pointing to pinned commits of real-world OSS repos (e.g., `ripgrep`, `ruff`, plus local paths to **Unreal Lyra** / Unreal sample projects).
-- Running `vetkit` against the corpus checks:
+- The [current runner](../crates/vetkit-app/src/corpus.rs) records dry-run convergence, counts and elapsed time. Planned extensions include the following.
   - Zero crashes / panics across tens of thousands of real files.
   - Diagnostic count & fingerprint diffs between commits (instant false-positive detection).
   - Autofix dry-run convergence & post-fix parse validity (re-parse with `tree-sitter` after `--fix` to ensure zero newly introduced syntax errors!).
@@ -77,9 +79,9 @@ Where formal verification genuinely pays off in a Rust linter (high leverage, bo
 
 ---
 
-## 4. Performance Tracing & Telemetry
+## 4. Performance tracing goals
 
-Because `vetkit` is instrumented with `tracing`, performance profiling is opt-in with near-zero overhead when disabled:
+The [benchmark guide](benchmarking.md) documents current measurement limits. Individual rule aggregation and overhead budgets are proposed improvements.
 
 1. **Perfetto / Chrome Trace Export (`--trace-perf trace.json`)**: Powered by `tracing-chrome`. Records multi-threaded `rayon` worker spans (`discover`, `file_load`, `ast_parse`, `linter::files`, `linter::yaml`, `rule::<id>`, `autofix`) into Chrome Trace Event JSON — drop directly into [ui.perfetto.dev](https://ui.perfetto.dev/) for interactive flamecharts.
 2. **Per-Rule Latency Stats (`--stats` & JSONL telemetry)**: Track total duration, invocation count, and slowest files per linter/rule so hot spots surface immediately.

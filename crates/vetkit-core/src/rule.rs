@@ -131,9 +131,31 @@ impl WorkspaceContext {
 pub trait Linter: Send + Sync {
     fn name(&self) -> &str;
     fn rules(&self) -> Vec<RuleMetadata>;
+
+    /// Additional analysis inputs that are absent from the workspace configuration.
+    fn cache_key(&self) -> &str {
+        self.name()
+    }
+
+    /// Reject rewrites that introduce parse errors in a previously valid file.
+    fn accepts_rewrite(&self, _before: &FileContext, _after: &str, _config: &VetkitConfig) -> bool {
+        true
+    }
     fn check_file(&self, ctx: &FileContext, config: &VetkitConfig) -> Vec<Diagnostic>;
 
     fn check_workspace(&self, _ctx: &WorkspaceContext, _config: &VetkitConfig) -> Vec<Diagnostic> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_context_tracks_size_in_bytes() {
+        let bytes = "café".as_bytes().to_vec();
+        let ctx = FileContext::from_bytes("a".into(), "a".into(), bytes);
+        assert_eq!(ctx.metadata.size, 5);
     }
 }

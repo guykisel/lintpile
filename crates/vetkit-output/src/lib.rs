@@ -271,8 +271,6 @@ fn render_agent<W: Write>(
 
     let recommended_next_command = if diagnostics.is_empty() {
         None
-    } else if fixable_safe > 0 {
-        Some("vetkit fix")
     } else {
         Some("vetkit explain <rule_id>")
     };
