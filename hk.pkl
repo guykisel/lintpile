@@ -32,7 +32,10 @@ hooks {
         glob = "*.json"
         check = "jq empty {{files}}"
       }
-      ["typos"] = Builtins.typos
+      ["typos"] {
+        check = "typos --force-exclude {{files}}"
+        fix = "typos --force-exclude --write-changes {{files}}"
+      }
     }
   }
 
