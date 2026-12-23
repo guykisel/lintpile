@@ -1,0 +1,480 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+
+use anyhow::{bail, Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{Confidence, RuleCategory, Severity};
+
+/// Root configuration loaded from `vetkit.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct VetkitConfig {
+    /// Optional JSON Schema pointer for editor autocompletion.
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// Composable presets (`preset:files-strict`, `preset:ai-smells-advisory`) or relative TOML files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extends: Vec<String>,
+    /// Target language, runtime, and game-engine versions (e.g. `cpp = "20"`, `python = "3.12"`, `unreal = "5.5"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub targets: BTreeMap<String, String>,
+    pub policy: PolicyConfig,
+    pub workspace: WorkspaceConfig,
+    /// Per-rule severity overrides (`off`, `hint`, `info`, `warning`, `error`).
+    pub rules: BTreeMap<String, RuleSeverityOverride>,
+    pub linters: LintersConfig,
+    pub output: OutputConfig,
+    pub telemetry: TelemetryConfig,
+}
+
+/// CI gating & advisory rollout policy separating hard failures from agent hints.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct PolicyConfig {
+    /// Minimum severity required to fail the CLI exit code.
+    pub fail_on_severity: Severity,
+    /// Categories eligible to fail the CLI exit code (empty means all categories).
+    /// By default `smell` findings are advisory warnings/hints for agents rather than hard failures.
+    pub fail_on_categories: Vec<RuleCategory>,
+    /// Minimum confidence required to fail the CLI exit code.
+    pub min_fail_confidence: Confidence,
+    /// Shadow rollout mode: report & log telemetry without ever failing the exit code.
+    pub shadow: bool,
+}
+
+impl Default for PolicyConfig {
+    fn default() -> Self {
+        Self {
+            fail_on_severity: Severity::Error,
+            fail_on_categories: vec![
+                RuleCategory::Correctness,
+                RuleCategory::Security,
+                RuleCategory::Hygiene,
+                RuleCategory::Architecture,
+                RuleCategory::Performance,
+            ],
+            min_fail_confidence: Confidence::High,
+            shadow: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleSeverityOverride {
+    Off,
+    Hint,
+    Info,
+    Warning,
+    Error,
+}
+
+impl RuleSeverityOverride {
+    pub fn to_severity(self) -> Option<Severity> {
+        match self {
+            Self::Off => None,
+            Self::Hint => Some(Severity::Hint),
+            Self::Info => Some(Severity::Info),
+            Self::Warning => Some(Severity::Warning),
+            Self::Error => Some(Severity::Error),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VcsSetting {
+    #[default]
+    Auto,
+    Git,
+    Perforce,
+    Lore,
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    pub vcs: VcsSetting,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    #[schemars(with = "Option<String>")]
+    pub baseline: Option<Utf8PathBuf>,
+    /// Enable content-addressed blake3 incremental disk cache (huge speedup on large repos).
+    pub cache: bool,
+    /// Optional custom cache directory (defaults to `~/.vetkit-cache`, outside `OneDrive`).
+    #[schemars(with = "Option<String>")]
+    pub cache_dir: Option<Utf8PathBuf>,
+    /// Files larger than this byte threshold skip full in-memory text loading (metadata rules still run).
+    pub max_text_read_bytes: u64,
+}
+
+impl Default for WorkspaceConfig {
+    fn default() -> Self {
+        Self {
+            vcs: VcsSetting::Auto,
+            include: Vec::new(),
+            exclude: vec![
+                ".git/**".to_string(),
+                "target/**".to_string(),
+                "node_modules/**".to_string(),
+            ],
+            baseline: None,
+            cache: true,
+            cache_dir: None,
+            max_text_read_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct LintersConfig {
+    pub files: FilesLinterConfig,
+    pub yaml: YamlLinterConfig,
+    pub arch: ArchLinterConfig,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LineEndingStyle {
+    #[default]
+    Lf,
+    Crlf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct FilesLinterConfig {
+    pub enabled: bool,
+    pub line_ending: LineEndingStyle,
+    pub forbid_bom: bool,
+    pub require_final_newline: bool,
+    pub forbid_trailing_whitespace: bool,
+    pub check_utf8: bool,
+    pub forbid_absolute_paths: bool,
+    pub check_case_collisions: bool,
+    pub forbid_broken_symlinks: bool,
+    /// Detect Unicode `BiDi` Trojan Source (CVE-2021-42574) and invisible Unicode Tag prompt injections.
+    pub forbid_bidi_trojan_source: bool,
+    /// Detect leftover VCS merge conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`).
+    pub forbid_merge_conflicts: bool,
+    /// Flag executable permission bits on non-script files (Unix).
+    pub check_unexpected_executable: bool,
+    pub max_path_length: usize,
+    /// Optional maximum file size in bytes (e.g. catch large un-LFS'd binaries).
+    pub max_file_size_bytes: Option<u64>,
+}
+
+impl Default for FilesLinterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            line_ending: LineEndingStyle::Lf,
+            forbid_bom: true,
+            require_final_newline: true,
+            forbid_trailing_whitespace: true,
+            check_utf8: true,
+            forbid_absolute_paths: true,
+            check_case_collisions: true,
+            forbid_broken_symlinks: true,
+            forbid_bidi_trojan_source: true,
+            forbid_merge_conflicts: true,
+            check_unexpected_executable: true,
+            max_path_length: 220,
+            max_file_size_bytes: Some(10 * 1024 * 1024),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct YamlLinterConfig {
+    pub enabled: bool,
+    /// Load built-in YAML rule packs embedded inside the binary (enables zero-file vendoring).
+    pub use_builtins: bool,
+    #[schemars(with = "Vec<String>")]
+    pub rule_dirs: Vec<Utf8PathBuf>,
+    /// Structural code-smell thresholds (advisory warnings/hints for humans and agents).
+    pub smells: StructuralSmellsConfig,
+}
+
+impl Default for YamlLinterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            use_builtins: true,
+            rule_dirs: vec![Utf8PathBuf::from("rules")],
+            smells: StructuralSmellsConfig::default(),
+        }
+    }
+}
+
+/// Configurable thresholds for structural polyglot code smells (advisory by default).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct StructuralSmellsConfig {
+    pub enabled: bool,
+    /// Advisory warning when a source file exceeds this line count.
+    pub max_file_lines: usize,
+    /// Advisory warning when a function/method exceeds this Cognitive Complexity score.
+    pub max_cognitive_complexity: usize,
+    /// Advisory warning when a class/struct/impl exceeds this many methods.
+    pub max_class_methods: usize,
+    /// Advisory warning when a JSON/YAML/TOML config exceeds this nesting depth.
+    pub max_config_depth: usize,
+    /// Advisory warning when a JSON/YAML/TOML config exceeds this total key count.
+    pub max_config_keys: usize,
+    /// Advisory warning when an `if`/`else if` chain compares the same variable against >= N string literals.
+    pub min_stringly_branches: usize,
+    /// Enable workspace-wide Winnowing copy-paste clone detection.
+    pub detect_clones: bool,
+    /// Minimum normalized token window size for Winnowing clone detection.
+    pub clone_min_tokens: usize,
+}
+
+impl Default for StructuralSmellsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_file_lines: 1000,
+            max_cognitive_complexity: 25,
+            max_class_methods: 25,
+            max_config_depth: 6,
+            max_config_keys: 150,
+            min_stringly_branches: 4,
+            detect_clones: true,
+            clone_min_tokens: 75,
+        }
+    }
+}
+
+/// Configuration for the cross-language architecture linter (`vetkit-arch`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct ArchLinterConfig {
+    pub enabled: bool,
+    pub check_circular_dependencies: bool,
+    /// Warn when Lakos Normalized Cumulative Component Dependency (`NCCD`) exceeds this threshold.
+    pub max_nccd: Option<f64>,
+    /// Warn when a stable module (`I <= 0.3`) depends on a much more unstable module (`I >= 0.8`).
+    pub check_stable_dependencies: bool,
+    pub boundaries: Vec<DependencyBoundary>,
+    pub forbidden_imports: Vec<ForbiddenImportRule>,
+}
+
+impl Default for ArchLinterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            check_circular_dependencies: true,
+            max_nccd: Some(2.0),
+            check_stable_dependencies: false,
+            boundaries: Vec::new(),
+            forbidden_imports: Vec::new(),
+        }
+    }
+}
+
+/// Forbids a crate/module matching `from` from depending on any target in `forbid`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DependencyBoundary {
+    pub from: String,
+    pub forbid: Vec<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+/// Forbids specific API/import tokens inside files matching `files` globs.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ForbiddenImportRule {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    pub patterns: Vec<String>,
+    pub message: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    #[default]
+    Human,
+    Agent,
+    Sarif,
+    Json,
+    Github,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct OutputConfig {
+    pub format: OutputFormat,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct TelemetryConfig {
+    pub enabled: bool,
+    #[schemars(with = "Option<String>")]
+    pub jsonl_path: Option<Utf8PathBuf>,
+}
+
+impl VetkitConfig {
+    pub const FILE_NAME: &'static str = "vetkit.toml";
+
+    /// Loads `vetkit.toml` from `explicit_path` if provided, or searches upward from `start_dir`.
+    /// Resolves any `extends = [...]` presets or base TOML files recursively.
+    pub fn load(
+        start_dir: &Utf8Path,
+        explicit_path: Option<&Utf8Path>,
+    ) -> Result<(Self, Option<Utf8PathBuf>)> {
+        let found = if let Some(path) = explicit_path {
+            Some(path.to_path_buf())
+        } else {
+            let mut current = Some(start_dir);
+            let mut located = None;
+            while let Some(dir) = current {
+                let candidate = dir.join(Self::FILE_NAME);
+                if candidate.is_file() {
+                    located = Some(candidate);
+                    break;
+                }
+                current = dir.parent();
+            }
+            located
+        };
+
+        let Some(cfg_path) = found else {
+            return Ok((Self::default(), None));
+        };
+
+        let mut visited = HashSet::new();
+        let merged_value = load_merged_toml(&cfg_path, &mut visited)?;
+        let cfg: Self = merged_value
+            .try_into()
+            .with_context(|| format!("failed to deserialize merged config from `{cfg_path}`"))?;
+        Ok((cfg, Some(cfg_path)))
+    }
+
+    /// Resolves effective severity for a rule (`None` means disabled).
+    pub fn effective_severity(&self, rule_id: &str, default: Severity) -> Option<Severity> {
+        if let Some(override_sev) = self.rules.get(rule_id) {
+            return override_sev.to_severity();
+        }
+        Some(default)
+    }
+
+    /// Returns a stable blake3 hash of this configuration for incremental cache invalidation.
+    pub fn cache_fingerprint(&self) -> String {
+        let serialized = serde_json::to_vec(self).unwrap_or_default();
+        blake3::hash(&serialized).to_hex()[..16].to_string()
+    }
+
+    /// Generates a JSON Schema for `vetkit.toml`.
+    pub fn json_schema_pretty() -> Result<String> {
+        let schema = schemars::schema_for!(VetkitConfig);
+        Ok(serde_json::to_string_pretty(&schema)?)
+    }
+}
+
+fn load_merged_toml(path: &Utf8Path, visited: &mut HashSet<String>) -> Result<toml::Value> {
+    let canonical = path.as_str().replace('\\', "/");
+    if !visited.insert(canonical.clone()) {
+        bail!("circular `extends` reference involving `{path}`");
+    }
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read config file `{path}`"))?;
+    let child: toml::Value =
+        toml::from_str(&raw).with_context(|| format!("failed to parse config file `{path}`"))?;
+
+    let mut base = toml::Value::Table(toml::map::Map::new());
+    if let Some(extends) = child.get("extends").and_then(toml::Value::as_array) {
+        let base_dir = path.parent().unwrap_or_else(|| Utf8Path::new("."));
+        for item in extends {
+            let Some(spec) = item.as_str() else { continue };
+            let parent_val = if let Some(preset_name) = spec.strip_prefix("preset:") {
+                builtin_preset_toml(preset_name)?
+            } else {
+                let target = base_dir.join(spec);
+                load_merged_toml(&target, visited)?
+            };
+            merge_toml_values(&mut base, parent_val);
+        }
+    }
+
+    merge_toml_values(&mut base, child);
+    Ok(base)
+}
+
+fn builtin_preset_toml(name: &str) -> Result<toml::Value> {
+    let src = match name {
+        "files-strict" => {
+            r#"
+[linters.files]
+enabled = true
+line_ending = "lf"
+forbid_bom = true
+require_final_newline = true
+forbid_trailing_whitespace = true
+forbid_absolute_paths = true
+forbid_bidi_trojan_source = true
+forbid_merge_conflicts = true
+check_case_collisions = true
+"#
+        }
+        "ai-smells-advisory" => {
+            r#"
+[policy]
+fail_on_severity = "error"
+fail_on_categories = ["correctness", "security", "hygiene", "architecture", "performance"]
+min_fail_confidence = "high"
+
+[linters.yaml]
+enabled = true
+use_builtins = true
+"#
+        }
+        "unreal-5" => {
+            r#"
+[targets]
+cpp = "20"
+unreal = "5.5"
+
+[linters.files]
+max_path_length = 160
+"#
+        }
+        other => bail!(
+            "unknown built-in preset `preset:{other}` (available: `files-strict`, `ai-smells-advisory`, `unreal-5`)"
+        ),
+    };
+    Ok(toml::from_str(src)?)
+}
+
+fn merge_toml_values(base: &mut toml::Value, overlay: toml::Value) {
+    match (base, overlay) {
+        (toml::Value::Table(base_map), toml::Value::Table(overlay_map)) => {
+            for (k, v) in overlay_map {
+                if let Some(existing) = base_map.get_mut(&k) {
+                    merge_toml_values(existing, v);
+                } else {
+                    base_map.insert(k, v);
+                }
+            }
+        }
+        (base_slot, overlay_val) => {
+            *base_slot = overlay_val;
+        }
+    }
+}

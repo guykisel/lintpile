@@ -1,0 +1,27 @@
+[package]
+name = "vetkit-arch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+standalone = ["dep:vetkit-app"]
+
+[[bin]]
+name = "vetkit-arch"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[dependencies]
+camino.workspace = true
+globset.workspace = true
+petgraph.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+vetkit-app = { workspace = true, optional = true }
+vetkit-core.workspace = true

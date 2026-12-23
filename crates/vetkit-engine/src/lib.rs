@@ -1,0 +1,758 @@
+pub mod autofix;
+pub mod cache;
+pub mod rule_tests;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use ignore::WalkBuilder;
+use rayon::prelude::*;
+use tracing::{debug, info_span, warn};
+use vetkit_core::{
+    Baseline, Diagnostic, FileContext, FileMetadata, Linter, OsReadOnlyFs, PathFilter,
+    RuleMetadata, SuppressionIndex, VetkitConfig, WorkspaceContext, WorkspaceFileSummary,
+};
+use vetkit_telemetry::{FileTiming, RunMetrics};
+use vetkit_vcs::{ChangeScope, VcsProvider};
+
+use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
+
+/// Options controlling a single vetkit execution pass.
+#[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct RunOptions {
+    /// Explicit paths (files or directories) to analyze; empty means workspace root.
+    pub paths: Vec<Utf8PathBuf>,
+    /// Optional VCS change scope (`--changed`, `--staged`, `--since`).
+    pub change_scope: Option<ChangeScope>,
+    /// Apply autofixes to disk.
+    pub apply_fixes: bool,
+    /// Allow applying `FixSafety::Unsafe` fixes when `apply_fixes` is true.
+    pub unsafe_fixes: bool,
+    /// Preview fixes without writing files.
+    pub dry_run: bool,
+    /// Maximum bounded autofix passes per file (Ruff convergence pattern).
+    pub max_fix_passes: usize,
+    /// Optional baseline file to suppress existing findings.
+    pub baseline: Option<Baseline>,
+    /// Disable incremental disk cache for this run.
+    pub no_cache: bool,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            paths: Vec::new(),
+            change_scope: None,
+            apply_fixes: false,
+            unsafe_fixes: false,
+            dry_run: false,
+            max_fix_passes: DEFAULT_MAX_FIX_PASSES,
+            baseline: None,
+            no_cache: false,
+        }
+    }
+}
+
+/// Planned or applied fix summary for a single file.
+#[derive(Debug, Clone)]
+pub struct FileFixSummary {
+    pub rel_path: Utf8PathBuf,
+    pub edits_applied: usize,
+    pub passes: usize,
+    pub converged: bool,
+    pub oscillated: bool,
+    pub dry_run: bool,
+}
+
+/// Complete output of an engine run.
+#[derive(Debug, Clone)]
+pub struct RunResult {
+    pub diagnostics: Vec<Diagnostic>,
+    pub metrics: RunMetrics,
+    pub fix_summaries: Vec<FileFixSummary>,
+}
+
+/// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
+/// telemetry & Perfetto tracing, and Ruff-style bounded-convergence VCS-aware autofixing.
+pub struct Engine {
+    linters: Vec<Box<dyn Linter>>,
+}
+
+impl Engine {
+    pub fn new(linters: Vec<Box<dyn Linter>>) -> Self {
+        Self { linters }
+    }
+
+    pub fn linters(&self) -> &[Box<dyn Linter>] {
+        &self.linters
+    }
+
+    pub fn all_rules(&self) -> Vec<RuleMetadata> {
+        let mut rules = Vec::new();
+        for linter in &self.linters {
+            rules.extend(linter.rules());
+        }
+        rules.sort_by(|a, b| a.id.cmp(&b.id));
+        rules
+    }
+
+    pub fn run(
+        &self,
+        root: &Utf8Path,
+        config: &VetkitConfig,
+        vcs: &dyn VcsProvider,
+        options: &RunOptions,
+    ) -> Result<RunResult> {
+        let _run_span = info_span!("vetkit::run", root = %root).entered();
+        let run_start = Instant::now();
+        let mut metrics = RunMetrics::new_now();
+
+        let files = {
+            let _disc = info_span!("vetkit::discover").entered();
+            discover_files(root, config, vcs, options)?
+        };
+        debug!(count = files.len(), "discovered files to analyze");
+
+        let linter_timings: Mutex<BTreeMap<String, Duration>> = Mutex::new(BTreeMap::new());
+        let use_cache = config.workspace.cache && !options.no_cache && !options.apply_fixes;
+        let cache_path =
+            cache::DiskCache::cache_file_path(root, config.workspace.cache_dir.as_deref());
+        let config_hash = config.cache_fingerprint();
+        let loaded_cache = if use_cache {
+            cache::DiskCache::load(&cache_path, &config_hash)
+        } else {
+            cache::DiskCache::empty(config_hash.clone())
+        };
+        let next_cache: Mutex<cache::DiskCache> = Mutex::new(cache::DiskCache::empty(config_hash));
+
+        let file_outputs: Vec<FileAnalysisOutput> = files
+            .par_iter()
+            .filter_map(|(abs_path, rel_path)| {
+                self.analyze_single_file(
+                    abs_path,
+                    rel_path,
+                    config,
+                    use_cache,
+                    &loaded_cache,
+                    &next_cache,
+                    &linter_timings,
+                )
+            })
+            .collect();
+
+        if use_cache {
+            if let Ok(updated_cache) = next_cache.into_inner() {
+                updated_cache.save(&cache_path);
+            }
+        }
+
+        let (mut all_diagnostics, ws_summaries, fix_candidates) =
+            aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
+
+        self.run_workspace_checks(
+            root,
+            ws_summaries,
+            config,
+            &linter_timings,
+            &mut all_diagnostics,
+        );
+
+        apply_baseline_and_sort(
+            &mut all_diagnostics,
+            options.baseline.as_ref(),
+            &mut metrics,
+        );
+
+        let fix_summaries = if options.apply_fixes && !fix_candidates.is_empty() {
+            self.apply_converged_fixes(fix_candidates, config, vcs, options, &mut metrics)?
+        } else {
+            Vec::new()
+        };
+
+        finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
+
+        Ok(RunResult {
+            diagnostics: all_diagnostics,
+            metrics,
+            fix_summaries,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn analyze_single_file(
+        &self,
+        abs_path: &Utf8Path,
+        rel_path: &Utf8Path,
+        config: &VetkitConfig,
+        use_cache: bool,
+        loaded_cache: &cache::DiskCache,
+        next_cache: &Mutex<cache::DiskCache>,
+        linter_timings: &Mutex<BTreeMap<String, Duration>>,
+    ) -> Option<FileAnalysisOutput> {
+        let _file_span = info_span!("vetkit::file", path = %rel_path).entered();
+        let file_start = Instant::now();
+
+        let metadata = FileMetadata::from_path(abs_path)
+            .inspect_err(|err| warn!(path = %abs_path, "skipping inaccessible file: {err}"))
+            .ok()?;
+
+        let skipped_large =
+            !metadata.is_symlink && metadata.size > config.workspace.max_text_read_bytes;
+        let bytes = read_file_guarded(abs_path, &metadata, skipped_large)?;
+        let byte_len = bytes.len();
+        let content_hash = cache::DiskCache::file_fingerprint(&bytes, &metadata);
+
+        if use_cache {
+            if let Some(hit) = lookup_cache_hit(
+                abs_path,
+                rel_path,
+                &content_hash,
+                &metadata,
+                loaded_cache,
+                next_cache,
+                file_start,
+                skipped_large,
+            ) {
+                return Some(hit);
+            }
+        }
+
+        let mut ctx = FileContext::from_bytes_with_meta(
+            abs_path.to_path_buf(),
+            rel_path.to_path_buf(),
+            bytes,
+            metadata.clone(),
+        );
+        if skipped_large {
+            ctx.is_binary = true;
+        }
+        let suppressions = ctx.text().map(SuppressionIndex::parse);
+        let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
+        let (kept, suppressed_count) = filter_diagnostics(raw_diags, config, suppressions.as_ref());
+
+        let has_applicable_fix = kept.iter().any(|d| d.fix.is_some());
+        let summary = WorkspaceFileSummary {
+            abs_path: ctx.abs_path,
+            rel_path: ctx.rel_path,
+            is_binary: ctx.is_binary,
+            size: byte_len,
+            metadata,
+        };
+        if use_cache {
+            if let Ok(mut guard) = next_cache.lock() {
+                guard.insert(
+                    rel_path,
+                    content_hash,
+                    &summary,
+                    kept.clone(),
+                    suppressed_count,
+                );
+            }
+        }
+
+        Some(FileAnalysisOutput {
+            summary,
+            diagnostics: kept,
+            suppressed_count,
+            duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
+            has_applicable_fix,
+            cache_hit: false,
+            skipped_large,
+        })
+    }
+
+    fn run_file_linters(
+        &self,
+        ctx: &FileContext,
+        config: &VetkitConfig,
+        linter_timings: &Mutex<BTreeMap<String, Duration>>,
+    ) -> Vec<Diagnostic> {
+        let mut raw_diags = Vec::new();
+        for linter in &self.linters {
+            let _lspan = info_span!("vetkit::linter", linter = linter.name()).entered();
+            let t0 = Instant::now();
+            let diags = linter.check_file(ctx, config);
+            if let Ok(mut guard) = linter_timings.lock() {
+                *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();
+            }
+            raw_diags.extend(diags);
+        }
+        raw_diags
+    }
+
+    fn run_workspace_checks(
+        &self,
+        root: &Utf8Path,
+        ws_summaries: Vec<WorkspaceFileSummary>,
+        config: &VetkitConfig,
+        linter_timings: &Mutex<BTreeMap<String, Duration>>,
+        all_diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let _ws_span = info_span!("vetkit::workspace").entered();
+        let ws_ctx = WorkspaceContext {
+            root: root.to_path_buf(),
+            files: ws_summaries,
+            fs: Arc::new(OsReadOnlyFs::new(root.to_path_buf())),
+        };
+        for linter in &self.linters {
+            let _lspan = info_span!("vetkit::workspace_linter", linter = linter.name()).entered();
+            let t0 = Instant::now();
+            let ws_diags = linter.check_workspace(&ws_ctx, config);
+            if let Ok(mut guard) = linter_timings.lock() {
+                *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();
+            }
+            for mut diag in ws_diags {
+                if let Some(sev) = config.effective_severity(&diag.rule_id, diag.severity) {
+                    diag.severity = sev;
+                    all_diagnostics.push(diag);
+                }
+            }
+        }
+    }
+
+    fn apply_converged_fixes(
+        &self,
+        fix_candidates: Vec<(Utf8PathBuf, Utf8PathBuf, FileMetadata)>,
+        config: &VetkitConfig,
+        vcs: &dyn VcsProvider,
+        options: &RunOptions,
+        metrics: &mut RunMetrics,
+    ) -> Result<Vec<FileFixSummary>> {
+        let _fix_span = info_span!("vetkit::autofix", files = fix_candidates.len()).entered();
+        let mut fix_summaries = Vec::new();
+        for (abs_path, rel_path, meta) in fix_candidates {
+            let initial = fs::read(&abs_path)
+                .with_context(|| format!("failed to read `{abs_path}` for autofix"))?;
+            let conv = converge_file_fixes(
+                &abs_path,
+                &rel_path,
+                initial,
+                &meta,
+                &self.linters,
+                config,
+                options.unsafe_fixes,
+                options.max_fix_passes,
+            );
+            if !conv.changed {
+                continue;
+            }
+            if !options.dry_run {
+                vcs.prepare_for_edit(&abs_path)?;
+                fs::write(&abs_path, conv.final_bytes)
+                    .with_context(|| format!("failed to write autofixed file `{abs_path}`"))?;
+            }
+            metrics.fixes_applied += conv.edits_applied;
+            metrics.fix_passes_total += conv.passes;
+            fix_summaries.push(FileFixSummary {
+                rel_path,
+                edits_applied: conv.edits_applied,
+                passes: conv.passes,
+                converged: conv.converged,
+                oscillated: conv.oscillated,
+                dry_run: options.dry_run,
+            });
+        }
+        Ok(fix_summaries)
+    }
+}
+
+fn read_file_guarded(
+    abs_path: &Utf8Path,
+    metadata: &FileMetadata,
+    skipped_large: bool,
+) -> Option<Vec<u8>> {
+    if skipped_large {
+        return Some(Vec::new());
+    }
+    if metadata.is_symlink {
+        return Some(fs::read(abs_path).unwrap_or_default());
+    }
+    fs::read(abs_path)
+        .inspect_err(|err| warn!(path = %abs_path, "skipping unreadable file: {err}"))
+        .ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lookup_cache_hit(
+    abs_path: &Utf8Path,
+    rel_path: &Utf8Path,
+    content_hash: &str,
+    metadata: &FileMetadata,
+    loaded_cache: &cache::DiskCache,
+    next_cache: &Mutex<cache::DiskCache>,
+    file_start: Instant,
+    skipped_large: bool,
+) -> Option<FileAnalysisOutput> {
+    let cached = loaded_cache.get(rel_path, content_hash)?;
+    let summary = WorkspaceFileSummary {
+        abs_path: abs_path.to_path_buf(),
+        rel_path: rel_path.to_path_buf(),
+        is_binary: cached.is_binary,
+        size: cached.size,
+        metadata: metadata.clone(),
+    };
+    if let Ok(mut guard) = next_cache.lock() {
+        guard.insert(
+            rel_path,
+            content_hash.to_string(),
+            &summary,
+            cached.diagnostics.clone(),
+            cached.suppressed_count,
+        );
+    }
+    Some(FileAnalysisOutput {
+        summary,
+        diagnostics: cached.diagnostics.clone(),
+        suppressed_count: cached.suppressed_count,
+        duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
+        has_applicable_fix: cached.diagnostics.iter().any(|d| d.fix.is_some()),
+        cache_hit: true,
+        skipped_large,
+    })
+}
+
+fn filter_diagnostics(
+    raw_diags: Vec<Diagnostic>,
+    config: &VetkitConfig,
+    suppressions: Option<&SuppressionIndex>,
+) -> (Vec<Diagnostic>, usize) {
+    let mut kept = Vec::new();
+    let mut suppressed_count = 0usize;
+    for mut diag in raw_diags {
+        let Some(effective_sev) = config.effective_severity(&diag.rule_id, diag.severity) else {
+            continue;
+        };
+        diag.severity = effective_sev;
+        let line = diag.location.line_col.map(|lc| lc.line);
+        if suppressions.is_some_and(|s| s.is_suppressed(&diag.rule_id, line)) {
+            suppressed_count += 1;
+            continue;
+        }
+        kept.push(diag);
+    }
+    (kept, suppressed_count)
+}
+
+type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata);
+
+fn aggregate_file_outputs(
+    file_outputs: Vec<FileAnalysisOutput>,
+    apply_fixes: bool,
+    metrics: &mut RunMetrics,
+) -> (
+    Vec<Diagnostic>,
+    Vec<WorkspaceFileSummary>,
+    Vec<FixCandidate>,
+) {
+    let mut all_diagnostics = Vec::new();
+    let mut ws_summaries = Vec::with_capacity(file_outputs.len());
+    let mut file_timings = Vec::with_capacity(file_outputs.len());
+    let mut fix_candidates = Vec::new();
+
+    for out in file_outputs {
+        metrics.files_scanned += 1;
+        metrics.bytes_read += out.summary.size as u64;
+        metrics.files_skipped_binary += usize::from(out.summary.is_binary);
+        metrics.files_skipped_large += usize::from(out.skipped_large);
+        if out.cache_hit {
+            metrics.cache_hits += 1;
+        } else {
+            metrics.cache_misses += 1;
+        }
+        metrics.diagnostics_suppressed += out.suppressed_count;
+        file_timings.push(FileTiming {
+            path: out.summary.rel_path.to_string(),
+            duration_ms: out.duration_ms,
+        });
+        if apply_fixes && out.has_applicable_fix {
+            fix_candidates.push((
+                out.summary.abs_path.clone(),
+                out.summary.rel_path.clone(),
+                out.summary.metadata.clone(),
+            ));
+        }
+        ws_summaries.push(out.summary);
+        all_diagnostics.extend(out.diagnostics);
+    }
+
+    file_timings.sort_by(|a, b| b.duration_ms.cmp(&a.duration_ms).then(a.path.cmp(&b.path)));
+    file_timings.truncate(5);
+    metrics.slowest_files = file_timings;
+    (all_diagnostics, ws_summaries, fix_candidates)
+}
+
+fn apply_baseline_and_sort(
+    all_diagnostics: &mut Vec<Diagnostic>,
+    baseline: Option<&Baseline>,
+    metrics: &mut RunMetrics,
+) {
+    if let Some(base) = baseline {
+        let before = all_diagnostics.len();
+        all_diagnostics.retain(|d| !base.contains(&d.fingerprint));
+        metrics.diagnostics_baselined = before - all_diagnostics.len();
+    }
+    all_diagnostics.sort_by(|a, b| {
+        a.location
+            .path
+            .cmp(&b.location.path)
+            .then_with(|| {
+                a.location
+                    .line_col
+                    .map(|l| (l.line, l.column))
+                    .cmp(&b.location.line_col.map(|l| (l.line, l.column)))
+            })
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    });
+}
+
+fn finalize_metrics(
+    all_diagnostics: &[Diagnostic],
+    linter_timings: Mutex<BTreeMap<String, Duration>>,
+    run_start: Instant,
+    metrics: &mut RunMetrics,
+) {
+    metrics.diagnostics_total = all_diagnostics.len();
+    for d in all_diagnostics {
+        metrics.record_diagnostic(&d.rule_id, d.severity);
+    }
+    if let Ok(timings) = linter_timings.into_inner() {
+        for (linter, dur) in timings {
+            metrics.record_linter_duration(&linter, dur);
+        }
+    }
+    metrics.set_total_duration(run_start.elapsed());
+}
+
+struct FileAnalysisOutput {
+    summary: WorkspaceFileSummary,
+    diagnostics: Vec<Diagnostic>,
+    suppressed_count: usize,
+    duration_ms: u64,
+    has_applicable_fix: bool,
+    cache_hit: bool,
+    skipped_large: bool,
+}
+
+fn discover_files(
+    root: &Utf8Path,
+    config: &VetkitConfig,
+    vcs: &dyn VcsProvider,
+    options: &RunOptions,
+) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
+    let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
+
+    if let Some(scope) = &options.change_scope {
+        return discover_vcs_changed(root, vcs, scope, &filter);
+    }
+
+    let targets = resolve_discovery_targets(root, &options.paths);
+    let mut results = Vec::new();
+    for target in targets {
+        discover_walk_target(root, &target, &filter, &mut results);
+    }
+    results.sort_by(|a, b| a.1.cmp(&b.1));
+    results.dedup_by(|a, b| a.1 == b.1);
+    Ok(results)
+}
+
+fn discover_vcs_changed(
+    root: &Utf8Path,
+    vcs: &dyn VcsProvider,
+    scope: &ChangeScope,
+    filter: &PathFilter,
+) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
+    let mut results = Vec::new();
+    for rel in vcs.changed_files(scope)? {
+        let abs = if rel.is_absolute() {
+            rel.clone()
+        } else {
+            vcs.root().join(&rel)
+        };
+        if !abs.is_file() {
+            continue;
+        }
+        let norm_rel = abs
+            .strip_prefix(root)
+            .map_or_else(|_| rel.clone(), Utf8Path::to_path_buf);
+        if filter.matches(&norm_rel) {
+            results.push((abs, norm_rel));
+        }
+    }
+    Ok(results)
+}
+
+fn resolve_discovery_targets(root: &Utf8Path, paths: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
+    if paths.is_empty() {
+        return vec![root.to_path_buf()];
+    }
+    paths
+        .iter()
+        .map(|p| {
+            if p.is_absolute() {
+                p.clone()
+            } else {
+                root.join(p)
+            }
+        })
+        .collect()
+}
+
+fn discover_walk_target(
+    root: &Utf8Path,
+    target: &Utf8Path,
+    filter: &PathFilter,
+    results: &mut Vec<(Utf8PathBuf, Utf8PathBuf)>,
+) {
+    if target.is_file() {
+        let rel = target
+            .strip_prefix(root)
+            .map_or_else(|_| target.to_path_buf(), Utf8Path::to_path_buf);
+        if filter.matches(&rel) {
+            results.push((target.to_path_buf(), rel));
+        }
+        return;
+    }
+
+    let mut walker = WalkBuilder::new(target.as_std_path());
+    walker
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true);
+    for entry in walker.build().flatten() {
+        let is_file_or_symlink = entry
+            .file_type()
+            .is_some_and(|ft| ft.is_file() || ft.is_symlink());
+        if !is_file_or_symlink {
+            continue;
+        }
+        let Ok(abs) = Utf8PathBuf::from_path_buf(entry.into_path()) else {
+            continue;
+        };
+        let rel = abs
+            .strip_prefix(root)
+            .map_or_else(|_| abs.clone(), Utf8Path::to_path_buf);
+        if filter.matches(&rel) {
+            results.push((abs, rel));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+    use vetkit_files::FilesLinter;
+    use vetkit_vcs::FsProvider;
+    use vetkit_yaml::YamlRuleLinter;
+
+    use super::*;
+
+    #[test]
+    fn end_to_end_multi_pass_autofix_converges_cleanly() {
+        let dir = tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+
+        let sample = root.join("demo.rs");
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        // Nested dbg!(dbg!(7)) requires 2 passes to converge cleanly!
+        bytes.extend_from_slice(b"fn f() -> i32 {   \r\n    dbg!(dbg!(7))\r\n}");
+        fs::write(&sample, bytes).unwrap();
+
+        let yaml = r"
+id: smells/rust-dbg-macro
+language: Rust
+severity: warning
+message: Avoid `dbg!`
+rule:
+  pattern: dbg!($$$EXPR)
+fix: $$$EXPR
+vetkit:
+  safety: safe
+";
+        let engine = Engine::new(vec![
+            Box::new(FilesLinter::new()),
+            Box::new(YamlRuleLinter::from_yaml_str(yaml).unwrap()),
+        ]);
+        let vcs = FsProvider::new(root.clone());
+        let cfg = VetkitConfig::default();
+
+        let res = engine
+            .run(
+                &root,
+                &cfg,
+                &vcs,
+                &RunOptions {
+                    apply_fixes: true,
+                    ..RunOptions::default()
+                },
+            )
+            .unwrap();
+        assert!(res.diagnostics.len() >= 4);
+        assert!(res.metrics.fixes_applied > 0);
+        assert_eq!(res.fix_summaries.len(), 1);
+        assert!(res.fix_summaries[0].converged);
+        assert!(res.fix_summaries[0].passes >= 2);
+
+        let after = fs::read_to_string(&sample).unwrap();
+        assert_eq!(after, "fn f() -> i32 {\n    7\n}\n");
+
+        // Metamorphic post-fix parse validity: fixed Rust file must remain syntactically valid!
+        assert_eq!(
+            vetkit_yaml::file_has_syntax_errors(Utf8Path::new("demo.rs"), &after),
+            Some(false)
+        );
+
+        // Re-running should now be 100% clean and hit incremental cache on second run!
+        let mut cached_cfg = cfg;
+        cached_cfg.workspace.cache_dir = Some(root.join(".test-cache"));
+        let verify1 = engine
+            .run(&root, &cached_cfg, &vcs, &RunOptions::default())
+            .unwrap();
+        assert!(
+            verify1.diagnostics.is_empty(),
+            "leftover diags: {:?}",
+            verify1.diagnostics
+        );
+        assert_eq!(verify1.metrics.cache_misses, 1);
+
+        let verify2 = engine
+            .run(&root, &cached_cfg, &vcs, &RunOptions::default())
+            .unwrap();
+        assert_eq!(verify2.metrics.cache_hits, 1);
+    }
+
+    #[test]
+    fn metamorphic_trivia_invariance_lf_vs_crlf_preserves_yaml_diagnostics() {
+        let yaml = r"
+id: smells/rust-tautological-assert
+language: Rust
+severity: warning
+message: Tautological assert
+rule:
+  pattern: assert_eq!($X, $X)
+";
+        let linter = YamlRuleLinter::from_yaml_str(yaml).unwrap();
+        let cfg = VetkitConfig::default();
+        let lf = FileContext::from_bytes(
+            Utf8PathBuf::from("t.rs"),
+            Utf8PathBuf::from("t.rs"),
+            b"fn t() {\n    let a = 1;\n    assert_eq!(a, a);\n}\n".to_vec(),
+        );
+        let crlf = FileContext::from_bytes(
+            Utf8PathBuf::from("t.rs"),
+            Utf8PathBuf::from("t.rs"),
+            b"fn t() {\r\n    let a = 1;\r\n    assert_eq!(a, a);\r\n}\r\n".to_vec(),
+        );
+        let d_lf = linter.check_file(&lf, &cfg);
+        let d_crlf = linter.check_file(&crlf, &cfg);
+        assert_eq!(d_lf.len(), 1);
+        assert_eq!(d_crlf.len(), 1);
+        assert_eq!(d_lf[0].rule_id, d_crlf[0].rule_id);
+        assert_eq!(d_lf[0].location.line_col, d_crlf[0].location.line_col);
+    }
+}

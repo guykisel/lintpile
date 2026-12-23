@@ -1,0 +1,58 @@
+[env]
+CARGO_TARGET_DIR = "{{ env.USERPROFILE }}/.cargo-target"
+
+[tools]
+rust = "stable"
+gh = "latest"
+ripgrep = "latest"
+ast-grep = "latest"
+cargo-binstall = "latest"
+cargo-nextest = "latest"
+cargo-insta = "latest"
+cargo-deny = "latest"
+"aqua:bnjbvr/cargo-machete" = "latest"
+hk = "latest"
+taplo = "latest"
+actionlint = "latest"
+jq = "latest"
+gitleaks = "latest"
+typos = "latest"
+sccache = "latest"
+
+[tasks.check]
+description = "Run cargo check across the workspace"
+run = "cargo check --workspace --all-targets"
+
+[tasks.test]
+description = "Run workspace unit, property, and snapshot tests with cargo-nextest"
+run = "cargo nextest run --workspace"
+
+[tasks.test-rules]
+description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
+run = "cargo run --quiet -p vetkit-cli -- test-rules"
+
+[tasks.lint]
+description = "Run rustfmt, clippy, cargo-deny, vetkit rule tests, and vetkit self-check"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo deny check",
+  "cargo run --quiet -p vetkit-cli -- test-rules",
+  "cargo run --quiet -p vetkit-cli -- check --stats",
+]
+
+[tasks.vet]
+description = "Dogfood vetkit against this repository"
+run = "cargo run --quiet -p vetkit-cli -- check --stats"
+
+[tasks.corpus]
+description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
+run = "cargo run --quiet -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra"
+
+[tasks.schema]
+description = "Regenerate JSON Schemas for vetkit config"
+run = "cargo run --quiet -p vetkit-cli -- schema --output schemas/vetkit.config.schema.json"
+
+[tasks.mutants]
+description = "Run mutation testing on core vetkit crates (requires cargo-mutants)"
+run = "cargo mutants -p vetkit-core -p vetkit-arch --test-tool nextest --in-place=false"

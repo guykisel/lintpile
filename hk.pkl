@@ -1,0 +1,61 @@
+// Local git hooks managed by `hk` (replaces local Python pre-commit).
+// Downstream repos using Python `pre-commit` can still consume `.pre-commit-hooks.yaml`.
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["cargo-fmt"] {
+        glob = "*.rs"
+        check = "cargo fmt --all -- --check"
+        fix = "cargo fmt --all"
+      }
+      ["vetkit-self-check"] {
+        check = "cargo run --quiet -p vetkit-cli -- check {{files}}"
+        fix = "cargo run --quiet -p vetkit-cli -- fix {{files}}"
+      }
+      ["vetkit-test-rules"] {
+        glob = "rules/**"
+        check = "cargo run --quiet -p vetkit-cli -- test-rules"
+      }
+      ["detect-private-key"] = Builtins.detect_private_key
+      ["gitleaks"] = Builtins.gitleaks
+      ["taplo"] {
+        glob = "*.toml"
+        check = "taplo check {{files}}"
+      }
+      ["actionlint"] = Builtins.actionlint
+      ["check-json"] {
+        glob = "*.json"
+        check = "jq empty {{files}}"
+      }
+      ["typos"] = Builtins.typos
+    }
+  }
+
+  ["pre-push"] {
+    steps {
+      ["cargo-clippy"] {
+        check = "cargo clippy --workspace --all-targets -- -D warnings"
+      }
+      ["cargo-test"] {
+        check = "cargo nextest run --workspace"
+      }
+      ["cargo-deny"] {
+        check = "cargo deny check"
+      }
+      ["cargo-machete"] {
+        check = "cargo machete"
+      }
+      ["vetkit-test-rules"] {
+        check = "cargo run --quiet -p vetkit-cli -- test-rules"
+      }
+      ["vetkit-self-check"] {
+        check = "cargo run --quiet -p vetkit-cli -- check --no-cache --stats"
+      }
+    }
+  }
+}

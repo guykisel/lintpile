@@ -1,0 +1,720 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VetkitConfig",
+  "description": "Root configuration loaded from `vetkit.toml`.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional JSON Schema pointer for editor autocompletion.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "extends": {
+      "description": "Composable presets (`preset:files-strict`, `preset:ai-smells-advisory`) or relative TOML files.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "linters": {
+      "default": {
+        "arch": {
+          "boundaries": [],
+          "check_circular_dependencies": true,
+          "check_stable_dependencies": false,
+          "enabled": true,
+          "forbidden_imports": [],
+          "max_nccd": 2.0
+        },
+        "files": {
+          "check_case_collisions": true,
+          "check_unexpected_executable": true,
+          "check_utf8": true,
+          "enabled": true,
+          "forbid_absolute_paths": true,
+          "forbid_bidi_trojan_source": true,
+          "forbid_bom": true,
+          "forbid_broken_symlinks": true,
+          "forbid_merge_conflicts": true,
+          "forbid_trailing_whitespace": true,
+          "line_ending": "lf",
+          "max_file_size_bytes": 10485760,
+          "max_path_length": 220,
+          "require_final_newline": true
+        },
+        "yaml": {
+          "enabled": true,
+          "rule_dirs": [
+            "rules"
+          ],
+          "smells": {
+            "clone_min_tokens": 75,
+            "detect_clones": true,
+            "enabled": true,
+            "max_class_methods": 25,
+            "max_cognitive_complexity": 25,
+            "max_config_depth": 6,
+            "max_config_keys": 150,
+            "max_file_lines": 1000,
+            "min_stringly_branches": 4
+          },
+          "use_builtins": true
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/LintersConfig"
+        }
+      ]
+    },
+    "output": {
+      "default": {
+        "format": "human"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/OutputConfig"
+        }
+      ]
+    },
+    "policy": {
+      "default": {
+        "fail_on_categories": [
+          "correctness",
+          "security",
+          "hygiene",
+          "architecture",
+          "performance"
+        ],
+        "fail_on_severity": "error",
+        "min_fail_confidence": "high",
+        "shadow": false
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/PolicyConfig"
+        }
+      ]
+    },
+    "rules": {
+      "description": "Per-rule severity overrides (`off`, `hint`, `info`, `warning`, `error`).",
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RuleSeverityOverride"
+      }
+    },
+    "targets": {
+      "description": "Target language, runtime, and game-engine versions (e.g. `cpp = \"20\"`, `python = \"3.12\"`, `unreal = \"5.5\"`).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "telemetry": {
+      "default": {
+        "enabled": false,
+        "jsonl_path": null
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/TelemetryConfig"
+        }
+      ]
+    },
+    "workspace": {
+      "default": {
+        "baseline": null,
+        "cache": true,
+        "cache_dir": null,
+        "exclude": [
+          ".git/**",
+          "target/**",
+          "node_modules/**"
+        ],
+        "include": [],
+        "max_text_read_bytes": 8388608,
+        "vcs": "auto"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/WorkspaceConfig"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "ArchLinterConfig": {
+      "description": "Configuration for the cross-language architecture linter (`vetkit-arch`).",
+      "type": "object",
+      "properties": {
+        "boundaries": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DependencyBoundary"
+          }
+        },
+        "check_circular_dependencies": {
+          "default": true,
+          "type": "boolean"
+        },
+        "check_stable_dependencies": {
+          "description": "Warn when a stable module (`I <= 0.3`) depends on a much more unstable module (`I >= 0.8`).",
+          "default": false,
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "forbidden_imports": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ForbiddenImportRule"
+          }
+        },
+        "max_nccd": {
+          "description": "Warn when Lakos Normalized Cumulative Component Dependency (`NCCD`) exceeds this threshold.",
+          "default": 2.0,
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "Confidence": {
+      "description": "Signal precision of a finding (lets CI gate on `high` while agents triage `medium`/`low`).",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "DependencyBoundary": {
+      "description": "Forbids a crate/module matching `from` from depending on any target in `forbid`.",
+      "type": "object",
+      "required": [
+        "forbid",
+        "from"
+      ],
+      "properties": {
+        "forbid": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from": {
+          "type": "string"
+        },
+        "hint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "FilesLinterConfig": {
+      "type": "object",
+      "properties": {
+        "check_case_collisions": {
+          "default": true,
+          "type": "boolean"
+        },
+        "check_unexpected_executable": {
+          "description": "Flag executable permission bits on non-script files (Unix).",
+          "default": true,
+          "type": "boolean"
+        },
+        "check_utf8": {
+          "default": true,
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_absolute_paths": {
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_bidi_trojan_source": {
+          "description": "Detect Unicode `BiDi` Trojan Source (CVE-2021-42574) and invisible Unicode Tag prompt injections.",
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_bom": {
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_broken_symlinks": {
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_merge_conflicts": {
+          "description": "Detect leftover VCS merge conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`).",
+          "default": true,
+          "type": "boolean"
+        },
+        "forbid_trailing_whitespace": {
+          "default": true,
+          "type": "boolean"
+        },
+        "line_ending": {
+          "default": "lf",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LineEndingStyle"
+            }
+          ]
+        },
+        "max_file_size_bytes": {
+          "description": "Optional maximum file size in bytes (e.g. catch large un-LFS'd binaries).",
+          "default": 10485760,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "max_path_length": {
+          "default": 220,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "require_final_newline": {
+          "default": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "ForbiddenImportRule": {
+      "description": "Forbids specific API/import tokens inside files matching `files` globs.",
+      "type": "object",
+      "required": [
+        "files",
+        "message",
+        "patterns"
+      ],
+      "properties": {
+        "exclude": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "LineEndingStyle": {
+      "type": "string",
+      "enum": [
+        "lf",
+        "crlf"
+      ]
+    },
+    "LintersConfig": {
+      "type": "object",
+      "properties": {
+        "arch": {
+          "default": {
+            "boundaries": [],
+            "check_circular_dependencies": true,
+            "check_stable_dependencies": false,
+            "enabled": true,
+            "forbidden_imports": [],
+            "max_nccd": 2.0
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/ArchLinterConfig"
+            }
+          ]
+        },
+        "files": {
+          "default": {
+            "check_case_collisions": true,
+            "check_unexpected_executable": true,
+            "check_utf8": true,
+            "enabled": true,
+            "forbid_absolute_paths": true,
+            "forbid_bidi_trojan_source": true,
+            "forbid_bom": true,
+            "forbid_broken_symlinks": true,
+            "forbid_merge_conflicts": true,
+            "forbid_trailing_whitespace": true,
+            "line_ending": "lf",
+            "max_file_size_bytes": 10485760,
+            "max_path_length": 220,
+            "require_final_newline": true
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/FilesLinterConfig"
+            }
+          ]
+        },
+        "yaml": {
+          "default": {
+            "enabled": true,
+            "rule_dirs": [
+              "rules"
+            ],
+            "smells": {
+              "clone_min_tokens": 75,
+              "detect_clones": true,
+              "enabled": true,
+              "max_class_methods": 25,
+              "max_cognitive_complexity": 25,
+              "max_config_depth": 6,
+              "max_config_keys": 150,
+              "max_file_lines": 1000,
+              "min_stringly_branches": 4
+            },
+            "use_builtins": true
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/YamlLinterConfig"
+            }
+          ]
+        }
+      }
+    },
+    "OutputConfig": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "default": "human",
+          "allOf": [
+            {
+              "$ref": "#/definitions/OutputFormat"
+            }
+          ]
+        }
+      }
+    },
+    "OutputFormat": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "sarif",
+        "json",
+        "github"
+      ]
+    },
+    "PolicyConfig": {
+      "description": "CI gating & advisory rollout policy separating hard failures from agent hints.",
+      "type": "object",
+      "properties": {
+        "fail_on_categories": {
+          "description": "Categories eligible to fail the CLI exit code (empty means all categories). By default `smell` findings are advisory warnings/hints for agents rather than hard failures.",
+          "default": [
+            "correctness",
+            "security",
+            "hygiene",
+            "architecture",
+            "performance"
+          ],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RuleCategory"
+          }
+        },
+        "fail_on_severity": {
+          "description": "Minimum severity required to fail the CLI exit code.",
+          "default": "error",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Severity"
+            }
+          ]
+        },
+        "min_fail_confidence": {
+          "description": "Minimum confidence required to fail the CLI exit code.",
+          "default": "high",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Confidence"
+            }
+          ]
+        },
+        "shadow": {
+          "description": "Shadow rollout mode: report & log telemetry without ever failing the exit code.",
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
+    "RuleCategory": {
+      "description": "Semantic category of a rule, separating deterministic bugs from advisory code smells.",
+      "type": "string",
+      "enum": [
+        "correctness",
+        "security",
+        "hygiene",
+        "architecture",
+        "performance",
+        "smell"
+      ]
+    },
+    "RuleSeverityOverride": {
+      "type": "string",
+      "enum": [
+        "off",
+        "hint",
+        "info",
+        "warning",
+        "error"
+      ]
+    },
+    "Severity": {
+      "description": "Severity level of a diagnostic finding.",
+      "type": "string",
+      "enum": [
+        "hint",
+        "info",
+        "warning",
+        "error"
+      ]
+    },
+    "StructuralSmellsConfig": {
+      "description": "Configurable thresholds for structural polyglot code smells (advisory by default).",
+      "type": "object",
+      "properties": {
+        "clone_min_tokens": {
+          "description": "Minimum normalized token window size for Winnowing clone detection.",
+          "default": 75,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "detect_clones": {
+          "description": "Enable workspace-wide Winnowing copy-paste clone detection.",
+          "default": true,
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "max_class_methods": {
+          "description": "Advisory warning when a class/struct/impl exceeds this many methods.",
+          "default": 25,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "max_cognitive_complexity": {
+          "description": "Advisory warning when a function/method exceeds this Cognitive Complexity score.",
+          "default": 25,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "max_config_depth": {
+          "description": "Advisory warning when a JSON/YAML/TOML config exceeds this nesting depth.",
+          "default": 6,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "max_config_keys": {
+          "description": "Advisory warning when a JSON/YAML/TOML config exceeds this total key count.",
+          "default": 150,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "max_file_lines": {
+          "description": "Advisory warning when a source file exceeds this line count.",
+          "default": 1000,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "min_stringly_branches": {
+          "description": "Advisory warning when an `if`/`else if` chain compares the same variable against >= N string literals.",
+          "default": 4,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
+    "TelemetryConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "jsonl_path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "VcsSetting": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "git",
+        "perforce",
+        "lore",
+        "none"
+      ]
+    },
+    "WorkspaceConfig": {
+      "type": "object",
+      "properties": {
+        "baseline": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cache": {
+          "description": "Enable content-addressed blake3 incremental disk cache (huge speedup on large repos).",
+          "default": true,
+          "type": "boolean"
+        },
+        "cache_dir": {
+          "description": "Optional custom cache directory (defaults to `~/.vetkit-cache`, outside `OneDrive`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exclude": {
+          "default": [
+            ".git/**",
+            "target/**",
+            "node_modules/**"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_text_read_bytes": {
+          "description": "Files larger than this byte threshold skip full in-memory text loading (metadata rules still run).",
+          "default": 8388608,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "vcs": {
+          "default": "auto",
+          "allOf": [
+            {
+              "$ref": "#/definitions/VcsSetting"
+            }
+          ]
+        }
+      }
+    },
+    "YamlLinterConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "rule_dirs": {
+          "default": [
+            "rules"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "smells": {
+          "description": "Structural code-smell thresholds (advisory warnings/hints for humans and agents).",
+          "default": {
+            "clone_min_tokens": 75,
+            "detect_clones": true,
+            "enabled": true,
+            "max_class_methods": 25,
+            "max_cognitive_complexity": 25,
+            "max_config_depth": 6,
+            "max_config_keys": 150,
+            "max_file_lines": 1000,
+            "min_stringly_branches": 4
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/StructuralSmellsConfig"
+            }
+          ]
+        },
+        "use_builtins": {
+          "description": "Load built-in YAML rule packs embedded inside the binary (enables zero-file vendoring).",
+          "default": true,
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

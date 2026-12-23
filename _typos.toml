@@ -1,0 +1,3 @@
+[default.extend-words]
+# Unreal Engine abbreviation
+ue = "ue"

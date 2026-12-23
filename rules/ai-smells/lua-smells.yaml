@@ -1,0 +1,14 @@
+# Declarative YAML rules for Lua (gameplay scripting, Neovim, game mods/engines).
+id: smells/lua-todo-error
+language: Lua
+severity: warning
+message: Unfinished `error("TODO...")` placeholder stub left in Lua code
+rule:
+  pattern: error($MSG)
+constraints:
+  MSG:
+    regex: '(?i)(todo|not implemented|unimplemented)'
+vetkit:
+  tags: [ai-smells, lua, completeness]
+  hint:
+    message: Replace placeholder `error(...)` stubs with the real implementation before merging.

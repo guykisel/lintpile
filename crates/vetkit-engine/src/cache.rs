@@ -1,0 +1,119 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::{Deserialize, Serialize};
+use tracing::debug;
+use vetkit_core::{Diagnostic, FileMetadata, WorkspaceFileSummary};
+
+const CACHE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedFileEntry {
+    pub content_hash: String,
+    pub is_binary: bool,
+    pub size: usize,
+    pub diagnostics: Vec<Diagnostic>,
+    pub suppressed_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskCache {
+    pub version: u32,
+    pub tool_version: String,
+    pub config_hash: String,
+    pub entries: BTreeMap<String, CachedFileEntry>,
+}
+
+impl DiskCache {
+    pub fn empty(config_hash: String) -> Self {
+        Self {
+            version: CACHE_SCHEMA_VERSION,
+            tool_version: env!("CARGO_PKG_VERSION").to_string(),
+            config_hash,
+            entries: BTreeMap::new(),
+        }
+    }
+
+    pub fn cache_file_path(root: &Utf8Path, custom_dir: Option<&Utf8Path>) -> Utf8PathBuf {
+        let base_dir = custom_dir.map_or_else(default_cache_dir, Utf8Path::to_path_buf);
+        let root_hash = blake3::hash(root.as_str().replace('\\', "/").as_bytes()).to_hex();
+        base_dir.join(format!("vetkit-cache-{}.json", &root_hash[..16]))
+    }
+
+    pub fn load(path: &Utf8Path, expected_config_hash: &str) -> Self {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::empty(expected_config_hash.to_string());
+        };
+        match serde_json::from_str::<Self>(&raw) {
+            Ok(cache)
+                if cache.version == CACHE_SCHEMA_VERSION
+                    && cache.tool_version == env!("CARGO_PKG_VERSION")
+                    && cache.config_hash == expected_config_hash =>
+            {
+                debug!(path = %path, entries = cache.entries.len(), "loaded incremental disk cache");
+                cache
+            }
+            _ => Self::empty(expected_config_hash.to_string()),
+        }
+    }
+
+    pub fn save(&self, path: &Utf8Path) {
+        if let Some(parent) = path.parent() {
+            if !parent.as_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        if let Ok(json) = serde_json::to_string(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+
+    /// Computes a fast `blake3` key incorporating file bytes plus metadata fields that affect rules.
+    pub fn file_fingerprint(bytes: &[u8], meta: &FileMetadata) -> String {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(bytes);
+        hasher.update(&meta.size.to_le_bytes());
+        hasher.update(&[u8::from(meta.is_symlink), u8::from(meta.is_executable)]);
+        if let Some(target) = &meta.symlink_target {
+            hasher.update(target.as_str().as_bytes());
+        }
+        hasher.finalize().to_hex()[..16].to_string()
+    }
+
+    pub fn get(&self, rel_path: &Utf8Path, content_hash: &str) -> Option<&CachedFileEntry> {
+        let key = rel_path.as_str().replace('\\', "/");
+        self.entries
+            .get(&key)
+            .filter(|entry| entry.content_hash == content_hash)
+    }
+
+    pub fn insert(
+        &mut self,
+        rel_path: &Utf8Path,
+        content_hash: String,
+        summary: &WorkspaceFileSummary,
+        diagnostics: Vec<Diagnostic>,
+        suppressed_count: usize,
+    ) {
+        let key = rel_path.as_str().replace('\\', "/");
+        self.entries.insert(
+            key,
+            CachedFileEntry {
+                content_hash,
+                is_binary: summary.is_binary,
+                size: summary.size,
+                diagnostics,
+                suppressed_count,
+            },
+        );
+    }
+}
+
+fn default_cache_dir() -> Utf8PathBuf {
+    let base = env::var("USERPROFILE")
+        .or_else(|_| env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    Utf8PathBuf::from(base).join(".vetkit-cache")
+}

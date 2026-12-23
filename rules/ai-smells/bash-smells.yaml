@@ -1,0 +1,11 @@
+# Declarative YAML rules for Bash / shell build scripts.
+id: smells/bash-debug-trace
+language: Bash
+severity: warning
+message: Debug shell tracing (`set -x`) left enabled in script
+rule:
+  pattern: set -x
+vetkit:
+  tags: [ai-smells, bash, debug]
+  hint:
+    message: Remove `set -x` or gate it behind an opt-in debug flag so CI logs do not leak secrets or flood output.

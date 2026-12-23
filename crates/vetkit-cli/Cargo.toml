@@ -1,0 +1,25 @@
+[package]
+name = "vetkit-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vetkit"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[features]
+default = ["files", "yaml", "arch"]
+files = ["dep:vetkit-files"]
+yaml = ["dep:vetkit-yaml"]
+arch = ["dep:vetkit-arch"]
+
+[dependencies]
+vetkit-app.workspace = true
+vetkit-arch = { workspace = true, optional = true }
+vetkit-core.workspace = true
+vetkit-files = { workspace = true, optional = true }
+vetkit-yaml = { workspace = true, optional = true }

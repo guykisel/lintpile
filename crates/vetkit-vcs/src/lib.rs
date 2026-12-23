@@ -1,0 +1,297 @@
+use std::collections::BTreeSet;
+use std::env;
+use std::process::Command;
+
+use anyhow::{bail, Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use tracing::debug;
+use vetkit_core::VcsSetting;
+
+/// Scope for querying modified files from a VCS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeScope {
+    /// Working tree changes (modified, added, untracked/reconciled).
+    WorkingTree,
+    /// Staged / pending-submit changes (e.g. git index or pending CL).
+    Staged,
+    /// Changes relative to a base ref / revision / changelist.
+    SinceRef(String),
+}
+
+/// Pluggable VCS interface supporting Git, Perforce, Epic's Lore, and arbitrary filesystems.
+pub trait VcsProvider: Send + Sync {
+    fn kind(&self) -> VcsSetting;
+    fn root(&self) -> &Utf8Path;
+
+    /// Returns workspace-relative paths of files changed in `scope`.
+    fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
+
+    /// Prepares a file for writing prior to applying autofixes.
+    /// For Perforce and Lore, this checks out read-only files (`p4 edit` / `lore edit`).
+    fn prepare_for_edit(&self, _abs_path: &Utf8Path) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Detects or instantiates the configured VCS provider rooted at or above `start_dir`.
+pub fn detect_provider(start_dir: &Utf8Path, setting: VcsSetting) -> Result<Box<dyn VcsProvider>> {
+    match setting {
+        VcsSetting::None => Ok(Box::new(FsProvider::new(start_dir.to_path_buf()))),
+        VcsSetting::Git => {
+            let root =
+                find_upward(start_dir, ".git", false).unwrap_or_else(|| start_dir.to_path_buf());
+            Ok(Box::new(GitProvider::new(root)))
+        }
+        VcsSetting::Perforce => {
+            let root = find_upward(start_dir, ".p4config", true)
+                .or_else(|| find_upward(start_dir, "p4config.txt", true))
+                .unwrap_or_else(|| start_dir.to_path_buf());
+            Ok(Box::new(PerforceProvider::new(root)))
+        }
+        VcsSetting::Lore => {
+            let root =
+                find_upward(start_dir, ".lore", false).unwrap_or_else(|| start_dir.to_path_buf());
+            Ok(Box::new(LoreProvider::new(root)))
+        }
+        VcsSetting::Auto => Ok(auto_detect_provider(start_dir)),
+    }
+}
+
+fn auto_detect_provider(start_dir: &Utf8Path) -> Box<dyn VcsProvider> {
+    if let Some(root) = find_upward(start_dir, ".lore", false) {
+        return Box::new(LoreProvider::new(root));
+    }
+    if let Some(root) = find_upward(start_dir, ".git", false) {
+        return Box::new(GitProvider::new(root));
+    }
+    if let Some(root) = find_upward(start_dir, ".p4config", true)
+        .or_else(|| find_upward(start_dir, "p4config.txt", true))
+    {
+        return Box::new(PerforceProvider::new(root));
+    }
+    if env::var_os("P4CLIENT").is_some() {
+        return Box::new(PerforceProvider::new(start_dir.to_path_buf()));
+    }
+    Box::new(FsProvider::new(start_dir.to_path_buf()))
+}
+
+fn find_upward(start: &Utf8Path, marker: &str, must_be_file: bool) -> Option<Utf8PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        let candidate = dir.join(marker);
+        let hit = if must_be_file {
+            candidate.is_file()
+        } else {
+            candidate.exists()
+        };
+        if hit {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn run_vcs_cmd(bin: &str, root: &Utf8Path, args: &[&str]) -> Result<String> {
+    let output = Command::new(bin)
+        .current_dir(root.as_std_path())
+        .args(args)
+        .output()
+        .with_context(|| format!("failed to execute `{bin} {}`", args.join(" ")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("`{bin} {}` failed: {}", args.join(" "), stderr.trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Plain filesystem fallback when running outside any VCS.
+#[derive(Debug, Clone)]
+pub struct FsProvider {
+    root: Utf8PathBuf,
+}
+
+impl FsProvider {
+    pub fn new(root: Utf8PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+impl VcsProvider for FsProvider {
+    fn kind(&self) -> VcsSetting {
+        VcsSetting::None
+    }
+
+    fn root(&self) -> &Utf8Path {
+        &self.root
+    }
+
+    fn changed_files(&self, _scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        bail!("--changed/--staged/--since require a VCS (git, perforce, or lore); none detected")
+    }
+}
+
+/// Git VCS provider.
+#[derive(Debug, Clone)]
+pub struct GitProvider {
+    root: Utf8PathBuf,
+}
+
+impl GitProvider {
+    pub fn new(root: Utf8PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+impl VcsProvider for GitProvider {
+    fn kind(&self) -> VcsSetting {
+        VcsSetting::Git
+    }
+
+    fn root(&self) -> &Utf8Path {
+        &self.root
+    }
+
+    fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        let mut files = BTreeSet::new();
+        match scope {
+            ChangeScope::WorkingTree => {
+                let out = run_vcs_cmd("git", &self.root, &["status", "--porcelain=v1", "-uall"])?;
+                for line in out
+                    .lines()
+                    .filter(|l| l.len() >= 4 && !l[..2].contains('D'))
+                {
+                    let path_part = line[3..].trim();
+                    let rel = path_part
+                        .rsplit_once(" -> ")
+                        .map_or(path_part, |(_, new_p)| new_p)
+                        .trim_matches('"');
+                    files.insert(Utf8PathBuf::from(rel));
+                }
+            }
+            ChangeScope::Staged => {
+                let out = run_vcs_cmd(
+                    "git",
+                    &self.root,
+                    &["diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+                )?;
+                files.extend(
+                    out.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(Utf8PathBuf::from),
+                );
+            }
+            ChangeScope::SinceRef(base) => {
+                let range = format!("{base}...HEAD");
+                let out = run_vcs_cmd(
+                    "git",
+                    &self.root,
+                    &["diff", "--name-only", "--diff-filter=ACMR", &range],
+                )?;
+                files.extend(
+                    out.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(Utf8PathBuf::from),
+                );
+            }
+        }
+        Ok(files.into_iter().collect())
+    }
+}
+
+/// Perforce (Helix Core / `p4`) VCS provider.
+#[derive(Debug, Clone)]
+pub struct PerforceProvider {
+    root: Utf8PathBuf,
+}
+
+impl PerforceProvider {
+    pub fn new(root: Utf8PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+impl VcsProvider for PerforceProvider {
+    fn kind(&self) -> VcsSetting {
+        VcsSetting::Perforce
+    }
+
+    fn root(&self) -> &Utf8Path {
+        &self.root
+    }
+
+    fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        let args: Vec<&str> = match scope {
+            ChangeScope::WorkingTree | ChangeScope::Staged => vec!["-ztag", "opened"],
+            ChangeScope::SinceRef(cl) => vec!["-ztag", "files", cl.as_str()],
+        };
+        let out = run_vcs_cmd("p4", &self.root, &args)?;
+        let mut files = BTreeSet::new();
+        for client_file in out
+            .lines()
+            .filter_map(|l| l.strip_prefix("... clientFile "))
+        {
+            let p = Utf8Path::new(client_file.trim());
+            let rel = p
+                .strip_prefix(&self.root)
+                .map_or_else(|_| p.to_path_buf(), Utf8Path::to_path_buf);
+            files.insert(rel);
+        }
+        Ok(files.into_iter().collect())
+    }
+
+    fn prepare_for_edit(&self, abs_path: &Utf8Path) -> Result<()> {
+        debug!(path = %abs_path, "checking out file via p4 edit");
+        let _ = run_vcs_cmd("p4", &self.root, &["edit", abs_path.as_str()])?;
+        Ok(())
+    }
+}
+
+/// Epic Games' Lore VCS provider (extensible CLI adapter).
+///
+/// Honors `VETKIT_LORE_BIN` (defaults to `lore`) so studios can point to custom wrapper binaries.
+#[derive(Debug, Clone)]
+pub struct LoreProvider {
+    root: Utf8PathBuf,
+    bin: String,
+}
+
+impl LoreProvider {
+    pub fn new(root: Utf8PathBuf) -> Self {
+        let bin = env::var("VETKIT_LORE_BIN").unwrap_or_else(|_| "lore".to_string());
+        Self { root, bin }
+    }
+}
+
+impl VcsProvider for LoreProvider {
+    fn kind(&self) -> VcsSetting {
+        VcsSetting::Lore
+    }
+
+    fn root(&self) -> &Utf8Path {
+        &self.root
+    }
+
+    fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        let args: Vec<&str> = match scope {
+            ChangeScope::WorkingTree | ChangeScope::Staged => vec!["status", "--short"],
+            ChangeScope::SinceRef(rev) => vec!["diff", "--name-only", rev.as_str()],
+        };
+        let out = run_vcs_cmd(&self.bin, &self.root, &args)?;
+        let files: BTreeSet<Utf8PathBuf> = out
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|line| Utf8PathBuf::from(line.split_whitespace().last().unwrap_or(line)))
+            .collect();
+        Ok(files.into_iter().collect())
+    }
+
+    fn prepare_for_edit(&self, abs_path: &Utf8Path) -> Result<()> {
+        debug!(path = %abs_path, "preparing file for edit via lore");
+        let _ = run_vcs_cmd(&self.bin, &self.root, &["edit", abs_path.as_str()])?;
+        Ok(())
+    }
+}

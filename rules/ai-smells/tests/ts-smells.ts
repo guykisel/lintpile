@@ -1,0 +1,28 @@
+function run(fn: () => void) {
+  try {
+    fn();
+  // ruleid: smells/ts-empty-catch
+  } catch (err) {}
+
+  try {
+    fn();
+  // ok: smells/ts-empty-catch
+  } catch (err) {
+    throw err;
+  }
+
+  // ruleid: smells/ts-console-log
+  console.log("debug");
+
+  // ok: smells/ts-console-log
+  console.warn("keep");
+
+  // ruleid: smells/ts-debugger
+  debugger;
+
+  const res = 10;
+  // ruleid: smells/ts-tautological-assert
+  expect(res).toBe(res);
+  // ok: smells/ts-tautological-assert
+  expect(res).toBe(10);
+}

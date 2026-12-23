@@ -1,0 +1,303 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use vetkit_core::{collect_files_recursive, FileContext, FileMetadata, Linter, VetkitConfig};
+
+use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
+
+/// A single assertion failure discovered while running inline `ruleid:` / `ok:` or `.fixed` tests.
+#[derive(Debug, Clone)]
+pub struct RuleTestFailure {
+    pub fixture: Utf8PathBuf,
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+/// Summary report produced by `run_inline_rule_tests`.
+#[derive(Debug, Clone, Default)]
+pub struct RuleTestReport {
+    pub files_tested: usize,
+    pub assertions_checked: usize,
+    pub fixed_files_checked: usize,
+    pub failures: Vec<RuleTestFailure>,
+}
+
+impl RuleTestReport {
+    pub fn passed(&self) -> bool {
+        self.failures.is_empty()
+    }
+}
+
+/// Runs Semgrep-style inline rule tests (`ruleid: <id>` and `ok: <id>`) and optional
+/// `.fixed.<ext>` autofix golden checks for all fixture files under `test_dir`.
+///
+/// Directive syntax (placed inside any language's comment syntax):
+/// - `ruleid: rule/a, rule/b` — asserts those rule IDs fire on the next non-directive line.
+/// - `ok: rule/a` — asserts `rule/a` does NOT fire on the next non-directive line.
+///
+/// Companion `.fixed` convention:
+/// - For fixture `foo.rs`, if `foo.fixed.rs` exists alongside it, runs safe autofix
+///   convergence on `foo.rs` and asserts exact byte equality with `foo.fixed.rs`.
+pub fn run_inline_rule_tests(
+    test_dir: &Utf8Path,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+) -> Result<RuleTestReport> {
+    let mut report = RuleTestReport::default();
+    if !test_dir.exists() {
+        return Ok(report);
+    }
+
+    let mut fixtures = Vec::new();
+    collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
+    fixtures.sort();
+
+    for abs_std in fixtures {
+        let Ok(abs_path) = Utf8PathBuf::from_path_buf(abs_std) else {
+            continue;
+        };
+        run_single_fixture(test_dir, &abs_path, linters, config, &mut report)?;
+    }
+
+    Ok(report)
+}
+
+fn run_single_fixture(
+    test_dir: &Utf8Path,
+    abs_path: &Utf8Path,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+    report: &mut RuleTestReport,
+) -> Result<()> {
+    let rel_path = abs_path
+        .strip_prefix(test_dir)
+        .map_or_else(|_| abs_path.to_path_buf(), Utf8Path::to_path_buf);
+
+    let bytes = fs::read(abs_path)
+        .with_context(|| format!("failed to read rule test fixture `{abs_path}`"))?;
+    let text = String::from_utf8(bytes.clone())
+        .with_context(|| format!("fixture `{abs_path}` is not valid UTF-8"))?;
+
+    let expectations = parse_expectations(&text);
+    let fixed_path = companion_fixed_path(abs_path);
+
+    if expectations.ruleid.is_empty()
+        && expectations.ok.is_empty()
+        && fixed_path.as_ref().is_none_or(|p| !p.is_file())
+    {
+        return Ok(());
+    }
+
+    report.files_tested += 1;
+
+    let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes.clone());
+    let actual_by_line = collect_actual_rules_by_line(&ctx, linters, config);
+
+    verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
+    verify_ok_assertions(&rel_path, &expectations.ok, &actual_by_line, report);
+
+    if let Some(fixed_golden) = fixed_path.filter(|p| p.is_file()) {
+        verify_fixed_golden(
+            abs_path,
+            &rel_path,
+            bytes,
+            &fixed_golden,
+            linters,
+            config,
+            report,
+        )?;
+    }
+    Ok(())
+}
+
+fn collect_actual_rules_by_line(
+    ctx: &FileContext,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+) -> BTreeMap<usize, BTreeSet<String>> {
+    let mut actual_by_line: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for linter in linters {
+        for diag in linter.check_file(ctx, config) {
+            let line = diag.location.line_col.map_or(1, |lc| lc.line);
+            actual_by_line.entry(line).or_default().insert(diag.rule_id);
+        }
+    }
+    actual_by_line
+}
+
+fn verify_ruleid_assertions(
+    rel_path: &Utf8Path,
+    expected: &BTreeMap<usize, BTreeSet<String>>,
+    actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
+    report: &mut RuleTestReport,
+) {
+    for (line, expected_rules) in expected {
+        for rule_id in expected_rules {
+            report.assertions_checked += 1;
+            let matched = actual_by_line
+                .get(line)
+                .is_some_and(|set| set.contains(rule_id));
+            if !matched {
+                let found: Vec<String> = actual_by_line
+                    .get(line)
+                    .map_or_default(|s| s.iter().cloned().collect());
+                report.failures.push(RuleTestFailure {
+                    fixture: rel_path.to_path_buf(),
+                    line: Some(*line),
+                    message: format!(
+                        "expected `ruleid: {rule_id}` on line {line}, but found {found:?}"
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn verify_ok_assertions(
+    rel_path: &Utf8Path,
+    forbidden: &BTreeMap<usize, BTreeSet<String>>,
+    actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
+    report: &mut RuleTestReport,
+) {
+    for (line, forbidden_rules) in forbidden {
+        for rule_id in forbidden_rules {
+            report.assertions_checked += 1;
+            let triggered = actual_by_line
+                .get(line)
+                .is_some_and(|set| set.contains(rule_id));
+            if triggered {
+                report.failures.push(RuleTestFailure {
+                    fixture: rel_path.to_path_buf(),
+                    line: Some(*line),
+                    message: format!(
+                        "expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn verify_fixed_golden(
+    abs_path: &Utf8Path,
+    rel_path: &Utf8Path,
+    bytes: Vec<u8>,
+    fixed_golden: &Utf8Path,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+    report: &mut RuleTestReport,
+) -> Result<()> {
+    report.fixed_files_checked += 1;
+    let expected_fixed = fs::read_to_string(fixed_golden)
+        .with_context(|| format!("failed to read golden file `{fixed_golden}`"))?;
+    let meta = FileMetadata {
+        size: bytes.len() as u64,
+        ..FileMetadata::default()
+    };
+    let result = converge_file_fixes(
+        abs_path,
+        rel_path,
+        bytes,
+        &meta,
+        linters,
+        config,
+        false,
+        DEFAULT_MAX_FIX_PASSES,
+    );
+    let actual_fixed = String::from_utf8_lossy(&result.final_bytes).into_owned();
+    if actual_fixed != expected_fixed {
+        report.failures.push(RuleTestFailure {
+            fixture: rel_path.to_path_buf(),
+            line: None,
+            message: format!(
+                "autofix output did not match `{fixed_golden}`:\n--- expected ---\n{expected_fixed}\n--- actual ---\n{actual_fixed}"
+            ),
+        });
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct FixtureExpectations {
+    ruleid: BTreeMap<usize, BTreeSet<String>>,
+    ok: BTreeMap<usize, BTreeSet<String>>,
+}
+
+fn parse_expectations(text: &str) -> FixtureExpectations {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = FixtureExpectations::default();
+
+    for (idx, line) in lines.iter().enumerate() {
+        let mut target_line = idx + 2; // 1-based next line
+                                       // Advance past stacked directive comments so multiple annotations can precede one line
+        while target_line <= lines.len() {
+            let candidate = lines[target_line - 1].trim();
+            if extract_rule_list(candidate, "ruleid:").is_some()
+                || extract_rule_list(candidate, "ok:").is_some()
+            {
+                target_line += 1;
+            } else {
+                break;
+            }
+        }
+
+        if let Some(rules) = extract_rule_list(line, "ruleid:") {
+            out.ruleid.entry(target_line).or_default().extend(rules);
+        }
+        if let Some(rules) = extract_rule_list(line, "ok:") {
+            out.ok.entry(target_line).or_default().extend(rules);
+        }
+    }
+
+    out
+}
+
+fn extract_rule_list(line: &str, marker: &str) -> Option<Vec<String>> {
+    // Only match directives inside comments (`//`, `#`, `--`, `/*`)
+    let trimmed = line.trim();
+    let is_comment = trimmed.starts_with("//")
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("--")
+        || trimmed.starts_with("/*");
+    if !is_comment {
+        return None;
+    }
+    let pos = trimmed.find(marker)?;
+    let rest = &trimmed[pos + marker.len()..];
+    // Strip trailing `*/` if block comment
+    let rest = rest.split("*/").next().unwrap_or(rest);
+    let ids: Vec<String> = rest
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if ids.is_empty() {
+        None
+    } else {
+        Some(ids)
+    }
+}
+
+fn companion_fixed_path(fixture: &Utf8Path) -> Option<Utf8PathBuf> {
+    let stem = fixture.file_stem()?;
+    let ext = fixture.extension()?;
+    let parent = fixture.parent()?;
+    Some(parent.join(format!("{stem}.fixed.{ext}")))
+}
+
+fn is_rule_fixture_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    !(ext.eq_ignore_ascii_case("yaml")
+        || ext.eq_ignore_ascii_case("yml")
+        || name.contains(".fixed."))
+}

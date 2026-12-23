@@ -1,0 +1,14 @@
+# Allows downstream repositories to consume vetkit via standard pre-commit
+- id: vetkit-check
+  name: vetkit check
+  description: Run vetkit static analysis checks on changed files
+  entry: vetkit check
+  language: system
+  pass_filenames: true
+
+- id: vetkit-fix
+  name: vetkit fix
+  description: Run vetkit safe autofixes on changed files
+  entry: vetkit fix
+  language: system
+  pass_filenames: true

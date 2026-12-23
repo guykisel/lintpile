@@ -1,0 +1,57 @@
+# Declarative YAML rules for TypeScript / JavaScript.
+# Pure structural AST matching — no brittle regexes.
+id: smells/ts-empty-catch
+language: TypeScript
+severity: warning
+message: Empty `catch` block silently swallows errors
+rule:
+  kind: catch_clause
+  has:
+    kind: statement_block
+    pattern: "{}"
+vetkit:
+  tags: [ai-smells, typescript, error-handling]
+  hint:
+    message: Handle or rethrow the caught error instead of silently discarding it.
+---
+id: smells/ts-console-log
+language: TypeScript
+severity: info
+message: Leftover `console.log(...)` call
+rule:
+  pattern: console.log($$$ARGS)
+vetkit:
+  tags: [ai-smells, typescript, debug]
+  hint:
+    message: Remove temporary `console.log` statements or replace them with the project logger.
+---
+id: smells/ts-debugger
+language: TypeScript
+severity: error
+message: Leftover `debugger` statement in code
+rule:
+  kind: debugger_statement
+fix: ""
+vetkit:
+  safety: safe
+  triggers: ["debugger"]
+  tags: [ai-smells, typescript, debug]
+  hint:
+    message: Remove `debugger` statements before committing.
+---
+id: smells/ts-tautological-assert
+language: TypeScript
+severity: warning
+message: Tautological test expectation compares an expression to itself
+rule:
+  any:
+    - pattern: expect(true).toBe(true)
+    - pattern: expect($X).toBe($X)
+    - pattern: expect($X).toEqual($X)
+vetkit:
+  category: smell
+  confidence: high
+  triggers: ["expect("]
+  tags: [ai-smells, typescript, testing, tautology]
+  hint:
+    message: Compare actual output against an explicit expected value rather than itself.

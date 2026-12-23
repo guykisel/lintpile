@@ -1,0 +1,139 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use camino::Utf8PathBuf;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Confidence, Diagnostic, FileMetadata, LineCol, LineIndex, MemoryReadOnlyFs, ReadOnlyFs,
+    RuleCategory, Severity, Span, VetkitConfig,
+};
+
+/// Static metadata describing a rule exposed by any linter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleMetadata {
+    pub id: String,
+    pub linter: String,
+    pub name: String,
+    pub description: String,
+    pub default_severity: Severity,
+    #[serde(default)]
+    pub category: RuleCategory,
+    #[serde(default)]
+    pub confidence: Confidence,
+    pub fixable: bool,
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub requires: BTreeMap<String, String>,
+    pub docs_url: Option<String>,
+}
+
+/// Read-only view of a single file passed to linters.
+/// Rules never perform direct filesystem I/O; file metadata is pre-populated here.
+#[derive(Debug, Clone)]
+pub struct FileContext {
+    pub abs_path: Utf8PathBuf,
+    pub rel_path: Utf8PathBuf,
+    pub bytes: Vec<u8>,
+    pub metadata: FileMetadata,
+    pub is_binary: bool,
+    pub text: Option<String>,
+    pub line_index: Option<LineIndex>,
+}
+
+impl FileContext {
+    pub fn from_bytes(abs_path: Utf8PathBuf, rel_path: Utf8PathBuf, bytes: Vec<u8>) -> Self {
+        let metadata = FileMetadata {
+            size: bytes.len() as u64,
+            ..FileMetadata::default()
+        };
+        Self::from_bytes_with_meta(abs_path, rel_path, bytes, metadata)
+    }
+
+    pub fn from_bytes_with_meta(
+        abs_path: Utf8PathBuf,
+        rel_path: Utf8PathBuf,
+        bytes: Vec<u8>,
+        metadata: FileMetadata,
+    ) -> Self {
+        let inspected = content_inspector::inspect(&bytes);
+        let is_binary = inspected.is_binary();
+        let (text, line_index) = if is_binary {
+            (None, None)
+        } else {
+            match String::from_utf8(bytes.clone()) {
+                Ok(s) => {
+                    let idx = LineIndex::new(&s);
+                    (Some(s), Some(idx))
+                }
+                Err(_) => (None, None),
+            }
+        };
+
+        Self {
+            abs_path,
+            rel_path,
+            bytes,
+            metadata,
+            is_binary,
+            text,
+            line_index,
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+
+    pub fn line_col(&self, offset: usize) -> Option<LineCol> {
+        let text = self.text.as_deref()?;
+        let idx = self.line_index.as_ref()?;
+        Some(idx.line_col(text, offset))
+    }
+
+    pub fn snippet(&self, span: Span) -> Option<&str> {
+        let text = self.text.as_deref()?;
+        text.get(span.start..span.end)
+    }
+
+    pub fn extension(&self) -> Option<&str> {
+        self.rel_path.extension()
+    }
+}
+
+/// Lightweight metadata for workspace-wide checks (case collisions, symlinks, dependency graphs).
+#[derive(Debug, Clone)]
+pub struct WorkspaceFileSummary {
+    pub abs_path: Utf8PathBuf,
+    pub rel_path: Utf8PathBuf,
+    pub is_binary: bool,
+    pub size: usize,
+    pub metadata: FileMetadata,
+}
+
+pub struct WorkspaceContext {
+    pub root: Utf8PathBuf,
+    pub files: Vec<WorkspaceFileSummary>,
+    pub fs: Arc<dyn ReadOnlyFs>,
+}
+
+impl WorkspaceContext {
+    pub fn with_memory_fs(root: Utf8PathBuf, files: Vec<WorkspaceFileSummary>) -> Self {
+        Self {
+            root,
+            files,
+            fs: Arc::new(MemoryReadOnlyFs::new()),
+        }
+    }
+}
+
+/// Core trait implemented by every native Rust linter and declarative rule engine.
+pub trait Linter: Send + Sync {
+    fn name(&self) -> &str;
+    fn rules(&self) -> Vec<RuleMetadata>;
+    fn check_file(&self, ctx: &FileContext, config: &VetkitConfig) -> Vec<Diagnostic>;
+
+    fn check_workspace(&self, _ctx: &WorkspaceContext, _config: &VetkitConfig) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+}

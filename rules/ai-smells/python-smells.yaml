@@ -1,0 +1,110 @@
+# Declarative YAML rules for Python (build pipelines, Unreal Editor Python, tooling).
+# Pure structural AST matching — no brittle regexes.
+id: smells/python-empty-except
+language: Python
+severity: warning
+message: "`except` block with only `pass` silently swallows exceptions"
+rule:
+  kind: except_clause
+  has:
+    kind: block
+    all:
+      - has:
+          kind: pass_statement
+      - not:
+          has:
+            not:
+              any:
+                - kind: pass_statement
+                - kind: comment
+vetkit:
+  tags: [ai-smells, python, error-handling]
+  hint:
+    message: Log or handle the exception explicitly instead of ignoring it with `pass`.
+---
+id: smells/python-breakpoint
+language: Python
+severity: error
+message: Leftover `breakpoint()` debugger call in code
+rule:
+  pattern: breakpoint($$$ARGS)
+fix: pass
+vetkit:
+  safety: safe
+  tags: [ai-smells, python, debug]
+  hint:
+    message: Remove interactive `breakpoint()` calls before committing.
+---
+id: smells/python-not-implemented
+language: Python
+severity: warning
+message: Unfinished `NotImplementedError` stub left in code
+rule:
+  pattern: raise NotImplementedError($$$ARGS)
+vetkit:
+  tags: [ai-smells, python, completeness]
+  hint:
+    message: Implement the method before merging, or mark an abstract base method explicitly.
+---
+id: smells/python-lbyl-dict-lookup
+language: Python
+severity: hint
+message: Look-before-you-leap dict lookup (`if key in d:` followed by `d[key]`)
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        pattern: $KEY in $DICT
+    - has:
+        field: consequence
+        has:
+          pattern: $DICT[$KEY]
+          stopBy: end
+vetkit:
+  tags: [smells, python, idiomatic, eafp]
+  hint:
+    message: Prefer Pythonic EAFP (`try/except KeyError`) or `dict.get()` to avoid double hashing and improve clarity.
+    steps:
+      - "Use `val = d.get(key)` (or `if (val := d.get(key)) is not None:` on Python 3.8+)."
+      - "Or use `try: val = d[key]` / `except KeyError:` when missing keys are exceptional."
+---
+id: smells/python-lbyl-path-exists-open
+language: Python
+severity: warning
+message: Look-before-you-leap `os.path.exists(...)` check before `open(...)` (TOCTOU race)
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        pattern: os.path.exists($PATH)
+    - has:
+        field: consequence
+        has:
+          any:
+            - pattern: open($PATH)
+            - pattern: open($PATH, $$$ARGS)
+          stopBy: end
+vetkit:
+  triggers: ["os.path.exists"]
+  tags: [smells, python, idiomatic, eafp, correctness]
+  hint:
+    message: "Prefer EAFP (`try: with open(path): ... except FileNotFoundError:`) to avoid a time-of-check/time-of-use race condition."
+---
+id: smells/python-tautological-assert
+language: Python
+severity: warning
+message: Tautological assertion always passes or compares an expression to itself
+rule:
+  any:
+    - pattern: assert True
+    - pattern: assert $X == $X
+    - pattern: self.assertEqual($X, $X)
+vetkit:
+  category: smell
+  confidence: high
+  triggers: ["assert"]
+  tags: [ai-smells, python, testing, tautology]
+  hint:
+    message: Replace vacuous/tautological assertions with checks against expected outputs or state changes.

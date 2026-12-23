@@ -1,0 +1,25 @@
+fn demo(input: i32) -> i32 {
+    // ruleid: smells/rust-dbg-macro
+    let doubled = input * 2;
+
+    // ok: smells/rust-dbg-macro
+    let clean = doubled + 1;
+
+    if clean < 0 {
+        // ruleid: smells/rust-todo-macro
+        todo!("handle negative case")
+    } else {
+        clean
+    }
+}
+
+#[test]
+fn tautology_example() {
+    let val = 42;
+    // ruleid: smells/rust-tautological-assert
+    assert_eq!(val, val);
+    // ruleid: smells/rust-tautological-assert
+    assert!(true);
+    // ok: smells/rust-tautological-assert
+    assert_eq!(val, 42);
+}

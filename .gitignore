@@ -1,0 +1,15 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local telemetry & temporary SARIF reports
+*.sarif
+.vetkit-telemetry.jsonl
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*.log
+.claude/

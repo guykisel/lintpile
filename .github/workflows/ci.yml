@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check-and-test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace tests
+        run: cargo test --workspace
+      - name: Standalone binary builds
+        run: |
+          cargo check -p vetkit-files --features standalone --bin vetkit-files
+          cargo check -p vetkit-arch --features standalone --bin vetkit-arch
+          cargo check -p vetkit-yaml --features standalone --bin vetkit-smells
+      - name: Inline rule fixture tests
+        run: cargo run --quiet -p vetkit-cli -- test-rules
+      - name: Dogfood vetkit on itself
+        run: cargo run --quiet -p vetkit-cli -- check --no-cache --stats
+
+  kani-formal-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: model-checking/kani-github-action@v1
+        with:
+          args: --workspace

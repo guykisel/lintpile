@@ -1,0 +1,698 @@
+pub mod corpus;
+pub mod trace_summary;
+
+use std::env;
+use std::fs;
+use std::io::{self, BufWriter};
+use std::process::ExitCode;
+
+use anyhow::{bail, Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use vetkit_core::{Baseline, Linter, OutputFormat, Severity, VcsSetting, VetkitConfig};
+use vetkit_engine::rule_tests::run_inline_rule_tests;
+use vetkit_engine::{Engine, RunOptions};
+use vetkit_output::render_report;
+use vetkit_telemetry::init_tracing;
+use vetkit_vcs::{detect_provider, ChangeScope};
+
+/// Metadata describing an umbrella or standalone vetkit CLI binary.
+#[derive(Debug, Clone, Copy)]
+pub struct AppSpec {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub version: &'static str,
+}
+
+#[derive(Debug, Parser)]
+struct Cli {
+    /// Path to an explicit `vetkit.toml` config file.
+    #[arg(long, global = true)]
+    config: Option<Utf8PathBuf>,
+
+    /// Enable verbose debug logging on stderr.
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    /// Export a Perfetto / Chrome trace JSON file of multi-threaded execution spans.
+    #[arg(long, global = true, value_name = "FILE")]
+    trace_perf: Option<Utf8PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Run static analysis checks and report diagnostics.
+    Check(CheckArgs),
+    /// Run checks and apply automated fixes (safe fixes by default, bounded convergence).
+    Fix(FixArgs),
+    /// List all registered rules (optionally as JSON for agents).
+    Rules {
+        #[arg(short, long, default_value = "human")]
+        format: SimpleFormat,
+    },
+    /// Show detailed metadata and guidance for a specific rule ID.
+    Explain {
+        /// Rule ID (e.g. `files/no-bom`, `arch/forbidden-dependency`, `smells/rust-dbg-macro`).
+        rule_id: String,
+        #[arg(short, long, default_value = "human")]
+        format: SimpleFormat,
+    },
+    /// Summarize a Perfetto/Chrome `--trace-perf` JSON file into per-span latency metrics (agent-friendly).
+    TraceSummary {
+        /// Path to a trace JSON file written by `--trace-perf`.
+        trace_file: Utf8PathBuf,
+        #[arg(short, long, default_value = "human")]
+        format: SimpleFormat,
+    },
+    /// Run Semgrep-style inline `ruleid:` / `ok:` and `.fixed` rule fixture tests.
+    TestRules {
+        /// Directory containing rule test fixtures (defaults to `rules`).
+        #[arg(default_value = "rules")]
+        dir: Utf8PathBuf,
+    },
+    /// Run ecosystem/corpus regression & performance checks against GitHub repos or local projects (e.g. Unreal Lyra).
+    Corpus(CorpusArgs),
+    /// Emit JSON Schema for `vetkit.toml`.
+    Schema {
+        /// Write schema to a file instead of stdout.
+        #[arg(short, long)]
+        output: Option<Utf8PathBuf>,
+    },
+    /// Initialize a starter `vetkit.toml` in the current directory.
+    Init {
+        /// Overwrite existing `vetkit.toml`.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SimpleFormat {
+    Human,
+    Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliFormat {
+    Human,
+    Agent,
+    Sarif,
+    Json,
+    Github,
+}
+
+impl From<CliFormat> for OutputFormat {
+    fn from(value: CliFormat) -> Self {
+        match value {
+            CliFormat::Human => Self::Human,
+            CliFormat::Agent => Self::Agent,
+            CliFormat::Sarif => Self::Sarif,
+            CliFormat::Json => Self::Json,
+            CliFormat::Github => Self::Github,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliVcs {
+    Auto,
+    Git,
+    Perforce,
+    Lore,
+    None,
+}
+
+impl From<CliVcs> for VcsSetting {
+    fn from(value: CliVcs) -> Self {
+        match value {
+            CliVcs::Auto => Self::Auto,
+            CliVcs::Git => Self::Git,
+            CliVcs::Perforce => Self::Perforce,
+            CliVcs::Lore => Self::Lore,
+            CliVcs::None => Self::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum FailLevel {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Args)]
+struct SharedScopeArgs {
+    /// Files or directories to analyze (defaults to workspace root).
+    paths: Vec<Utf8PathBuf>,
+
+    /// Only check working-tree modified/untracked files via VCS.
+    #[arg(long, conflicts_with_all = ["staged", "since"])]
+    changed: bool,
+
+    /// Only check staged / pending-submit files via VCS.
+    #[arg(long, conflicts_with_all = ["changed", "since"])]
+    staged: bool,
+
+    /// Only check files changed since the given VCS ref / changelist.
+    #[arg(long, value_name = "REF", conflicts_with_all = ["changed", "staged"])]
+    since: Option<String>,
+
+    /// Override VCS detection (`auto`, `git`, `perforce`, `lore`, `none`).
+    #[arg(long)]
+    vcs: Option<CliVcs>,
+}
+
+#[derive(Debug, Args)]
+struct CheckArgs {
+    #[command(flatten)]
+    scope: SharedScopeArgs,
+
+    /// Output format (`human`, `agent`, `sarif`, `json`, `github`).
+    #[arg(short, long)]
+    format: Option<CliFormat>,
+
+    /// Write formatted report to a file instead of stdout.
+    #[arg(short, long)]
+    output: Option<Utf8PathBuf>,
+
+    /// Suppress findings present in a baseline file.
+    #[arg(long)]
+    baseline: Option<Utf8PathBuf>,
+
+    /// Record current findings into a baseline JSON file.
+    #[arg(long)]
+    write_baseline: Option<Utf8PathBuf>,
+
+    /// Minimum severity that causes a non-zero exit code (overrides `policy.fail_on_severity`).
+    #[arg(long)]
+    fail_on: Option<FailLevel>,
+
+    /// Shadow rollout mode: report findings & telemetry but always exit 0.
+    #[arg(long)]
+    shadow: bool,
+
+    /// Disable the incremental disk cache for this run.
+    #[arg(long)]
+    no_cache: bool,
+
+    /// Print run telemetry and per-linter timing statistics.
+    #[arg(long)]
+    stats: bool,
+}
+
+#[derive(Debug, Args)]
+struct FixArgs {
+    #[command(flatten)]
+    scope: SharedScopeArgs,
+
+    /// Also apply fixes classified as `unsafe`.
+    #[arg(long)]
+    unsafe_fixes: bool,
+
+    /// Show what would be fixed without modifying files.
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Print run telemetry statistics.
+    #[arg(long)]
+    stats: bool,
+}
+
+#[derive(Debug, Args)]
+struct CorpusArgs {
+    /// Path to corpus manifest TOML file.
+    #[arg(long, default_value = "corpus/manifest.toml")]
+    manifest: Utf8PathBuf,
+
+    /// Run only the named target(s) from the manifest.
+    #[arg(long)]
+    only: Vec<String>,
+
+    /// Save run metrics snapshot to a JSON file.
+    #[arg(long)]
+    snapshot: Option<Utf8PathBuf>,
+
+    /// Compare diagnostic counts against a previously saved JSON snapshot.
+    #[arg(long)]
+    compare: Option<Utf8PathBuf>,
+}
+
+/// Runs a complete, standardized vetkit CLI for either the umbrella `vetkit` binary or any
+/// standalone linter binary (`vetkit-files`, `vetkit-arch`, etc.).
+pub fn run_app<F>(spec: AppSpec, build_linters: F) -> ExitCode
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let cmd = Cli::command()
+        .name(spec.name)
+        .about(spec.about)
+        .version(spec.version);
+    let matches = cmd.get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(c) => c,
+        Err(err) => {
+            let _ = err.print();
+            return ExitCode::from(2);
+        }
+    };
+
+    let _telemetry_guard = match init_tracing(cli.verbose, cli.trace_perf.as_deref()) {
+        Ok(g) => g,
+        Err(err) => {
+            eprintln!("{} telemetry init error: {err:#}", spec.name);
+            return ExitCode::from(2);
+        }
+    };
+
+    match dispatch(cli, &build_linters) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("{} error: {err:#}", spec.name);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn dispatch<F>(cli: Cli, build_linters: &F) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let cwd = Utf8PathBuf::try_from(env::current_dir()?)
+        .context("current working directory is not valid UTF-8")?;
+    let cfg_arg = cli.config.as_deref();
+
+    match cli.command {
+        Commands::Init { force } => cmd_init(&cwd, force),
+        Commands::Schema { output } => cmd_schema(output.as_deref()),
+        Commands::Rules { format } => cmd_rules(&cwd, cfg_arg, format, build_linters),
+        Commands::Explain { rule_id, format } => {
+            cmd_explain(&cwd, cfg_arg, &rule_id, format, build_linters)
+        }
+        Commands::TraceSummary { trace_file, format } => cmd_trace_summary(&trace_file, format),
+        Commands::TestRules { dir } => cmd_test_rules(&cwd, cfg_arg, &dir, build_linters),
+        Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
+        Commands::Check(args) => run_check(&cwd, cfg_arg, args, build_linters),
+        Commands::Fix(args) => run_fix(&cwd, cfg_arg, args, build_linters),
+    }
+}
+
+fn cmd_init(cwd: &Utf8Path, force: bool) -> Result<ExitCode> {
+    let target = cwd.join(VetkitConfig::FILE_NAME);
+    if target.exists() && !force {
+        bail!("`{target}` already exists (use `--force` to overwrite)");
+    }
+    let starter = toml::to_string_pretty(&VetkitConfig::default())?;
+    fs::write(&target, starter)?;
+    println!("Created `{target}`");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_schema(output: Option<&Utf8Path>) -> Result<ExitCode> {
+    let schema = VetkitConfig::json_schema_pretty()?;
+    if let Some(out) = output {
+        if let Some(parent) = out.parent().filter(|p| !p.as_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(out, format!("{schema}\n"))?;
+        println!("Wrote JSON Schema to `{out}`");
+    } else {
+        println!("{schema}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_rules<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    format: SimpleFormat,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let rules = engine.all_rules();
+    match format {
+        SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&rules)?),
+        SimpleFormat::Human => {
+            for rule in rules {
+                let fixable = if rule.fixable {
+                    "fixable"
+                } else {
+                    "hint/manual"
+                };
+                println!(
+                    "{:<34} [{:<7}] ({:<11}) {}",
+                    rule.id,
+                    rule.default_severity.as_str(),
+                    fixable,
+                    rule.description
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_explain<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    rule_id: &str,
+    format: SimpleFormat,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let Some(rule) = engine.all_rules().into_iter().find(|r| r.id == rule_id) else {
+        bail!("unknown rule `{rule_id}` (run `rules` to list registered rule IDs)");
+    };
+    match format {
+        SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&rule)?),
+        SimpleFormat::Human => {
+            println!("Rule:        {}", rule.id);
+            println!("Name:        {}", rule.name);
+            println!("Linter:      {}", rule.linter);
+            println!("Category:    {}", rule.category.as_str());
+            println!("Confidence:  {}", rule.confidence.as_str());
+            println!("Severity:    {}", rule.default_severity.as_str());
+            println!("Fixable:     {}", rule.fixable);
+            println!("Tags:        {}", rule.tags.join(", "));
+            println!("Description: {}", rule.description);
+            if let Some(url) = &rule.docs_url {
+                println!("Docs:        {url}");
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_trace_summary(trace_file: &Utf8Path, format: SimpleFormat) -> Result<ExitCode> {
+    let report = trace_summary::summarize_trace(trace_file)?;
+    match format {
+        SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+        SimpleFormat::Human => {
+            println!(
+                "Trace `{}` ({} events):",
+                report.trace_file, report.total_events
+            );
+            println!(
+                "{:<32} {:>7} {:>10} {:>9} {:>9} {:>9}",
+                "SPAN", "COUNT", "TOTAL(ms)", "AVG(ms)", "P95(ms)", "MAX(ms)"
+            );
+            println!("{}", "-".repeat(82));
+            for s in &report.spans {
+                println!(
+                    "{:<32} {:>7} {:>10.3} {:>9.3} {:>9.3} {:>9.3}",
+                    s.name, s.count, s.total_ms, s.avg_ms, s.p95_ms, s.max_ms
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_test_rules<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    dir: &Utf8Path,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let target_dir = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        root.join(dir)
+    };
+    let report = run_inline_rule_tests(&target_dir, engine.linters(), &cfg)?;
+    for fail in &report.failures {
+        let loc = fail.line.map_or_else(
+            || fail.fixture.to_string(),
+            |l| format!("{}:{l}", fail.fixture),
+        );
+        eprintln!("FAIL {loc}: {}", fail.message);
+    }
+    println!(
+        "Rule tests: {} fixture(s), {} assertion(s), {} `.fixed` golden check(s), {} failure(s).",
+        report.files_tested,
+        report.assertions_checked,
+        report.fixed_files_checked,
+        report.failures.len()
+    );
+    Ok(if report.passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn cmd_corpus<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    args: CorpusArgs,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let manifest = if args.manifest.is_absolute() {
+        args.manifest
+    } else {
+        root.join(args.manifest)
+    };
+    corpus::run_corpus(
+        &root,
+        &manifest,
+        &args.only,
+        args.snapshot.as_deref(),
+        args.compare.as_deref(),
+        &engine,
+        &cfg,
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn prepare_run_context<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    vcs_override: Option<CliVcs>,
+    build_linters: &F,
+) -> Result<(
+    VetkitConfig,
+    Utf8PathBuf,
+    Box<dyn vetkit_vcs::VcsProvider>,
+    Engine,
+)>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let vcs_setting = vcs_override.map_or(cfg.workspace.vcs, Into::into);
+    let vcs = detect_provider(&root, vcs_setting)?;
+    let engine = Engine::new(build_linters(&root, &cfg)?);
+    Ok((cfg, root, vcs, engine))
+}
+
+fn run_check<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    args: CheckArgs,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root, vcs, engine) =
+        prepare_run_context(cwd, explicit_cfg, args.scope.vcs, build_linters)?;
+
+    let baseline_path = args.baseline.or_else(|| cfg.workspace.baseline.clone());
+    let baseline = match baseline_path {
+        Some(p) => {
+            let resolved = if p.is_absolute() { p } else { root.join(p) };
+            Some(Baseline::load(&resolved)?)
+        }
+        None => None,
+    };
+
+    let options = RunOptions {
+        paths: args.scope.paths,
+        change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
+        baseline,
+        no_cache: args.no_cache,
+        ..RunOptions::default()
+    };
+
+    let result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
+    result.metrics.flush_if_enabled(&cfg.telemetry)?;
+
+    if let Some(write_path) = args.write_baseline {
+        let base = Baseline::from_diagnostics(&result.diagnostics);
+        base.save(&write_path)?;
+        eprintln!(
+            "Wrote baseline with {} fingerprint(s) to `{write_path}`",
+            base.fingerprints.len()
+        );
+    }
+
+    let format = args.format.map_or(cfg.output.format, Into::into);
+    let rules = engine.all_rules();
+    write_report_destination(
+        args.output.as_deref(),
+        format,
+        &root,
+        &rules,
+        &result.diagnostics,
+        &result.metrics,
+        args.stats,
+    )?;
+
+    if args.shadow || cfg.policy.shadow {
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let threshold = match args.fail_on {
+        Some(FailLevel::Error) => Severity::Error,
+        Some(FailLevel::Warning) => Severity::Warning,
+        None => cfg.policy.fail_on_severity,
+    };
+    let failed = result.diagnostics.iter().any(|d| {
+        d.severity >= threshold
+            && d.confidence >= cfg.policy.min_fail_confidence
+            && (cfg.policy.fail_on_categories.is_empty()
+                || cfg.policy.fail_on_categories.contains(&d.category))
+    });
+    Ok(if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn write_report_destination(
+    out_path: Option<&Utf8Path>,
+    format: OutputFormat,
+    root: &Utf8Path,
+    rules: &[vetkit_core::RuleMetadata],
+    diagnostics: &[vetkit_core::Diagnostic],
+    metrics: &vetkit_telemetry::RunMetrics,
+    show_stats: bool,
+) -> Result<()> {
+    if let Some(path) = out_path {
+        let file = fs::File::create(path)
+            .with_context(|| format!("failed to create output file `{path}`"))?;
+        let mut writer = BufWriter::new(file);
+        render_report(
+            &mut writer,
+            format,
+            root,
+            rules,
+            diagnostics,
+            metrics,
+            show_stats,
+        )
+    } else {
+        let stdout = io::stdout();
+        let mut writer = BufWriter::new(stdout.lock());
+        render_report(
+            &mut writer,
+            format,
+            root,
+            rules,
+            diagnostics,
+            metrics,
+            show_stats,
+        )
+    }
+}
+
+fn run_fix<F>(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+    args: FixArgs,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let (cfg, root, vcs, engine) =
+        prepare_run_context(cwd, explicit_cfg, args.scope.vcs, build_linters)?;
+
+    let options = RunOptions {
+        paths: args.scope.paths,
+        change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
+        apply_fixes: true,
+        unsafe_fixes: args.unsafe_fixes,
+        dry_run: args.dry_run,
+        ..RunOptions::default()
+    };
+
+    let result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
+    result.metrics.flush_if_enabled(&cfg.telemetry)?;
+
+    let verb = if args.dry_run {
+        "Would apply"
+    } else {
+        "Applied"
+    };
+    for summary in &result.fix_summaries {
+        let conv_note = if summary.oscillated {
+            " [WARNING: oscillated]"
+        } else if !summary.converged {
+            " [WARNING: did not converge]"
+        } else {
+            ""
+        };
+        println!(
+            "{verb} {} fix(es) in `{}` ({} pass(es)){conv_note}",
+            summary.edits_applied, summary.rel_path, summary.passes
+        );
+    }
+
+    if result.fix_summaries.is_empty() {
+        println!("No applicable fixes found.");
+    } else {
+        println!(
+            "{verb} {} total fix(es) across {} file(s) in {}ms.",
+            result.metrics.fixes_applied,
+            result.fix_summaries.len(),
+            result.metrics.total_duration_ms
+        );
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+fn load_config_and_root(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+) -> Result<(VetkitConfig, Utf8PathBuf)> {
+    let (cfg, cfg_path) = VetkitConfig::load(cwd, explicit_cfg)?;
+    let root = cfg_path
+        .as_deref()
+        .and_then(Utf8Path::parent)
+        .filter(|p| !p.as_str().is_empty())
+        .map_or_else(|| cwd.to_path_buf(), Utf8Path::to_path_buf);
+    Ok((cfg, root))
+}
+
+fn resolve_change_scope(changed: bool, staged: bool, since: Option<String>) -> Option<ChangeScope> {
+    if changed {
+        Some(ChangeScope::WorkingTree)
+    } else if staged {
+        Some(ChangeScope::Staged)
+    } else {
+        since.map(ChangeScope::SinceRef)
+    }
+}
