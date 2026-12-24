@@ -28,6 +28,29 @@ severity: error
 message: Leftover `breakpoint()` debugger call in code
 rule:
   pattern: breakpoint($$$ARGS)
+  not:
+    inside:
+      field: body
+      stopBy: end
+      any:
+        - kind: function_definition
+        - kind: lambda
+      has:
+        field: parameters
+        has:
+          any:
+            - kind: identifier
+              regex: "^breakpoint$"
+            - any:
+                - kind: default_parameter
+                - kind: typed_default_parameter
+              has:
+                field: name
+                pattern: breakpoint
+            - kind: typed_parameter
+              has:
+                kind: identifier
+                regex: "^breakpoint$"
 vetkit:
   tags: [ai-smells, python, debug]
   hint:

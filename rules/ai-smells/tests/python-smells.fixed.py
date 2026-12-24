@@ -66,3 +66,32 @@ def copy_items(items):
     # ok: smells/python-identity-comprehension
     # [item for item in items]
     return copied, filtered, transformed
+
+def custom(breakpoint: object = None):
+    # ok: smells/python-breakpoint
+    breakpoint()
+    def inner():
+        # ok: smells/python-breakpoint
+        breakpoint()
+    return inner
+
+
+# ruleid: smells/python-breakpoint
+def default_value(breakpoint=breakpoint()):
+    # ok: smells/python-breakpoint
+    breakpoint()
+
+
+def typed(breakpoint: object):
+    # ok: smells/python-breakpoint
+    breakpoint()
+
+
+def plain(breakpoint):
+    # ok: smells/python-breakpoint
+    breakpoint()
+
+
+def other(callback=breakpoint):
+    # ruleid: smells/python-breakpoint
+    breakpoint()

@@ -223,12 +223,44 @@ pub(crate) fn check_ini_for_target(
     diagnostics
 }
 
+// These schemas serialize lists as repeated plain assignments.
+fn is_list_entry(localization: bool, section: &str, key: &str) -> bool {
+    if section == "/script/gameplaytags.gameplaytagslist" {
+        return key == "gameplaytaglist";
+    }
+    if !localization {
+        return false;
+    }
+    if section == "commonsettings" {
+        return matches!(key, "culturestogenerate" | "manifestdependencies");
+    }
+    section
+        .strip_prefix("gathertextstep")
+        .is_some_and(|step| !step.is_empty() && step.bytes().all(|b| b.is_ascii_digit()))
+        && matches!(
+            key,
+            "searchdirectorypaths"
+                | "filenamefilters"
+                | "excludepathfilters"
+                | "includepathfilters"
+                | "packagefilenamefilters"
+        )
+}
+
 fn check_duplicate_keys(
     ctx: &FileContext,
     entries: &[IniEntry],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut seen: HashMap<(String, String), Span> = HashMap::new();
+    let localization = ctx.rel_path.parent().is_some_and(|dir| {
+        dir.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Localization"))
+            && dir
+                .parent()
+                .and_then(camino::Utf8Path::file_name)
+                .is_some_and(|name| name.eq_ignore_ascii_case("Config"))
+    });
     for entry in entries {
         if entry.op != IniOp::Set {
             continue;
@@ -238,6 +270,9 @@ fn check_duplicate_keys(
             entry.key.to_ascii_lowercase(),
         );
         if let Some(first_span) = seen.get(&map_key).copied() {
+            if is_list_entry(localization, &map_key.0, &map_key.1) {
+                continue;
+            }
             let loc = Location::file(ctx.rel_path.clone())
                 .with_span(entry.span, ctx.line_col(entry.span.start));
             let first_loc = Location::file(ctx.rel_path.clone())
@@ -454,6 +489,50 @@ net.AllowCheats=0
         assert!(ids.contains(&RULE_INI_DEV_CVAR), "ids={ids:?}");
         assert!(ids.contains(&RULE_INI_INVALID_REDIRECTOR), "ids={ids:?}");
         assert_eq!(diags.len(), 3);
+    }
+
+    #[test]
+    fn repeated_list_entries_are_scoped_to_their_config_schema() {
+        for (file, section, key, expected) in [
+            (
+                "Config/Localization/Game.ini",
+                "CommonSettings",
+                "CulturesToGenerate",
+                0,
+            ),
+            (
+                "Config/Localization/Game.ini",
+                "GatherTextStep12",
+                "FileNameFilters",
+                0,
+            ),
+            (
+                "Config/Localization/Game.ini",
+                "GatherTextStepX",
+                "FileNameFilters",
+                1,
+            ),
+            ("Config/Game.ini", "CommonSettings", "CulturesToGenerate", 1),
+            (
+                "Config/Localization/Game.ini",
+                "CommonSettings",
+                "SourcePath",
+                1,
+            ),
+            (
+                "Tags.ini",
+                "/Script/GameplayTags.GameplayTagsList",
+                "GameplayTagList",
+                0,
+            ),
+            ("Tags.ini", "Other", "GameplayTagList", 1),
+        ] {
+            let text = format!("[{section}]\n{key}=A\n{key}=B\n");
+            let path = Utf8PathBuf::from(file);
+            let ctx = FileContext::from_bytes(path.clone(), path, text.into_bytes());
+            let diags = check_ini_for_target(&ctx, &UnrealLinterConfig::default(), true);
+            assert_eq!(diags.len(), expected, "{file} {section} {key}");
+        }
     }
 
     #[test]
