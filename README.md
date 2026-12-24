@@ -33,7 +33,7 @@ Rust tracks stable with components listed in the [toolchain configuration](rust-
 |---|---|---|
 | files | Encoding, line endings, whitespace, merge markers, suspicious Unicode, path and metadata checks | Trailing-space edits require explicit unsafe opt-in. Review changes to data files. |
 | yaml | Embedded structural rules, local overrides, complexity and clone heuristics | Debugger findings are diagnostic only. Custom rules control their own applicability. |
-| arch | Cargo, Unity assembly, Unreal module and plugin boundaries, cycles and metrics | Partial scans omit unchanged nodes. Optional and renamed dependency handling is incomplete. |
+| arch | Cargo, Unity assembly, Unreal module and plugin boundaries, cycles and metrics | When you select a module manifest, Vetkit also reads unchanged manifests allowed by workspace filters. Optional and renamed dependency handling is incomplete. |
 | unreal | INI, BuildGraph, reflected C++ and package-header analysis | Experimental. Header references and raw XML dependencies need engine validation. Native heuristics may run on generic files. |
 
 All four packs are enabled in the default build. See [architecture](docs/architecture.md) and [distribution](docs/vendoring-and-distribution.md) for standalone or reduced builds.
