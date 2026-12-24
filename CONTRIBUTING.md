@@ -14,6 +14,8 @@ Replace studio identifiers, asset paths, credentials and proprietary material wi
 
 ## Contribute a change
 
+Use the [research and evaluation workflow](docs/research-workflow.md) when recommending a tool, choosing a design or changing behavior that users rely on. Start with the decision and finish by recording the evidence and any worthwhile follow-up. A small change can use a short PR note.
+
 1. Check the [roadmap](docs/roadmap.md) and existing issues for related work. State which inputs the check needs and how it behaves with incomplete data.
 2. Add a failing example and a similar case that should stay quiet. For fixes, include expected bytes and verify a second pass. For performance changes, record [comparable measurements](docs/benchmarking.md).
 3. Follow the [rule guide](docs/rule-authoring.md) and [architecture](docs/architecture.md). Keep default builds independent of studio services. Prefer a small adapter and synthetic fixture when a real engine integration requires licensed tools.

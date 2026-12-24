@@ -6,6 +6,8 @@ The [product requirements and acceptance cases](requirements-review.md) connect 
 
 ## 1. Correctness and safe writes
 
+The [autofix evaluation](research/autofix-validation.md) records the embedded-data regressions, the tests that catch them and open research questions. Use the [research workflow](research-workflow.md) to pursue a question before promoting it to a milestone.
+
 - [x] Distinguish skipped oversized source from clean checks and expose an optional CI gate.
 - [ ] Extend coverage to parse failures, missing required packs, unsupported snapshots and unavailable or stale target evidence.
 - [ ] Record effective source, policy, pack and target identity before trusting incremental results or automatically pruning baselines.
