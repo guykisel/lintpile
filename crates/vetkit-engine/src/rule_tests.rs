@@ -9,7 +9,7 @@ use vetkit_core::{collect_files_recursive, FileContext, FileMetadata, Linter, Ve
 use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
 mod audit;
-pub use audit::audit_rules;
+pub use audit::{audit_rule_dirs, audit_rules};
 
 /// A single assertion failure discovered while running inline `ruleid:` / `ok:` or `.fixed` tests.
 #[derive(Debug, Clone)]
@@ -51,49 +51,62 @@ pub fn run_inline_rule_tests(
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
 ) -> Result<RuleTestReport> {
-    run_suite(test_dir, linters, config, None)
+    run_suite(&[test_dir], linters, config, None)
+}
+
+/// Check multiple packs, keeping each fixture path relative to its own pack root.
+pub fn run_inline_rule_dirs(
+    dirs: &[Utf8PathBuf],
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+) -> Result<RuleTestReport> {
+    run_suite(dirs, linters, config, None)
 }
 
 fn run_suite(
-    test_dir: &Utf8Path,
+    dirs: &[impl AsRef<Utf8Path>],
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
     mut cases: Option<&mut Vec<(FileContext, VetkitConfig)>>,
 ) -> Result<RuleTestReport> {
     let mut report = RuleTestReport::default();
-    anyhow::ensure!(
-        test_dir.is_dir(),
-        "missing rule fixture directory {test_dir}"
-    );
-
-    let mut fixtures = Vec::new();
-    collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
-    fixtures.sort();
     let registered: BTreeSet<_> = linters
         .iter()
         .flat_map(|linter| linter.rules())
         .map(|rule| rule.id)
         .collect();
 
-    for abs_std in fixtures {
-        let Ok(abs_path) = Utf8PathBuf::from_path_buf(abs_std) else {
-            continue;
-        };
-        run_single_fixture(
-            test_dir,
-            &abs_path,
-            linters,
-            config,
-            &registered,
-            &mut report,
-            cases.as_deref_mut(),
-        )?;
-    }
+    for dir in dirs {
+        let test_dir = dir.as_ref();
+        let before = report.files_tested;
+        anyhow::ensure!(
+            test_dir.is_dir(),
+            "missing rule fixture directory {test_dir}"
+        );
 
-    anyhow::ensure!(
-        cases.is_some() || report.files_tested > 0,
-        "no rule fixtures found in {test_dir}"
-    );
+        let mut fixtures = Vec::new();
+        collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
+        fixtures.sort();
+        for abs_std in fixtures {
+            let Ok(abs_path) = Utf8PathBuf::from_path_buf(abs_std) else {
+                continue;
+            };
+            run_single_fixture(
+                test_dir,
+                &abs_path,
+                linters,
+                config,
+                &registered,
+                &mut report,
+                cases.as_deref_mut(),
+            )?;
+        }
+
+        anyhow::ensure!(
+            cases.is_some() || report.files_tested > before,
+            "no rule fixtures found in {test_dir}"
+        );
+    }
     Ok(report)
 }
 

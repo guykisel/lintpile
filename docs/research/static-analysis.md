@@ -39,7 +39,7 @@ FPlatformProcess::Sleep(delay);
 
 The contextual pattern reported lines 2–4 and exited 0 under warning policy. Removing the constraint added line 5. A bare `pattern: FPlatformProcess::Sleep($SECONDS)` loaded but matched nothing. See [ast-grep's parsing context](https://ast-grep.github.io/guide/rule-config/atomic-rule.html). In separate trials, `float_literal`, a constraint key of `$SECONDS` and a `gt` predicate each failed to load with exit 2.
 
-The example matches calls in any function. Adding the [existing Tick rule's enclosing scope](../../crates/vetkit-yaml/rules/unreal/unreal-cpp.yaml) excluded a different function and a deferred lambda while retaining an immediately invoked lambda.
+The example matches calls in any function. Adding the [existing Tick rule's enclosing scope](../../crates/vetkit-unreal/rules/unreal/unreal-cpp.yaml) excluded a different function and a deferred lambda while retaining an immediately invoked lambda.
 
 For a proposed advisory policy of more than 16 ms, compare a native check with a reusable literal predicate. Define whether the policy compares written decimal values or rounded runtime values. For written values, require findings on `0.020f` and `2e-2f`, keep `0.001f` and `0.016f` quiet and classify `delay` as unknown. Verify spans and leave the call unchanged. A numeric threshold alone cannot justify deleting a wait.
 
