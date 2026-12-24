@@ -211,9 +211,16 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     };
     let _file_version_licensee = cur.read_i32("FileVersionLicenseeUE4")?;
 
-    skip_custom_versions(&mut cur, legacy_file_version)?;
-
-    let total_header_size = cur.read_i32("TotalHeaderSize")?;
+    // PACKAGE_SAVED_HASH moved TotalHeaderSize ahead of the custom versions.
+    let total_header_size = if file_version_ue5 >= 1016 {
+        cur.read_bytes(20, "SavedHash")?;
+        let size = cur.read_i32("TotalHeaderSize")?;
+        skip_custom_versions(&mut cur, legacy_file_version)?;
+        size
+    } else {
+        skip_custom_versions(&mut cur, legacy_file_version)?;
+        cur.read_i32("TotalHeaderSize")?
+    };
     let package_name = cur.read_fstring("PackageName")?;
     let package_flags = cur.read_u32("PackageFlags")?;
 
@@ -743,6 +750,35 @@ mod tests {
         buf.extend_from_slice(&len.to_le_bytes());
         buf.extend_from_slice(s.as_bytes());
         buf.push(0);
+    }
+
+    #[test]
+    fn saved_hash_precedes_header_size_and_custom_versions() {
+        // Synthetic summaries on both sides of the UE5 package layout change.
+        for version in [1015_i32, 1016, 1018] {
+            let mut bytes = PACKAGE_FILE_TAG_LE.to_le_bytes().to_vec();
+            for word in [-9, 864, 522, version, 0] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            if version >= 1016 {
+                bytes.extend_from_slice(&[0xff; 20]);
+                assert_eq!(
+                    parse_uasset_header(&bytes[..43]).unwrap_err(),
+                    HeaderParseError::Truncated("SavedHash")
+                );
+                bytes.extend_from_slice(&512_i32.to_le_bytes());
+            }
+            bytes.extend_from_slice(&1_i32.to_le_bytes());
+            bytes.extend_from_slice(&[0xab; 20]);
+            if version == 1015 {
+                bytes.extend_from_slice(&512_i32.to_le_bytes());
+            }
+            write_fstring(&mut bytes, "/Game/Maps/Sample");
+            bytes.resize(512, 0);
+            let header = parse_uasset_header(&bytes).unwrap();
+            assert_eq!(header.total_header_size, 512);
+            assert_eq!(header.package_name, "/Game/Maps/Sample");
+        }
     }
 
     #[test]
