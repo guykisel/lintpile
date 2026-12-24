@@ -3,7 +3,7 @@ use super::{
     RuleTestReport, Utf8Path, VetkitConfig,
 };
 use serde::Serialize;
-use vetkit_core::{FixSafety, RuleAudit};
+use vetkit_core::{FixSafety, RuleAudit, Severity};
 
 #[derive(Serialize)]
 pub struct AuditReport {
@@ -26,7 +26,7 @@ pub struct Coverage {
 #[derive(Serialize)]
 pub struct Finding {
     pub code: String,
-    pub severity: &'static str,
+    pub severity: Severity,
     pub rule_id: Option<String>,
     pub fixture: Option<String>,
     pub line: Option<usize>,
@@ -35,17 +35,17 @@ pub struct Finding {
 
 impl AuditReport {
     pub fn failed(&self) -> bool {
-        self.findings.iter().any(|f| f.severity == "error")
+        self.findings.iter().any(|f| f.severity == Severity::Error)
     }
 
     fn warn(&mut self, id: &str, code: &str, message: &str) {
         self.findings
-            .push(Finding::new("warning", code, Some(id), message));
+            .push(Finding::new(Severity::Warning, code, Some(id), message));
     }
 }
 
 impl Finding {
-    fn new(severity: &'static str, code: &str, id: Option<&str>, message: &str) -> Self {
+    fn new(severity: Severity, code: &str, id: Option<&str>, message: &str) -> Self {
         Self {
             code: format!("rule-audit/{code}"),
             severity,
@@ -67,8 +67,26 @@ pub fn audit_rules(
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
 ) -> Result<AuditReport> {
+    audit_rule_dirs(&[dir], linters, config)
+}
+
+/// Evaluate coverage once across all supplied fixture roots.
+pub fn audit_rule_dirs(
+    dirs: &[impl AsRef<Utf8Path>],
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+) -> Result<AuditReport> {
     let mut cases = Vec::new();
-    let tests = run_suite(dir, linters, config, Some(&mut cases))?;
+    let tests = run_suite(dirs, linters, config, Some(&mut cases))?;
+    // Eligibility and golden results are keyed by the pack-relative path.
+    let mut paths = std::collections::BTreeSet::new();
+    for (ctx, _) in &cases {
+        anyhow::ensure!(
+            paths.insert(&ctx.rel_path),
+            "duplicate fixture path across rule directories: {}",
+            ctx.rel_path
+        );
+    }
     let mut report = AuditReport {
         schema: "vetkit.rule-audit.v1",
         fixtures: cases.len(),
@@ -82,7 +100,7 @@ pub fn audit_rules(
             let id = meta.id.clone();
             if registry.insert(id.clone(), meta).is_some() {
                 report.findings.push(Finding::new(
-                    "error",
+                    Severity::Error,
                     "duplicate-id",
                     Some(&id),
                     "Resolve conflicting IDs across registered rules",
@@ -102,13 +120,13 @@ pub fn audit_rules(
     }
     for fail in &tests.failures {
         let message = fail.message.lines().next().unwrap_or("Fixture failed");
-        report
-            .findings
-            .push(Finding::new("error", "fixture", None, message).at(&fail.fixture, fail.line));
+        report.findings.push(
+            Finding::new(Severity::Error, "fixture", None, message).at(&fail.fixture, fail.line),
+        );
     }
     if cases.is_empty() {
         report.findings.push(Finding::new(
-            "error",
+            Severity::Error,
             "empty",
             None,
             "Add annotated fixtures or select the correct directory",
@@ -174,10 +192,11 @@ fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
             .find_map(|(path, lines)| lines.first().map(|line| (path, *line)))
         {
             let message = format!("Removing any[{branch}] loses matches without breaking a positive assertion. Add a ruleid directive above this example.");
-            Finding::new("warning", "branch-unasserted", Some(id), &message).at(path, Some(line))
+            Finding::new(Severity::Warning, "branch-unasserted", Some(id), &message)
+                .at(path, Some(line))
         } else {
             let message = format!("Removing any[{branch}] changes diagnostics but keeps every matching line. Isolate the alternative or test the diagnostic details.");
-            Finding::new("warning", "branch-detail", Some(id), &message)
+            Finding::new(Severity::Warning, "branch-detail", Some(id), &message)
         };
         report.findings.push(finding);
     }
@@ -244,7 +263,7 @@ fn control_problem(
 ) -> Option<Finding> {
     if !registered {
         return Some(Finding::new(
-            "error",
+            Severity::Error,
             "unknown",
             Some(id),
             "Use an ID from the effective rule registry",
@@ -252,7 +271,7 @@ fn control_problem(
     }
     if example.is_none_or(|l| l.trim().is_empty()) {
         return Some(Finding::new(
-            "error",
+            Severity::Error,
             "dangling",
             Some(id),
             "Place the directive immediately above its example",
@@ -260,7 +279,7 @@ fn control_problem(
     }
     if info.is_some_and(|rule| !rule.eligible.contains(path)) {
         return Some(Finding::new(
-            "warning",
+            Severity::Warning,
             "inactive",
             Some(id),
             "Check severity, language, path filters and fixture targets",

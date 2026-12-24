@@ -40,7 +40,7 @@ These examples guide selection. They do not imply Vetkit ships every tool. Compa
 
 The [Unreal reader](../crates/vetkit-unreal/src/uasset.rs) uses `binrw` for fixed-width imports while checking counts, offsets and string lengths itself. Validate lengths before allocating and preserve the field name in truncation errors.
 
-Name each version threshold for the feature it introduces. Keep open-ended wire versions numeric and use enums for known layout choices. The [repository rule](../crates/vetkit-yaml/rules/project/version-threshold.yaml) flags direct comparisons such as `file_version_ue5 >= 1016`. Use `file_version_ue5 >= UE5_PACKAGE_SAVED_HASH` so readers can see why the branch exists.
+Name each version threshold for the feature it introduces. Keep open-ended wire versions numeric and use enums for known layout choices. The [repository rule](../crates/vetkit-cli/rules/project/version-threshold.yaml) flags direct comparisons such as `file_version_ue5 >= 1016`. Use `file_version_ue5 >= UE5_PACKAGE_SAVED_HASH` so readers can see why the branch exists.
 
 Keep boundary cases independent of the parser. Pair literal versions with expected layouts on both sides of each change. A writer can simplify fixture construction, but retain independently encoded bytes to catch errors shared by a reader and writer.
 

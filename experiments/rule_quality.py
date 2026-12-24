@@ -231,7 +231,8 @@ if __name__ == "__main__":
     CLI = TARGET / ("release" if release else "debug") / EXE
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         project = Path(tmp)
-        shutil.copytree(ROOT / "crates/vetkit-yaml/rules", project / "rules")
+        for pack in sorted((ROOT / "crates").glob("*/rules/*/")):
+            shutil.copytree(pack, project / "rules" / pack.name)
         write(
             project / "vetkit.toml",
             '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'

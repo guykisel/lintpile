@@ -17,7 +17,7 @@ use vetkit_core::{
 };
 
 use crate::{
-    span_diag, text_with_ext, LINTER_NAME, RULE_BG_CYCLE, RULE_BG_DUPLICATE_NODE,
+    span_diag, SourceKind, LINTER_NAME, RULE_BG_CYCLE, RULE_BG_DUPLICATE_NODE,
     RULE_BG_UNDEFINED_REF, RULE_BG_XML_ERROR,
 };
 
@@ -29,7 +29,7 @@ struct GraphNodeInfo {
 }
 
 pub fn check_buildgraph_file(ctx: &FileContext, cfg: &UnrealLinterConfig) -> Vec<Diagnostic> {
-    let Some(text) = text_with_ext(ctx, cfg.check_buildgraph, "xml") else {
+    let Some(text) = SourceKind::Xml.text(ctx, cfg) else {
         return Vec::new();
     };
     if !text.contains("<BuildGraph") {

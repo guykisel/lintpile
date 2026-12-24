@@ -261,3 +261,11 @@ where
     }
     Ok(())
 }
+
+/// Candidate C++ sources and headers, including ambiguous .h files.
+/// Callers still decide language and project applicability from content.
+pub fn is_cpp_extension(ext: &str) -> bool {
+    ["h", "hpp", "hh", "hxx", "cpp", "cc", "cxx"]
+        .iter()
+        .any(|known| ext.eq_ignore_ascii_case(known))
+}
