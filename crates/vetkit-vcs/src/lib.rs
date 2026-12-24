@@ -1,3 +1,6 @@
+mod submission;
+pub use submission::{Change, Manifest, Snapshot, StagedSource, Submission};
+
 use std::collections::BTreeSet;
 use std::env;
 use std::process::Command;
@@ -22,6 +25,17 @@ pub enum ChangeScope {
 pub trait VcsProvider: Send + Sync {
     fn kind(&self) -> VcsSetting;
     fn root(&self) -> &Utf8Path;
+
+    fn staged_source(&self) -> StagedSource {
+        StagedSource::Unsupported
+    }
+
+    fn submission(&self) -> Result<Submission> {
+        bail!(
+            "exact proposed submission unavailable for {:?}",
+            self.kind()
+        )
+    }
 
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
@@ -159,6 +173,14 @@ impl GitProvider {
 }
 
 impl VcsProvider for GitProvider {
+    fn staged_source(&self) -> StagedSource {
+        StagedSource::Exact
+    }
+
+    fn submission(&self) -> Result<Submission> {
+        Submission::git(&self.root)
+    }
+
     fn kind(&self) -> VcsSetting {
         VcsSetting::Git
     }
@@ -207,102 +229,6 @@ impl VcsProvider for GitProvider {
     }
 }
 
-/// Own a temporary, read-only analysis view until report snippets have been rendered.
-#[derive(Debug, Clone)]
-pub struct GitSnapshot {
-    _dir: std::sync::Arc<tempfile::TempDir>,
-    pub root: Utf8PathBuf,
-    pub paths: Vec<Utf8PathBuf>,
-}
-
-impl GitSnapshot {
-    pub fn staged(
-        git_root: &Utf8Path,
-        project: &Utf8Path,
-        filter: &vetkit_core::PathFilter,
-    ) -> Result<Self> {
-        // Raw records carry immutable blob IDs. Neither checkout filters nor subsequent
-        // working-tree edits should affect the contents of a staged check.
-        let raw = run_vcs_cmd(
-            "git",
-            git_root,
-            &[
-                "diff",
-                "--cached",
-                "--raw",
-                "--no-abbrev",
-                "--no-renames",
-                "-z",
-                "--diff-filter=AMTU",
-            ],
-        )?;
-        let dir = tempfile::tempdir()?;
-        let root = Utf8PathBuf::try_from(dir.path().to_path_buf())?;
-        let mut paths = Vec::new();
-        let mut records = raw.split_terminator('\0');
-        while let Some(header) = records.next() {
-            let rel = Utf8Path::new(records.next().context("missing staged path")?);
-            anyhow::ensure!(
-                rel.as_std_path()
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_))),
-                "invalid staged path {rel}"
-            );
-            let full = git_root.join(rel);
-            let Ok(path) = full.strip_prefix(project) else {
-                continue;
-            };
-            if !filter.matches(path) {
-                continue;
-            }
-            let mut fields = header.split_whitespace();
-            let mode = fields.nth(1).context("missing staged mode")?;
-            let oid = fields.nth(1).context("missing staged object")?;
-            anyhow::ensure!(fields.next() != Some("U"), "unmerged staged path {path}");
-            if mode == "160000" {
-                continue;
-            }
-            copy_index_blob(git_root, &root, path, mode, oid)?;
-            paths.push(path.to_path_buf());
-        }
-        Ok(Self {
-            _dir: std::sync::Arc::new(dir),
-            root,
-            paths,
-        })
-    }
-
-    /// Include unchanged graph inputs without adding them to the requested paths.
-    pub fn include_manifests(
-        &self,
-        git_root: &Utf8Path,
-        project: &Utf8Path,
-        filter: &vetkit_core::PathFilter,
-        is_manifest: impl Fn(&Utf8Path) -> bool,
-    ) -> Result<()> {
-        let selected: BTreeSet<_> = self.paths.iter().map(Utf8PathBuf::as_path).collect();
-        let index = run_vcs_cmd("git", git_root, &["ls-files", "--stage", "-z"])?;
-        for record in index.split_terminator('\0') {
-            let (header, rel) = record.split_once('\t').context("missing index path")?;
-            let full = git_root.join(rel);
-            let Ok(path) = full.strip_prefix(project) else {
-                continue;
-            };
-            if !is_manifest(path) || selected.contains(path) || !filter.matches(path) {
-                continue;
-            }
-            let mut fields = header.split_whitespace();
-            let mode = fields.next().context("missing index mode")?;
-            let oid = fields.next().context("missing index object")?;
-            anyhow::ensure!(fields.next() == Some("0"), "unmerged manifest {path}");
-            if mode != "160000" {
-                copy_index_blob(git_root, &self.root, path, mode, oid)?;
-            }
-        }
-        Ok(())
-    }
-}
-
 fn copy_index_blob(
     git_root: &Utf8Path,
     root: &Utf8Path,
@@ -311,17 +237,10 @@ fn copy_index_blob(
     oid: &str,
 ) -> Result<()> {
     anyhow::ensure!(
-        path.as_std_path()
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_))),
-        "invalid index path {path}"
-    );
-    anyhow::ensure!(
         matches!(mode, "100644" | "100755"),
         "unsupported staged file mode {mode} for {path}"
     );
     let dest = root.join(path);
-    std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
     let output = std::fs::File::create_new(&dest)?;
     let status = Command::new("git")
         .current_dir(git_root)
@@ -350,6 +269,10 @@ impl PerforceProvider {
 }
 
 impl VcsProvider for PerforceProvider {
+    fn staged_source(&self) -> StagedSource {
+        StagedSource::LocalPaths
+    }
+
     fn kind(&self) -> VcsSetting {
         VcsSetting::Perforce
     }
@@ -477,6 +400,10 @@ impl LoreProvider {
 }
 
 impl VcsProvider for LoreProvider {
+    fn staged_source(&self) -> StagedSource {
+        StagedSource::LocalPaths
+    }
+
     fn kind(&self) -> VcsSetting {
         VcsSetting::Lore
     }
@@ -491,13 +418,7 @@ impl VcsProvider for LoreProvider {
             ChangeScope::SinceRef(rev) => vec!["diff", "--name-only", rev.as_str()],
         };
         let out = run_vcs_cmd(&self.bin, &self.root, &args)?;
-        let files: BTreeSet<Utf8PathBuf> = out
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(|line| Utf8PathBuf::from(line.split_whitespace().last().unwrap_or(line)))
-            .collect();
-        Ok(files.into_iter().collect())
+        parse_lore_paths(&out, scope)
     }
 
     fn prepare_for_edit(&self, abs_path: &Utf8Path) -> Result<()> {
@@ -507,9 +428,104 @@ impl VcsProvider for LoreProvider {
     }
 }
 
+fn parse_lore_paths(out: &str, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+    let mut paths = BTreeSet::new();
+    for line in out.lines().filter(|line| !line.is_empty()) {
+        let path = if matches!(scope, ChangeScope::SinceRef(_)) {
+            line
+        } else {
+            let (status, path) = line
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .context("expected Lore short status and path")?;
+            match status {
+                "D" => continue,
+                "M" | "A" | "?" | "??" => path,
+                _ => bail!("unsupported Lore status {status}"),
+            }
+        };
+        let path = Utf8Path::new(path);
+        submission::validate(path)?;
+        paths.insert(path.to_owned());
+    }
+    Ok(paths.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_selections_never_claim_exact_shelf_bytes() {
+        let root = Utf8Path::new("workspace");
+        let p4 = PerforceProvider::new(root.to_owned());
+        let lore = LoreProvider::new(root.to_owned());
+        let fs = FsProvider::new(root.to_owned());
+        for provider in [&p4 as &dyn VcsProvider, &lore] {
+            assert_eq!(provider.staged_source(), StagedSource::LocalPaths);
+            assert!(provider.submission().is_err());
+        }
+        assert_eq!(fs.staged_source(), StagedSource::Unsupported);
+        assert!(fs
+            .changed_files(&ChangeScope::SinceRef("yesterday".into()))
+            .is_err());
+        assert!(fs.submission().is_err());
+    }
+
+    #[test]
+    fn lore_retains_full_paths_and_refuses_ambiguous_records() -> Result<()> {
+        let path = "content/été asset.xml";
+        for scope in [ChangeScope::Staged, ChangeScope::WorkingTree] {
+            assert_eq!(
+                parse_lore_paths(&format!(" M {path}\r\nD removed.xml\n"), &scope)?,
+                [Utf8PathBuf::from(path)]
+            );
+            for invalid in ["M ../escape", "R old -> new", "unrecognized"] {
+                assert!(parse_lore_paths(invalid, &scope).is_err());
+            }
+        }
+        assert_eq!(
+            parse_lore_paths(path, &ChangeScope::SinceRef("ref".into()))?,
+            [Utf8PathBuf::from(path)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn offline_inventory_tracks_both_sides_of_moves_and_empty_files() -> Result<()> {
+        let root = Utf8Path::new("workspace");
+        let base = Manifest::from([
+            ("old.txt".into(), vec![1]),
+            ("edit".into(), vec![2]),
+            ("same".into(), vec![3]),
+        ]);
+        let proposed = Manifest::from([
+            ("Old.txt".into(), vec![1]),
+            ("edit".into(), vec![]),
+            ("same".into(), vec![3]),
+        ]);
+        let snapshot = Submission::from_manifests(root, base, proposed.clone())?;
+        let next = Submission::from_manifests(root, proposed, Manifest::new())?;
+        assert_eq!(snapshot.proposed_id, next.base_id);
+        assert_ne!(snapshot.base_id, snapshot.proposed_id);
+        assert_eq!(snapshot.inventory().count(), 3);
+        assert_eq!(snapshot.changes().len(), 3);
+        assert_eq!(
+            snapshot.changes()[Utf8Path::new("old.txt")],
+            Change::Deleted
+        );
+        assert_eq!(snapshot.changes()[Utf8Path::new("Old.txt")], Change::Added);
+        assert_eq!(snapshot.changes()[Utf8Path::new("edit")], Change::Modified);
+        assert_eq!(snapshot.read(Utf8Path::new("old.txt"))?, None);
+        assert_eq!(snapshot.read(Utf8Path::new("edit"))?, Some(vec![]));
+        assert!(Submission::from_manifests(
+            root,
+            Manifest::new(),
+            Manifest::from([("../escape".into(), vec![])])
+        )
+        .is_err());
+        Ok(())
+    }
 
     #[test]
     fn perforce_since_requires_an_exact_submission_before_accepting_empty_ranges() {

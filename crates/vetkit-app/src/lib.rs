@@ -1,5 +1,7 @@
 mod baseline_diff;
 mod context;
+mod run_context;
+use run_context::{prepare_run_context, RunContext};
 pub mod corpus;
 pub mod trace_summary;
 
@@ -653,27 +655,6 @@ where
     Ok(ExitCode::SUCCESS)
 }
 
-fn prepare_run_context<F>(
-    cwd: &Utf8Path,
-    options: &RuleOptions,
-    vcs_override: Option<CliVcs>,
-    build_linters: &F,
-) -> Result<(
-    VetkitConfig,
-    Utf8PathBuf,
-    Box<dyn vetkit_vcs::VcsProvider>,
-    Engine,
-)>
-where
-    F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
-{
-    let (cfg, root) = load_config_and_root(cwd, options)?;
-    let vcs_setting = vcs_override.map_or(cfg.workspace.vcs, Into::into);
-    let vcs = detect_provider(&root, vcs_setting)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    Ok((cfg, root, vcs, engine))
-}
-
 fn run_check<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
@@ -683,19 +664,36 @@ fn run_check<F>(
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root, vcs, engine) =
-        prepare_run_context(cwd, options, args.scope.vcs, build_linters)?;
+    let RunContext {
+        policy,
+        cfg,
+        root,
+        vcs,
+        engine,
+        submission,
+    } = prepare_run_context(cwd, options, &args.scope, build_linters)?;
 
+    let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
+    let baseline_root = if args.baseline.is_some() {
+        &root
+    } else {
+        policy_root
+    };
     let baseline_path = args.baseline.or_else(|| cfg.workspace.baseline.clone());
     let baseline = match baseline_path {
         Some(p) => {
-            let resolved = if p.is_absolute() { p } else { root.join(p) };
+            let resolved = if p.is_absolute() {
+                p
+            } else {
+                baseline_root.join(p)
+            };
             Some(Baseline::load(&resolved)?)
         }
         None => None,
     };
 
     let options = RunOptions {
+        submission,
         paths: args.scope.paths,
         change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
         baseline,
@@ -802,17 +800,25 @@ fn run_fix<F>(
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root, vcs, engine) =
-        prepare_run_context(cwd, options, args.scope.vcs, build_linters)?;
+    let RunContext {
+        policy,
+        cfg,
+        root,
+        vcs,
+        engine,
+        submission,
+    } = prepare_run_context(cwd, options, &args.scope, build_linters)?;
 
+    let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
     let options = RunOptions {
+        submission,
         paths: args.scope.paths,
         change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
         baseline: cfg
             .workspace
             .baseline
             .as_ref()
-            .map(|p| Baseline::load(&root.join(p)))
+            .map(|p| Baseline::load(&policy_root.join(p)))
             .transpose()?,
         apply_fixes: true,
         unsafe_fixes: args.unsafe_fixes,

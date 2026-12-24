@@ -1993,6 +1993,7 @@ name = "vetkit-vcs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "camino",
  "tempfile",
  "tracing",
