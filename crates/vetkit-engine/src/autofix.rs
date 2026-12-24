@@ -1,11 +1,60 @@
 use std::collections::{BTreeMap, HashSet};
 
-use camino::Utf8Path;
-use tracing::{debug, info_span, warn};
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::Serialize;
+use tracing::{debug, info_span};
 use vetkit_core::{Baseline, FileContext, FileMetadata, FixSafety, Linter, TextEdit, VetkitConfig};
 
 /// Default upper bound on fix passes per file to guarantee termination (Ruff pattern).
 pub const DEFAULT_MAX_FIX_PASSES: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixReason {
+    UnsafeFix,
+    OverlappingEdits,
+    InvalidEdit,
+    SyntaxRegression,
+    Oscillation,
+    PassLimit,
+    SourceChanged,
+    ReadFailed,
+    ReadOnly,
+    PreparationFailed,
+    WriteFailed,
+    PreviewUnavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixAction {
+    Skipped,
+    Deferred,
+    Refused,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FixNotice {
+    pub file: Utf8PathBuf,
+    pub action: FixAction,
+    pub reason: FixReason,
+    pub pass: Option<usize>,
+    pub rule_ids: Vec<String>,
+    pub message: String,
+}
+
+impl FixNotice {
+    pub(crate) fn refused(file: &Utf8Path, reason: FixReason, message: impl Into<String>) -> Self {
+        Self {
+            file: file.to_owned(),
+            action: FixAction::Refused,
+            reason,
+            pass: None,
+            rule_ids: Vec::new(),
+            message: message.into(),
+        }
+    }
+}
 
 /// Result of running the bounded multi-pass autofix convergence loop on a single file.
 #[derive(Debug, Clone)]
@@ -16,6 +65,7 @@ pub struct FileConvergenceResult {
     pub passes: usize,
     pub converged: bool,
     pub oscillated: bool,
+    pub notices: Vec<FixNotice>,
 }
 
 /// Filters and sorts byte-span edits so the returned list is strictly in-bounds, sorted by
@@ -106,10 +156,15 @@ pub(crate) fn converge_with_baseline(
     let mut seen_hashes = HashSet::new();
     seen_hashes.insert(blake3::hash(&current));
 
-    let mut total_edits = 0usize;
-    let mut passes = 0usize;
-    let mut changed = false;
-
+    let mut result = FileConvergenceResult {
+        final_bytes: Vec::new(),
+        changed: false,
+        edits_applied: 0,
+        passes: 0,
+        converged: false,
+        oscillated: false,
+        notices: Vec::new(),
+    };
     for pass in 1..=cap {
         let mut meta = metadata.clone();
         meta.size = current.len() as u64;
@@ -119,34 +174,22 @@ pub(crate) fn converge_with_baseline(
             current.clone(),
             meta,
         );
-        let Some(pass_edits) = collect_pass_edits(&ctx, linters, config, allow_unsafe, baseline)
+        let mut plan = PassPlan {
+            file: rel_path,
+            pass,
+            notices: &mut result.notices,
+            rules: Vec::new(),
+        };
+        let Some(edits) =
+            collect_pass_edits(&ctx, linters, config, allow_unsafe, baseline, &mut plan)
         else {
             break;
         };
-
-        if pass_edits.is_empty() {
-            return FileConvergenceResult {
-                final_bytes: current,
-                changed,
-                edits_applied: total_edits,
-                passes,
-                converged: true,
-                oscillated: false,
-            };
+        let (next, applied) = apply_edits_to_bytes(&current, &edits);
+        if next == current {
+            result.converged = true;
+            break;
         }
-
-        let (next, applied) = apply_edits_to_bytes(&current, &pass_edits);
-        if applied == 0 || next == current {
-            return FileConvergenceResult {
-                final_bytes: current,
-                changed,
-                edits_applied: total_edits,
-                passes,
-                converged: true,
-                oscillated: false,
-            };
-        }
-
         if ctx.text().is_some()
             && !std::str::from_utf8(&next).is_ok_and(|after| {
                 linters
@@ -154,46 +197,60 @@ pub(crate) fn converge_with_baseline(
                     .all(|l| l.accepts_rewrite(&ctx, after, config))
             })
         {
-            warn!(path = %rel_path, "rejecting rewrite that introduces a syntax error");
+            plan.refuse(
+                FixReason::SyntaxRegression,
+                "Rewrite introduces a syntax error",
+            );
             break;
         }
-        passes = pass;
-        total_edits += applied;
-        changed = true;
-
-        let next_hash = blake3::hash(&next);
-        if !seen_hashes.insert(next_hash) {
-            warn!(
-                path = %rel_path,
-                pass,
-                "autofix oscillation detected; halting convergence loop"
+        result.passes = pass;
+        result.edits_applied += applied;
+        result.changed = true;
+        if !seen_hashes.insert(blake3::hash(&next)) {
+            result.oscillated = true;
+            plan.refuse(
+                FixReason::Oscillation,
+                "Rewrite repeats an earlier file state",
             );
-            return FileConvergenceResult {
-                final_bytes: current,
-                changed,
-                edits_applied: total_edits,
-                passes,
-                converged: false,
-                oscillated: true,
-            };
+            break;
         }
-
         debug!(path = %rel_path, pass, applied, "autofix pass applied edits");
         current = next;
+        if pass == cap {
+            plan.refuse(
+                FixReason::PassLimit,
+                "Reached the fix pass limit before convergence",
+            );
+        }
+    }
+    result.final_bytes = current;
+    result
+}
+
+struct PassPlan<'a> {
+    file: &'a Utf8Path,
+    pass: usize,
+    notices: &'a mut Vec<FixNotice>,
+    rules: Vec<String>,
+}
+
+impl PassPlan<'_> {
+    fn record(&mut self, action: FixAction, reason: FixReason, rules: Vec<String>, message: &str) {
+        self.notices.push(FixNotice {
+            file: self.file.to_owned(),
+            pass: Some(self.pass),
+            action,
+            reason,
+            rule_ids: rules,
+            message: message.to_owned(),
+        });
     }
 
-    warn!(
-        path = %rel_path,
-        max_passes = cap,
-        "autofix failed validation or exhausted its pass budget"
-    );
-    FileConvergenceResult {
-        final_bytes: current,
-        changed,
-        edits_applied: total_edits,
-        passes,
-        converged: false,
-        oscillated: false,
+    fn refuse(self, reason: FixReason, message: &str) {
+        let mut notice = FixNotice::refused(self.file, reason, message);
+        notice.pass = Some(self.pass);
+        notice.rule_ids = self.rules;
+        self.notices.push(notice);
     }
 }
 
@@ -203,6 +260,7 @@ fn collect_pass_edits(
     config: &VetkitConfig,
     allow_unsafe: bool,
     baseline: Option<&Baseline>,
+    plan: &mut PassPlan<'_>,
 ) -> Option<Vec<TextEdit>> {
     let suppressions = super::suppressions(ctx, linters, config);
     let raw = linters
@@ -213,12 +271,26 @@ fn collect_pass_edits(
     if let Some(base) = baseline {
         base.filter(&mut kept);
     }
-    let groups = kept
-        .into_iter()
-        .filter_map(|d| d.fix)
-        .filter(|fix| allow_unsafe || fix.safety == FixSafety::Safe)
-        .map(|fix| fix.edits);
-    select_groups(ctx, groups)
+    let mut groups = Vec::new();
+    let mut skipped = std::collections::BTreeSet::new();
+    for diagnostic in kept {
+        if let Some(fix) = diagnostic.fix {
+            if allow_unsafe || fix.safety == FixSafety::Safe {
+                groups.push((diagnostic.rule_id, fix.edits));
+            } else {
+                skipped.insert(diagnostic.rule_id);
+            }
+        }
+    }
+    if !skipped.is_empty() {
+        plan.record(
+            FixAction::Skipped,
+            FixReason::UnsafeFix,
+            skipped.into_iter().collect(),
+            "Unsafe fixes require --unsafe-fixes",
+        );
+    }
+    select_groups(ctx, groups, plan)
 }
 
 fn valid_edit_range(span: vetkit_core::Span, len: usize, text: Option<&str>) -> bool {
@@ -230,18 +302,33 @@ fn valid_edit_range(span: vetkit_core::Span, len: usize, text: Option<&str>) -> 
 /// Reject malformed groups. Defer a whole competing fix to the next pass.
 fn select_groups(
     ctx: &FileContext,
-    groups: impl IntoIterator<Item = Vec<TextEdit>>,
+    groups: impl IntoIterator<Item = (String, Vec<TextEdit>)>,
+    plan: &mut PassPlan<'_>,
 ) -> Option<Vec<TextEdit>> {
     let mut selected = BTreeMap::<usize, TextEdit>::new();
-    for mut group in groups {
+    for (rule, mut group) in groups {
         group.sort_by_key(|e| e.span.start);
         if group
             .iter()
             .any(|e| !valid_edit_range(e.span, ctx.bytes.len(), ctx.text()))
-            || group.windows(2).any(|pair| {
-                pair[0].span.end > pair[1].span.start || pair[0].span.start == pair[1].span.start
-            })
         {
+            plan.record(
+                FixAction::Refused,
+                FixReason::InvalidEdit,
+                vec![rule],
+                "Invalid byte range or UTF-8 boundary",
+            );
+            return None;
+        }
+        if group.windows(2).any(|pair| {
+            pair[0].span.end > pair[1].span.start || pair[0].span.start == pair[1].span.start
+        }) {
+            plan.record(
+                FixAction::Refused,
+                FixReason::OverlappingEdits,
+                vec![rule],
+                "Edits within a single fix overlap",
+            );
             return None;
         }
         if group.iter().any(|e| {
@@ -254,7 +341,16 @@ fn select_groups(
                         other.span.end > span.start || other.span.start >= span.start
                     })
         }) {
+            plan.record(
+                FixAction::Deferred,
+                FixReason::OverlappingEdits,
+                vec![rule],
+                "Competing fix overlaps a selected edit. Recheck on the next pass",
+            );
             continue;
+        }
+        if !plan.rules.contains(&rule) {
+            plan.rules.push(rule);
         }
         selected.extend(group.into_iter().map(|edit| (edit.span.start, edit)));
     }
@@ -263,12 +359,28 @@ fn select_groups(
 
 #[cfg(test)]
 mod proptests {
-    use camino::Utf8PathBuf;
+
     use proptest::prelude::*;
     use vetkit_core::Span;
     use vetkit_files::FilesLinter;
 
     use super::*;
+
+    fn select_groups(
+        ctx: &FileContext,
+        groups: impl IntoIterator<Item = Vec<TextEdit>>,
+    ) -> Option<Vec<TextEdit>> {
+        super::select_groups(
+            ctx,
+            groups.into_iter().map(|g| ("test".into(), g)),
+            &mut PassPlan {
+                file: Utf8Path::new("x"),
+                pass: 1,
+                notices: &mut vec![],
+                rules: vec![],
+            },
+        )
+    }
 
     fn arb_edit(max_len: usize) -> impl Strategy<Value = TextEdit> {
         (0..=max_len + 4, 0..=max_len + 4, "[a-z\n ]{0,4}").prop_map(|(a, b, repl)| TextEdit {

@@ -269,6 +269,12 @@ struct CheckArgs {
     stats: bool,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum FixFormat {
+    Human,
+    Agent,
+}
+
 #[derive(Debug, Args)]
 struct GateArgs {
     /// Minimum severity that causes a non-zero exit code (overrides `policy.fail_on_severity`).
@@ -285,6 +291,7 @@ struct GateArgs {
 }
 
 #[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)] // Independent CLI switches.
 struct FixArgs {
     #[command(flatten)]
     scope: SharedScopeArgs,
@@ -296,6 +303,14 @@ struct FixArgs {
     /// Show what would be fixed without modifying files.
     #[arg(long)]
     dry_run: bool,
+
+    /// Preview a unified diff without writing files. Implies --dry-run.
+    #[arg(long)]
+    diff: bool,
+
+    /// Agent output includes unified diffs during dry runs.
+    #[arg(long, value_enum, default_value = "human")]
+    format: FixFormat,
 
     /// Print run telemetry statistics.
     #[arg(long)]
@@ -432,7 +447,23 @@ where
         }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
         Commands::Check(args) => run_check(&cwd, cfg_arg, args, build_linters),
-        Commands::Fix(args) => run_fix(&cwd, cfg_arg, args, build_linters),
+        Commands::Fix(args) => {
+            let agent = matches!(args.format, FixFormat::Agent);
+            let dry_run = args.dry_run || args.diff;
+            match run_fix(&cwd, cfg_arg, args, build_linters) {
+                Err(error) if agent => {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "schema_version":"vetkit.fix.v1", "dry_run":dry_run,
+                            "files":[], "notices":[], "error":format!("{error:#}")
+                        })
+                    );
+                    Ok(ExitCode::from(2))
+                }
+                result => result,
+            }
+        }
     }
 }
 
@@ -784,44 +815,97 @@ where
             .transpose()?,
         apply_fixes: true,
         unsafe_fixes: args.unsafe_fixes,
-        dry_run: args.dry_run,
+        dry_run: args.dry_run || args.diff,
+        preview_diff: args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent)),
         ..RunOptions::default()
     };
 
-    let result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
-    result.metrics.flush_if_enabled(&cfg.telemetry)?;
-
-    let verb = if args.dry_run {
-        "Would apply"
+    let result = engine.run_with_fix_report(&root, &cfg, vcs.as_ref(), &options)?;
+    let refused = result
+        .fix_notices
+        .iter()
+        .filter(|n| n.action == vetkit_engine::autofix::FixAction::Refused)
+        .count();
+    let telemetry_error = if options.dry_run {
+        None
     } else {
-        "Applied"
+        result.metrics.flush_if_enabled(&cfg.telemetry).err()
     };
-    for summary in &result.fix_summaries {
-        let conv_note = if summary.oscillated {
-            " [WARNING: oscillated]"
-        } else if !summary.converged {
-            " [WARNING: did not converge]"
-        } else {
-            ""
-        };
+    if matches!(args.format, FixFormat::Agent) {
+        let files: Vec<_> = result
+            .fix_summaries
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "file":s.rel_path, "edits":s.edits_applied, "passes":s.passes, "diff":s.diff,
+                })
+            })
+            .collect();
         println!(
-            "{verb} {} fix(es) in `{}` ({} pass(es)){conv_note}",
-            summary.edits_applied, summary.rel_path, summary.passes
+            "{}",
+            serde_json::json!({
+                "schema_version":"vetkit.fix.v1", "dry_run":options.dry_run,
+                "summary":{"files":files.len(),"edits":result.metrics.fixes_applied,"refused":refused},
+                "files":files, "notices":result.fix_notices,
+                "stats":args.stats.then_some(&result.metrics),
+                "error":telemetry_error.as_ref().map(ToString::to_string),
+            })
         );
-    }
-
-    if result.fix_summaries.is_empty() {
-        println!("No applicable fixes found.");
     } else {
-        println!(
-            "{verb} {} total fix(es) across {} file(s) in {}ms.",
-            result.metrics.fixes_applied,
-            result.fix_summaries.len(),
-            result.metrics.total_duration_ms
+        print_fix_summary(&result, options.dry_run, args.diff, refused);
+        if args.stats {
+            eprintln!("{}", serde_json::to_string_pretty(&result.metrics)?);
+        }
+        if let Some(error) = telemetry_error.as_ref() {
+            eprintln!("{error:#}");
+        }
+    }
+    Ok(if refused > 0 || telemetry_error.is_some() {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn print_fix_summary(
+    result: &vetkit_engine::RunResult,
+    dry_run: bool,
+    diff_only: bool,
+    refused: usize,
+) {
+    for notice in &result.fix_notices {
+        eprintln!(
+            "{} {:?} ({:?}) {} {}",
+            notice.file,
+            notice.action,
+            notice.reason,
+            notice.rule_ids.join(", "),
+            notice.message
         );
     }
-
-    Ok(ExitCode::SUCCESS)
+    let verb = if dry_run { "Would apply" } else { "Applied" };
+    for summary in &result.fix_summaries {
+        if let Some(diff) = &summary.diff {
+            print!("{diff}");
+        } else {
+            println!(
+                "{verb} {} fix(es) in `{}` ({} pass(es))",
+                summary.edits_applied, summary.rel_path, summary.passes
+            );
+        }
+    }
+    if !diff_only {
+        if result.fix_summaries.is_empty() && refused == 0 {
+            println!("No applicable fixes found.");
+        } else {
+            println!(
+                "{verb} {} total fix(es) across {} file(s) in {}ms.",
+                result.metrics.fixes_applied,
+                result.fix_summaries.len(),
+                result.metrics.total_duration_ms
+            );
+        }
+    }
 }
 
 fn load_config_and_root(

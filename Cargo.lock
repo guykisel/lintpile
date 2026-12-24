@@ -1889,6 +1889,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "tracing",
  "vetkit-core",
