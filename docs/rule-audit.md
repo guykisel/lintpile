@@ -39,6 +39,24 @@ The first run found nine surviving removals across six rules. Eight needed examp
 
 See the [rule portfolio review](rule-portfolio.md) for measured counterexamples, complexity tests, overlap with existing tools and criteria for retiring rules.
 
+### Does an assertion protect the branch?
+
+At `3627528` on Windows, the second alternative of [`smells/ts-tautological-assert`](../crates/vetkit-yaml/rules/ai-smells/ts-smells.yaml) matched `expect(res).toEqual(res)` on [line 42](../crates/vetkit-yaml/rules/ai-smells/tests/ts-smells.ts#L42). The `ruleid` label on line 41 made that match a test requirement.
+
+To reproduce, copy `vetkit.toml` and `crates/vetkit-yaml/rules` into a fresh directory for each row, preserving their relative paths. Blank the indicated lines in both `ts-smells.ts` and `ts-smells.unchanged.ts` to preserve line numbers and golden file agreement. From each copy, run `vetkit lint-rules crates/vetkit-yaml/rules --format json` and `vetkit test-rules crates/vetkit-yaml/rules`. Then remove only `- pattern: expect($X).toEqual($X)` from the copied `ts-smells.yaml` and rerun `test-rules`.
+
+| Lines blanked | Audit of the intact rule at `3627528` | Tests before deletion | Tests after deletion |
+| --- | --- | --- | --- |
+| None | No branch warning | 140 assertions passed | Exit 1, missing expected rule ID at line 42 |
+| 41 | No branch warning | 139 passed | 139 passed |
+| 41 and 42 | `rule-audit/branch-witness` for `any[2]` | 139 passed | 139 passed |
+
+All three audits exited 0. The labeled `toBe` call at line 40 exercised the same rule in every run. Its assertion could not detect the loss of `toEqual`.
+
+When repeating this experiment, record the revision and compare the warnings separately from the assertion counts. An audit that reports `branch-unasserted` in the second row supersedes the historical “No branch warning” result. The deletion can still pass the tests.
+
+Credit a positive only when it passes originally and fails after deletion for the same rule, fixture and target line. Check all eligible fixtures before concluding that only unlabeled matches changed. A change in diagnostic details alone may leave a labeled assertion passing. Unchanged diagnostics can also mean another alternative covers the same input. A variant that fails to compile gets `branch-invalid` and supplies no coverage evidence.
+
 ## Two observed failures
 
 On the dirty Windows worktree at cd985d9, a text inventory of the 26 YAML rule IDs under rules found at least one positive and one negative directive naming each ID. This counts references only. The following probes used the debug CLI, isolated temporary files, VCS disabled and uncached checks.
