@@ -1,5 +1,7 @@
 # Challenging a rule
 
+Follow the [rule priorities](principles.md#prioritize-gaps-in-coverage) when selecting comparisons. Show where an existing analyzer succeeds and where the proposed check adds coverage.
+
 Start with an observable claim. For example, a Python debugger rule should identify calls to the builtin and leave comments, strings, methods and unrelated local bindings alone. Distinguish syntactic resemblance from resolved identity.
 
 ## Choose evidence by failure mode

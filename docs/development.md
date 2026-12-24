@@ -1,5 +1,7 @@
 # Developing Vetkit
 
+Apply the [project principles](principles.md) during design, implementation and review. Identify which assumptions about the project or environment your tests exercise.
+
 ## Development checks
 
 Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](benchmarking.md) for sample setup and text checks.
