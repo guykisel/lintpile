@@ -49,6 +49,9 @@ jobs:
         run: cargo run --quiet --locked -p vetkit-cli -- lint-rules
       - name: Test repository sync offline
         run: python -B scripts/test_scan_repo.py
+      - name: Test release signature policy with disposable keys
+        if: runner.os == 'Linux'
+        run: python -B scripts/test_release_tag.py
       - name: Test PR safeguards offline
         run: python -B scripts/test_finish_pr.py
       - name: Check Unicode spans and snippets offline
