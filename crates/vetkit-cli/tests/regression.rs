@@ -47,6 +47,33 @@ fn command(root: &Path) -> Command {
     fixture_command(root, env!("CARGO_BIN_EXE_vetkit"))
 }
 
+#[cfg(windows)]
+#[test]
+fn absolute_scan_does_not_treat_the_drive_as_a_filename() {
+    let dir = project();
+    let input = tempdir().unwrap();
+    let file = input.path().join("sample.txt");
+    fs::write(&file, b"sample\n").unwrap();
+    let path = input.path().to_str().unwrap();
+    for mode in [vec!["--no-cache"], vec![], vec![]] {
+        let mut args = vec!["check", "--format", "json", "--shadow"];
+        args.extend(mode);
+        args.push(path);
+        let report = run(dir.path(), &args, 0);
+        let json: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(json["metrics"]["files_scanned"], 1, "{report}");
+        assert!(
+            !json["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| { d["rule_id"] == "files/cross-platform-path" }),
+            "{report}"
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"sample\n");
+    }
+}
+
 #[test]
 fn negative_rule_fixtures_require_known_rules_and_target_lines() {
     let dir = project();
