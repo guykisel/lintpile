@@ -9,12 +9,10 @@ Install Git, [mise](https://mise.jdx.dev/) and the native compiler toolchain for
 ```powershell
 mise trust
 mise install
-mise run check
-mise run test
-mise run test-rules
-mise run lint
-mise run vet
+mise run verify
 ```
+
+Use `mise run quick` for typechecking and formatting. Full verification runs check, test, test-rules, lint and vet once each. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
 
 Rust tracks stable with components listed in the [toolchain configuration](rust-toolchain.toml). Development utilities have explicit versions. Cargo uses the checkout's ignored target directory. Run `mise exec -- hk validate` to check [hook configuration](hk.pkl). Installing local Git hooks is optional with `mise exec -- hk install`. Pre-commit runs in check-only mode. Downstream users can consume the [pre-commit manifest](.pre-commit-hooks.yaml) with an installed executable.
 

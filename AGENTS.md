@@ -6,6 +6,8 @@
 
 ## 1. Fast Verification Loops (Always Run via `mise`)
 
+Use `mise run verify` for the full loop below. In restricted Windows shells where mise fails creating state at the drive root, substitute `.\scripts\mise-sandbox.cmd` for `mise` (for example, `.\scripts\mise-sandbox.cmd run quick`). This uses preinstalled tools and disables sccache for that command.
+
 Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Always execute commands through `mise`:
 
 - **Typecheck**: `mise run check` (`cargo check --workspace --all-targets`)

@@ -33,8 +33,21 @@ run = "cargo nextest run --locked --workspace"
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
 run = "cargo run --quiet --locked -p vetkit-cli -- test-rules"
 
+[tasks.quick]
+run = [{ task = "check" }, "cargo fmt --all -- --check"]
+
+[tasks.verify]
+description = "Run the required verification steps sequentially, stopping on failure"
+run = [
+  { task = "check" },
+  { task = "test" },
+  { task = "test-rules" },
+  { task = "lint" },
+  { task = "vet" },
+]
+
 [tasks.lint]
-description = "Run rustfmt, clippy, cargo-deny, vetkit rule tests, and vetkit self-check"
+description = "Check formatting, Clippy, dependencies, configuration, workflows and spelling"
 run = [
   "cargo fmt --all -- --check",
   "cargo clippy --locked --workspace --all-targets -- -D warnings",
@@ -44,9 +57,26 @@ run = [
   "actionlint",
   "arbitre .github/workflows/ci.yml",
   "typos",
-  "cargo run --quiet --locked -p vetkit-cli -- test-rules",
-  "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats",
 ]
+
+[tasks.diagnostics]
+run = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --format agent"
+
+[tasks.install-analysis]
+run = [
+  "cargo binstall --no-confirm cargo-hack@0.6.48 cargo-llvm-cov@0.9.4 cargo-semver-checks@0.52.0",
+  "rustup component add llvm-tools-preview",
+]
+
+[tasks.matrix]
+run = "cargo hack check --locked --workspace --each-feature"
+
+[tasks.coverage]
+run = "cargo llvm-cov --locked --workspace --summary-only"
+
+[tasks.semver]
+description = "Compare vetkit-core with the local origin/main ref"
+run = "cargo semver-checks -p vetkit-core --baseline-rev origin/main"
 
 [tasks.vet]
 description = "Dogfood vetkit against this repository"
