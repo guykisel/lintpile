@@ -25,6 +25,7 @@ pub struct RuleTestReport {
     pub files_tested: usize,
     pub assertions_checked: usize,
     pub fixed_files_checked: usize,
+    pub unchanged_files_checked: usize,
     pub failures: Vec<RuleTestFailure>,
 }
 
@@ -43,7 +44,8 @@ impl RuleTestReport {
 ///
 /// Companion `.fixed` convention:
 /// - For fixture `foo.rs`, if `foo.fixed.rs` exists alongside it, runs safe autofix
-///   convergence on `foo.rs` and asserts exact byte equality with `foo.fixed.rs`.
+///   convergence and requires a change matching `foo.fixed.rs` exactly.
+/// - `foo.unchanged.rs` requires the input and safe output to match it exactly.
 pub fn run_inline_rule_tests(
     test_dir: &Utf8Path,
     linters: &[Box<dyn Linter>],
@@ -114,19 +116,32 @@ fn run_single_fixture(
         .with_context(|| format!("fixture `{abs_path}` is not valid UTF-8"))?;
 
     let expectations = parse_expectations(&text);
-    let fixed_path = companion_fixed_path(abs_path);
-
+    let fixed = companion_path(abs_path, "fixed").filter(|p| p.is_file());
+    let unchanged = companion_path(abs_path, "unchanged").filter(|p| p.is_file());
     if expectations.ruleid.is_empty()
         && expectations.ok.is_empty()
-        && fixed_path.as_ref().is_none_or(|p| !p.is_file())
+        && fixed.is_none()
+        && unchanged.is_none()
     {
         return Ok(());
     }
-
     report.files_tested += 1;
+    let golden = match (fixed, unchanged) {
+        (Some(_), Some(_)) => {
+            report.failures.push(RuleTestFailure {
+                fixture: rel_path,
+                line: None,
+                message: "Choose either .fixed or .unchanged for a fixture".into(),
+            });
+            return Ok(());
+        }
+        (Some(path), None) => Some((path, true)),
+        (None, Some(path)) => Some((path, false)),
+        _ => None,
+    };
 
     let effective_cfg = apply_fixture_targets(config, &text);
-    let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes.clone());
+    let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes);
     let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg);
     verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
 
@@ -140,16 +155,8 @@ fn run_single_fixture(
         report,
     );
 
-    if let Some(fixed_golden) = fixed_path.filter(|p| p.is_file()) {
-        verify_fixed_golden(
-            abs_path,
-            &rel_path,
-            bytes,
-            &fixed_golden,
-            linters,
-            &effective_cfg,
-            report,
-        )?;
+    if let Some((path, expect_change)) = golden {
+        verify_golden(&ctx, &path, expect_change, linters, &effective_cfg, report)?;
     }
     if let Some(cases) = cases {
         cases.push((ctx, effective_cfg));
@@ -315,24 +322,41 @@ fn verify_ok_assertions(
     }
 }
 
-fn verify_fixed_golden(
-    abs_path: &Utf8Path,
-    rel_path: &Utf8Path,
-    bytes: Vec<u8>,
+fn verify_golden(
+    ctx: &FileContext,
     fixed_golden: &Utf8Path,
+    expect_change: bool,
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
     report: &mut RuleTestReport,
 ) -> Result<()> {
-    report.fixed_files_checked += 1;
+    let rel_path = &ctx.rel_path;
+    if expect_change {
+        report.fixed_files_checked += 1;
+    } else {
+        report.unchanged_files_checked += 1;
+    }
     let expected_fixed = fs::read_to_string(fixed_golden)
         .with_context(|| format!("failed to read golden file `{fixed_golden}`"))?;
+    if (ctx.bytes.as_slice() != expected_fixed.as_bytes()) != expect_change {
+        let message = if expect_change {
+            "Identical .fixed output cannot demonstrate a fix. Use .unchanged to assert preservation"
+        } else {
+            "An .unchanged companion must match the input exactly"
+        };
+        report.failures.push(RuleTestFailure {
+            fixture: rel_path.clone(),
+            line: None,
+            message: message.into(),
+        });
+        return Ok(());
+    }
     // The convergence loop computes the current byte length on every pass.
     let meta = FileMetadata::default();
     let result = converge_file_fixes(
-        abs_path,
+        &ctx.abs_path,
         rel_path,
-        bytes,
+        ctx.bytes.clone(),
         &meta,
         linters,
         config,
@@ -415,11 +439,11 @@ fn extract_rule_list(line: &str, marker: &str) -> Option<Vec<String>> {
     }
 }
 
-fn companion_fixed_path(fixture: &Utf8Path) -> Option<Utf8PathBuf> {
+fn companion_path(fixture: &Utf8Path, kind: &str) -> Option<Utf8PathBuf> {
     let stem = fixture.file_stem()?;
     let ext = fixture.extension()?;
     let parent = fixture.parent()?;
-    Some(parent.join(format!("{stem}.fixed.{ext}")))
+    Some(parent.join(format!("{stem}.{kind}.{ext}")))
 }
 
 fn is_rule_fixture_file(path: &Path) -> bool {
@@ -432,5 +456,6 @@ fn is_rule_fixture_file(path: &Path) -> bool {
         .unwrap_or_default();
     !(ext.eq_ignore_ascii_case("yaml")
         || ext.eq_ignore_ascii_case("yml")
-        || name.contains(".fixed."))
+        || name.contains(".fixed.")
+        || name.contains(".unchanged."))
 }

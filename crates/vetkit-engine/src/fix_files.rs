@@ -224,6 +224,7 @@ mod tests {
         let cfg = VetkitConfig::default();
         let options = RunOptions {
             apply_fixes: true,
+            unsafe_fixes: true,
             ..RunOptions::default()
         };
         for (competing, reason, expected) in [

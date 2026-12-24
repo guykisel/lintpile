@@ -342,7 +342,7 @@ fn suppressions_require_comments_during_check_and_fix() {
     let json: Value = serde_json::from_str(&report).unwrap();
     assert_eq!(json["findings"].as_array().unwrap().len(), 1);
     fs::write(&path, format!("{literals}{ignored}pass")).unwrap();
-    run(root, &["fix", "main.py"], 0);
+    run(root, &["fix", "--unsafe-fixes", "main.py"], 0);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         format!("{literals}{ignored}pass\n")
@@ -636,6 +636,9 @@ fn rule_edits_and_deletions_invalidate_cache() {
 
 #[path = "regression/autofix.rs"]
 mod autofix;
+
+#[path = "regression/behavior.rs"]
+mod behavior;
 
 #[test]
 fn default_fix_preserves_multiline_literals_and_debug_expressions() {
