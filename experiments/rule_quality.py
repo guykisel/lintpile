@@ -4,13 +4,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import tempfile
 import time
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
@@ -21,8 +20,15 @@ def invoke(root, *args, trace=False):
     env = dict(os.environ)
     if trace:
         env["VETKIT_LOG"] = "warn,vetkit_yaml=debug"
-    run = subprocess.run([CLI, *args], cwd=root, env=env, capture_output=True,
-                         text=True, encoding="utf-8", timeout=30)
+    run = subprocess.run(
+        [CLI, *args],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
     if run.returncode not in (0, 1):
         raise RuntimeError((args, run.returncode, run.stderr, run.stdout))
     return run
@@ -30,8 +36,7 @@ def invoke(root, *args, trace=False):
 
 def findings(root, path, trace=None):
     flags = ["--trace-perf", trace] if trace else []
-    run = invoke(root, *flags, "check", path, "--no-cache", "--format", "agent",
-                 trace=bool(trace))
+    run = invoke(root, *flags, "check", path, "--no-cache", "--format", "agent", trace=bool(trace))
     return json.loads(run.stdout)["findings"]
 
 
@@ -45,15 +50,38 @@ def mutations(root):
         raise RuntimeError((suite.stdout, suite.stderr))
     print("Baseline", suite.stdout.strip())
     cases = [
-        ("python", "pattern: $DICT[$KEY]", "pattern: $DICT[$OTHER]",
-         "py", "if key in data:\n    use(data[other])\n", "smells/python-lbyl-dict-lookup"),
-        ("csharp", "pattern: $DICT[$KEY]", "pattern: $DICT[$OTHER]",
-         "cs", "class C { void F(){ if (d.ContainsKey(k)) { Use(d[j]); } } }\n",
-         "smells/csharp-lbyl-contains-key"),
-        ("python", "pattern: assert $X == $X", "pattern: assert $X == $Y",
-         "py", "assert a == b\n", "smells/python-tautological-assert"),
-        ("ts", "pattern: console.log($$$ARGS)", "pattern: $OBJ.log($$$ARGS)",
-         "ts", "logger.log(value);\n", "smells/ts-console-log"),
+        (
+            "python",
+            "pattern: $DICT[$KEY]",
+            "pattern: $DICT[$OTHER]",
+            "py",
+            "if key in data:\n    use(data[other])\n",
+            "smells/python-lbyl-dict-lookup",
+        ),
+        (
+            "csharp",
+            "pattern: $DICT[$KEY]",
+            "pattern: $DICT[$OTHER]",
+            "cs",
+            "class C { void F(){ if (d.ContainsKey(k)) { Use(d[j]); } } }\n",
+            "smells/csharp-lbyl-contains-key",
+        ),
+        (
+            "python",
+            "pattern: assert $X == $X",
+            "pattern: assert $X == $Y",
+            "py",
+            "assert a == b\n",
+            "smells/python-tautological-assert",
+        ),
+        (
+            "ts",
+            "pattern: console.log($$$ARGS)",
+            "pattern: $OBJ.log($$$ARGS)",
+            "ts",
+            "logger.log(value);\n",
+            "smells/ts-console-log",
+        ),
     ]
     for lang, original, mutant, ext, control, rule in cases:
         path = root / "rules/ai-smells" / f"{lang}-smells.yaml"
@@ -81,7 +109,9 @@ def mutations(root):
 
 
 def loader(root):
-    write(root / "rules/sample.yaml", """id: probe/game-path
+    write(
+        root / "rules/sample.yaml",
+        """id: probe/game-path
 language: Cpp
 severity: warning
 message: Review this specific loader argument
@@ -91,7 +121,8 @@ constraints:
   PATH:
     kind: string_literal
     regex: '^"/Game/'
-""")
+""",
+    )
     cases = [
         ('LoadObject<UTexture>(nullptr, TEXT("/Game/A"));', True),
         ('LoadObject<UTexture>(nullptr,\n TEXT("/Game/A"));', True),
@@ -100,8 +131,11 @@ constraints:
     ]
     for index, (body, expected) in enumerate(cases):
         write(root / "asset.cpp", "void Load(){ " + body + " }\n")
-        seen = [(d["rule_id"], d["line"]) for d in findings(root, "asset.cpp")
-                if d["rule_id"] in ("unreal/cpp-hardcoded-game-path", "probe/game-path")]
+        seen = [
+            (d["rule_id"], d["line"])
+            for d in findings(root, "asset.cpp")
+            if d["rule_id"] in ("unreal/cpp-hardcoded-game-path", "probe/game-path")
+        ]
         print("loader", index, "expected", expected, "observed", seen)
         wanted = [("probe/game-path", 1), ("unreal/cpp-hardcoded-game-path", 1)]
         if sorted(seen) != (wanted if expected else []):
@@ -138,8 +172,9 @@ def trigger_cost(root):
         baseline = actual
         for name in ("dbg", "todo"):
             rule = f"smells/rust-{name}-macro"
-            calls = sum(e.get("ph") == "B" and e.get("args", {}).get("rule") == rule
-                        for e in events)
+            calls = sum(
+                e.get("ph") == "B" and e.get("args", {}).get("rule") == rule for e in events
+            )
             matches = [d["line"] for d in actual if d["rule_id"] == rule]
             print(variant, rule, calls, "calls", matches)
             if calls != expected or matches != [1]:
@@ -173,13 +208,20 @@ def release_comparison(root):
             if i:
                 samples[label].append(elapsed)
         variants.reverse()
+    if reference is None:
+        raise ValueError("Release comparison produced no result")
     for name in ("dbg", "todo"):
         if not any(d["rule_id"] == f"smells/rust-{name}-macro" for d in reference):
             raise ValueError(f"Missing {name} sentinel")
     print(len(reference), "identical findings")
     for label, times in samples.items():
-        print(label, "median ms", round(statistics.median(times), 2),
-              "p95 ms", round(sorted(times)[18], 2))
+        print(
+            label,
+            "median ms",
+            round(statistics.median(times), 2),
+            "p95 ms",
+            round(sorted(times)[18], 2),
+        )
 
 
 if __name__ == "__main__":
@@ -190,8 +232,11 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         project = Path(tmp)
         shutil.copytree(ROOT / "rules", project / "rules")
-        write(project / "vetkit.toml", '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
-              '[linters.yaml]\nuse_builtins=false\nrule_dirs=["rules"]\n')
+        write(
+            project / "vetkit.toml",
+            '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
+            '[linters.yaml]\nuse_builtins=false\nrule_dirs=["rules"]\n',
+        )
         if release:
             release_comparison(project)
         else:

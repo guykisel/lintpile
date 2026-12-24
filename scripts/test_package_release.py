@@ -33,7 +33,9 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             package = {"manifest_path": str(root / "Cargo.toml"), "name": "demo", "version": "1"}
-            supplements = {("demo", "1"): {"url": "https://example.org/abc/LICENSE", "text": "terms"}}
+            supplements = {
+                ("demo", "1"): {"url": "https://example.org/abc/LICENSE", "text": "terms"}
+            }
             vcs = root / ".cargo_vcs_info.json"
             vcs.write_text(json.dumps({"git": {"sha1": "abc"}}), encoding="utf-8")
             (root / "NOTICE.txt").write_text("credit", encoding="utf-8")

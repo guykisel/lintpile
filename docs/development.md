@@ -10,6 +10,7 @@ Run `mise run verify` for the standard checks. Corpus, schema and feature checks
 
 Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Use `mise` to reproduce the development environment.
 
+- **Python utilities** — Run `mise run check-python` for lint, format, type and unit checks. Follow the [tooling policy](../CONTRIBUTING.md#choosing-and-testing-tools) when adding automation.
 - **Typecheck**: `mise run check` (`cargo check --workspace --all-targets`)
 - **Unit + Property (`proptest`) + Snapshot (`insta`) Tests**: `mise run test` (`cargo nextest run --workspace`)
 - **Inline Rule Fixture Tests (`ruleid:` / `ok:` / `.fixed`)**: `mise run test-rules`

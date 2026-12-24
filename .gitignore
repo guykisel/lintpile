@@ -13,4 +13,6 @@ Thumbs.db
 .idea/
 .vscode/*.log
 __pycache__/
+/.venv/
+/.ruff_cache/
 /mutants.out*/

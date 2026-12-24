@@ -2,6 +2,7 @@
 CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 [tools]
+uv = "0.14.0"
 rust = "stable"
 gh = "2.108.0"
 ripgrep = "16.0.0"
@@ -52,16 +53,23 @@ run = [{ task = "check" }, "cargo fmt --all -- --check"]
 description = "Check one reviewed Vetkit PR and optionally squash-merge it"
 run = "python -B scripts/finish_pr.py"
 
+[tasks.check-python]
+description = "Lint, check formatting, type check and test repository utilities"
+run = [
+  "uv run --locked ruff check",
+  "uv run --locked ruff format --check",
+  "uv run --locked ty check",
+  "python -B -m unittest discover -s scripts",
+]
+
 [tasks.verify]
 description = "Run the required verification steps sequentially, stopping on failure"
 run = [
   { task = "check" },
   { task = "test" },
   { task = "test-rules" },
-  "python -B scripts/test_scan_repo.py",
-  "python -B scripts/test_package_release.py",
-  "python -B scripts/test_release_tag.py",
-  "python -B scripts/test_finish_pr.py",
+  { task = "check-python" },
+  "python -B scripts/integration_release_tag.py",
   { task = "lint" },
   { task = "vet" },
 ]

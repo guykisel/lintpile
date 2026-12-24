@@ -27,8 +27,12 @@ def release_tag(version, tag):
 
 def license_texts(package, supplements):
     directory = Path(package["manifest_path"]).parent
-    files = sorted(p for p in directory.iterdir() if p.is_file() and
-                   p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "UNLICENSE", "NOTICE")))
+    files = sorted(
+        p
+        for p in directory.iterdir()
+        if p.is_file()
+        and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "UNLICENSE", "NOTICE"))
+    )
     texts = [p.name + "\n" + p.read_text(encoding="utf-8").strip() for p in files]
     if any(not path.name.upper().startswith("NOTICE") for path in files):
         return "\n\n".join(texts)
@@ -47,13 +51,31 @@ def license_texts(package, supplements):
 
 def inventory(target, compiler):
     """Use Cargo's active normal dependency graph, excluding test and build tooling."""
-    metadata = json.loads(output("cargo", "metadata", "--locked", "--format-version", "1",
-                                 "--filter-platform", target))
+    metadata = json.loads(
+        output(
+            "cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target
+        )
+    )
     packages = {(p["name"], p["version"]): p for p in metadata["packages"]}
-    supplements = {(p["name"], p["version"]): p for p in
-                   json.loads(Path("scripts/release-licenses.json").read_bytes())}
-    tree = output("cargo", "tree", "--locked", "-p", "vetkit-cli", "--target", target,
-                  "--prefix", "depth", "--edges", "normal,no-proc-macro", "--format", "|{p}")
+    supplements = {
+        (p["name"], p["version"]): p
+        for p in json.loads(Path("scripts/release-licenses.json").read_bytes())
+    }
+    tree = output(
+        "cargo",
+        "tree",
+        "--locked",
+        "-p",
+        "vetkit-cli",
+        "--target",
+        target,
+        "--prefix",
+        "depth",
+        "--edges",
+        "normal,no-proc-macro",
+        "--format",
+        "|{p}",
+    )
     components, edges, texts = {}, {}, {}
     stack = []
     for line in tree.splitlines():
@@ -62,7 +84,7 @@ def inventory(target, compiler):
         version = version.removeprefix("v")
         package = packages[name, version]
         ref = f"pkg:cargo/{name}@{version}"
-        stack[int(depth):] = [ref]
+        stack[int(depth) :] = [ref]
         if len(stack) > 1:
             edges[stack[-2]].add(ref)
         if ref in components:
@@ -70,7 +92,10 @@ def inventory(target, compiler):
         edges[ref] = set()
         components[ref] = {
             "type": "application" if name == "vetkit-cli" else "library",
-            "bom-ref": ref, "purl": ref, "name": name, "version": version,
+            "bom-ref": ref,
+            "purl": ref,
+            "name": name,
+            "version": version,
             "licenses": [{"expression": package["license"].replace("/", " OR ")}],
         }
         if package["source"]:
@@ -78,11 +103,16 @@ def inventory(target, compiler):
             texts.setdefault(text, []).append(f"{name} {version} ({package['license']})")
     root = components.pop(next(iter(components)))
     bom = {
-        "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
-        "metadata": {"component": root, "properties": [
-            {"name": "vetkit:target", "value": target},
-            {"name": "vetkit:compiler", "value": compiler},
-        ]},
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "component": root,
+            "properties": [
+                {"name": "vetkit:target", "value": target},
+                {"name": "vetkit:compiler", "value": compiler},
+            ],
+        },
         "components": list(components.values()),
         "dependencies": [{"ref": ref, "dependsOn": sorted(deps)} for ref, deps in edges.items()],
     }
@@ -91,7 +121,9 @@ def inventory(target, compiler):
 
 
 def package(tag, dist):
-    version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"][
+        "version"
+    ]
     tag = release_tag(version, tag)
     compiler = output("rustc", "-vV")
     target = next(line.split()[1] for line in compiler.splitlines() if line.startswith("host: "))
@@ -103,15 +135,23 @@ def package(tag, dist):
         stage = Path(tmp) / base
         stage.mkdir()
         shutil.copy2(Path("target/release") / binary, stage)
-        for path in ["LICENSE-MIT", "LICENSE-APACHE", "schemas/vetkit.config.schema.json",
-                     "docs/release/README.md"]:
+        for path in [
+            "LICENSE-MIT",
+            "LICENSE-APACHE",
+            "schemas/vetkit.config.schema.json",
+            "docs/release/README.md",
+        ]:
             shutil.copy2(path, stage)
         example = Path("docs/release/vetkit.example.toml").read_text(encoding="utf-8")
         (stage / "vetkit.example.toml").write_text(
-            example.replace("../../schemas/", "./"), encoding="utf-8", newline="\n")
-        (stage / "THIRD-PARTY-NOTICES.txt").write_text(notices + "\n", encoding="utf-8", newline="\n")
-        archive = shutil.make_archive(str(dist / base), "zip" if "windows" in target else "gztar",
-                                      root_dir=tmp, base_dir=base)
+            example.replace("../../schemas/", "./"), encoding="utf-8", newline="\n"
+        )
+        (stage / "THIRD-PARTY-NOTICES.txt").write_text(
+            notices + "\n", encoding="utf-8", newline="\n"
+        )
+        archive = shutil.make_archive(
+            str(dist / base), "zip" if "windows" in target else "gztar", root_dir=tmp, base_dir=base
+        )
         test = Path(tmp) / "smoke"
         if archive.endswith(".zip"):
             with zipfile.ZipFile(archive) as z:
