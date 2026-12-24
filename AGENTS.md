@@ -86,6 +86,12 @@ Use Nimbalyst's built-in tracker (`LIN-*`) as the primary engineering queue for 
 3. **Keep status & commits linked**: Move items to `in_progress` when starting, update them when finished or blocked (`tracker_update`), link items in chat as `[LIN-123](nimbalyst://LIN-123)`, and include `Closes LIN-123` (or `Refs LIN-123`) in commit messages.
 4. **GitHub Issues**: Reserve GitHub Issues for public/external reports; import external GitHub issues into Nimbalyst via `tracker_importer_search` / `tracker_import` when working on them.
 
+### Coordinating concurrent sessions
+
+- **Find existing work first.** Search the tracker by outcome, including completed items, and check open PRs and recent merges. When sessions overlap, compare `git worktree list` with `git -C <path> status --short` and `git diff --name-only origin/main...<branch>`. Inspect relevant hunks and shared interfaces. Separate sections of one file can proceed independently.
+- **Make ownership visible.** Reuse the matching item, link your session and record the branch, outcome and affected paths or symbols in one line when starting. Recheck the item and its linked sessions before editing. If two sessions picked the same work, the earlier active claim leads. The other session should take a disjoint part or report the overlap. Check live diffs before taking over a stale claim.
+- **Recheck when scope changes and before pushing.** If another session owns the same behavior or lines, sequence the changes through the tracker and continue independent work. On pause or handoff, leave the branch or PR, verification state and remaining step on the item. Reuse those results when the inputs still match.
+
 ## 6. Automatic pull request workflow
 
 For completed changes you own in `guykisel/vetkit`, carry the work through merge by default. Respect any request to pause, keep a draft or work locally. Leave unrelated PRs and other sessions' work alone.
