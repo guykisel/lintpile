@@ -28,10 +28,10 @@ Each case below used `fix` without the unsafe flag. The CLI reported success. Py
 
 | Original | Output or effect | Rule source |
 |---|---|---|
-| `x = breakpoint()` | `x = pass` | [Python](../rules/ai-smells/python-smells.yaml) |
-| `let pair = dbg!(1, 2);` | `let pair = 1, 2;` | [Rust](../rules/ai-smells/rust-smells.yaml) |
-| `2 * dbg!(1 + 2)` | `2 * 1 + 2` evaluates to 4 instead of 6 | [Rust](../rules/ai-smells/rust-smells.yaml) |
-| `if (active) debugger; else go();` | The required consequent disappeared, leaving an invalid branch | [TypeScript](../rules/ai-smells/ts-smells.yaml) |
+| `x = breakpoint()` | `x = pass` | [Python](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) |
+| `let pair = dbg!(1, 2);` | `let pair = 1, 2;` | [Rust](../crates/vetkit-yaml/rules/ai-smells/rust-smells.yaml) |
+| `2 * dbg!(1 + 2)` | `2 * 1 + 2` evaluates to 4 instead of 6 | [Rust](../crates/vetkit-yaml/rules/ai-smells/rust-smells.yaml) |
+| `if (active) debugger; else go();` | The required consequent disappeared, leaving an invalid branch | [TypeScript](../crates/vetkit-yaml/rules/ai-smells/ts-smells.yaml) |
 | Two spaces before a newline inside a Python triple-quoted string | Both characters disappeared from the string value | [File hygiene](../crates/vetkit-files/src/lib.rs) |
 
 Disable those structural rewrites until they handle the matched context. Merely labeling invalid edits unsafe still exposes them to opt-in users. Treat whitespace edits inside literals or unknown formats conservatively. Even a standalone debugger call can evaluate arguments or invoke a custom hook. Follow [Ruff's applicability model](https://docs.astral.sh/ruff/linter/#fix-safety) when deciding which behavior changes require explicit opt-in.
@@ -71,7 +71,7 @@ For Perforce, test tagged output and depot-to-local mapping against [p4 where](h
 | A suppression directive inside a Python string hid a real diagnostic. | [Suppression parsing](../crates/vetkit-core/src/suppression.rs) searches whole lines. Parse comment tokens where possible and define a restricted fallback for unsupported languages. Test strings, comments, unused suppressions and workspace findings. |
 | A malformed confidence value activated an Unreal-gated Python rule in a project with no Unreal target. | The [YAML loader](../crates/vetkit-yaml/src/lib.rs) defaults the entire metadata envelope on a deserialization error. Return a configuration error with file, rule and field. Reject duplicate IDs within a layer and document intentional local overrides. |
 | A misspelled policy key was silently ignored. Two parents extending a common base were rejected as a cycle. | Validate unknown keys and version expressions. In [config loading](../crates/vetkit-core/src/config.rs), distinguish the active recursion stack from memoized parents and normalize paths. Test diamonds, aliases and true cycles. |
-| A space between `expect` and its opening parenthesis suppressed the TypeScript tautology finding. | The [literal trigger](../rules/ai-smells/ts-smells.yaml) requires adjacent punctuation. Use necessary tokens only. Differentially compare matching with prefilters on and off over whitespace and comment variants. |
+| A space between `expect` and its opening parenthesis suppressed the TypeScript tautology finding. | The [literal trigger](../crates/vetkit-yaml/rules/ai-smells/ts-smells.yaml) requires adjacent punctuation. Use necessary tokens only. Differentially compare matching with prefilters on and off over whitespace and comment variants. |
 | A nonexistent explicit file and a missing fixture directory both returned success with zero work. | Surface explicit input errors and report skipped or unreadable paths. Reject empty suites in CI. Keep a genuinely empty Git diff successful. [Discovery](../crates/vetkit-engine/src/lib.rs) and [fixture runner](../crates/vetkit-engine/src/rule_tests.rs) need separate tests. |
 
 The project already has a useful split between severity, confidence and category. An error in the smell category can legitimately exit 0 under default policy. Include the effective gate result and reason in agent output so automation can distinguish advisory findings, incomplete scans and blocking failures. Snapshot stable fields separately from elapsed time.
@@ -89,7 +89,7 @@ The project already has a useful split between severity, confidence and category
 
 The [workflow](../.github/workflows/ci.yml) already exercises two operating systems, uncached self-checks and a separate Kani job. Add locked Cargo invocations, dependency policy checks from [deny configuration](../deny.toml), schema drift detection and a reduced-feature build. Keep doc tests if switching CI to nextest. Use read-only contents permissions by default, pin external actions to reviewed full commit SHAs, set job timeouts and cancel superseded PR runs. [GitHub's workflow guidance](https://docs.github.com/en/actions/reference/security/secure-use) covers action pinning and token permissions.
 
-**Separate binary delivery from registry publication.** Building in the monorepo works. An offline `cargo package --allow-dirty -p vetkit-files` inspection failed because the internal app dependency lacks a version. The YAML package file list omitted all eight embedded rule sources, which live above the crate directory.
+**Separate binary delivery from registry publication.** Building in the monorepo works. An offline `cargo package --allow-dirty -p vetkit-files` inspection failed because the internal app dependency lacks a version. The YAML package file list omitted all eight embedded rule sources, which then lived above the crate directory. The sources have since [moved into the crate](../crates/vetkit-yaml/rules).
 
 1. For the shortest path to binary distribution, build locked releases, record checksums and license notices, then exercise rules, check and dry-run in an empty directory with no companion rules. Verify the Windows runtime requirements on a clean machine.
 2. For registry distribution, give internal [path dependencies compatible versions](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#multiple-locations), package rule sources inside a crate, and verify extracted archives in dependency order. Include the declared license texts. CI should test each published artifact outside the workspace.

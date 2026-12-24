@@ -82,4 +82,4 @@ See [Cargo vendoring](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html
 
 ## Registry status
 
-Internal workspace dependencies declare versions and inherit the `MIT OR Apache-2.0` license identifier. Publication still needs registry availability in dependency order, verification of notices in each archive and packaged YAML sources. The embedded files are currently outside the YAML crate directory. Review `cargo package --list` through mise and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).
+Internal workspace dependencies declare versions and inherit the `MIT OR Apache-2.0` license identifier. Publication still needs registry availability in dependency order, verification of notices in each archive and checks of the packaged sources. The [embedded YAML](../crates/vetkit-yaml/rules) lives inside the crate. Review `mise exec -- cargo package --list -p vetkit-yaml` and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).

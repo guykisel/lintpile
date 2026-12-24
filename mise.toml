@@ -32,11 +32,11 @@ run = "cargo nextest run --locked --workspace"
 
 [tasks.test-rules]
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
-run = "cargo run --quiet --locked -p vetkit-cli -- test-rules"
+run = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-yaml/rules"
 
 [tasks.lint-rules]
 description = "Audit effective YAML rules and their fixtures"
-run = "cargo run --quiet --locked -p vetkit-cli -- lint-rules"
+run = "cargo run --quiet --locked -p vetkit-cli -- lint-rules crates/vetkit-yaml/rules"
 
 [tasks.test-rule-quality]
 description = "Verify seeded mutations, loader syntax and trigger evaluation counts"

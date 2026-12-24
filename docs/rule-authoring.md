@@ -6,6 +6,8 @@ Use YAML for local syntax and Rust for binary formats, metadata, workspace graph
 
 Run `mise run lint-rules` or `vetkit lint-rules tests --format json` for a private project whose fixtures live under tests. Review the [rule audit examples](rule-audit.md) before trusting a passing fixture. Test a positive case without its annotation and isolate it from unrelated triggers.
 
+Keep YAML packs and their adjacent `tests/` fixtures in [vetkit-yaml](../crates/vetkit-yaml/rules). This includes Unreal C++ patterns so YAML-only builds can embed them independently of the native Unreal linter. The `project/` pack is loaded only by the repository configuration. Consumer projects still default to `rules/`.
+
 Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with literal triggers enabled and bypassed on a second copy with directive text masked. A rule name in a comment can otherwise make a broken trigger pass. Keep each tricky positive in its own file when another example could supply the trigger. The comparison works at file scope and both modes can still agree on an incorrect answer.
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.

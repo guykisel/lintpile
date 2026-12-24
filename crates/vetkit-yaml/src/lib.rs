@@ -27,39 +27,39 @@ pub const RULE_AI_PLACEHOLDER_COMMENT: &str = "smells/ai-placeholder-comment";
 const BUILTIN_RULE_FILES: &[(&str, &str)] = &[
     (
         "ai-smells/rust-smells.yaml",
-        include_str!("../../../rules/ai-smells/rust-smells.yaml"),
+        include_str!("../rules/ai-smells/rust-smells.yaml"),
     ),
     (
         "ai-smells/cpp-smells.yaml",
-        include_str!("../../../rules/ai-smells/cpp-smells.yaml"),
+        include_str!("../rules/ai-smells/cpp-smells.yaml"),
     ),
     (
         "ai-smells/csharp-smells.yaml",
-        include_str!("../../../rules/ai-smells/csharp-smells.yaml"),
+        include_str!("../rules/ai-smells/csharp-smells.yaml"),
     ),
     (
         "ai-smells/python-smells.yaml",
-        include_str!("../../../rules/ai-smells/python-smells.yaml"),
+        include_str!("../rules/ai-smells/python-smells.yaml"),
     ),
     (
         "ai-smells/js-smells.yaml",
-        include_str!("../../../rules/ai-smells/js-smells.yaml"),
+        include_str!("../rules/ai-smells/js-smells.yaml"),
     ),
     (
         "ai-smells/ts-smells.yaml",
-        include_str!("../../../rules/ai-smells/ts-smells.yaml"),
+        include_str!("../rules/ai-smells/ts-smells.yaml"),
     ),
     (
         "ai-smells/bash-smells.yaml",
-        include_str!("../../../rules/ai-smells/bash-smells.yaml"),
+        include_str!("../rules/ai-smells/bash-smells.yaml"),
     ),
     (
         "ai-smells/lua-smells.yaml",
-        include_str!("../../../rules/ai-smells/lua-smells.yaml"),
+        include_str!("../rules/ai-smells/lua-smells.yaml"),
     ),
     (
         "unreal/unreal-cpp.yaml",
-        include_str!("../../../rules/unreal/unreal-cpp.yaml"),
+        include_str!("../rules/unreal/unreal-cpp.yaml"),
     ),
 ];
 

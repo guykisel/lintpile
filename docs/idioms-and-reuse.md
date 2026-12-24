@@ -19,7 +19,7 @@ Expect 11 passing assertions and three intentional findings. For another project
 | [Python indexed copy](../examples/idioms/idiom-rules/python.yaml) | For ordinary distinct lists, [extend](https://docs.python.org/3/tutorial/datastructures.html) expresses the operation directly | The source and destination may alias. Iteration, indexing, side effects and the final loop variable can differ. The sample skips extra body statements and offset indexing |
 | [Unity sidecar path](../examples/idioms/asset_paths.py) | The local helper keeps the original extension, so rock.png becomes rock.png.meta | Matches one spelling of a Python path construction. The helper recommendation is manually curated. The sample assumes a local asset file |
 
-The existing [C#](../rules/ai-smells/csharp-smells.yaml) and [Python](../rules/ai-smells/python-smells.yaml) packs also cover repeated lookups. Review edge cases such as a present dictionary key with a null value. A successful lookup and a non-null value are distinct conditions.
+The existing [C#](../crates/vetkit-yaml/rules/ai-smells/csharp-smells.yaml) and [Python](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) packs also cover repeated lookups. Review edge cases such as a present dictionary key with a null value. A successful lookup and a non-null value are distinct conditions.
 
 ## What the current clone check finds
 

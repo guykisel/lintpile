@@ -16,7 +16,7 @@ Keep declarative AST rules for local syntax and native packs for metadata, binar
 
 ### When to revisit YAML
 
-The [JavaScript console rule](../rules/ai-smells/js-smells.yaml) already nests several matchers to exclude locally declared names. If another rule needs the same scope analysis, implement it once in Rust. Keep loops, mutable state and custom control flow out of YAML.
+The [JavaScript console rule](../crates/vetkit-yaml/rules/ai-smells/js-smells.yaml) already nests several matchers to exclude locally declared names. If another rule needs the same scope analysis, implement it once in Rust. Keep loops, mutable state and custom control flow out of YAML.
 
 Revisit scripting if several packs need reusable helpers that are awkward to express as structural patterns. Compare Python authoring that emits existing rule data with an embedded Lua runtime. Require equivalent diagnostics on the same golden fixtures, measure startup and distribution costs, and define runtime limits for executable rules. Loading executable rules must require explicit trust from the caller. Scanning a repository must never opt into running its scripts.
 
