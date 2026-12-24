@@ -29,8 +29,9 @@ def license_texts(package, supplements):
     directory = Path(package["manifest_path"]).parent
     files = sorted(p for p in directory.iterdir() if p.is_file() and
                    p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "UNLICENSE", "NOTICE")))
+    texts = [p.name + "\n" + p.read_text(encoding="utf-8").strip() for p in files]
     if any(not path.name.upper().startswith("NOTICE") for path in files):
-        return "\n\n".join(p.name + "\n" + p.read_text(encoding="utf-8").strip() for p in files)
+        return "\n\n".join(texts)
     name = package["name"]
     # The three ast-grep crates share one upstream license and revision.
     key = "ast-grep-core" if name in ("ast-grep-config", "ast-grep-language") else name
@@ -40,7 +41,8 @@ def license_texts(package, supplements):
     revision = json.loads((directory / ".cargo_vcs_info.json").read_bytes())["git"]["sha1"]
     if f"/{revision}/" not in entry["url"]:
         raise ValueError(f"Review changed source revision for {name}")
-    return entry["url"] + "\n" + entry["text"]
+    texts.append(entry["url"] + "\n" + entry["text"])
+    return "\n\n".join(texts)
 
 
 def inventory(target, compiler):
