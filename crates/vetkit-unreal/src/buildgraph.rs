@@ -91,6 +91,31 @@ fn validate_buildgraph_doc(ctx: &FileContext, doc: &Document<'_>) -> Vec<Diagnos
     diagnostics
 }
 
+// Descendants are in document order. Skip the entire byte range of a disabled
+// element without climbing the ancestor chain for every task. Preserve the
+// existing treatment of nonliteral conditions until we have invocation inputs.
+fn graph_elements<'a, 'input: 'a>(
+    root: Node<'a, 'input>,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    let mut skip_until = 0;
+    root.descendants()
+        .filter(Node::is_element)
+        .filter(move |elem| {
+            let range = elem.range();
+            if range.start < skip_until {
+                return false;
+            }
+            if elem
+                .attribute("If")
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("false"))
+            {
+                skip_until = range.end;
+                return false;
+            }
+            true
+        })
+}
+
 fn collect_graph_entities(
     ctx: &FileContext,
     root: Node<'_, '_>,
@@ -100,7 +125,7 @@ fn collect_graph_entities(
     external_tags: &mut HashSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for elem in root.descendants().filter(Node::is_element) {
+    for elem in graph_elements(root) {
         let tag = elem.tag_name().name();
         if tag == "Tag" || tag == "Expand" {
             if let Some(name) = elem.attribute("Name") {
@@ -181,7 +206,7 @@ fn collect_inner_tag_outputs(
     node_idx: usize,
     tag_producers: &mut HashMap<String, Vec<usize>>,
 ) {
-    for child in node_elem.descendants().filter(Node::is_element) {
+    for child in graph_elements(node_elem) {
         if let Some(tag_attr) = child.attribute("Tag") {
             for t in split_semicolon_list(tag_attr) {
                 tag_producers
@@ -382,6 +407,64 @@ mod tests {
     use vetkit_core::{FileContext, UnrealLinterConfig};
 
     use super::*;
+
+    fn check(xml: &str) -> Vec<Diagnostic> {
+        let ctx = FileContext::from_bytes(
+            "Build.xml".into(),
+            "Build.xml".into(),
+            xml.as_bytes().to_vec(),
+        );
+        check_buildgraph_file(&ctx, &UnrealLinterConfig::default())
+    }
+
+    #[test]
+    fn literal_false_matches_omitting_a_producer_or_consumer() {
+        for (producer, consumer, missing) in [
+            ("true", "true", false),
+            ("false", "true", true),
+            ("true", "false", false),
+            ("false", "false", false),
+            ("$(Enabled)", "true", false),
+        ] {
+            let xml = format!(
+                r#"<BuildGraph><Agent Name="Build" Type="Win64">
+<Node Name="Compile" If="{producer}"/>
+<Node Name="Cook" Requires="Compile" If="{consumer}"/>
+</Agent></BuildGraph>"#
+            );
+            let findings = check(&xml);
+            assert_eq!(findings.len(), usize::from(missing), "{xml}");
+            if missing {
+                assert_eq!(findings[0].rule_id, RULE_BG_UNDEFINED_REF);
+                assert!(findings[0].message.contains("Cook"));
+                assert!(findings[0].message.contains("Compile"));
+            }
+        }
+        let findings = check(
+            r#"<BuildGraph><Aggregate Name="Off" Requires="Absent" If="false"/></BuildGraph>"#,
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn inactive_subtrees_contribute_no_edges_names_or_tags() {
+        let xml = r##"<BuildGraph>
+<Agent Name="Off" Type="Win64" If=" False ">
+  <Node Name="A" Requires="B" Produces="#Asset"/>
+  <Tag Name="#External"/>
+</Agent>
+<Agent Name="On" Type="Win64">
+  <Node Name="A"><Do If="false"><Copy Tag="#Inner"/></Do><Copy Tag="#Live"/></Node>
+  <Node Name="B" Requires="A;#Asset;#Inner;#External;#Live"/>
+</Agent></BuildGraph>"##;
+        let findings = check(xml);
+        assert_eq!(findings.len(), 3, "{findings:?}");
+        for tag in ["#Asset", "#Inner", "#External"] {
+            assert!(findings
+                .iter()
+                .any(|d| d.rule_id == RULE_BG_UNDEFINED_REF && d.message.contains(tag)));
+        }
+    }
 
     #[test]
     fn valid_buildgraph_dag_produces_zero_diagnostics() {
