@@ -105,7 +105,7 @@ run = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra --only unreal-lyra-source"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra --only unreal-lyra-source --only unreal-lyra-ue6"
 
 [tasks.scan-repo]
 description = "Sync and check a GitHub owner/repo or HTTPS Git URL"
@@ -132,7 +132,7 @@ run = "cargo run --quiet --locked -p vetkit-cli -- corpus --manifest corpus/prob
 
 [tasks.corpus-samples]
 description = "Scan pinned sources installed by scripts/setup_corpus.py"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only unreal-lyra-source --only unity-bossroom --only godot-platformer --only python-flask --only cpp-catch2 --only typescript-ky --only bash-bats --only lua-socket"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only unreal-lyra-source --only unreal-lyra-ue6 --only unity-bossroom --only godot-platformer --only python-flask --only cpp-catch2 --only typescript-ky --only bash-bats --only lua-socket"
 
 [tasks.schema]
 description = "Regenerate JSON Schemas for vetkit config"
