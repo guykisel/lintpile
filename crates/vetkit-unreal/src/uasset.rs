@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use binrw::{io::Cursor, BinRead, Endian};
 use camino::Utf8Path;
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -29,6 +30,17 @@ use crate::{
 
 pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
 pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
+
+// Legacy versions decrease as fields are added. UE4 and UE5 versions increase.
+const LEGACY_CUSTOM_VERSIONS: i32 = -2;
+const LEGACY_OPTIMIZED_CUSTOM_VERSIONS: i32 = -6;
+const LEGACY_HAS_UE5_VERSION: i32 = -8;
+const UE4_GATHERABLE_TEXT: i32 = 459;
+const UE4_NAME_HASHES: i32 = 504;
+const UE4_LOCALIZATION_ID: i32 = 516;
+const UE5_SOFT_OBJECT_PATHS: i32 = 1008;
+const UE5_PACKAGE_SAVED_HASH: i32 = 1016;
+const NO_UE5_VERSION: i32 = 0;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
 const MAX_NAME_COUNT: usize = 250_000;
@@ -83,66 +95,45 @@ impl std::fmt::Display for HeaderParseError {
     }
 }
 
-struct Cursor<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    big_endian: bool,
+struct PackageReader<'a> {
+    input: Cursor<&'a [u8]>,
+    endian: Endian,
 }
 
-impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8], big_endian: bool) -> Self {
+impl<'a> PackageReader<'a> {
+    fn new(bytes: &'a [u8], endian: Endian) -> Self {
         Self {
-            bytes,
-            pos: 0,
-            big_endian,
+            input: Cursor::new(bytes),
+            endian,
         }
     }
 
+    // Only fixed-width values use BinRead. Validate lengths before consuming variable data.
+    fn read<T: for<'b> BinRead<Args<'b> = ()>>(
+        &mut self,
+        field: &'static str,
+    ) -> Result<T, HeaderParseError> {
+        T::read_options(&mut self.input, self.endian, ())
+            .map_err(|_| HeaderParseError::Truncated(field))
+    }
+
     fn read_bytes(&mut self, n: usize, field: &'static str) -> Result<&'a [u8], HeaderParseError> {
-        let end = self
-            .pos
+        let start = usize::try_from(self.input.position())
+            .map_err(|_| HeaderParseError::InvalidCount(field))?;
+        let end = start
             .checked_add(n)
             .ok_or(HeaderParseError::InvalidCount(field))?;
         let slice = self
-            .bytes
-            .get(self.pos..end)
+            .input
+            .get_ref()
+            .get(start..end)
             .ok_or(HeaderParseError::Truncated(field))?;
-        self.pos = end;
+        self.input.set_position(end as u64);
         Ok(slice)
     }
 
-    fn read_u16(&mut self, field: &'static str) -> Result<u16, HeaderParseError> {
-        let b = self.read_bytes(2, field)?;
-        let arr = [b[0], b[1]];
-        Ok(if self.big_endian {
-            u16::from_be_bytes(arr)
-        } else {
-            u16::from_le_bytes(arr)
-        })
-    }
-
-    fn read_u32(&mut self, field: &'static str) -> Result<u32, HeaderParseError> {
-        let b = self.read_bytes(4, field)?;
-        let arr = [b[0], b[1], b[2], b[3]];
-        Ok(if self.big_endian {
-            u32::from_be_bytes(arr)
-        } else {
-            u32::from_le_bytes(arr)
-        })
-    }
-
-    fn read_i32(&mut self, field: &'static str) -> Result<i32, HeaderParseError> {
-        let b = self.read_bytes(4, field)?;
-        let arr = [b[0], b[1], b[2], b[3]];
-        Ok(if self.big_endian {
-            i32::from_be_bytes(arr)
-        } else {
-            i32::from_le_bytes(arr)
-        })
-    }
-
     fn read_fstring(&mut self, field: &'static str) -> Result<String, HeaderParseError> {
-        let raw_len = self.read_i32(field)?;
+        let raw_len = self.read::<i32>(field)?;
         if raw_len == 0 {
             return Ok(String::new());
         }
@@ -165,7 +156,7 @@ impl<'a> Cursor<'a> {
             let raw = self.read_bytes(byte_len, field)?;
             let mut units = Vec::with_capacity(char_count);
             for &[b0, b1] in raw.as_chunks::<2>().0 {
-                let u = if self.big_endian {
+                let u = if self.endian == Endian::Big {
                     u16::from_be_bytes([b0, b1])
                 } else {
                     u16::from_le_bytes([b0, b1])
@@ -186,63 +177,59 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         return Err(HeaderParseError::TooShort);
     }
     let raw_tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let big_endian = match raw_tag {
-        PACKAGE_FILE_TAG_LE => false,
-        PACKAGE_FILE_TAG_SWAPPED => true,
+    let endian = match raw_tag {
+        PACKAGE_FILE_TAG_LE => Endian::Little,
+        PACKAGE_FILE_TAG_SWAPPED => Endian::Big,
         other => return Err(HeaderParseError::InvalidMagic(other)),
     };
 
-    let mut cur = Cursor::new(bytes, big_endian);
-    cur.pos = 4;
+    let mut cur = PackageReader::new(&bytes[4..], endian);
 
-    let legacy_file_version = cur.read_i32("LegacyFileVersion")?;
+    let legacy_file_version = cur.read::<i32>("LegacyFileVersion")?;
     if !(-16..0).contains(&legacy_file_version) {
         return Err(HeaderParseError::UnsupportedLegacyVersion(
             legacy_file_version,
         ));
     }
 
-    let _legacy_ue3 = cur.read_i32("LegacyUE3Version")?;
-    let file_version_ue4 = cur.read_i32("FileVersionUE4")?;
-    let file_version_ue5 = if legacy_file_version <= -8 {
-        cur.read_i32("FileVersionUE5")?
+    let _legacy_ue3 = cur.read::<i32>("LegacyUE3Version")?;
+    let file_version_ue4 = cur.read::<i32>("FileVersionUE4")?;
+    let file_version_ue5 = if legacy_file_version <= LEGACY_HAS_UE5_VERSION {
+        cur.read::<i32>("FileVersionUE5")?
     } else {
-        0
+        NO_UE5_VERSION
     };
-    let _file_version_licensee = cur.read_i32("FileVersionLicenseeUE4")?;
+    let _file_version_licensee = cur.read::<i32>("FileVersionLicenseeUE4")?;
 
     // PACKAGE_SAVED_HASH moved TotalHeaderSize ahead of the custom versions.
-    let total_header_size = if file_version_ue5 >= 1016 {
+    let total_header_size = if file_version_ue5 >= UE5_PACKAGE_SAVED_HASH {
         cur.read_bytes(20, "SavedHash")?;
-        let size = cur.read_i32("TotalHeaderSize")?;
+        let size = cur.read::<i32>("TotalHeaderSize")?;
         skip_custom_versions(&mut cur, legacy_file_version)?;
         size
     } else {
         skip_custom_versions(&mut cur, legacy_file_version)?;
-        cur.read_i32("TotalHeaderSize")?
+        cur.read::<i32>("TotalHeaderSize")?
     };
     let package_name = cur.read_fstring("PackageName")?;
-    let package_flags = cur.read_u32("PackageFlags")?;
+    let package_flags = cur.read::<u32>("PackageFlags")?;
 
     let name_count = read_bounded_count(&mut cur, "NameCount", MAX_NAME_COUNT)?;
     let name_offset = read_nonneg_offset(&mut cur, "NameOffset")?;
 
-    // UE5 >= 1008 adds SoftObjectPathsCount/Offset right after NameOffset.
-    if file_version_ue5 >= 1008 {
-        let _soft_count = cur.read_i32("SoftObjectPathsCount")?;
-        let _soft_offset = cur.read_i32("SoftObjectPathsOffset")?;
+    if file_version_ue5 >= UE5_SOFT_OBJECT_PATHS {
+        let _soft_count = cur.read::<i32>("SoftObjectPathsCount")?;
+        let _soft_offset = cur.read::<i32>("SoftObjectPathsOffset")?;
     }
 
-    // UE4 >= 516 adds LocalizationId (absent when PKG_FilterEditorOnly = 0x80000000).
     let filter_editor_only = (package_flags & 0x8000_0000) != 0;
-    if !filter_editor_only && file_version_ue4 >= 516 {
+    if !filter_editor_only && file_version_ue4 >= UE4_LOCALIZATION_ID {
         let _loc_id = cur.read_fstring("LocalizationId")?;
     }
 
-    // UE4 >= 459 adds GatherableTextDataCount/Offset.
-    if file_version_ue4 >= 459 {
-        let _gather_count = cur.read_i32("GatherableTextDataCount")?;
-        let _gather_offset = cur.read_i32("GatherableTextDataOffset")?;
+    if file_version_ue4 >= UE4_GATHERABLE_TEXT {
+        let _gather_count = cur.read::<i32>("GatherableTextDataCount")?;
+        let _gather_offset = cur.read::<i32>("GatherableTextDataOffset")?;
     }
 
     let export_count = read_bounded_count(&mut cur, "ExportCount", MAX_IMPORT_COUNT)?;
@@ -252,14 +239,14 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
 
     let names = parse_name_map(
         bytes,
-        big_endian,
+        endian,
         name_offset,
         name_count,
-        file_version_ue4 >= 504 || file_version_ue5 > 0,
+        file_version_ue4 >= UE4_NAME_HASHES || file_version_ue5 > NO_UE5_VERSION,
     );
 
     let (imported_packages, has_object_redirector) =
-        extract_imports_and_redirectors(&names, bytes, big_endian, import_offset, import_count);
+        extract_imports_and_redirectors(&names, bytes, endian, import_offset, import_count);
 
     Ok(UAssetHeader {
         legacy_file_version,
@@ -281,14 +268,14 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
 }
 
 fn skip_custom_versions(
-    cur: &mut Cursor<'_>,
+    cur: &mut PackageReader<'_>,
     legacy_file_version: i32,
 ) -> Result<(), HeaderParseError> {
-    if legacy_file_version > -2 {
+    if legacy_file_version > LEGACY_CUSTOM_VERSIONS {
         return Ok(());
     }
     let count = read_bounded_count(cur, "CustomVersionCount", MAX_CUSTOM_VERSIONS)?;
-    let entry_size = if legacy_file_version <= -6 {
+    let entry_size = if legacy_file_version <= LEGACY_OPTIMIZED_CUSTOM_VERSIONS {
         20usize
     } else {
         16usize
@@ -301,11 +288,11 @@ fn skip_custom_versions(
 }
 
 fn read_bounded_count(
-    cur: &mut Cursor<'_>,
+    cur: &mut PackageReader<'_>,
     field: &'static str,
     max: usize,
 ) -> Result<usize, HeaderParseError> {
-    let raw = cur.read_i32(field)?;
+    let raw = cur.read::<i32>(field)?;
     let n = usize::try_from(raw).map_err(|_| HeaderParseError::InvalidCount(field))?;
     if n > max {
         return Err(HeaderParseError::InvalidCount(field));
@@ -314,16 +301,16 @@ fn read_bounded_count(
 }
 
 fn read_nonneg_offset(
-    cur: &mut Cursor<'_>,
+    cur: &mut PackageReader<'_>,
     field: &'static str,
 ) -> Result<usize, HeaderParseError> {
-    let raw = cur.read_i32(field)?;
+    let raw = cur.read::<i32>(field)?;
     usize::try_from(raw).map_err(|_| HeaderParseError::InvalidCount(field))
 }
 
 fn parse_name_map(
     bytes: &[u8],
-    big_endian: bool,
+    endian: Endian,
     name_offset: usize,
     name_count: usize,
     has_hashes: bool,
@@ -331,16 +318,15 @@ fn parse_name_map(
     if name_count == 0 || name_offset >= bytes.len() {
         return Vec::new();
     }
-    let mut cur = Cursor::new(bytes, big_endian);
-    cur.pos = name_offset;
+    let mut cur = PackageReader::new(&bytes[name_offset..], endian);
     let mut names = Vec::with_capacity(name_count.min(4096));
     for _ in 0..name_count {
         let Ok(name) = cur.read_fstring("NameMapEntry") else {
             break;
         };
         if has_hashes
-            && (cur.read_u16("NonCasePreservingHash").is_err()
-                || cur.read_u16("CasePreservingHash").is_err())
+            && (cur.read::<u16>("NonCasePreservingHash").is_err()
+                || cur.read::<u16>("CasePreservingHash").is_err())
         {
             names.push(name);
             break;
@@ -353,7 +339,7 @@ fn parse_name_map(
 fn extract_imports_and_redirectors(
     names: &[String],
     bytes: &[u8],
-    big_endian: bool,
+    endian: Endian,
     import_offset: usize,
     import_count: usize,
 ) -> (BTreeSet<String>, bool) {
@@ -361,19 +347,16 @@ fn extract_imports_and_redirectors(
     let mut has_redirector = false;
 
     if import_count > 0 && import_offset > 0 && import_offset < bytes.len() {
-        let mut cur = Cursor::new(bytes, big_endian);
-        cur.pos = import_offset;
+        let mut cur = PackageReader::new(&bytes[import_offset..], endian);
         for _ in 0..import_count {
-            let Some((class_pkg_idx, class_name_idx, obj_name_idx)) =
-                read_import_name_indices(&mut cur)
-            else {
+            let Ok(entry) = cur.read::<ObjectImport>("Import") else {
                 break;
             };
             record_import_entry(
                 names,
-                class_pkg_idx,
-                class_name_idx,
-                obj_name_idx,
+                entry.class_package.index,
+                entry.class_name.index,
+                entry.object_name.index,
                 &mut imported_packages,
                 &mut has_redirector,
             );
@@ -384,17 +367,18 @@ fn extract_imports_and_redirectors(
     (imported_packages, has_redirector)
 }
 
-fn read_import_name_indices(cur: &mut Cursor<'_>) -> Option<(i32, i32, i32)> {
-    // FObjectImport core fields: ClassPackage(FName: i32+i32), ClassName(i32+i32),
-    // OuterIndex(i32), ObjectName(i32+i32).
-    let class_pkg_idx = cur.read_i32("Import.ClassPackage").ok()?;
-    let _class_pkg_num = cur.read_i32("Import.ClassPackageNum").ok()?;
-    let class_name_idx = cur.read_i32("Import.ClassName").ok()?;
-    let _class_name_num = cur.read_i32("Import.ClassNameNum").ok()?;
-    let _outer_idx = cur.read_i32("Import.OuterIndex").ok()?;
-    let obj_name_idx = cur.read_i32("Import.ObjectName").ok()?;
-    let _obj_name_num = cur.read_i32("Import.ObjectNameNum").ok()?;
-    Some((class_pkg_idx, class_name_idx, obj_name_idx))
+#[derive(BinRead)]
+struct NameRef {
+    index: i32,
+    _number: i32,
+}
+
+#[derive(BinRead)]
+struct ObjectImport {
+    class_package: NameRef,
+    class_name: NameRef,
+    _outer_index: i32,
+    object_name: NameRef,
 }
 
 fn record_import_entry(
@@ -753,25 +737,76 @@ mod tests {
     }
 
     #[test]
+    fn swapped_ue4_summary_preserves_field_errors_and_byte_order() {
+        // Encode independently of binrw and omit the UE5 word.
+        let mut bytes = PACKAGE_FILE_TAG_LE.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&(-7_i32).to_be_bytes());
+        bytes.extend_from_slice(&864_i32.to_be_bytes());
+        bytes.extend_from_slice(&522_i32.to_be_bytes());
+        assert_eq!(
+            parse_uasset_header(&bytes).unwrap_err(),
+            HeaderParseError::Truncated("FileVersionLicenseeUE4")
+        );
+        bytes.extend_from_slice(&0_i32.to_be_bytes()); // Licensee
+        bytes.extend_from_slice(&0_i32.to_be_bytes()); // Custom version count
+        bytes.extend_from_slice(&128_i32.to_be_bytes());
+        bytes.extend_from_slice(&(-2_i32).to_be_bytes()); // UTF-16 with terminator
+        bytes.extend_from_slice(&[0, b'A', 0, 0]);
+        bytes.resize(128, 0);
+        let header = parse_uasset_header(&bytes).unwrap();
+        assert_eq!(header.file_version_ue4, 522);
+        assert_eq!(header.file_version_ue5, 0);
+        assert_eq!(header.total_header_size, 128);
+        assert_eq!(header.package_name, "A");
+    }
+
+    #[derive(binrw::BinWrite)]
+    struct VersionFixture {
+        tag: u32,
+        legacy: i32,
+        ue3: i32,
+        ue4: i32,
+        ue5: i32,
+        licensee: i32,
+    }
+
+    #[test]
     fn saved_hash_precedes_header_size_and_custom_versions() {
-        // Synthetic summaries on both sides of the UE5 package layout change.
-        for version in [1015_i32, 1016, 1018] {
-            let mut bytes = PACKAGE_FILE_TAG_LE.to_le_bytes().to_vec();
-            for word in [-9, 864, 522, version, 0] {
-                bytes.extend_from_slice(&word.to_le_bytes());
+        use binrw::BinWrite;
+        use Layout::{Legacy, SavedHash};
+        #[derive(Clone, Copy)]
+        enum Layout {
+            Legacy,
+            SavedHash,
+        }
+
+        // Pin wire values independently of the parser's thresholds.
+        for (ue5, layout) in [(1015, Legacy), (1016, SavedHash), (1018, SavedHash)] {
+            let mut output = Cursor::new(Vec::new());
+            VersionFixture {
+                tag: PACKAGE_FILE_TAG_LE,
+                legacy: -9,
+                ue3: 864,
+                ue4: 522,
+                ue5,
+                licensee: 0,
             }
-            if version >= 1016 {
+            .write_le(&mut output)
+            .unwrap();
+            let mut bytes = output.into_inner();
+            let size = 512_i32.to_le_bytes();
+            if matches!(layout, SavedHash) {
                 bytes.extend_from_slice(&[0xff; 20]);
                 assert_eq!(
-                    parse_uasset_header(&bytes[..43]).unwrap_err(),
+                    parse_uasset_header(&bytes[..bytes.len() - 1]).unwrap_err(),
                     HeaderParseError::Truncated("SavedHash")
                 );
-                bytes.extend_from_slice(&512_i32.to_le_bytes());
+                bytes.extend_from_slice(&size);
             }
             bytes.extend_from_slice(&1_i32.to_le_bytes());
             bytes.extend_from_slice(&[0xab; 20]);
-            if version == 1015 {
-                bytes.extend_from_slice(&512_i32.to_le_bytes());
+            if matches!(layout, Legacy) {
+                bytes.extend_from_slice(&size);
             }
             write_fstring(&mut bytes, "/Game/Maps/Sample");
             bytes.resize(512, 0);
