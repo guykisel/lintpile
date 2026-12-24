@@ -16,6 +16,14 @@ Apply the [product requirements](requirements-review.md) to each claimed capabil
 
 Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
 
+## Parsing versioned files
+
+Prefer a maintained format reader when it supports the required versions, read limits and diagnostics. Otherwise, describe regular records with a declarative parser and keep custom code for format-specific validation. For example, the [Unreal reader](../crates/vetkit-unreal/src/uasset.rs) uses `binrw` for fixed-width imports while checking counts, offsets and string lengths itself. Validate lengths before allocating and preserve the field name in truncation errors.
+
+Name each version threshold for the feature it introduces. Keep open-ended wire versions numeric and use enums for known layout choices. The [repository rule](../rules/project/version-threshold.yaml) flags direct comparisons such as `file_version_ue5 >= 1016`. Use `file_version_ue5 >= UE5_PACKAGE_SAVED_HASH` so readers can see why the branch exists.
+
+Keep boundary cases independent of the parser. Pair literal versions with expected layouts on both sides of each change. A writer can simplify fixture construction, but retain independently encoded bytes to catch errors shared by a reader and writer.
+
 ## What qualifies as safe
 
 A safe rewrite preserves semantics, comments and literal data. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
