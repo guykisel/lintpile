@@ -17,7 +17,7 @@ Run the first command once on the agreed starting revision. Run the second on ea
 
 Snapshot creation exits 2 without replacing the destination when selected source exceeds the text-read limit. See [source coverage](../README.md#source-coverage-and-ci). Other coverage checks below still require review.
 
-After fixes, generate a fresh, **unfiltered** snapshot. Omit both the check flag `--baseline` and the configuration setting `workspace.baseline` for this scan. A filtered report omits existing allowances and would make them look resolved.
+After fixes, generate a fresh, **unfiltered** snapshot. Omit both the check flag `--baseline` and the configuration setting `workspace.baseline` for this scan. A filtered report omits existing allowances and would make them look resolved. With either filter active, `--write-baseline` exits 2 without creating or replacing the destination, even in shadow mode or when writing to a different file.
 
 ```sh
 vetkit check --shadow --write-baseline ../current.json
