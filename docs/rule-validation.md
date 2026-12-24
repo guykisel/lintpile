@@ -15,6 +15,8 @@ Start with an observable claim. For example, a Python debugger rule should ident
 | Invalid or behavior-changing fix | Test conflicting edits, refusal cases and behavior-sensitive inputs. | Check exact bytes, parse validity, stable second run and preserved behavior. |
 | Misleading corpus totals | Compare new and resolved locations, then label a sample of findings and known misses. | Report reviewed counts and selection method. Unlabeled detections cannot establish recall. |
 
+For a YAML `any` branch, check whether losing the match breaks a specific assertion. In the [TypeScript branch experiment](rule-audit.md#does-an-assertion-protect-the-branch) at `3627528`, removing the label but keeping the `toEqual` call let all 139 remaining assertions pass after branch deletion. Restoring the label made the same deletion fail at the call. Record the rule ID, fixture and line that caught the deletion.
+
 [Semgrep](https://semgrep.dev/docs/writing-rules/testing-rules) pairs expected detections and exclusions. [ast-grep](https://ast-grep.github.io/guide/test-rule.html) adds snapshots for match review. [cargo-mutants](https://mutants.rs/) challenges whether tests notice changed Rust behavior. For generated tests, minimize failures and retain them as named fixtures. Use bounded Kani proofs for small invariants such as edit ranges. State the bounds and excluded behavior.
 
 ## Static checks and proof boundaries
