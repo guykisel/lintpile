@@ -85,3 +85,13 @@ Use Nimbalyst's built-in tracker (`LIN-*`) as the primary engineering queue for 
 2. **Track discovered work automatically**: Whenever you find a bug, tech debt, missing test coverage, or a worthwhile out-of-scope rule/feature during a task, file it with `tracker_create` (`bug`, `task`, `plan`, `decision`, or `idea`) instead of leaving `TODO` comments or letting it vanish in chat.
 3. **Keep status & commits linked**: Move items to `in_progress` when starting, update them when finished or blocked (`tracker_update`), link items in chat as `[LIN-123](nimbalyst://LIN-123)`, and include `Closes LIN-123` (or `Refs LIN-123`) in commit messages.
 4. **GitHub Issues**: Reserve GitHub Issues for public/external reports; import external GitHub issues into Nimbalyst via `tracker_importer_search` / `tracker_import` when working on them.
+
+## 6. Automatic pull request workflow
+
+For completed changes you own in `guykisel/vetkit`, carry the work through merge by default. Respect any request to pause, keep a draft or work locally. Leave unrelated PRs and other sessions' work alone.
+
+1. Fetch `origin/main`. Start a focused branch from it in the session worktree. After a squash, start the next branch from the new main. Preserve dirty checkouts and divergent local branches.
+2. Run `mise run verify` and relevant specialized checks. Review the full diff against the fetched base, including new files. Commit through the editor's commit proposal when available. Push the branch normally and create or update its draft PR with scope, tests and limitations. Keep private tracker identifiers out of public text.
+3. Record the full reviewed head and base SHAs. Watch checks with `gh pr checks <number> --watch`. Read PR comments, reviews and inline threads. Address actionable feedback and repeat verification after changes. Hold when ownership is unclear, CI fails, feedback remains open, or another review is requested.
+4. Run `mise run finish-pr <number> <head> <base> --merge` automatically once ready. Omit `--merge` for read-only preflight. The helper checks the current branch, author, review state and CI, marks a draft ready and pins the squash to the reviewed head. GitHub can change between checks. On stale state, re-inspect and verify before retrying. Never bypass protections, force-push or silently discard work.
+5. Confirm the remote merge, fetch main, fast-forward a clean local main when safe and monitor push CI. Record the squash SHA in the tracker. Leave active worktrees intact. Scheduled Kani proofs are separate from PR CI.

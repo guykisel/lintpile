@@ -45,6 +45,8 @@ jobs:
         run: cargo run --quiet --locked -p vetkit-cli -- test-rules
       - name: Test repository sync offline
         run: python -B scripts/test_scan_repo.py
+      - name: Test PR safeguards offline
+        run: python -B scripts/test_finish_pr.py
       - name: Check Unicode spans and snippets offline
         run: python -B scripts/check_text.py --smoke
       - name: Dogfood vetkit on itself
