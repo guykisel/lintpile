@@ -25,9 +25,15 @@ def verify_tag(tag, commit, public_key, repo="."):
     with tempfile.TemporaryDirectory() as tmp:
         allowed = Path(tmp) / "allowed_signers"
         allowed.write_text(f'vetkit namespaces="git" {key[0]} {key[1]}\n', encoding="ascii")
-        signature = git("-c", f"gpg.ssh.allowedSignersFile={allowed.as_posix()}",
-                        "-c", "gpg.minTrustLevel=fully", "verify-tag",
-                        "--format=%(contents:signature)", oid)
+        signature = git(
+            "-c",
+            f"gpg.ssh.allowedSignersFile={allowed.as_posix()}",
+            "-c",
+            "gpg.minTrustLevel=fully",
+            "verify-tag",
+            "--format=%(contents:signature)",
+            oid,
+        )
         if not signature.startswith("-----BEGIN SSH SIGNATURE-----"):
             raise ValueError("Release tags require an SSH signature")
     return oid

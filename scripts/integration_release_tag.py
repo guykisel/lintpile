@@ -1,4 +1,4 @@
-"""Offline tests of Git's signature verification in an isolated repository."""
+"""Integration test of Git signature verification with disposable SSH keys."""
 
 import os
 import subprocess
@@ -24,8 +24,9 @@ class TagTests(unittest.TestCase):
 
             def key(name):
                 path = root / name
-                subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path],
-                               check=True)
+                subprocess.run(
+                    ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path], check=True
+                )
                 return path.with_suffix(".pub").read_text(encoding="ascii")
 
             trusted = key("trusted")
