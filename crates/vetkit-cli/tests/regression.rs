@@ -463,6 +463,60 @@ fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
 mod staged;
 
 #[test]
+fn filtered_checks_cannot_replace_or_create_baselines() {
+    let dir = project();
+    let root = dir.path();
+    let approved = root.join("approved.json");
+    fs::write(root.join("a.py"), b"breakpoint()\n").unwrap();
+    let create = [
+        "check",
+        "a.py",
+        "--shadow",
+        "--write-baseline",
+        "approved.json",
+    ];
+    run(root, &create, 0);
+    let original = fs::read(&approved).unwrap();
+    let snapshot: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(snapshot["fingerprints"].as_object().unwrap().len(), 1);
+    run(root, &create, 0);
+    assert_eq!(fs::read(&approved).unwrap(), original);
+
+    for configured in [false, true] {
+        let mut check = vec!["check", "a.py", "--format", "json"];
+        if configured {
+            fs::write(
+                root.join("vetkit.toml"),
+                "[workspace]\ncache_dir='.cache'\nbaseline='approved.json'\n",
+            )
+            .unwrap();
+        } else {
+            check.extend(["--baseline", "approved.json"]);
+        }
+        let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
+        assert_eq!(report["metrics"]["diagnostics_baselined"], 1);
+        for destination in ["approved.json", "fresh.json"] {
+            for flags in [vec![], vec!["--shadow", "--no-cache"]] {
+                let output = command(root)
+                    .args(&check)
+                    .args(flags)
+                    .args(["--write-baseline", destination])
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(2), "{output:?}");
+                let error = String::from_utf8(output.stderr).unwrap();
+                assert!(
+                    error.contains("--write-baseline") && error.contains("workspace.baseline"),
+                    "{error}"
+                );
+                assert_eq!(fs::read(&approved).unwrap(), original);
+                assert!(!root.join("fresh.json").exists());
+            }
+        }
+    }
+}
+
+#[test]
 fn baseline_counts_duplicate_findings_and_loads_v1() {
     let dir = project();
     let root = dir.path();
