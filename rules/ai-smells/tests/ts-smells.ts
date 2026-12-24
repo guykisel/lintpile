@@ -41,3 +41,37 @@ function run(fn: () => void) {
   // ruleid: smells/ts-tautological-assert
   expect(res).toEqual(res);
 }
+
+function custom(console: Logger) {
+  // ok: smells/ts-console-log
+  console.log("local");
+  return () => {
+    // ok: smells/ts-console-log
+    console.log("captured");
+  };
+}
+
+const logWith = (console: Logger) => {
+  // ok: smells/ts-console-log
+  console.log("arrow");
+};
+function nested() {
+  {
+    const console = makeLogger();
+    // ok: smells/ts-console-log
+    console.log("block");
+  }
+  // ruleid: smells/ts-console-log
+  console.log("global");
+}
+// ok: smells/ts-console-log
+const single = console => console.log("own");
+function supplied(console = makeLogger()) {
+  // ok: smells/ts-console-log
+  console.log("own");
+}
+
+function defaults(logger = console) {
+  // ruleid: smells/ts-console-log
+  console.log("global");
+}
