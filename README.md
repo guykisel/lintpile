@@ -45,7 +45,9 @@ vetkit check --baseline .vetkit-baseline.json
 vetkit fix --dry-run
 ```
 
-Git staged checks read index blobs and use working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Run a full scan in CI for graph coverage. Perforce and Lore adapters require the corresponding tools and local integration testing.
+When you select a module manifest, architecture checks include unchanged manifests and report cycles and boundaries involving the selection. Git staged checks use index blobs for both sets of files and working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Keep a full scan in CI for other workspace checks. Perforce and Lore adapters require the corresponding tools and local integration testing.
+
+For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line. Use `vetkit-ignore-next-line[rule/id]` or `vetkit-ignore-file[rule/id]` for wider scope. The default CLI recognizes comments through the language parser. Without a grammar, put the directive immediately after a leading `//`, `#`, `--` or `;` comment prefix at the top of the file.
 
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 2 baselines track duplicate occurrences and accept version 1 input.
 

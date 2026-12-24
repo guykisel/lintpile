@@ -6,8 +6,9 @@ The [December audit](project-audit-2026-12-23.md) records the original failures.
 
 The CLI regression suite now covers debugger expressions, string whitespace, syntax regressions, oscillation, staged Git blobs, cache invalidation, duplicate baselines and configuration errors. Keep hooks check-only.
 
-- [ ] Make suppression parsing comment-aware in each supported language and cover unused directives.
-- [ ] Compare scoped and full graph diagnostics with unchanged dependencies. Define how staged configuration, symlinks, submodules and unmerged paths are handled.
+- [x] Share comment-aware suppression handling between checks and fixes. Cover Python and Rust literals, inline and block comments, unused rule IDs and the restricted fallback.
+- [x] Compare full, explicit, cached, changed and staged architecture checks with unchanged dependencies. Document [staged input handling](architecture.md#execution).
+- [ ] Extend comment fixtures to the remaining grammars and decide how to report unused directives. Test staged mode errors and measure the cost of reading unchanged manifests. Check scoped coverage for case collisions, clones and asset references.
 - [ ] Test write interruption, permissions and competing edits on Linux and Windows. Add a diff preview and explicit diagnostics for each refused fix.
 
 Exit when clean, cached and scoped runs agree for the same inputs and no refused file changes on disk.

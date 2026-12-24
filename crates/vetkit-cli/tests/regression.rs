@@ -35,19 +35,143 @@ fn checked_in_schema() {
 }
 
 #[test]
-fn check_staged_reads_index_including_snippets() {
+fn suppressions_require_comments_during_check_and_fix() {
     let dir = project();
     let root = dir.path();
-    let git = |args: &[&str]| {
+    let path = root.join("main.py");
+    let literals = "msg = '# vetkit-ignore-file[*]'\nmore = '''\n# vetkit-ignore-file[*]\n'''\n";
+    let ignored = "breakpoint()  # vetkit-ignore[smells/python-breakpoint]\n# vetkit-ignore-next-line[*]\nbreakpoint()\n";
+    fs::write(&path, format!("{literals}{ignored}breakpoint()\n")).unwrap();
+    let report = run(root, &["check", "main.py", "--format", "agent"], 1);
+    let json: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(json["findings"].as_array().unwrap().len(), 1);
+    fs::write(&path, format!("{literals}{ignored}pass")).unwrap();
+    run(root, &["fix", "main.py"], 0);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        format!("{literals}{ignored}pass\n")
+    );
+    fs::write(&path, "# vetkit-ignore-file[*]\nbreakpoint()\n").unwrap();
+    run(root, &["check", "main.py"], 0);
+}
+
+#[test]
+fn rust_raw_strings_and_block_comments_are_distinct() {
+    let dir = project();
+    let root = dir.path();
+    let path = root.join("main.rs");
+    let source = "const TEXT: &str = r#\"\n// vetkit-ignore-file[*]\n\"#;";
+    fs::write(&path, source).unwrap();
+    assert!(
+        run(root, &["check", "main.rs", "--format", "agent"], 0).contains("files/final-newline")
+    );
+    fs::write(
+        &path,
+        format!("/*\n vetkit-ignore-file[files/final-newline]\n*/\n{source}"),
+    )
+    .unwrap();
+    assert!(
+        !run(root, &["check", "main.rs", "--format", "agent"], 0).contains("files/final-newline")
+    );
+}
+
+fn init_git(root: &Path) -> impl Fn(&[&str]) + '_ {
+    let git = move |args: &[&str]| {
         assert!(Command::new("git")
             .current_dir(root)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .args(args)
             .status()
-            .unwrap()
+            .expect("run Git in temporary project")
             .success());
     };
     git(&["init", "-q"]);
     git(&["config", "core.autocrlf", "false"]);
+    git
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn selecting_a_dependency_target_includes_its_boundary_violation() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[[linters.arch.boundaries]]\nfrom = 'A'\nforbid = ['B']\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("A.asmdef"),
+        "{\"name\":\"A\",\"references\":[\"B\"]}\n",
+    )
+    .unwrap();
+    fs::write(root.join("B.asmdef"), "{\"name\":\"B\"}\n").unwrap();
+    let report = run(root, &["check", "B.asmdef", "--format", "agent"], 1);
+    let json: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(json["findings"][0]["rule_id"], "arch/forbidden-dependency");
+    assert_eq!(json["findings"][0]["related"][0]["file"], "B.asmdef");
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    for (name, dep) in [("A", "B"), ("B", "X"), ("C", "D"), ("D", "C")] {
+        fs::write(
+            root.join(format!("{name}.asmdef")),
+            format!("{{\"name\":\"{name}\",\"references\":[\"{dep}\"]}}\n"),
+        )
+        .unwrap();
+    }
+    git(&["add", "*.asmdef", "vetkit.toml"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+    fs::write(
+        root.join("B.asmdef"),
+        "{\"name\":\"B\",\"references\":[\"A\"]}\n",
+    )
+    .unwrap();
+    let full = run(root, &["check", "--no-cache"], 1);
+    assert_eq!(
+        full.matches("circular dependency cycle detected").count(),
+        2,
+        "{full}"
+    );
+    let check = |scope| {
+        let report = run(root, &["check", scope, "--format", "agent"], 1);
+        let json: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(json["findings"].as_array().unwrap().len(), 1, "{report}");
+        assert_eq!(json["findings"][0]["file"], "A.asmdef");
+        assert_eq!(json["summary"]["files_scanned"], 1, "{report}");
+        assert!(report.contains("arch/no-circular-dependencies"));
+    };
+    check("B.asmdef");
+    check("B.asmdef");
+    check("--changed");
+    git(&["add", "B.asmdef"]);
+    fs::write(root.join("A.asmdef"), "{\"name\":\"A\"}\n").unwrap();
+    check("--staged");
+    run(root, &["check", "B.asmdef"], 0);
+}
+
+#[test]
+fn check_staged_reads_index_including_snippets() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
     let name = "partial staged.py";
     let path = root.join(name);
     fs::write(&path, "breakpoint()\n").unwrap();

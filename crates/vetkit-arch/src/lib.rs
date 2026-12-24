@@ -145,6 +145,15 @@ impl Linter for ArchLinter {
         diags
     }
 
+    fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
+        path.file_name().is_some_and(|name| {
+            name == "Cargo.toml"
+                || name.ends_with(".asmdef")
+                || name.ends_with(".Build.cs")
+                || name.ends_with(".uplugin")
+        })
+    }
+
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &VetkitConfig) -> Vec<Diagnostic> {
         let cfg = &config.linters.arch;
         if !cfg.enabled {
@@ -238,18 +247,23 @@ fn check_dependency_boundaries(
                         info.manifest_path
                     )
                 });
-                diags.push(
-                    Diagnostic::new(
-                        RULE_FORBIDDEN_DEPENDENCY,
-                        LINTER_NAME,
-                        Severity::Error,
-                        format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
-                        Location::file(info.manifest_path.clone()),
-                    )
-                    .with_category(RuleCategory::Architecture)
-                    .with_confidence(Confidence::High)
-                    .with_hint(Hint::new(hint_text)),
-                );
+                let mut diag = Diagnostic::new(
+                    RULE_FORBIDDEN_DEPENDENCY,
+                    LINTER_NAME,
+                    Severity::Error,
+                    format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
+                    Location::file(info.manifest_path.clone()),
+                )
+                .with_category(RuleCategory::Architecture)
+                .with_confidence(Confidence::High)
+                .with_hint(Hint::new(hint_text));
+                if let Some(target) = modules.get(dep) {
+                    diag = diag.with_related(
+                        Location::file(target.manifest_path.clone()),
+                        "dependency target",
+                    );
+                }
+                diags.push(diag);
             }
         }
     }
@@ -389,6 +403,7 @@ fn check_martin_stability(
                         ),
                         Location::file(info.manifest_path.clone()),
                     )
+                    .with_related(Location::file(modules[dep].manifest_path.clone()), "dependency target")
                     .with_category(RuleCategory::Architecture)
                     .with_confidence(Confidence::Medium)
                     .with_hint(Hint::new(

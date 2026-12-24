@@ -402,6 +402,30 @@ impl Linter for YamlRuleLinter {
         &self.source_hash
     }
 
+    fn suppressions(
+        &self,
+        ctx: &FileContext,
+        config: &VetkitConfig,
+    ) -> Option<vetkit_core::SuppressionIndex> {
+        let text = ctx.text()?;
+        let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
+        let tree = lang.ast_grep(text);
+        let mut index = vetkit_core::SuppressionIndex::default();
+        let mut pending = vec![tree.root()];
+        while let Some(node) = pending.pop() {
+            let kind = node.kind();
+            if kind == "comment" || kind.ends_with("_comment") {
+                let range = node.range();
+                if let (Some(start), Some(comment)) = (ctx.line_col(range.start), text.get(range)) {
+                    index.add_comment(start.line, comment);
+                }
+            } else {
+                pending.extend(node.children());
+            }
+        }
+        Some(index)
+    }
+
     fn accepts_rewrite(&self, before: &FileContext, after: &str, config: &VetkitConfig) -> bool {
         let Some(original) = before.text() else {
             return true;

@@ -2,7 +2,7 @@ pub mod autofix;
 pub mod cache;
 pub mod rule_tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -126,12 +126,18 @@ impl Engine {
         );
         let snapshot = if staged && vcs.kind() == vetkit_core::VcsSetting::Git {
             let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-            Some(vetkit_vcs::GitSnapshot::staged(vcs.root(), root, &filter)?)
+            let view = vetkit_vcs::GitSnapshot::staged(vcs.root(), root, &filter)?;
+            let is_manifest =
+                |path: &Utf8Path| self.linters.iter().any(|l| l.is_workspace_manifest(path));
+            if view.paths.iter().any(|path| is_manifest(path)) {
+                view.include_manifests(vcs.root(), root, &filter, is_manifest)?;
+            }
+            Some(view)
         } else {
             None
         };
         let root = snapshot.as_ref().map_or(root, |view| view.root.as_path());
-        let files = if let Some(view) = &snapshot {
+        let mut files = if let Some(view) = &snapshot {
             view.paths
                 .iter()
                 .map(|path| (root.join(path), path.clone()))
@@ -140,13 +146,14 @@ impl Engine {
             let _disc = info_span!("vetkit::discover").entered();
             discover_files(root, config, vcs, options)?
         };
-        debug!(count = files.len(), "discovered files to analyze");
 
         let linter_timings: Mutex<BTreeMap<String, Duration>> = Mutex::new(BTreeMap::new());
         let use_cache =
             !staged && config.workspace.cache && !options.no_cache && !options.apply_fixes;
         let cache_path =
             cache::DiskCache::cache_file_path(root, config.workspace.cache_dir.as_deref());
+        files.retain(|(path, _)| path != &cache_path);
+        debug!(count = files.len(), "discovered files to analyze");
         let config_hash = cache::analysis_key(config, &self.linters);
         let loaded_cache = if use_cache {
             cache::DiskCache::load(&cache_path, &config_hash)
@@ -187,10 +194,11 @@ impl Engine {
         self.run_workspace_checks(
             root,
             ws_summaries,
+            scoped,
             config,
             &linter_timings,
             &mut all_diagnostics,
-        );
+        )?;
 
         apply_baseline_and_sort(
             &mut all_diagnostics,
@@ -260,7 +268,7 @@ impl Engine {
         if skipped_large {
             ctx.is_binary = true;
         }
-        let suppressions = ctx.text().map(SuppressionIndex::parse);
+        let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
         let (kept, suppressed_count) = filter_diagnostics(raw_diags, config, suppressions.as_ref());
 
@@ -319,10 +327,11 @@ impl Engine {
         &self,
         root: &Utf8Path,
         ws_summaries: Vec<WorkspaceFileSummary>,
+        scoped: bool,
         config: &VetkitConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) {
+    ) -> Result<()> {
         let _ws_span = info_span!("vetkit::workspace").entered();
         let ws_ctx = WorkspaceContext {
             root: root.to_path_buf(),
@@ -332,7 +341,16 @@ impl Engine {
         for linter in &self.linters {
             let _lspan = info_span!("vetkit::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
-            let ws_diags = linter.check_workspace(&ws_ctx, config);
+            let ws_diags = if scoped
+                && ws_ctx
+                    .files
+                    .iter()
+                    .any(|f| linter.is_workspace_manifest(&f.rel_path))
+            {
+                scoped_graph_checks(&ws_ctx, config, linter.as_ref())?
+            } else {
+                linter.check_workspace(&ws_ctx, config)
+            };
             if let Ok(mut guard) = linter_timings.lock() {
                 *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();
             }
@@ -343,6 +361,7 @@ impl Engine {
                 }
             }
         }
+        Ok(())
     }
 
     fn apply_converged_fixes(
@@ -480,6 +499,21 @@ fn lookup_cache_hit(
     })
 }
 
+fn suppressions(
+    ctx: &FileContext,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+) -> Option<SuppressionIndex> {
+    let text = ctx.text()?;
+    if !text.contains("vetkit-ignore") {
+        return None;
+    }
+    linters
+        .iter()
+        .find_map(|l| l.suppressions(ctx, config))
+        .or_else(|| Some(SuppressionIndex::parse(text)))
+}
+
 fn filter_diagnostics(
     raw_diags: Vec<Diagnostic>,
     config: &VetkitConfig,
@@ -602,6 +636,52 @@ struct FileAnalysisOutput {
     has_applicable_fix: bool,
     cache_hit: bool,
     skipped_large: bool,
+}
+
+/// Keep graph inputs separate from files counted, cached or offered to the fixer.
+fn scoped_graph_checks(
+    ctx: &WorkspaceContext,
+    config: &VetkitConfig,
+    linter: &dyn Linter,
+) -> Result<Vec<Diagnostic>> {
+    let selected: BTreeSet<_> = ctx
+        .files
+        .iter()
+        .map(|file| file.rel_path.as_path())
+        .collect();
+    let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
+    let mut paths = Vec::new();
+    discover_walk_target(&ctx.root, &ctx.root, &filter, &mut paths)?;
+    let mut files = ctx.files.clone();
+    for (abs_path, rel_path) in paths {
+        if !linter.is_workspace_manifest(&rel_path) || selected.contains(rel_path.as_path()) {
+            continue;
+        }
+        let metadata = FileMetadata::from_path(&abs_path)?;
+        files.push(WorkspaceFileSummary {
+            abs_path,
+            rel_path,
+            size: usize::try_from(metadata.size)?,
+            metadata,
+            is_binary: false,
+        });
+    }
+    files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    let graph = WorkspaceContext {
+        root: ctx.root.clone(),
+        files,
+        fs: Arc::clone(&ctx.fs),
+    };
+    let mut diagnostics = linter.check_workspace(&graph, config);
+    diagnostics.retain(|diag| {
+        diag.location.path == "."
+            || selected.contains(diag.location.path.as_path())
+            || diag
+                .related
+                .iter()
+                .any(|r| selected.contains(r.location.path.as_path()))
+    });
+    Ok(diagnostics)
 }
 
 fn discover_files(

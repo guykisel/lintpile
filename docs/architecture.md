@@ -17,9 +17,9 @@ flowchart TD
 ## Execution
 
 1. Load the nearest configuration or explicit override. Resolve parent tables in order and overlay the child. Arrays replace prior values. Reject cycles and unknown configuration fields.
-2. Compile embedded YAML, then apply local overrides. Select explicit paths, a VCS scope or the whole root. Git staged checks use temporary copies of selected index blobs. Rendering reads the same copies. Policy and rule definitions still come from the working tree.
-3. Analyze files in parallel using a [file context](../crates/vetkit-core/src/rule.rs). File caching includes configuration, enabled linter keys, executable metadata, content and selected filesystem metadata. A scoped run keeps unrelated entries. Staged checks and fixes bypass the cache.
-4. Apply per-file suppression and severity rules. Workspace linters receive summaries and a read-only filesystem. Recompute workspace findings over selected files. A partial scan can miss a cross-file cycle.
+2. Compile embedded YAML, then apply local overrides. Select explicit paths, a VCS scope or the whole root. Git staged checks use temporary copies of selected index blobs and any unchanged manifests needed for architecture checks. Rendering reads the same copies. Policy and rule definitions still come from the working tree. Skip submodules and reject unmerged entries and symlinks in the staged inputs.
+3. Analyze files in parallel using a [file context](../crates/vetkit-core/src/rule.rs). File caching includes configuration, enabled linter keys, executable metadata, content and selected filesystem metadata. Relative cache directories resolve from the project root. Exclude the current cache file from analysis. A scoped run keeps unrelated entries. Staged checks and fixes bypass the cache.
+4. Apply per-file suppression and severity rules. Checks and fix passes share the same comment parser. Workspace linters receive summaries and a read-only filesystem. When the selection includes a module manifest, the architecture pack also reads unchanged manifests allowed by workspace filters. Keep findings with a selected primary or related path and workspace-wide coupling findings. Context files stay outside file counts, cache updates and fixes. Other workspace checks use only the selection.
 5. Filter baseline occurrences, order diagnostics, then render human, agent, JSON, GitHub or SARIF output. Severity, confidence, category and shadow mode determine the check exit status.
 
 ## Boundaries

@@ -218,7 +218,7 @@ impl GitSnapshot {
                 "--no-abbrev",
                 "--no-renames",
                 "-z",
-                "--diff-filter=AMT",
+                "--diff-filter=AMTU",
             ],
         )?;
         let dir = tempfile::tempdir()?;
@@ -243,27 +243,11 @@ impl GitSnapshot {
             let mut fields = header.split_whitespace();
             let mode = fields.nth(1).context("missing staged mode")?;
             let oid = fields.nth(1).context("missing staged object")?;
+            anyhow::ensure!(fields.next() != Some("U"), "unmerged staged path {path}");
             if mode == "160000" {
                 continue;
             }
-            anyhow::ensure!(
-                matches!(mode, "100644" | "100755"),
-                "unsupported staged file mode {mode} for {path}"
-            );
-            let dest = root.join(path);
-            std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
-            let output = std::fs::File::create_new(&dest)?;
-            let status = Command::new("git")
-                .current_dir(git_root)
-                .args(["cat-file", "blob", oid])
-                .stdout(output)
-                .status()?;
-            anyhow::ensure!(status.success(), "could not read staged blob for {path}");
-            #[cfg(unix)]
-            if mode == "100755" {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-            }
+            copy_index_blob(git_root, &root, path, mode, oid)?;
             paths.push(path.to_path_buf());
         }
         Ok(Self {
@@ -272,6 +256,70 @@ impl GitSnapshot {
             paths,
         })
     }
+
+    /// Include unchanged graph inputs without adding them to the requested paths.
+    pub fn include_manifests(
+        &self,
+        git_root: &Utf8Path,
+        project: &Utf8Path,
+        filter: &vetkit_core::PathFilter,
+        is_manifest: impl Fn(&Utf8Path) -> bool,
+    ) -> Result<()> {
+        let selected: BTreeSet<_> = self.paths.iter().map(Utf8PathBuf::as_path).collect();
+        let index = run_vcs_cmd("git", git_root, &["ls-files", "--stage", "-z"])?;
+        for record in index.split_terminator('\0') {
+            let (header, rel) = record.split_once('\t').context("missing index path")?;
+            let full = git_root.join(rel);
+            let Ok(path) = full.strip_prefix(project) else {
+                continue;
+            };
+            if !is_manifest(path) || selected.contains(path) || !filter.matches(path) {
+                continue;
+            }
+            let mut fields = header.split_whitespace();
+            let mode = fields.next().context("missing index mode")?;
+            let oid = fields.next().context("missing index object")?;
+            anyhow::ensure!(fields.next() == Some("0"), "unmerged manifest {path}");
+            if mode != "160000" {
+                copy_index_blob(git_root, &self.root, path, mode, oid)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn copy_index_blob(
+    git_root: &Utf8Path,
+    root: &Utf8Path,
+    path: &Utf8Path,
+    mode: &str,
+    oid: &str,
+) -> Result<()> {
+    anyhow::ensure!(
+        path.as_std_path()
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_))),
+        "invalid index path {path}"
+    );
+    anyhow::ensure!(
+        matches!(mode, "100644" | "100755"),
+        "unsupported staged file mode {mode} for {path}"
+    );
+    let dest = root.join(path);
+    std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
+    let output = std::fs::File::create_new(&dest)?;
+    let status = Command::new("git")
+        .current_dir(git_root)
+        .args(["cat-file", "blob", oid])
+        .stdout(output)
+        .status()?;
+    anyhow::ensure!(status.success(), "could not read staged blob for {path}");
+    #[cfg(unix)]
+    if mode == "100755" {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 /// Perforce (Helix Core / `p4`) VCS provider.

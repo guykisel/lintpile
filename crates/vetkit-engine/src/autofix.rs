@@ -2,10 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use camino::Utf8Path;
 use tracing::{debug, info_span, warn};
-use vetkit_core::{
-    Baseline, FileContext, FileMetadata, FixSafety, Linter, SuppressionIndex, TextEdit,
-    VetkitConfig,
-};
+use vetkit_core::{Baseline, FileContext, FileMetadata, FixSafety, Linter, TextEdit, VetkitConfig};
 
 /// Default upper bound on fix passes per file to guarantee termination (Ruff pattern).
 pub const DEFAULT_MAX_FIX_PASSES: usize = 10;
@@ -207,7 +204,7 @@ fn collect_pass_edits(
     allow_unsafe: bool,
     baseline: Option<&Baseline>,
 ) -> Option<Vec<TextEdit>> {
-    let suppressions = ctx.text().map(SuppressionIndex::parse);
+    let suppressions = super::suppressions(ctx, linters, config);
     let raw = linters
         .iter()
         .flat_map(|l| l.check_file(ctx, config))
