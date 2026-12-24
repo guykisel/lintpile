@@ -459,29 +459,8 @@ fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
     run(root, &["check", "B.asmdef"], 0);
 }
 
-#[test]
-fn check_staged_reads_index_including_snippets() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
-    let name = "partial staged.py";
-    let path = root.join(name);
-    fs::write(&path, "breakpoint()\n").unwrap();
-    git(&["add", "--", name]);
-    fs::write(&path, "pass\n").unwrap();
-    let check = || {
-        let report = run(root, &["check", "--staged", "--format", "agent"], 1);
-        let json: Value = serde_json::from_str(&report).unwrap();
-        assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
-        assert_eq!(json["findings"][0]["file"], name);
-    };
-    check();
-    run(root, &["fix", "--staged"], 2);
-    run(root, &["check", "--staged", name], 2);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "pass\n");
-    fs::remove_file(path).unwrap();
-    check();
-}
+#[path = "regression/staged.rs"]
+mod staged;
 
 #[test]
 fn baseline_counts_duplicate_findings_and_loads_v1() {
