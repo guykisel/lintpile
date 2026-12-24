@@ -18,7 +18,8 @@ The CLI regression suite now covers debugger expressions, string whitespace, syn
 - [x] Share comment-aware suppression handling between checks and fixes. Cover Python and Rust literals, inline and block comments, unused rule IDs and the restricted fallback.
 - [x] Compare full, explicit, cached, changed and staged architecture checks with unchanged dependencies. Document [staged input handling](architecture.md#execution).
 - [ ] Extend comment fixtures to the remaining grammars and decide how to report unused directives. Test staged mode errors and measure the cost of reading unchanged manifests. Check scoped coverage for case collisions, clones and asset references.
-- [ ] Test write interruption, permissions and competing edits on Linux and Windows. Add a diff preview and explicit diagnostics for each refused fix.
+- [x] Preview validated fixes as a unified diff or agent report. Explain skipped, deferred and refused fixes.
+- [ ] Confirm interrupted checkout, read-only files and competing edits on both Linux and Windows. Exercise process termination during replacement separately.
 
 Exit when cached and uncached findings agree for identical inputs, scoped results match the corresponding projection of full analysis, missing required coverage is explicit and no refused file changes on disk.
 
