@@ -4,9 +4,19 @@
 // ruleid: unreal/cpp-using-namespace-header
 using namespace std;
 
-// ok: unreal/cpp-using-namespace-header
 class FMyHelper
 {
 public:
-    void Run();
+    void Run()
+    {
+        // ok: unreal/cpp-using-namespace-header
+        using namespace std;
+    }
 };
+
+// ok: unreal/cpp-using-namespace-header
+using std::size_t;
+// ok: unreal/cpp-using-namespace-header
+constexpr auto Example = "using namespace std;";
+// ok: unreal/cpp-using-namespace-header
+// using namespace std;
