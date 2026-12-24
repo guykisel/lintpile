@@ -479,6 +479,8 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
     }
 }
 
+// Any path, even source code, may be consumed as exact bytes. A file-local
+// check cannot establish that BOM, newline or whitespace edits are harmless.
 fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     if ctx.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let span = Span::new(0, 3);
@@ -494,7 +496,7 @@ fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
             .with_category(RuleCategory::Hygiene)
             .with_fix(Fix {
                 message: "Remove UTF-8 BOM".to_string(),
-                safety: FixSafety::Safe,
+                safety: FixSafety::Unsafe,
                 edits: vec![TextEdit {
                     span,
                     replacement: String::new(),
@@ -575,7 +577,7 @@ fn check_line_endings(ctx: &FileContext, expected: LineEndingStyle, diags: &mut 
         .with_category(RuleCategory::Hygiene)
         .with_fix(Fix {
             message: format!("Normalize all line endings to {expected_name}"),
-            safety: FixSafety::Safe,
+            safety: FixSafety::Unsafe,
             edits,
         }),
     );
@@ -639,7 +641,7 @@ fn check_final_newline(ctx: &FileContext, style: LineEndingStyle, diags: &mut Ve
         .with_category(RuleCategory::Hygiene)
         .with_fix(Fix {
             message: "Append trailing newline".to_string(),
-            safety: FixSafety::Safe,
+            safety: FixSafety::Unsafe,
             edits: vec![TextEdit {
                 span,
                 replacement: replacement.to_string(),
