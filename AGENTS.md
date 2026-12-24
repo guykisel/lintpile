@@ -7,6 +7,10 @@ skill loader is required to read them.
 
 ## Making changes
 
+- For substantive recommendations and design choices, follow the
+  [research and evaluation workflow](docs/research-workflow.md). Check prior
+  work, challenge the proposed approach with a counterexample and record
+  worthwhile follow-ups before handing off.
 - Use the repository's mise tasks from the checkout root. Run `mise run quick`
   while iterating and `mise run verify` before submitting. Report any skipped
   checks and platform limitations.
