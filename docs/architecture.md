@@ -6,6 +6,8 @@ The umbrella CLI selects packs at compile time. A standalone binary supplies one
 
 See [studio extensions](studio-extensions.md) for tested customization paths and proposed provider and reporter interfaces.
 
+For proposed cross-pack analysis, see the [shared analysis decision](decisions.md#evidence-for-widening-the-interface) and [experiments](research/static-analysis.md). The diagram shows the current crate boundaries. Packs read through their contexts and the engine owns scheduling and cache persistence.
+
 ```mermaid
 flowchart TD
     CLI["Umbrella or standalone binary"] --> App["vetkit-app"]

@@ -15,7 +15,11 @@ I ran the CLI with caching disabled against two synthetic Build.cs files. Shared
 | `// PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | False positive from scanning quoted strings in comments |
 | `if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | An unconditional ban catches this. A shipping-only ban needs target evaluation |
 
-Other gaps found by inspection. Unreal public, private and dynamically loaded names collapse into one set. Unity assembly references are read verbatim without resolving GUIDs. Cargo skips optional dependencies and merges build dependencies with ordinary dependencies. Renames and target tables need resolution. Partial scans can omit unchanged intermediate modules. Treat unresolved references and missing inputs as unknowns.
+Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/vetkit-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
+
+Coverage still depends on the checkout, filters and parser. Unreal public, private and dynamically loaded names collapse into one set. Unity assembly references are read verbatim without resolving GUIDs. Cargo skips optional dependencies and merges build dependencies with ordinary dependencies. Renames and target tables need resolution. Treat unresolved references and missing inputs as unknowns.
+
+For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
 
 ## First three checks to build
 

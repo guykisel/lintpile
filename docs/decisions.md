@@ -10,6 +10,10 @@ Accepted direction for future work. Share cross-language definition and referenc
 
 Exercise the design first with [BuildGraph XML and C#](game-ci-research.md) and [CI toolchains](ci-toolchains.md). Verify reuse against a second engine and equivalent snapshots from multiple providers before widening the common interface. Keep studio-specific rules, VCS integration and presentation independently replaceable. See [extension boundaries](studio-extensions.md). The default CLI does not yet expose all these extension points.
 
+### Evidence for widening the interface
+
+Use the [static analysis experiments](research/static-analysis.md) to test the shared analysis direction. Keep the first implementation local to its pack. Before sharing a representation, show that two consumers agree on identity, snapshot, target and missing evidence. Before adding a query engine or persistent store, compare a specific workload with the existing implementation and verify identical findings and coverage. No storage format or query language has been selected.
+
 ## 2026-12-23 · Two rule tiers
 
 Keep declarative AST rules for local syntax and native packs for metadata, binary formats and graphs. Share diagnostic types and the CLI runner. This keeps most rules easy to vendor while allowing reduced builds without parser dependencies. Revisit if a new pack requires sharing mutable analysis state.
