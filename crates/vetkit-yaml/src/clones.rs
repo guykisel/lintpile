@@ -164,7 +164,8 @@ fn read_clone_candidate(
         return None;
     }
     let bytes = ctx.fs.read_bytes(&file.rel_path).ok()?;
-    String::from_utf8(bytes).ok()
+    let text = String::from_utf8(bytes).ok()?;
+    (!super::is_xml_tsx(&file.rel_path, &text)).then_some(text)
 }
 
 fn record_file_clones(

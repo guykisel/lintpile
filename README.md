@@ -29,6 +29,8 @@ All four packs are enabled in the default build. See [architecture](docs/archite
 
 ## Running checks
 
+Run `vetkit context` in the project root to see the host OS and architecture, selected VCS, engine evidence and effective targets as JSON. Explicit targets win. Set `workspace.detect_targets = false` to disable engine discovery, or set `workspace.vcs` independently. See [project discovery](docs/architecture.md#project-discovery) and the [source samples](docs/benchmarking.md#source-samples).
+
 From a checkout run `mise exec -- cargo run --locked -q -p vetkit-cli -- check --no-cache --format agent`. With the built executable on PATH use the shorter form.
 
 ```powershell
@@ -55,5 +57,10 @@ For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line
 
 - [Agent workflow](AGENTS.md) and [rule authoring](docs/rule-authoring.md)
 - [Quality standards](docs/quality-standards.md) and [benchmarking](docs/benchmarking.md)
+- [Dogfood rule research and counterexamples](docs/dogfood-research.md)
+- [Known-problem corpus](docs/benchmarking.md#known-problem-corpus) with upstream fixtures, paired exercises and solutions, and Unreal project source
+- [Sync and scan a repository](docs/benchmarking.md#scan-any-git-repository) with `mise run scan-repo pre-commit/identify`
+- [Game and asset samples](docs/benchmarking.md#games-and-content-libraries) for Tiled, glTF, Defold, libGDX and LÖVE
+- [Unicode and string checks](docs/benchmarking.md#unicode-and-string-checks) for byte spans, columns and snippets
 - [Roadmap](docs/roadmap.md), [engineering decisions](docs/decisions.md) and [historical audit](docs/project-audit-2026-12-23.md)
 - [Prior art](docs/prior-art-and-best-practices.md) and [research notes](docs/research-landscape-and-theory.md)

@@ -431,8 +431,15 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
     let mut in_conflict = false;
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
-        if line.starts_with("<<<<<<< ") || line == "<<<<<<<" {
-            in_conflict = true;
+        let start = line.starts_with("<<<<<<< ") || line == "<<<<<<<";
+        let end = line.starts_with(">>>>>>> ") || line == ">>>>>>>";
+        // A lone separator is common in Markdown and reStructuredText.
+        if start || (end && !in_conflict) {
+            let message = if start {
+                "unresolved VCS merge conflict start marker (`<<<<<<<`)"
+            } else {
+                "unmatched VCS merge conflict end marker (`>>>>>>>`)"
+            };
             let span = Span::new(offset, offset + line.len());
             let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(offset));
             diags.push(
@@ -440,7 +447,7 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
                     RULE_NO_MERGE_CONFLICTS,
                     LINTER_NAME,
                     Severity::Error,
-                    "unresolved VCS merge conflict start marker (`<<<<<<<`)",
+                    message,
                     loc,
                 )
                 .with_category(RuleCategory::Correctness)
@@ -448,7 +455,10 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
                     "Resolve the merge conflict completely and remove all `<<<<<<<`, `=======`, and `>>>>>>>` markers.",
                 )),
             );
-        } else if in_conflict && (line.starts_with(">>>>>>> ") || line == ">>>>>>>") {
+        }
+        if start {
+            in_conflict = true;
+        } else if end {
             in_conflict = false;
         }
         offset += raw_line.len();
@@ -872,6 +882,22 @@ mod tests {
             .collect();
         assert_eq!(bidi_hits.len(), 2);
         assert_eq!(bidi_hits[0].category, RuleCategory::Security);
+    }
+
+    #[test]
+    fn reports_orphan_closing_marker_once_and_ignores_headings() {
+        for (text, expected) in [
+            ("Title\n=======\n", 0),
+            (">>>>>>> feature\n", 1),
+            (
+                "<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> feature\r\n",
+                1,
+            ),
+        ] {
+            let mut diags = Vec::new();
+            check_merge_conflict_markers(&ctx_from("file.txt", text.as_bytes()), &mut diags);
+            assert_eq!(diags.len(), expected);
+        }
     }
 
     #[test]

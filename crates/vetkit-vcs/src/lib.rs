@@ -43,9 +43,7 @@ pub fn detect_provider(start_dir: &Utf8Path, setting: VcsSetting) -> Result<Box<
             Ok(Box::new(GitProvider::new(root)))
         }
         VcsSetting::Perforce => {
-            let root = find_upward(start_dir, ".p4config", true)
-                .or_else(|| find_upward(start_dir, "p4config.txt", true))
-                .unwrap_or_else(|| start_dir.to_path_buf());
+            let root = find_perforce_root(start_dir).unwrap_or_else(|| start_dir.to_path_buf());
             Ok(Box::new(PerforceProvider::new(root)))
         }
         VcsSetting::Lore => {
@@ -57,19 +55,36 @@ pub fn detect_provider(start_dir: &Utf8Path, setting: VcsSetting) -> Result<Box<
     }
 }
 
+fn find_perforce_root(start_dir: &Utf8Path) -> Option<Utf8PathBuf> {
+    let custom = env::var("P4CONFIG")
+        .ok()
+        .filter(|name| Utf8Path::new(name).file_name() == Some(name.as_str()));
+    start_dir
+        .ancestors()
+        .find(|dir| {
+            custom
+                .iter()
+                .map(String::as_str)
+                .chain([".p4config", "p4config.txt"])
+                .any(|name| dir.join(name).is_file())
+        })
+        .map(Utf8Path::to_path_buf)
+}
+
 fn auto_detect_provider(start_dir: &Utf8Path) -> Box<dyn VcsProvider> {
-    if let Some(root) = find_upward(start_dir, ".lore", false) {
-        return Box::new(LoreProvider::new(root));
+    let p4 = find_perforce_root(start_dir);
+    for dir in start_dir.ancestors() {
+        if dir.join(".lore").exists() {
+            return Box::new(LoreProvider::new(dir.to_path_buf()));
+        }
+        if dir.join(".git").exists() {
+            return Box::new(GitProvider::new(dir.to_path_buf()));
+        }
+        if p4.as_deref() == Some(dir) {
+            return Box::new(PerforceProvider::new(dir.to_path_buf()));
+        }
     }
-    if let Some(root) = find_upward(start_dir, ".git", false) {
-        return Box::new(GitProvider::new(root));
-    }
-    if let Some(root) = find_upward(start_dir, ".p4config", true)
-        .or_else(|| find_upward(start_dir, "p4config.txt", true))
-    {
-        return Box::new(PerforceProvider::new(root));
-    }
-    if env::var_os("P4CLIENT").is_some() {
+    if env::var_os("P4CLIENT").is_some_and(|name| !name.is_empty()) {
         return Box::new(PerforceProvider::new(start_dir.to_path_buf()));
     }
     Box::new(FsProvider::new(start_dir.to_path_buf()))

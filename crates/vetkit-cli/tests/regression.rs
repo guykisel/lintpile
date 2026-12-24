@@ -29,6 +29,257 @@ fn run(root: &Path, args: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn negative_rule_fixtures_require_known_rules_and_target_lines() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let fixture = root.join("rules/case.py");
+    for (source, code) in [
+        ("# ok: smells/missing-example\npass\n", 1),
+        ("# ok: smells/python-breakpoint\n", 1),
+        ("# ok: smells/python-breakpoint\npass\n", 0),
+    ] {
+        fs::write(&fixture, source).unwrap();
+        run(root, &["test-rules"], code);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_workspace_checks_real_modes_links_and_case_collisions() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let dir = project();
+    let root = dir.path();
+    let path = root.join("Icon.txt");
+    fs::write(&path, "first\n").unwrap();
+    fs::write(root.join("icon.txt"), "second\n").unwrap();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        b"first\n",
+        "use a case-sensitive temp directory"
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("missing.txt", root.join("broken.txt")).unwrap();
+    let check = || {
+        let report = run(root, &["check", "--format", "agent", "--shadow"], 0);
+        let json: Value = serde_json::from_str(&report).unwrap();
+        for id in [
+            "files/cross-platform-path",
+            "files/valid-symlinks",
+            "files/no-unexpected-executable",
+        ] {
+            assert!(
+                json["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["rule_id"] == id),
+                "{report}"
+            );
+        }
+    };
+    check();
+    check();
+    assert_eq!(
+        fs::read_link(root.join("broken.txt")).unwrap(),
+        Path::new("missing.txt")
+    );
+}
+
+#[test]
+fn project_context_respects_vcs_and_engine_overrides() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join(".git"), "gitdir: ../example\n").unwrap();
+    let game = root.join("Game");
+    fs::create_dir(&game).unwrap();
+    fs::write(game.join(".team-p4"), "").unwrap();
+    fs::write(game.join("vetkit.toml"), "").unwrap();
+    fs::write(game.join("Game.uproject"), r#"{"EngineAssociation":"5.6","TargetPlatforms":["Linux","Win64"],"Plugins":[{"SupportedTargetPlatforms":["Android"]}]}"#).unwrap();
+    let context = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_vetkit"))
+            .current_dir(&game)
+            .env("P4CONFIG", ".team-p4")
+            .arg("context")
+            .output()
+            .expect("read context");
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).expect("JSON context")
+    };
+    let detected = context();
+    assert_eq!(detected["host_os"], std::env::consts::OS);
+    assert_eq!(detected["vcs"], "perforce");
+    assert_eq!(detected["targets"]["unreal"], "5.6");
+    assert_eq!(
+        detected["project"]["target_platforms"],
+        serde_json::json!(["Linux", "Win64"])
+    );
+    fs::write(
+        game.join("vetkit.toml"),
+        "[workspace]\nvcs = 'git'\n[targets]\nUnreal = '5.4'\n",
+    )
+    .unwrap();
+    let explicit = context();
+    assert_eq!(explicit["vcs"], "git");
+    assert_eq!(explicit["targets"], serde_json::json!({"Unreal":"5.4"}));
+    fs::write(
+        game.join("vetkit.toml"),
+        "[workspace]\ndetect_targets = false\n",
+    )
+    .unwrap();
+    assert_eq!(context()["targets"], serde_json::json!({}));
+}
+
+#[test]
+fn inferred_engine_changes_invalidate_cached_rule_gates() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("sample.cpp"), "#include \"Engine.h\"\n").unwrap();
+    let reports_include = || {
+        run(root, &["check", "sample.cpp", "--format", "agent"], 0)
+            .contains("unreal/cpp-include-engine-h")
+    };
+    assert!(!reports_include());
+    let descriptor = root.join("Game.uproject");
+    fs::write(&descriptor, r#"{"EngineAssociation":"5.5"}"#).unwrap();
+    assert!(reports_include());
+    assert!(reports_include());
+    fs::write(&descriptor, r#"{"EngineAssociation":"4.27"}"#).unwrap();
+    assert!(!reports_include());
+}
+
+#[test]
+fn engine_versions_require_unambiguous_evidence() {
+    let dir = project();
+    let root = dir.path();
+    let context = || serde_json::from_str::<Value>(&run(root, &["context"], 0)).expect("context");
+    fs::create_dir_all(root.join("Engine/Build")).unwrap();
+    fs::write(
+        root.join("Engine/Build/Build.version"),
+        r#"{"MajorVersion":5,"MinorVersion":7,"PatchVersion":1}"#,
+    )
+    .unwrap();
+    fs::write(root.join("Game.uproject"), "{}").unwrap();
+    assert_eq!(context()["targets"]["unreal"], "5.7.1");
+    for descriptor in [r#"{"EngineAssociation":"{custom}"}"#, "broken"] {
+        fs::write(root.join("Game.uproject"), descriptor).unwrap();
+        assert!(context()["targets"]["unreal"].is_null());
+    }
+    fs::write(
+        root.join("Other.uproject"),
+        r#"{"EngineAssociation":"5.3"}"#,
+    )
+    .unwrap();
+    assert!(context()["targets"]["unreal"].is_null());
+    fs::create_dir(root.join("ProjectSettings")).unwrap();
+    fs::write(
+        root.join("ProjectSettings/ProjectVersion.txt"),
+        "m_EditorVersion: 6000.0.52f1\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("project.godot"),
+        "config_version=5\nconfig/features=PackedStringArray(\"4.7\", \"GL Compatibility\")\n",
+    )
+    .unwrap();
+    assert_eq!(
+        context()["targets"],
+        serde_json::json!({"unity":"6000.0.52","godot":"4.7"})
+    );
+}
+
+#[test]
+fn extensionless_python_and_sibling_names() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("script"),
+        "#!/usr/bin/env -S python3.12 -u\nbreakpoint()\n",
+    )
+    .unwrap();
+    let report = run(root, &["check", "script"], 1);
+    assert!(report.contains("smells/python-breakpoint"));
+    let source = concat!(
+        // Construct the intentional transposition without adding a dictionary exception.
+        "fn load_orbital() {}\nfn load_ori",
+        "btal() {}\nfn load_orbitals() {}\n",
+        "fn test_glob() {}\nfn test_iglob() {}\n",
+        "fn render_mesh() {}\nfn rendder_mesh() {}\n",
+        "mod other { fn load_orbbital() {} }\n"
+    );
+    fs::write(root.join("main.rs"), source).unwrap();
+    let report = run(root, &["check", "main.rs", "--format", "agent"], 0);
+    let json: Value = serde_json::from_str(&report).unwrap();
+    let names: Vec<_> = json["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule_id"] == "smells/similar-function-names")
+        .collect();
+    assert_eq!(names.len(), 2, "{report}");
+    assert_eq!(names[0]["confidence"], "low");
+    assert!(names[0]["fix"].is_null());
+    assert_eq!(names[0]["related"][0]["file"], "main.rs");
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn cargo_aliases_cannot_hide_boundary_edges() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[[linters.arch.boundaries]]\nfrom = 'core'\nforbid = ['gui']\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='core'\n[build-dependencies]\nlocal = {package='gui',version='1'}\n",
+    )
+    .unwrap();
+    let report = run(root, &["check", "Cargo.toml"], 1);
+    assert!(report.contains("arch/forbidden-dependency"));
+}
+
+#[test]
+fn corpus_controls_reject_missing_findings_unknown_rules_and_incomplete_inputs() {
+    let dir = project();
+    let root = dir.path();
+    let sample = root.join("cases");
+    fs::create_dir(&sample).unwrap();
+    let source = sample.join("example.py");
+    fs::write(&source, "breakpoint()\n").unwrap();
+    let check = |files: usize, rule: &str, count: usize, code| {
+        let manifest = format!(
+            "[[targets]]\nname='cases'\nkind='local'\npath='cases'\n[targets.expect]\nfiles={files}\n[targets.expect.rules]\n'{rule}'={count}\n"
+        );
+        fs::write(root.join("cases.toml"), manifest).expect("write corpus controls");
+        run(root, &["corpus", "--manifest", "cases.toml"], code);
+    };
+    let rule = "smells/python-breakpoint";
+    check(1, rule, 1, 0);
+    check(1, rule, 0, 2);
+    check(1, "unknown/rule", 0, 2);
+    check(2, rule, 1, 2);
+    assert_eq!(fs::read_to_string(&source).unwrap(), "breakpoint()\n");
+    fs::write(&source, "pass\n").unwrap();
+    check(1, rule, 1, 2);
+    check(1, rule, 0, 0);
+    fs::write(
+        root.join("vetkit.toml"),
+        "[rules]\n'smells/python-breakpoint'='off'\n",
+    )
+    .unwrap();
+    check(1, rule, 0, 2);
+    run(
+        root,
+        &["corpus", "--manifest", "cases.toml", "--only", "absent"],
+        2,
+    );
+}
+
+#[test]
 fn checked_in_schema() {
     let expected = include_str!("../../../schemas/vetkit.config.schema.json");
     assert_eq!(run(Path::new("."), &["schema"], 0), expected);

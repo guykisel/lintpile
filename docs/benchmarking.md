@@ -1,6 +1,102 @@
 # Corpus and performance measurements
 
-`mise run corpus` scans Vetkit and optionally an existing Lyra checkout selected by `VETKIT_LYRA_DIR`. An unavailable optional target is skipped. The [manifest](../corpus/manifest.toml) pins ripgrep. Selecting it fetches source into the configured corpus cache. Keep snapshots and traces outside analyzed roots.
+`mise run corpus` scans Vetkit plus installed Lyra targets. The [manifest](../corpus/manifest.toml) pins ripgrep. Selecting it fetches source into the configured corpus cache. Keep snapshots and traces outside analyzed roots.
+
+## Scan any Git repository
+
+From the Vetkit checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
+
+```sh
+mise run scan-repo pre-commit/identify
+mise run scan-repo https://github.com/pre-commit/identify.git --ref main --format agent
+mise run scan-repo asottile/pyupgrade --strict
+```
+
+The [utility](../scripts/scan_repo.py) builds the local debug CLI and shallow-fetches remote HEAD on every run. Use `--ref` for a branch, tag or full commit ID available from the remote. The exact commit and checkout path go to stderr, so structured output can be redirected to a file. A failed fetch stops the scan.
+
+Snapshots live under `~/.vetkit-corpus/repos-v1`, separate from pinned samples. Repeated scans of a URL reuse one checkout. Run them sequentially. The utility refuses dirty checkouts, including untracked and ignored files. Git LFS objects and submodules are skipped.
+
+Vetkit runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode. Only scan repositories whose configuration you trust.
+
+## Source samples
+
+Use [setup_corpus.py](../scripts/setup_corpus.py) with Python 3.11+ and a recent Git supporting `clone --revision`. The script uses the standard library and installs sparse, revision-pinned checkouts under the user's `.vetkit-corpus` directory. It refuses modified or mismatched existing checkouts. It never builds or runs sample code.
+
+```sh
+mise exec -- python -B scripts/setup_corpus.py
+mise exec -- python -B scripts/setup_corpus.py --include-lyra
+mise run corpus-samples
+```
+
+The second command requires access to Epic's Unreal Engine repository and is optional. The Git sample includes Lyra source, descriptors and configuration. For the [full Lyra sample](https://dev.epicgames.com/documentation/unreal-engine/lyra-sample-game-in-unreal-engine), create the matching project through Fab and point `VETKIT_LYRA_DIR` at its project directory. The runner labels these inputs separately. A skipped target or an empty scan provides no coverage.
+
+| Target | Source selection | Evidence |
+| --- | --- | --- |
+| unreal-lyra-source | Epic Unreal Engine, Samples/Games/Lyra | Source engine version, C++, module graph, INI. Asset Registry comparison requires content and an export. |
+| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) | Editor version, C# and assembly definitions. GUID-only edges need a separate resolver. |
+| godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/master/2d/platformer) | Project metadata and text hygiene for scripts and scenes. No GDScript semantic pass. |
+| python-flask | [Flask tutorial](https://github.com/pallets/flask/tree/main/examples/tutorial) | Python, templates and project files |
+| cpp-catch2 | [Catch2](https://github.com/catchorg/Catch2) | C++ outside Unreal, useful for detecting accidental engine rule activation |
+| typescript-ky | [Ky](https://github.com/sindresorhus/ky) | TypeScript client source |
+| bash-bats | [Bats](https://github.com/bats-core/bats-core) | Bash libraries |
+| lua-socket | [LuaSocket](https://github.com/lunarmodules/luasocket) | Lua modules |
+
+The [source manifest](../corpus/sources.toml) records full commit IDs and sparse patterns. Review both when upgrading. Keep licensed files outside this repository and retain only aggregate metrics here.
+
+## Games and content libraries
+
+```sh
+mise exec -- python -B scripts/setup_corpus.py --games-only
+mise run corpus-games
+```
+
+The [game manifest](../corpus/games.toml) requires all six [pinned selections](../corpus/sources.toml). Setup only checks out data. Keep the samples outside Vetkit and consult each project's asset licenses before redistribution.
+
+| Sample | Files | What to check |
+| --- | ---: | --- |
+| [Tiled examples](https://github.com/mapeditor/tiled/tree/16425af0e532cfdc64b067a6e05ffbcbe035cd45/examples) | 122 | Maps, tilesets, image references and XML in five `.tsx` files |
+| [Khronos glTF samples](https://github.com/KhronosGroup/glTF-Sample-Assets) | 26 | Box and SimpleSkin cover embedded and external buffers, a binary container and skinning |
+| [Khronos generated tests](https://github.com/KhronosGroup/glTF-Asset-Generator/tree/3d99767e9a67fbfe109f0d298c1e8d909bcac9db/Output) | 138 | Negative meshes and positive primitive modes, JSON metadata, PNG images and binary buffers |
+| [Defold examples](https://github.com/defold/defold-examples) | 104 | Project metadata, scripts, collections and asset sidecars |
+| [libGDX Super Jumper](https://github.com/libgdx/libgdx-demo-superjumper) | 42 | Core Java, extensionless Gradle wrapper, fonts, images and sound files |
+| [BYTEPATH](https://github.com/a327ex/BYTEPATH) | 90 | Lua game code with repeated logic and complex functions, excluding libraries and packaged resources |
+
+These baselines check file counts and selected Vetkit rules. They do not validate mesh semantics or measure game correctness. In the generated glTF sample, all 69 final-newline findings were in text files (32 glTF, 36 JSON, one Markdown). None targeted the 32 buffers or 34 PNG images. If counts change, inspect the affected extensions before accepting a new baseline. Treat upstream style differences and intentional repetition as review candidates.
+
+## Unicode and string checks
+
+```sh
+mise exec -- python -B scripts/setup_corpus.py --text-only
+mise run corpus-text
+```
+
+The [text check](../scripts/check_text.py) uses 515 [BLNS](https://github.com/minimaxir/big-list-of-naughty-strings) entries, 766 [Unicode 17 grapheme test sequences](https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt), 43 valid [JSONTestSuite](https://github.com/nst/JSONTestSuite) strings and 27 [toml-test](https://github.com/toml-lang/toml-test) values. Review expected counts in the check when changing pins.
+
+Each value is JSON-quoted on one physical line followed by a single space. The check compares the CLI's trailing-whitespace diagnostics with independently computed byte spans, one-based Unicode scalar columns and exact snippets. It checks that the input stays unchanged for both LF and CRLF. Grapheme segmentation and terminal display width are outside this test's scope.
+
+CI runs eight built-in cases offline on Windows and Linux. After building the debug CLI, reproduce that subset with `mise exec -- python -B scripts/check_text.py --smoke`.
+
+## Known-problem corpus
+
+The [problem manifest](../corpus/problems.toml) keeps deliberate rule violations and negative controls separate from the larger samples. The setup script checks out selected source files at fixed revisions. It never builds the projects.
+
+```sh
+mise exec -- python -B scripts/setup_corpus.py --problems-only
+mise run corpus-problems
+```
+
+The runner checks the file count and selected rule counts per target. Missing inputs, unknown target names, unregistered rules, rules explicitly set to off and mismatched counts fail the run. Edit `expect` only after reviewing the changed findings. Equal counts can still hide location changes. For a single target, run `mise exec -- cargo run --locked -q -p vetkit-cli -- corpus --manifest corpus/problems.toml --only ruff-cases`.
+
+| Source | Files | Observation on the pinned input |
+| --- | ---: | --- |
+| [Ruff fixtures](https://github.com/astral-sh/ruff/tree/0dfa810e9aad9a465596768b0211c31dd41d3e73/crates/ruff_linter/resources/test/fixtures) | 5 | Two breakpoints, two identity comprehensions and eight empty exception handlers. |
+| [Clippy UI cases](https://github.com/rust-lang/rust-clippy/tree/a1af8474b5fde655471f6bdebee735b89720b9d8/tests/ui) | 11 | Seventeen debug macros, three manual membership searches and six tautological assertions. |
+| [Rustlings](https://github.com/rust-lang/rustlings/tree/e636ebeffee74f77b0bb1d6efa6e3f530447fa51) | 95 + 95 | Five unfinished macros in exercises, zero in the corresponding solutions. |
+| [EditorConfig parser cases](https://github.com/editorconfig/editorconfig-core-test/tree/895b3a65d0d823dbd0acf2bc402376381995d1b1/parser) | 12 | One BOM, two missing final newlines and four trailing whitespace findings. |
+| [Biome analyzer cases](https://github.com/biomejs/biome/tree/fe187124fb362f8e52a74609199a9f3b736f55ec/crates/biome_js_analyze/tests/specs/suspicious) | 10 | Three JavaScript debugger statements. Two empty catches each in JavaScript and TypeScript. Documented catches stay quiet. |
+| [Project Orion](https://github.com/tomlooman/ActionRoguelike/tree/42a9f05f678373fddc86346b1470e3147d14ace9) | 180 | The BOM and three valid redirects originally produced four INI findings. All four cleared while the separate file hygiene findings remained. |
+
+These are observations under Vetkit's repository policy. Upstream fixtures can intentionally violate a rule or use different settings. The counts measure regression coverage, not upstream defect rates or precision. The Orion target includes project metadata, C++ and configuration without game assets. Collect parser failures and memory separately if needed. The snapshots do not report those metrics.
 
 ## Reproducible comparison
 

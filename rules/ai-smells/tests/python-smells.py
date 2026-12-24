@@ -46,3 +46,17 @@ def test_tautology(x):
     assert x == x
     # ok: smells/python-tautological-assert
     assert x == 42
+
+
+def copy_items(items):
+    # ruleid: smells/python-identity-comprehension
+    copied = [item for item in items]
+    # ok: smells/python-identity-comprehension
+    filtered = [item for item in items if item]
+    # ok: smells/python-identity-comprehension
+    transformed = [item.name for item in items]
+    # ok: smells/python-identity-comprehension
+    example = "[item for item in items]"
+    # ok: smells/python-identity-comprehension
+    # [item for item in items]
+    return copied, filtered, transformed

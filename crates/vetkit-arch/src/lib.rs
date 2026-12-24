@@ -583,7 +583,10 @@ fn parse_cargo_deps(
             .and_then(toml::Value::as_bool)
             .unwrap_or(false);
         if !is_optional {
-            deps.insert(name);
+            // Cargo uses the local alias as the dependency key and the actual
+            // package name for the workspace graph.
+            let package = val.get("package").and_then(toml::Value::as_str);
+            deps.insert(package.map_or(name, str::to_owned));
         }
     }
     Some((pkg.name, deps))

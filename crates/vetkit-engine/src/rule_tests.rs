@@ -55,12 +55,24 @@ pub fn run_inline_rule_tests(
     let mut fixtures = Vec::new();
     collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
     fixtures.sort();
+    let registered: BTreeSet<_> = linters
+        .iter()
+        .flat_map(|linter| linter.rules())
+        .map(|rule| rule.id)
+        .collect();
 
     for abs_std in fixtures {
         let Ok(abs_path) = Utf8PathBuf::from_path_buf(abs_std) else {
             continue;
         };
-        run_single_fixture(test_dir, &abs_path, linters, config, &mut report)?;
+        run_single_fixture(
+            test_dir,
+            &abs_path,
+            linters,
+            config,
+            &registered,
+            &mut report,
+        )?;
     }
 
     anyhow::ensure!(
@@ -75,6 +87,7 @@ fn run_single_fixture(
     abs_path: &Utf8Path,
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
+    registered: &BTreeSet<String>,
     report: &mut RuleTestReport,
 ) -> Result<()> {
     let rel_path = abs_path
@@ -103,7 +116,14 @@ fn run_single_fixture(
     let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg);
 
     verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
-    verify_ok_assertions(&rel_path, &expectations.ok, &actual_by_line, report);
+    verify_ok_assertions(
+        &rel_path,
+        &expectations.ok,
+        &actual_by_line,
+        registered,
+        text.lines().count(),
+        report,
+    );
 
     if let Some(fixed_golden) = fixed_path.filter(|p| p.is_file()) {
         verify_fixed_golden(
@@ -194,6 +214,8 @@ fn verify_ok_assertions(
     rel_path: &Utf8Path,
     forbidden: &BTreeMap<usize, BTreeSet<String>>,
     actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
+    registered: &BTreeSet<String>,
+    line_count: usize,
     report: &mut RuleTestReport,
 ) {
     for (line, forbidden_rules) in forbidden {
@@ -202,13 +224,22 @@ fn verify_ok_assertions(
             let triggered = actual_by_line
                 .get(line)
                 .is_some_and(|set| set.contains(rule_id));
-            if triggered {
+            let failure = if !registered.contains(rule_id) {
+                Some(format!("unknown rule in `ok: {rule_id}`"))
+            } else if *line > line_count {
+                Some(format!("missing target line after `ok: {rule_id}`"))
+            } else if triggered {
+                Some(format!(
+                    "expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"
+                ))
+            } else {
+                None
+            };
+            if let Some(message) = failure {
                 report.failures.push(RuleTestFailure {
                     fixture: rel_path.to_path_buf(),
-                    line: Some(*line),
-                    message: format!(
-                        "expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"
-                    ),
+                    line: Some((*line).min(line_count)),
+                    message,
                 });
             }
         }
@@ -227,10 +258,8 @@ fn verify_fixed_golden(
     report.fixed_files_checked += 1;
     let expected_fixed = fs::read_to_string(fixed_golden)
         .with_context(|| format!("failed to read golden file `{fixed_golden}`"))?;
-    let meta = FileMetadata {
-        size: bytes.len() as u64,
-        ..FileMetadata::default()
-    };
+    // The convergence loop computes the current byte length on every pass.
+    let meta = FileMetadata::default();
     let result = converge_file_fixes(
         abs_path,
         rel_path,

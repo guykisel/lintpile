@@ -42,6 +42,7 @@ run = [
   { task = "check" },
   { task = "test" },
   { task = "test-rules" },
+  "python -B scripts/test_scan_repo.py",
   { task = "lint" },
   { task = "vet" },
 ]
@@ -56,6 +57,7 @@ run = [
   "taplo check",
   "actionlint",
   "arbitre .github/workflows/ci.yml",
+  "arbitre .github/workflows/kani.yml",
   "typos",
 ]
 
@@ -84,7 +86,30 @@ run = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra --only unreal-lyra-source"
+
+[tasks.scan-repo]
+description = "Sync and check a GitHub owner/repo or HTTPS Git URL"
+run = "python -B scripts/scan_repo.py"
+
+[tasks.corpus-games]
+description = "Scan pinned games, tilesets and 3D asset fixtures"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --manifest corpus/games.toml"
+
+[tasks.corpus-text]
+description = "Check UTF-8 spans and snippets against installed string datasets"
+run = [
+  "cargo build --quiet --locked -p vetkit-cli",
+  "python -B scripts/check_text.py",
+]
+
+[tasks.corpus-problems]
+description = "Scan pinned rule fixtures, exercises, solutions and game source"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --manifest corpus/problems.toml"
+
+[tasks.corpus-samples]
+description = "Scan pinned sources installed by scripts/setup_corpus.py"
+run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only unreal-lyra-source --only unity-bossroom --only godot-platformer --only python-flask --only cpp-catch2 --only typescript-ky --only bash-bats --only lua-socket"
 
 [tasks.schema]
 description = "Regenerate JSON Schemas for vetkit config"
@@ -111,4 +136,4 @@ run = [
 
 [tasks.workflow]
 description = "Check workflow conventions with arbitre"
-run = "arbitre .github/workflows/ci.yml"
+run = ["arbitre .github/workflows/ci.yml", "arbitre .github/workflows/kani.yml"]
