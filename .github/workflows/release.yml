@@ -29,8 +29,15 @@ jobs:
         id: verify
         env:
           VETKIT_RELEASE_SSH_KEY: ${{ vars.VETKIT_RELEASE_SSH_KEY }}
+        shell: bash
         run: |
-          oid=$(python3 -B scripts/verify_release_tag.py "$GITHUB_REF_NAME" "$GITHUB_SHA")
+          if [[ -n "$VETKIT_RELEASE_SSH_KEY" ]]; then
+            oid=$(python3 -B scripts/verify_release_tag.py "$GITHUB_REF_NAME" "$GITHUB_SHA")
+          else
+            echo "::notice::No release key configured. Checking tag and commit without SSH."
+            oid=$(git rev-parse --verify "$GITHUB_REF")
+            [[ "$(git rev-parse --verify "$oid^{commit}")" == "$GITHUB_SHA" ]]
+          fi
           echo "tag_oid=$oid" >> "$GITHUB_OUTPUT"
 
   build:
@@ -91,9 +98,29 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  provenance:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-assets
+          path: dist
+      - name: Attest release archives, inventories, catalog and checksums
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: 'dist/*'
+          create-storage-record: false
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [authorize, assemble]
+    needs: [authorize, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -149,3 +176,8 @@ jobs:
           done
           gh release verify-asset "$GITHUB_REF_NAME" SHA256SUMS
           sha256sum --check --strict SHA256SUMS
+          for asset in SHA256SUMS vetkit-*; do
+            gh attestation verify "$asset" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
