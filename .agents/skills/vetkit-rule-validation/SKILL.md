@@ -1,0 +1,11 @@
+---
+name: vetkit-rule-validation
+description: Challenge Vetkit rules with adversarial fixtures, lookalikes, false positives, missed findings and regression tests. Use for independent validation or a rule quality audit. Pair with vetkit-autofix-review for edits.
+---
+
+Read the [rule validation guide](../../../docs/rule-validation.md) and inspect the real rule, trigger prefilter, target gates and parser selection. Define the behavior and expected evidence before looking at observed results.
+
+- Pair each positive with a near miss that changes one semantic fact. Try both syntax-preserving variations and scope changes. Include expected absences. For a suspected miss, establish that the rule ran on that input.
+- Verify the exact rule ID, count, location, confidence and emitted fix where relevant. Replay in the CLI when routing, suppressions or caching could explain the result. Compare changed and staged scopes only on equivalent bytes and dependencies.
+- Choose the smallest technique that tests the uncertain assumption. Use generated examples for many equivalent inputs, mutation testing for weak Rust assertions, and the vetkit-corpus skill for prevalence and manual review. Use vetkit-autofix-review for every proposed edit.
+- Minimize counterexamples. When changing rules, retain permanent positive and negative fixtures using vetkit-rule-author. For review-only work report unresolved gaps with reproductions. State which cases passed, failed or were skipped, and avoid claiming accuracy from unlabeled findings.
