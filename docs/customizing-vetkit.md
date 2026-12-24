@@ -55,8 +55,4 @@ For a private native pack, pin a Vetkit workspace revision and build a small hos
 
 For an upstream YAML addition, register new embedded files in [BUILTIN_RULE_FILES](../crates/vetkit-yaml/src/lib.rs). Verify the rule with the binary outside the checkout so a local override cannot mask a missing built-in. For upstream native packs, follow the [layer boundaries](architecture.md) and [quality gates](quality-standards.md). Share only fixtures you can redistribute. A private pack can stay entirely downstream.
 
-## Agent-assisted customization
-
-The portable [extend-vetkit skill](../skills/extend-vetkit/SKILL.md) can be read directly from the checkout. For automatic [Codex discovery](https://developers.openai.com/codex/skills/), copy the entire `skills/extend-vetkit` directory into the consuming project's `.agents/skills/` directory. Keep the skill with the Vetkit revision it describes. No global installation is required.
-
-Example request: “Use $extend-vetkit to flag our Python packaging helper when called without a target. Keep the rule private, include negative controls and show whether CI blocks it.”
+See [extension options](extending-vetkit.md) for a checklist covering integration choices and validation.

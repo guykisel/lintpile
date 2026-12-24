@@ -1,8 +1,3 @@
----
-name: extend-vetkit
-description: Customize Vetkit rule packs, enforcement, engine aliases, VCS integrations and downstream reports. Use when extending a studio deployment or contributing a tested extension to Vetkit.
----
-
 # Extend Vetkit
 
 Locate the active Vetkit configuration and pinned binary or source checkout. Follow the consuming project's instructions. Use the source paths below relative to the Vetkit checkout when available. With a binary alone, consult its help, generated schema, rules and explain output. Avoid assuming proposed interfaces already exist.
