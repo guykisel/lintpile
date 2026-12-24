@@ -23,6 +23,8 @@ fn fixture_command(root: &Path, program: &str) -> Command {
     let mut command = Command::new(program);
     command
         .current_dir(root)
+        .env_remove("VETKIT_CONFIG")
+        .env_remove("VETKIT_RULE_DIRS")
         .env_remove("GIT_DIR")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -39,10 +41,7 @@ fn run(root: &Path, args: &[&str], code: i32) -> String {
 }
 
 fn command(root: &Path) -> Command {
-    let mut cmd = fixture_command(root, env!("CARGO_BIN_EXE_vetkit"));
-    cmd.env_remove("VETKIT_CONFIG")
-        .env_remove("VETKIT_RULE_DIRS");
-    cmd
+    fixture_command(root, env!("CARGO_BIN_EXE_vetkit"))
 }
 
 #[test]
@@ -115,7 +114,7 @@ fn project_context_respects_vcs_and_engine_overrides() {
     fs::write(game.join("vetkit.toml"), "").unwrap();
     fs::write(game.join("Game.uproject"), r#"{"EngineAssociation":"5.6","TargetPlatforms":["Linux","Win64"],"Plugins":[{"SupportedTargetPlatforms":["Android"]}]}"#).unwrap();
     let context = || {
-        let output = fixture_command(&game, env!("CARGO_BIN_EXE_vetkit"))
+        let output = command(&game)
             .env("P4CONFIG", ".team-p4")
             .arg("context")
             .output()
