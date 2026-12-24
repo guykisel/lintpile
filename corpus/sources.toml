@@ -31,6 +31,75 @@ patterns = [
     "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/clean/clean.usd",
 ]
 
+[clang-catches]
+repo = "llvm/llvm-project"
+rev = "4587c4f81f6c17fa47e799a011e095488df420dd"
+group = "problems"
+patterns = [
+    "/LICENSE.TXT",
+    "/clang-tools-extra/test/clang-tidy/checkers/bugprone/empty-catch.cpp",
+    "/clang-tools-extra/test/clang-tidy/checkers/misc/throw-by-value-catch-by-reference.cpp",
+]
+
+[csharp-exercises]
+repo = "exercism/csharp"
+rev = "d7c5ba3c9ab8593cb0392126745d749fc99fa482"
+group = "problems"
+patterns = [
+    "/LICENSE",
+    "/exercises/practice/armstrong-numbers/*.cs",
+    "/exercises/practice/armstrong-numbers/.meta/Example.cs",
+    "/exercises/practice/darts/*.cs",
+    "/exercises/practice/darts/.meta/Example.cs",
+    "/exercises/practice/grains/*.cs",
+    "/exercises/practice/grains/.meta/Example.cs",
+    "/exercises/practice/leap/*.cs",
+    "/exercises/practice/leap/.meta/Example.cs",
+    "/exercises/practice/raindrops/*.cs",
+    "/exercises/practice/raindrops/.meta/Example.cs",
+    "/exercises/practice/two-fer/*.cs",
+    "/exercises/practice/two-fer/.meta/Example.cs",
+]
+
+[docker-tracing]
+repo = "docker-library/official-images"
+rev = "9f247351003d1e580476c069a8586237c12d5be8"
+group = "problems"
+patterns = [
+    "/LICENSE",
+    "/test/tests/varnish/run.sh",
+    "/test/tests/spiped-basics/run.sh",
+    "/test/tests/wordpress-fpm-run/run.sh",
+]
+
+[express-examples]
+repo = "expressjs/express"
+rev = "43fca52d28a422c8be48fd489cbd4f2d6152bab6"
+group = "problems"
+patterns = [
+    "/LICENSE",
+    "/examples/*/index.js",
+]
+
+[lua-high-scores]
+repo = "exercism/lua"
+rev = "ea560cc6453b8db67111a10e3a3b955645dde4f7"
+group = "problems"
+patterns = [
+    "/LICENSE",
+    "/exercises/practice/high-scores/*.lua",
+    "/exercises/practice/high-scores/.meta/example.lua",
+]
+
+[pallene-lua]
+repo = "pallene-lang/pallene"
+rev = "b814ba20021a154be339896c94ade59dfcdcd1e5"
+group = "problems"
+patterns = [
+    "/LICENSE*",
+    "/src/pallene/*.lua",
+]
+
 [ruff-cases]
 repo = "astral-sh/ruff"
 rev = "0dfa810e9aad9a465596768b0211c31dd41d3e73"
