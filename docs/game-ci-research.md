@@ -25,6 +25,30 @@ Give an artist the asset, target, observed value, expected value and next step. 
 
 The [current validator](../crates/vetkit-unreal/src/buildgraph.rs) parses one XML document, collects names and tagged outputs, checks literal dependencies and finds cycles. It skips references containing property substitutions. Raw traversal can count inactive branches and macro definitions as live nodes or miss producers from includes.
 
+### Inactive node probe
+
+On Windows at `5b9bee1` with Rust 1.100.1, enable the Unreal pack and `check_buildgraph`, set workspace VCS to `none` and run `vetkit check Build.xml --no-cache --format agent` on this fixture.
+
+```xml
+<BuildGraph xmlns="http://www.epicgames.com/BuildGraph">
+<Agent Name="Build" Type="Win64">
+<Node Name="Compile" If="false"/>
+<Node Name="Cook" Requires="Compile" If="true"/>
+</Agent>
+</BuildGraph>
+```
+
+Keep line 3 blank when removing Compile. The [element reference](https://dev.epicgames.com/documentation/en-us/unreal-engine/buildgraph-script-elements-reference-for-unreal-engine) says a false condition excludes the node. The expected column applies that rule. These are Vetkit observations only, pending comparison with a pinned Unreal invocation.
+
+| Compile | Cook | Expected missing reference | Observed |
+|---|---|---|---|
+| true | true | No | Exit 0 |
+| Removed | true | Yes | Exit 1 at 4:1 |
+| false | true | Yes | Exit 0 |
+| Removed | false | No | Exit 1 at 4:1 |
+
+Both failures reported `unreal/buildgraph-undefined-ref`. Test that a false node behaves like an omitted node for both producers and consumers. If a condition cannot be evaluated, retain that uncertainty when checking references.
+
 ### Resolve the graph for one invocation
 
 1. Identify the entry script, engine revision, selected targets, option values, platform, enabled automation assemblies and relevant environment inputs. Resolve includes through the workspace filesystem. Record every contributing file and source span.

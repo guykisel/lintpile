@@ -4,6 +4,8 @@ The [December audit](project-audit-2026-12-23.md) records the original failures.
 
 The [product requirements and acceptance cases](requirements-review.md) connect these milestones across engines, VCS providers and CI. Resolve the coverage and snapshot questions before relying on new blocking checks.
 
+The [static analysis experiments](research/static-analysis.md) start with BuildGraph conditions and a C++ literal comparison. Use their controls to decide whether a shared representation would help with change review or calls through helpers. Keep convention mining exploratory until reviewers assess held-out examples.
+
 ## 1. Correctness and safe writes
 
 The [autofix evaluation](research/autofix-validation.md) records the embedded-data regressions, the tests that catch them and open research questions. Use the [research workflow](research-workflow.md) to pursue a question before promoting it to a milestone.
