@@ -16,9 +16,29 @@ Apply the [product requirements](requirements-review.md) to each claimed capabil
 
 Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
 
+## Choosing a binary reader
+
+Start with the question the rule must answer and the bytes it can afford to read. For example, checking a texture's dimensions may require only a header. A decoder that loads every pixel exceeds that budget. For text such as JSON, XML or YAML, use a parser for that format.
+
+1. Look for a maintained format-specific reader. Verify that it covers the relevant versions, works within the input and allocation limits, and can identify the failing field or offset.
+2. If no reader fits, prefer `binrw` for custom byte-aligned layouts or partial headers. Use a specialist when bit packing, incremental input or another requirement makes the layout easier to express and validate.
+3. Keep handwritten code focused on the remaining gap. Record the unsupported case or a representative measurement that justifies a custom parser.
+
+| Tool | When to choose it | Example and trade-off |
+|---|---|---|
+| [Goblin](https://github.com/m4b/goblin) | The check needs format-specific ELF, PE or Mach-O metadata. | Inspect a packaged plugin's PE imports. Confirm the referenced tables fit the read budget. |
+| [object](https://docs.rs/object/latest/object/) | The same check needs a common view of multiple object formats. | Inspect section names or symbols across platforms. Verify the common API exposes the distinctions the rule needs. |
+| [binrw](https://docs.rs/binrw/0.15.2/binrw/) | Fields follow a known byte layout with endianness, offsets or version conditions. | Read an asset summary from a bounded slice. Its reader expects seeking, so a forward-only stream needs adaptation. |
+| [Deku](https://docs.rs/deku/latest/deku/) | Fields frequently cross byte boundaries. | Describe packed replay records in bits. Test bit order independently of byte order. |
+| [nom](https://docs.rs/nom/latest/nom/) | Parsing involves alternatives or chunks that may end mid-record. | Distinguish an incomplete record from malformed input. The caller must decide when to request more bytes or stop. |
+| [Winnow](https://docs.rs/winnow/latest/winnow/) | A grammar benefits from composing parsers over a mutable input stream. | Parse a tagged sequence with contextual errors. Compare the same malformed fixture with nom before adopting either. |
+| [Capstone](https://docs.rs/capstone/latest/capstone/) | The rule specifically depends on decoded CPU instructions. | Supply the architecture, mode and code bytes separately. A container reader alone is sufficient for metadata checks. |
+
+These examples guide selection. They do not imply Vetkit ships every tool. Compare candidates on the same valid, truncated and oversized inputs. Check diagnostics, bytes read and allocations before claiming an advantage in speed or memory use.
+
 ## Parsing versioned files
 
-Prefer a maintained format reader when it supports the required versions, read limits and diagnostics. Otherwise, describe regular records with a declarative parser and keep custom code for format-specific validation. For example, the [Unreal reader](../crates/vetkit-unreal/src/uasset.rs) uses `binrw` for fixed-width imports while checking counts, offsets and string lengths itself. Validate lengths before allocating and preserve the field name in truncation errors.
+The [Unreal reader](../crates/vetkit-unreal/src/uasset.rs) uses `binrw` for fixed-width imports while checking counts, offsets and string lengths itself. Validate lengths before allocating and preserve the field name in truncation errors.
 
 Name each version threshold for the feature it introduces. Keep open-ended wire versions numeric and use enums for known layout choices. The [repository rule](../rules/project/version-threshold.yaml) flags direct comparisons such as `file_version_ue5 >= 1016`. Use `file_version_ue5 >= UE5_PACKAGE_SAVED_HASH` so readers can see why the branch exists.
 
