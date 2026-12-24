@@ -3,6 +3,7 @@ use super::{
     VetkitConfig, YamlRuleLinter,
 };
 use serde_yaml::Value;
+use std::collections::BTreeSet;
 use vetkit_core::RuleAudit;
 
 pub(super) fn inspect(
@@ -53,30 +54,62 @@ pub(super) fn inspect(
                 ));
                 continue;
             };
-            if !fixtures.iter().any(|(ctx, _)| {
-                info.eligible.contains(&ctx.rel_path) && distinguishes(ctx, rule, other)
-            }) {
-                info.warnings.push((
-                    "branch-witness",
-                    format!("Removing any[{}] left diagnostics unchanged. Add a distinguishing example or review redundancy.", index+1),
-                ));
-            }
+            inspect_variant(rule, other, fixtures, &mut info, index + 1);
         }
     }
     info
 }
 
-fn distinguishes(ctx: &FileContext, rule: &CompiledYamlRule, other: &CompiledYamlRule) -> bool {
-    let Some(text) = ctx.text() else {
-        return false;
-    };
+fn inspect_variant(
+    rule: &CompiledYamlRule,
+    other: &CompiledYamlRule,
+    fixtures: &[(FileContext, VetkitConfig)],
+    info: &mut RuleAudit,
+    branch: usize,
+) {
+    for (ctx, _) in fixtures {
+        if !info.eligible.contains(&ctx.rel_path) {
+            continue;
+        }
+        if let Some(lines) = lost_lines(ctx, rule, other) {
+            let losses = info.branch_losses.entry(branch).or_default();
+            if !lines.is_empty() {
+                losses.insert(ctx.rel_path.clone(), lines);
+            }
+        }
+    }
+    if !info.branch_losses.contains_key(&branch) {
+        info.warnings.push((
+            "branch-witness",
+            format!("Removing any[{branch}] left diagnostics unchanged. Add a distinguishing example or review redundancy."),
+        ));
+    }
+}
+
+fn lost_lines(
+    ctx: &FileContext,
+    rule: &CompiledYamlRule,
+    other: &CompiledYamlRule,
+) -> Option<Vec<usize>> {
+    let text = ctx.text()?;
     let grep = rule.config.language.ast_grep(text);
     let evaluate = |r| {
         let mut out = Vec::new();
         run_single_yaml_rule(ctx, &grep.root(), r, &mut out);
         out
     };
-    evaluate(rule) != evaluate(other)
+    let before = evaluate(rule);
+    let after = evaluate(other);
+    if before == after {
+        return None;
+    }
+    // Inline ruleid assertions test presence once per line, even for multiple hits.
+    let lines = |hits: &[vetkit_core::Diagnostic]| {
+        hits.iter()
+            .map(|hit| hit.location.line_col.map_or(1, |lc| lc.line))
+            .collect::<BTreeSet<_>>()
+    };
+    Some(lines(&before).difference(&lines(&after)).copied().collect())
 }
 
 // Restrict complement checks to direct siblings. Captures and enclosing
