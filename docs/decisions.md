@@ -1,5 +1,7 @@
 # Engineering decisions
 
+Use the [project principles](principles.md) to evaluate alternatives and explain trade-offs.
+
 These choices describe current behavior. Revisit them with measured evidence and record the date, trade-offs and migration steps when changing direction.
 
 ## 2026-12-23 · Shared analysis across engines and CI providers

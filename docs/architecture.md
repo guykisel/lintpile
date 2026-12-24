@@ -1,5 +1,7 @@
 # Architecture
 
+The [project principles](principles.md) guide design and review. This page describes how the current implementation works.
+
 The umbrella CLI selects packs at compile time. A standalone binary supplies one pack to the same application runner. The runner owns argument parsing, configuration, policy and exit status.
 
 See [studio extensions](studio-extensions.md) for tested customization paths and proposed provider and reporter interfaces.
