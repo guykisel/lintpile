@@ -11,11 +11,7 @@ fn main() -> ExitCode {
             version: env!("CARGO_PKG_VERSION"),
         },
         |root, cfg| {
-            let linter = YamlRuleLinter::load_with_builtins(
-                root,
-                cfg.linters.yaml.use_builtins,
-                &cfg.linters.yaml.rule_dirs,
-            )?;
+            let linter = YamlRuleLinter::load_configured(root, &cfg.linters.yaml)?;
             Ok(vec![Box::new(linter)])
         },
     )

@@ -36,12 +36,27 @@ rule_dirs = ["rules", "../shared-rules"]
 Vetkit loads sources in the following order. Later sources replace earlier rules with the same ID.
 
 1. Embedded YAML packs, unless disabled by `--no-builtin-rules` or `use_builtins = false`. Native checks remain active.
-2. Configured `rule_dirs` (default `["rules"]`), relative to the configuration directory. Missing configured directories are skipped.
+2. Configured `rule_dirs` (default `["rules"]`), relative to the configuration directory. Missing directories are skipped unless marked required.
 3. `VETKIT_RULE_DIRS`, a path list separated by `;` on Windows or `:` on Linux and macOS.
 4. Repeated `--rule-dir` directories, in order.
 5. Repeated `--rule` files, in order, even when a directory flag appears later.
 
 CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Duplicate IDs within one source are errors.
+
+To require a studio layer and allow just one intentional replacement:
+
+```toml
+[linters.yaml]
+rule_dirs = ["studio", "project"]
+required_rule_dirs = ["studio"]
+allowed_overrides = ["studio/probe"]
+```
+
+`required_rule_dirs` marks entries in `rule_dirs`; it does not change their order. Each must be a directory that loads at least one rule. Missing, empty or unlisted required packs and unavailable YAML support are configuration errors (exit 2), including on cache hits and in shadow mode. No baseline is written. Git staged checks use the proposed policy and pack files unless you explicitly select an external configuration.
+
+Omit `allowed_overrides` for normal last-source-wins behavior. Set it to `[]` to reject every cross-source YAML ID collision, including identical definitions. An allowed ID can be replaced by any later source. This is not a trust check on that source. Same-source duplicates always fail.
+
+`vetkit explain studio/probe --format json` shows `origins` in load order (last wins) and `effective_severity` after `[rules]` overrides. These describe the loaded policy, not whether a particular file or target activates the rule. Keep inspection output local when paths are private.
 
 Use `VETKIT_CONFIG` to select a config file instead of searching parent directories. An explicit `--config` wins. The selected file's directory becomes the workspace root.
 

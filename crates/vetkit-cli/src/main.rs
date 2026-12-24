@@ -23,11 +23,8 @@ fn main() -> ExitCode {
 
             #[cfg(feature = "yaml")]
             if cfg.linters.yaml.enabled {
-                let yaml_linter = vetkit_yaml::YamlRuleLinter::load_with_builtins(
-                    root,
-                    cfg.linters.yaml.use_builtins,
-                    &cfg.linters.yaml.rule_dirs,
-                )?;
+                let yaml_linter =
+                    vetkit_yaml::YamlRuleLinter::load_configured(root, &cfg.linters.yaml)?;
                 linters.push(Box::new(yaml_linter));
             }
 

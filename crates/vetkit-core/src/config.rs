@@ -271,6 +271,11 @@ pub struct YamlLinterConfig {
     pub use_builtins: bool,
     #[schemars(with = "Vec<String>")]
     pub rule_dirs: Vec<Utf8PathBuf>,
+    /// Entries in `rule_dirs` that must be directories providing at least one rule.
+    #[schemars(with = "Vec<String>")]
+    pub required_rule_dirs: Vec<Utf8PathBuf>,
+    /// If set, only these rule IDs may replace a definition from an earlier source.
+    pub allowed_overrides: Option<Vec<String>>,
     /// Structural code-smell thresholds (advisory warnings/hints for humans and agents).
     pub smells: StructuralSmellsConfig,
 }
@@ -281,6 +286,8 @@ impl Default for YamlLinterConfig {
             enabled: true,
             use_builtins: true,
             rule_dirs: vec![Utf8PathBuf::from("rules")],
+            required_rule_dirs: Vec::new(),
+            allowed_overrides: None,
             smells: StructuralSmellsConfig::default(),
         }
     }

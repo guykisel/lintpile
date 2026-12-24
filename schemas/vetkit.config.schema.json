@@ -71,7 +71,9 @@
           "uasset_max_header_read_bytes": 524288
         },
         "yaml": {
+          "allowed_overrides": null,
           "enabled": true,
+          "required_rule_dirs": [],
           "rule_dirs": [
             "rules"
           ],
@@ -467,7 +469,9 @@
         },
         "yaml": {
           "default": {
+            "allowed_overrides": null,
             "enabled": true,
+            "required_rule_dirs": [],
             "rule_dirs": [
               "rules"
             ],
@@ -860,9 +864,28 @@
     "YamlLinterConfig": {
       "type": "object",
       "properties": {
+        "allowed_overrides": {
+          "description": "If set, only these rule IDs may replace a definition from an earlier source.",
+          "default": null,
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "enabled": {
           "default": true,
           "type": "boolean"
+        },
+        "required_rule_dirs": {
+          "description": "Entries in `rule_dirs` that must be directories providing at least one rule.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "rule_dirs": {
           "default": [
