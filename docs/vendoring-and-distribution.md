@@ -12,9 +12,11 @@ Each archive includes a quick start, sample configuration, schema, both project 
 
 To rehearse, use **Actions → Release → Run workflow**. Download the `release-assets` artifact and check its contents. Manual runs never publish, even on a tag. To exercise the native packaging step locally, build the default release binary and run `mise exec -- python -B scripts/package_release.py` with Python 3.12 or newer.
 
-### Signing a release tag
+### Publishing with optional SSH signing
 
-Future releases require an annotated Git tag signed with an approved Ed25519 SSH key. The repository administrator sets the Actions repository variable `VETKIT_RELEASE_SSH_KEY` to the single OpenSSH public key line, after independently confirming its fingerprint. Keep the private key on the maintainer's device or in their SSH agent. Do not upload it to GitHub Actions. Coordinate key rotation before creating the next tag.
+With `VETKIT_RELEASE_SSH_KEY` unset or empty, the workflow accepts unsigned tags. From a clean checkout of a commit with successful main push CI, use the workspace version, for example `mise exec -- git tag -a v0.1.1 -m "Vetkit 0.1.1"` followed by `mise exec -- git push origin refs/tags/v0.1.1`.
+
+To require SSH signatures, the repository administrator sets the Actions repository variable `VETKIT_RELEASE_SSH_KEY` to a single OpenSSH Ed25519 public key line after independently confirming its fingerprint. A configured key makes signing mandatory. An invalid key or failed verification stops the build. Keep the private key on the maintainer's device or in their SSH agent. Coordinate key rotation before creating the next tag.
 
 The example below assumes the key is already loaded in an SSH agent. Replace the example public key path and version with the real values. Use a clean checkout of a commit with successful main push CI. Check the workspace version and lockfile first.
 
@@ -30,7 +32,7 @@ if ($LASTEXITCODE) { throw "Tag verification failed" }
 mise exec -- git push origin "refs/tags/$tag"
 ```
 
-The [workflow](../.github/workflows/release.yml) checks the tag signature, name and commit before building. It refuses publication if the public key is absent, the tag object changes or main CI did not succeed for that commit. Anyone able to edit workflows or repository settings remains trusted. Tags match the stable workspace version. Add a suffix such as `-rc.1` to publish a GitHub prerelease of that version. The binary reports the underlying Cargo version. After all four archives pass smoke tests, the workflow creates a GitHub Release with generated notes and checksums. No crates are published.
+The [workflow](../.github/workflows/release.yml) checks the tag's commit before building. It refuses publication if the tag object changes or main CI did not succeed for that commit. Anyone able to edit workflows or repository settings remains trusted. Tags match the stable workspace version. Add a suffix such as `-rc.1` to publish a GitHub prerelease of that version. The binary reports the underlying Cargo version. After smoke tests, GitHub generates build provenance for all four archives, the dependency inventories, the rules catalog and the checksum manifest. No crates are published.
 
 ### Verifying downloads
 
@@ -40,6 +42,7 @@ GitHub immutable releases are enabled for future publications. The original v0.1
 gh release verify v0.1.1 --repo guykisel/vetkit
 gh release download v0.1.1 --repo guykisel/vetkit
 gh release verify-asset v0.1.1 SHA256SUMS --repo guykisel/vetkit
+gh attestation verify SHA256SUMS --repo guykisel/vetkit --signer-workflow guykisel/vetkit/.github/workflows/release.yml --source-ref refs/tags/v0.1.1
 sha256sum --check SHA256SUMS
 ```
 
