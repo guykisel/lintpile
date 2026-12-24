@@ -44,6 +44,29 @@ Use [usdchecker](https://openusd.org/release/toolset.html) for scene validation.
 
 In the pinned Unity Boss Room sample, ast-grep queries for C# `method_declaration` and `preproc_if` found 1,162 declarations and 37 conditional blocks across a selection of 204 C# files. Of these blocks, 36 used `UNITY_EDITOR` alone or with `DEVELOPMENT_BUILD`. One used `NETCODEFORGAMEOBJECTS_1_5_2_OR_1_6_0`. Preserve that versioned flag as a negative control. Pair it with a synthetic transposition in `UNITY_EDITOR` and a two-candidate ambiguity test. This was a structural inventory. We didn't run Roslyn or infer a defect from spelling frequency.
 
+## Reproducing the Unity experiments
+
+```sh
+mise run probe-unity
+mise exec -- python -B scripts/setup_corpus.py
+mise run probe-unity --boss-room
+```
+
+The first command runs synthetic controls offline. Setup installs the default source samples and can be skipped for an existing clean [pinned checkout](../corpus/sources.toml). The [probe](../scripts/probe_unity.py) checks its origin, commit, sparse selection, working tree and Unity version. It edits only temporary copies. It uses ast-grep 0.51.4 and was tested with Python 3.12.9 on Windows against Boss Room at the pinned revision with Unity 6000.0.52f1.
+
+**Decision.** Keep both checks experimental. We expected additional context to eliminate lookalikes while preserving two injected errors. A missed mutation or a warning on an unknown receiver would rule out the corresponding matcher. Both controls passed. Production use still needs independent evidence for the target symbols and receiver types.
+
+| Stage | Synthetic controls | Boss Room |
+| --- | ---: | ---: |
+| Conditional symbol occurrences | 4 | 62 |
+| Direct class methods named Update or OnDestroy, ignoring case | 10 | 54 |
+| After conservative signature checks | 4 | 39 |
+| After receiver and version checks | 2 | 2 |
+
+**Symbols.** The three observed spellings form a deliberately closed test catalog. A case change in the first editor guard in `SpecialFXGraphic.cs` produced exactly one suggestion at line 6. A synthetic adjacent swap also matched. Adding the spelling as a valid flag or withholding the catalog removed the suggestion. Files with local defines or undefines are skipped conservatively. The edit predicate agreed with an independent generator on 3,969 ordered pairs over a two-letter alphabet up to length five. The unchanged sample is a consistency check because it supplied the catalog. To measure precision, collect independent build configurations across platforms and hold out projects.
+
+**Callbacks.** The structural query visited 1,085 methods directly inside class declaration lists. This scope is narrower than the earlier all-method inventory. We supplied one manually reviewed receiver, [UpdateRunner](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop/blob/1299ba4fc97d83b634e7d32a86c438ba668d7f9c/Assets/Scripts/Infrastructure/UpdateRunner.cs#L11-L81). Its two methods were classified as implicitly called. Lowercasing the initial letter of Update produced a casing suggestion at line 81 and preserved OnDestroy at line 24. An unknown version or empty receiver list disabled callback classification in the controls. The remaining 37 signature matches have no verdict. A path and class name can collide across namespaces. Require resolved type identities and verify registration or engine dispatch before suppressing diagnostics. No Roslyn or Unity runtime was involved.
+
 Other patterns depend on stronger evidence.
 
 - [Callback casing](https://github.com/microsoft/Microsoft.Unity.Analyzers/blob/7ebcc4ade8c5bb9f0c4d4a638d5ab495ae830765/src/Microsoft.Unity.Analyzers/ImproperMessageCase.cs#L49-L90) and [implicit usage](https://github.com/microsoft/Microsoft.Unity.Analyzers/blob/7ebcc4ade8c5bb9f0c4d4a638d5ab495ae830765/src/Microsoft.Unity.Analyzers/MessageSuppressor.cs#L64-L88) belong together. For plugin entry points in Blender or editorial tools, use the host version, registration, receiver type and signature before warning about casing or suppressing an unused-method report.
