@@ -120,6 +120,7 @@ description = "Install the optional mutation testing tool"
 run = "cargo install --locked cargo-mutants --version 27.1.0"
 
 [tasks.mutants]
+env = { CARGO_TARGET_DIR = "{{ config_root }}/target/mutants" }
 description = "Run mutation testing on core vetkit crates (requires cargo-mutants)"
 run = "cargo mutants -p vetkit-core -p vetkit-arch --test-tool nextest"
 

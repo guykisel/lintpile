@@ -42,6 +42,8 @@ For local reproduction use a [WSL Linux filesystem](https://learn.microsoft.com/
 
 ## Optional depth
 
+Keep mutation builds separate from ordinary Cargo artifacts. The `mutants` task uses `target/mutants`. For focused runs, set `CARGO_TARGET_DIR` to a dedicated absolute directory in the child process before invoking `cargo mutants`. A shared target can leave a mutated executable available to subsequent tests.
+
 Run `mise run install-mutants` once if needed, then `mise run mutants`. Investigate surviving mutations before expanding the mutation set. Nextest covers executable tests. CI also runs Cargo doc tests. A proof harness establishes only its stated bounds and needs a successful Kani run.
 
 The [Kani workflow](../.github/workflows/kani.yml) runs daily at 07:23 UTC and supports manual dispatch. Each proof-bearing library gets an independent 45-minute limit. Add new proof-bearing packages to the matrix. Regular pushes and pull requests keep the build, lint and test jobs. This follows the [Kani CI guidance](https://model-checking.github.io/kani/install-github-ci.html#faq) for expensive proofs.

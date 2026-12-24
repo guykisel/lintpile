@@ -18,9 +18,22 @@ fn project() -> TempDir {
     dir
 }
 
-fn run(root: &Path, args: &[&str], code: i32) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_vetkit"))
+// Git hooks export repository paths that would redirect fixture commands to the parent checkout.
+fn fixture_command(root: &Path, program: &str) -> Command {
+    let mut command = Command::new(program);
+    command
         .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+    command
+}
+
+fn run(root: &Path, args: &[&str], code: i32) -> String {
+    let output = fixture_command(root, env!("CARGO_BIN_EXE_vetkit"))
         .args(args)
         .output()
         .expect("run vetkit");
@@ -98,8 +111,7 @@ fn project_context_respects_vcs_and_engine_overrides() {
     fs::write(game.join("vetkit.toml"), "").unwrap();
     fs::write(game.join("Game.uproject"), r#"{"EngineAssociation":"5.6","TargetPlatforms":["Linux","Win64"],"Plugins":[{"SupportedTargetPlatforms":["Android"]}]}"#).unwrap();
     let context = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_vetkit"))
-            .current_dir(&game)
+        let output = fixture_command(&game, env!("CARGO_BIN_EXE_vetkit"))
             .env("P4CONFIG", ".team-p4")
             .arg("context")
             .output()
@@ -328,11 +340,7 @@ fn rust_raw_strings_and_block_comments_are_distinct() {
 
 fn init_git(root: &Path) -> impl Fn(&[&str]) + '_ {
     let git = move |args: &[&str]| {
-        assert!(Command::new("git")
-            .current_dir(root)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
+        assert!(fixture_command(root, "git")
             .args(args)
             .status()
             .expect("run Git in temporary project")
