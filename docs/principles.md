@@ -8,6 +8,8 @@ Use these principles to choose work, design features and review changes. They de
 
 ## Learn from prior work
 
+Before relying on a past result, [recheck it against the target revision](research-workflow.md#recheck-earlier-results). Changes to the inputs can invalidate a comparison even when the implementation is unchanged.
+
 For any meaningful change, including configuration, diagnostics and infrastructure, look for comparable tools, packages and standards when practical. Try the closest alternatives on the same representative task. Compare results, setup effort, failure behavior and cost. For example, [actionlint](https://github.com/rhysd/actionlint) integrates ShellCheck for shell scripts embedded in workflows. Consider whether Vetkit can supply the project context and reuse a specialist analyzer.
 
 Decide whether to reuse a package, integrate a tool, adapt an approach or build something specific. Consider maintenance, licensing, portability and offline use. Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
