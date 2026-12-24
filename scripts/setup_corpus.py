@@ -105,7 +105,8 @@ def main() -> None:
         groups.add("lyra")
 
     try:
-        sources = tomllib.loads((ROOT / "corpus/sources.toml").read_text(encoding="utf-8"))
+        catalog = "game-sources.toml" if args.games_only else "sources.toml"
+        sources = tomllib.loads((ROOT / "corpus" / catalog).read_text(encoding="utf-8"))
         for name, source in sources.items():
             if source["group"] in groups:
                 install(CACHE, name, source)

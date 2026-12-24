@@ -1,33 +1,18 @@
 # Sparse source selections for scripts/setup_corpus.py. Keep revisions immutable.
 
-[unreal-bomber]
-repo = "JanSeliv/Bomber"
-rev = "0894f21af0767c2de582aba887aebe5f86add9b6"
-group = "games"
+[unreal-lyra-ue6]
+repo = "EpicGames/UnrealEngine"
+rev = "86bc26025a81900c4492223b5ddb0d51cb4a2a79"
+group = "lyra"
 patterns = [
-    "/LICENSE",
-    "/Bomber.uproject",
-    "/Config/",
-    "/Source/",
-    "/Content/Bomber/Maps/",
-    "/Content/Bomber/Blueprints/",
-    "/Content/Bomber/EnhancedInput/",
-    "/Content/Bomber/Materials/",
-    "/Content/__ExternalActors__/",
-    "/Content/__ExternalObjects__/",
-]
-
-[unreal-building-escape]
-repo = "UnrealCourse/03_BuildingEscape"
-rev = "c346e42ed2ef62cb46d9f6c5dc374ae93c13a50b"
-group = "games"
-patterns = [
-    "/LICENSE.md",
-    "/BuildingEscape/BuildingEscape.uproject",
-    "/BuildingEscape/Config/",
-    "/BuildingEscape/Source/",
-    "/BuildingEscape/Content/*.umap",
-    "/BuildingEscape/Content/*.uasset",
+    "/Engine/Build/Build.version",
+    "/Samples/Games/Lyra/*.uproject",
+    "/Samples/Games/Lyra/Source/",
+    "/Samples/Games/Lyra/Config/",
+    "/Samples/Games/Lyra/Plugins/**/Source/",
+    "/Samples/Games/Lyra/Plugins/**/*.uplugin",
+    "/Samples/Games/Lyra/Plugins/**/Config/",
+    "/Samples/Games/Lyra/Platforms/**/Config/",
 ]
 
 [otio]
@@ -45,42 +30,6 @@ patterns = [
     "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/bad/broken*.usd",
     "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/clean/clean.usd",
 ]
-
-[tiled]
-repo = "mapeditor/tiled"
-rev = "16425af0e532cfdc64b067a6e05ffbcbe035cd45"
-group = "games"
-patterns = ["/examples/"]
-
-[gltf-models]
-repo = "KhronosGroup/glTF-Sample-Assets"
-rev = "6927e3f720516e33929f0361d564a2c075f4b3d2"
-group = "games"
-patterns = ["/Models/Box/", "/Models/SimpleSkin/"]
-
-[gltf-cases]
-repo = "KhronosGroup/glTF-Asset-Generator"
-rev = "3d99767e9a67fbfe109f0d298c1e8d909bcac9db"
-group = "games"
-patterns = ["/Output/Negative/", "/Output/Positive/Mesh_PrimitiveMode/"]
-
-[defold]
-repo = "defold/defold-examples"
-rev = "375edde5dacd29aa442c29fc0f8aa6b10c5c58c3"
-group = "games"
-patterns = ["/examples/"]
-
-[superjumper]
-repo = "libgdx/libgdx-demo-superjumper"
-rev = "aaee0c267d519007ef008e82afeda5f551340291"
-group = "games"
-patterns = ["/core/src/", "/android/assets/", "/gradlew"]
-
-[bytepath]
-repo = "a327ex/BYTEPATH"
-rev = "51ee3086ae3369a2c80e4e47d4b62d480af4fe89"
-group = "games"
-patterns = ["/*.lua", "/objects/", "/rooms/"]
 
 [ruff-cases]
 repo = "astral-sh/ruff"

@@ -1,0 +1,228 @@
+# Public game selections for scripts/setup_corpus.py --games-only. Keep revisions immutable.
+
+[gamemaker-breakout]
+repo = "Mizzen-Tech/breakout-clone-starter"
+rev = "ffaefed287b03a4e06fcff31d798e274a14cf3c4"
+group = "games"
+patterns = [
+    "/LICENSE",
+    "/breakout-clone-starter/breakout-clone-starter.yyp",
+    "/breakout-clone-starter/objects/**/*.yy",
+    "/breakout-clone-starter/objects/**/*.gml",
+    "/breakout-clone-starter/rooms/**/*.yy",
+    "/breakout-clone-starter/sprites/**/*.yy",
+]
+
+[godot-kinematic]
+repo = "godotengine/godot-demo-projects"
+rev = "64e8cd6dd1495acf1dfa1461d632b9b18abeab0e"
+group = "games"
+patterns = [
+    "/LICENSE.md",
+    "/3d/kinematic_character/project.godot",
+    "/3d/kinematic_character/**/*.tscn",
+    "/3d/kinematic_character/**/*.gd",
+    "/3d/kinematic_character/**/*.gd.uid",
+    "/3d/kinematic_character/**/*.tres",
+]
+
+[unity-inventory]
+repo = "UnityTechnologies/open-project-1"
+rev = "608eac98df29cd97821a6115cd52dfb9027345b1"
+group = "games"
+patterns = [
+    "/LICENSE",
+    "/UOP1_Project/ProjectSettings/ProjectVersion.txt",
+    "/UOP1_Project/Packages/manifest.json",
+    "/UOP1_Project/Assets/Scenes/Examples/InventoryScene.unity",
+    "/UOP1_Project/Assets/Scenes/Examples/InventoryScene.unity.meta",
+    "/UOP1_Project/Assets/Prefabs/Managers/InventoryManager.prefab",
+    "/UOP1_Project/Assets/Prefabs/Managers/InventoryManager.prefab.meta",
+    "/UOP1_Project/Assets/Prefabs/UI/GameplayScene/Inventory/*.prefab",
+    "/UOP1_Project/Assets/Prefabs/UI/GameplayScene/Inventory/*.prefab.meta",
+    "/UOP1_Project/Assets/Scripts/**/Inventory*.cs",
+    "/UOP1_Project/Assets/Scripts/**/Inventory*.cs.meta",
+]
+
+[unreal-5-0]
+repo = "TouchDesigner/TouchEngine-UE-Samples"
+rev = "7a23acfbd1fd7eb5e80cff5721ef38396d54d8ab"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/TouchEngineUESamp.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/FirstPersonCPP/Maps/TouchEngineUESamp.umap",
+    "/Content/FirstPersonCPP/Blueprints/FirstPersonCharacter.uasset",
+]
+
+[unreal-5-1]
+repo = "TouchDesigner/TouchEngine-UE-Samples"
+rev = "3d6b860c9792a6946a2e8763cbb4ad9a207c0fe5"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/TouchEngineUESamp.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/FirstPersonCPP/Maps/TouchEngineUESamp.umap",
+    "/Content/FirstPersonCPP/Blueprints/FirstPersonCharacter.uasset",
+]
+
+[unreal-5-2]
+repo = "TouchDesigner/TouchEngine-UE-Samples"
+rev = "bc70947911caa9ca043026ba11e5d5a28ed1a0f8"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/TouchEngineUESamp.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/FirstPersonCPP/Maps/TouchEngineUESamp.umap",
+    "/Content/FirstPersonCPP/Blueprints/FirstPersonCharacter.uasset",
+]
+
+[unreal-5-3]
+repo = "tomlooman/ActionRoguelike"
+rev = "850a95e194da61627fd8eae2a6b73d1f3044579d"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/ActionRoguelike.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/ActionRoguelike/Maps/TestLevel.umap",
+    "/Content/ActionRoguelike/Materials/MI_RageBar.uasset",
+]
+
+[unreal-5-4]
+repo = "TouchDesigner/TouchEngine-UE-Samples"
+rev = "095638283d5e5f1971e1293cfde8278663912cb0"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/TouchEngineUESamp.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/FirstPersonCPP/Maps/TouchEngineUESamp.umap",
+    "/Content/FirstPersonCPP/Blueprints/FirstPersonCharacter.uasset",
+]
+
+[unreal-5-5-roguelike]
+repo = "tomlooman/ActionRoguelike"
+rev = "d57fbd65877a9110c2c6e040eb59dbfabb631c3e"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/ActionRoguelike.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/ActionRoguelike/Maps/TestLevel.umap",
+    "/Content/ActionRoguelike/Materials/MI_RageBar.uasset",
+]
+
+[unreal-5-6-roguelike]
+repo = "tomlooman/ActionRoguelike"
+rev = "85a7f5e80366898934adadd09426b4f2aa5b0c9b"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/ActionRoguelike.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/ActionRoguelike/Maps/TestLevel.umap",
+    "/Content/ActionRoguelike/Materials/MI_RageBar.uasset",
+]
+
+[unreal-5-8-roguelike]
+repo = "tomlooman/ActionRoguelike"
+rev = "258554e5f754b62f0ab9c7ddfced6b4831befdac"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/ActionRoguelike.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/ActionRoguelike/Maps/TestLevel.umap",
+    "/Content/ActionRoguelike/Materials/MI_RageBar.uasset",
+]
+
+[unreal-5-9]
+repo = "TouchDesigner/TouchEngine-UE-Samples"
+rev = "17009bb4d5fb478fd1749c14751367d337834aba"
+group = "games"
+patterns = [
+    "/LICENSE*",
+    "/TouchEngineUESamp.uproject",
+    "/Config/DefaultEngine.ini",
+    "/Source/*.Target.cs",
+    "/Content/TouchEngineSamples/Maps/L_TouchEngineSamples.umap",
+    "/Content/TouchEngineSamples/Architecture/Materials/MI_Ceiling.uasset",
+]
+
+[unreal-bomber]
+repo = "JanSeliv/Bomber"
+rev = "0894f21af0767c2de582aba887aebe5f86add9b6"
+group = "games"
+patterns = [
+    "/LICENSE",
+    "/Bomber.uproject",
+    "/Config/",
+    "/Source/",
+    "/Content/Bomber/Maps/",
+    "/Content/Bomber/Blueprints/",
+    "/Content/Bomber/EnhancedInput/",
+    "/Content/Bomber/Materials/",
+    "/Content/__ExternalActors__/",
+    "/Content/__ExternalObjects__/",
+]
+
+[unreal-building-escape]
+repo = "UnrealCourse/03_BuildingEscape"
+rev = "c346e42ed2ef62cb46d9f6c5dc374ae93c13a50b"
+group = "games"
+patterns = [
+    "/LICENSE.md",
+    "/BuildingEscape/BuildingEscape.uproject",
+    "/BuildingEscape/Config/",
+    "/BuildingEscape/Source/",
+    "/BuildingEscape/Content/*.umap",
+    "/BuildingEscape/Content/*.uasset",
+]
+
+[tiled]
+repo = "mapeditor/tiled"
+rev = "16425af0e532cfdc64b067a6e05ffbcbe035cd45"
+group = "games"
+patterns = ["/examples/"]
+
+[gltf-models]
+repo = "KhronosGroup/glTF-Sample-Assets"
+rev = "6927e3f720516e33929f0361d564a2c075f4b3d2"
+group = "games"
+patterns = ["/Models/Box/", "/Models/SimpleSkin/"]
+
+[gltf-cases]
+repo = "KhronosGroup/glTF-Asset-Generator"
+rev = "3d99767e9a67fbfe109f0d298c1e8d909bcac9db"
+group = "games"
+patterns = ["/Output/Negative/", "/Output/Positive/Mesh_PrimitiveMode/"]
+
+[defold]
+repo = "defold/defold-examples"
+rev = "375edde5dacd29aa442c29fc0f8aa6b10c5c58c3"
+group = "games"
+patterns = ["/examples/"]
+
+[superjumper]
+repo = "libgdx/libgdx-demo-superjumper"
+rev = "aaee0c267d519007ef008e82afeda5f551340291"
+group = "games"
+patterns = ["/core/src/", "/android/assets/", "/gradlew"]
+
+[bytepath]
+repo = "a327ex/BYTEPATH"
+rev = "51ee3086ae3369a2c80e4e47d4b62d480af4fe89"
+group = "games"
+patterns = ["/*.lua", "/objects/", "/rooms/"]
