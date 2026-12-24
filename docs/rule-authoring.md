@@ -4,6 +4,35 @@ Use YAML for local syntax and Rust for binary formats, metadata, workspace graph
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
+## Loading extra rules
+
+Use the default CLI or `vetkit-smells`. For a one-off check or a preview of the active rules, run:
+
+```sh
+vetkit check --rule-dir team-rules --rule local.yaml
+vetkit rules --no-builtin-rules --rule-dir team-rules --format json
+```
+
+For a persistent project policy, put the directories in `vetkit.toml`:
+
+```toml
+[linters.yaml]
+use_builtins = true
+rule_dirs = ["rules", "../shared-rules"]
+```
+
+Vetkit loads sources in the following order. Later sources replace earlier rules with the same ID.
+
+1. Embedded YAML packs, unless disabled by `--no-builtin-rules` or `use_builtins = false`. Native checks remain active.
+2. Configured `rule_dirs` (default `["rules"]`), relative to the configuration directory. Missing configured directories are skipped.
+3. `VETKIT_RULE_DIRS`, a path list separated by `;` on Windows or `:` on Linux and macOS.
+4. Repeated `--rule-dir` directories, in order.
+5. Repeated `--rule` files, in order, even when a directory flag appears later.
+
+CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Duplicate IDs within one source are errors.
+
+Use `VETKIT_CONFIG` to select a config file instead of searching parent directories. An explicit `--config` wins. The selected file's directory becomes the workspace root.
+
 ## Structural example
 
 A local TypeScript rule can match a logging call with a variable argument list.

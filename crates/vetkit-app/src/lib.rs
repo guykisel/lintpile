@@ -25,11 +25,68 @@ pub struct AppSpec {
     pub version: &'static str,
 }
 
+#[derive(Debug, Args)]
+struct RuleOptions {
+    /// Path to an explicit `vetkit.toml` config file.
+    #[arg(long, global = true, env = "VETKIT_CONFIG")]
+    config: Option<Utf8PathBuf>,
+
+    /// Add a YAML directory (repeatable), after config and `VETKIT_RULE_DIRS`.
+    #[arg(long, global = true, value_name = "DIR")]
+    rule_dir: Vec<Utf8PathBuf>,
+
+    /// Add a YAML rule file (repeatable), after all directories.
+    #[arg(long, global = true, value_name = "FILE")]
+    rule: Vec<Utf8PathBuf>,
+
+    /// Skip the embedded YAML rule packs.
+    #[arg(long, global = true)]
+    no_builtin_rules: bool,
+}
+
+impl RuleOptions {
+    fn apply(&self, cwd: &Utf8Path, cfg: &mut VetkitConfig) -> Result<()> {
+        let yaml = &mut cfg.linters.yaml;
+        if self.no_builtin_rules {
+            yaml.use_builtins = false;
+        }
+        let mut add_dir = |dir: &Utf8Path, source: &str| -> Result<()> {
+            let path = cwd.join(dir);
+            if dir.as_str().is_empty() || !path.is_dir() {
+                bail!("{source}: expected an existing rule directory: '{dir}'");
+            }
+            yaml.rule_dirs.push(path);
+            Ok(())
+        };
+        if let Some(paths) = env::var_os("VETKIT_RULE_DIRS").filter(|s| !s.is_empty()) {
+            for dir in env::split_paths(&paths) {
+                let dir =
+                    Utf8PathBuf::try_from(dir).context("invalid UTF-8 in VETKIT_RULE_DIRS")?;
+                add_dir(&dir, "VETKIT_RULE_DIRS")?;
+            }
+        }
+        for dir in &self.rule_dir {
+            add_dir(dir, "--rule-dir")?;
+        }
+        for file in &self.rule {
+            let path = cwd.join(file);
+            if !path.is_file()
+                || !path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
+                })
+            {
+                bail!("--rule: expected an existing .yaml or .yml file: '{file}'");
+            }
+            yaml.rule_dirs.push(path);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Parser)]
 struct Cli {
-    /// Path to an explicit `vetkit.toml` config file.
-    #[arg(long, global = true)]
-    config: Option<Utf8PathBuf>,
+    #[command(flatten)]
+    rules: RuleOptions,
 
     /// Enable verbose debug logging on stderr.
     #[arg(short, long, global = true)]
@@ -285,7 +342,18 @@ where
 {
     let cwd = Utf8PathBuf::try_from(env::current_dir()?)
         .context("current working directory is not valid UTF-8")?;
-    let cfg_arg = cli.config.as_deref();
+    let cfg_arg = &cli.rules;
+    let build_linters = &|root: &Utf8Path, cfg: &VetkitConfig| {
+        let linters = build_linters(root, cfg)?;
+        let requested_yaml = !cfg_arg.rule_dir.is_empty()
+            || !cfg_arg.rule.is_empty()
+            || cfg_arg.no_builtin_rules
+            || env::var_os("VETKIT_RULE_DIRS").is_some_and(|paths| !paths.is_empty());
+        if requested_yaml && !linters.iter().any(|linter| linter.name() == "yaml") {
+            bail!("YAML rule options require a build with the YAML linter enabled");
+        }
+        Ok(linters)
+    };
 
     match cli.command {
         Commands::Context => {
@@ -344,14 +412,14 @@ fn cmd_schema(output: Option<&Utf8Path>) -> Result<ExitCode> {
 
 fn cmd_rules<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     format: SimpleFormat,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
     let rules = engine.all_rules();
     match format {
@@ -378,7 +446,7 @@ where
 
 fn cmd_explain<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     rule_id: &str,
     format: SimpleFormat,
     build_linters: &F,
@@ -386,7 +454,7 @@ fn cmd_explain<F>(
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
     let Some(rule) = engine.all_rules().into_iter().find(|r| r.id == rule_id) else {
         bail!("unknown rule `{rule_id}` (run `rules` to list registered rule IDs)");
@@ -438,14 +506,14 @@ fn cmd_trace_summary(trace_file: &Utf8Path, format: SimpleFormat) -> Result<Exit
 
 fn cmd_test_rules<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     dir: &Utf8Path,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
     let target_dir = if dir.is_absolute() {
         dir.to_path_buf()
@@ -476,14 +544,14 @@ where
 
 fn cmd_corpus<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     args: CorpusArgs,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root) = load_base_config(cwd, explicit_cfg)?;
+    let (cfg, root) = load_base_config(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
     let manifest = if args.manifest.is_absolute() {
         args.manifest
@@ -504,7 +572,7 @@ where
 
 fn prepare_run_context<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     vcs_override: Option<CliVcs>,
     build_linters: &F,
 ) -> Result<(
@@ -516,7 +584,7 @@ fn prepare_run_context<F>(
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let (cfg, root) = load_config_and_root(cwd, options)?;
     let vcs_setting = vcs_override.map_or(cfg.workspace.vcs, Into::into);
     let vcs = detect_provider(&root, vcs_setting)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
@@ -525,7 +593,7 @@ where
 
 fn run_check<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     args: CheckArgs,
     build_linters: &F,
 ) -> Result<ExitCode>
@@ -533,7 +601,7 @@ where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
     let (cfg, root, vcs, engine) =
-        prepare_run_context(cwd, explicit_cfg, args.scope.vcs, build_linters)?;
+        prepare_run_context(cwd, options, args.scope.vcs, build_linters)?;
 
     let baseline_path = args.baseline.or_else(|| cfg.workspace.baseline.clone());
     let baseline = match baseline_path {
@@ -640,7 +708,7 @@ fn write_report_destination(
 
 fn run_fix<F>(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
     args: FixArgs,
     build_linters: &F,
 ) -> Result<ExitCode>
@@ -648,7 +716,7 @@ where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
     let (cfg, root, vcs, engine) =
-        prepare_run_context(cwd, explicit_cfg, args.scope.vcs, build_linters)?;
+        prepare_run_context(cwd, options, args.scope.vcs, build_linters)?;
 
     let options = RunOptions {
         paths: args.scope.paths,
@@ -703,23 +771,21 @@ where
 
 fn load_config_and_root(
     cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
+    options: &RuleOptions,
 ) -> Result<(VetkitConfig, Utf8PathBuf)> {
-    let (mut cfg, root) = load_base_config(cwd, explicit_cfg)?;
+    let (mut cfg, root) = load_base_config(cwd, options)?;
     context::apply(&root, &mut cfg);
     Ok((cfg, root))
 }
 
-fn load_base_config(
-    cwd: &Utf8Path,
-    explicit_cfg: Option<&Utf8Path>,
-) -> Result<(VetkitConfig, Utf8PathBuf)> {
-    let (cfg, cfg_path) = VetkitConfig::load(cwd, explicit_cfg)?;
+fn load_base_config(cwd: &Utf8Path, options: &RuleOptions) -> Result<(VetkitConfig, Utf8PathBuf)> {
+    let (mut cfg, cfg_path) = VetkitConfig::load(cwd, options.config.as_deref())?;
     let root = cfg_path
         .as_deref()
         .and_then(Utf8Path::parent)
         .filter(|p| !p.as_str().is_empty())
         .map_or_else(|| cwd.to_path_buf(), Utf8Path::to_path_buf);
+    options.apply(cwd, &mut cfg)?;
     Ok((cfg, root))
 }
 
