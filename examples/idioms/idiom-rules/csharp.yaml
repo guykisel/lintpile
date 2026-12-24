@@ -1,0 +1,12 @@
+id: idiom/csharp-rethrow
+language: CSharp
+severity: warning
+message: Explicitly throwing the caught exception restarts its stack trace.
+rule:
+  pattern: |
+    try { $$$BODY } catch ($TYPE $ERR) { throw $ERR; }
+vetkit:
+  category: smell
+  tags: [csharp, idiomatic]
+  hint:
+    message: Use a bare throw inside the handler to preserve the stack, or remove the redundant catch if it serves no purpose.

@@ -2,7 +2,13 @@
 
 The [December audit](project-audit-2026-12-23.md) records the original failures. The [README](../README.md) describes current behavior. Use the milestones below to decide when to change defaults.
 
+The [product requirements and acceptance cases](requirements-review.md) connect these milestones across engines, VCS providers and CI. Resolve the coverage and snapshot questions before relying on new blocking checks.
+
 ## 1. Correctness and safe writes
+
+- [x] Distinguish skipped oversized source from clean checks and expose an optional CI gate.
+- [ ] Extend coverage to parse failures, missing required packs, unsupported snapshots and unavailable or stale target evidence.
+- [ ] Record effective source, policy, pack and target identity before trusting incremental results or automatically pruning baselines.
 
 - [ ] [Select pending Perforce changes](vcs-inputs.md#perforce) in a read-only check. Validate client mappings, moves and deletes. Treat shelved and submitted content separately.
 - [ ] [Check name binding](rule-validation.md#worked-example) before reporting Python debugger calls through shadowed parameters.
@@ -14,7 +20,7 @@ The CLI regression suite now covers debugger expressions, string whitespace, syn
 - [ ] Extend comment fixtures to the remaining grammars and decide how to report unused directives. Test staged mode errors and measure the cost of reading unchanged manifests. Check scoped coverage for case collisions, clones and asset references.
 - [ ] Test write interruption, permissions and competing edits on Linux and Windows. Add a diff preview and explicit diagnostics for each refused fix.
 
-Exit when clean, cached and scoped runs agree for the same inputs and no refused file changes on disk.
+Exit when cached and uncached findings agree for identical inputs, scoped results match the corresponding projection of full analysis, missing required coverage is explicit and no refused file changes on disk.
 
 ## 2. Engineering quality
 
@@ -28,9 +34,14 @@ Exit when clean, cached and scoped runs agree for the same inputs and no refused
 - [ ] Measure per-package nightly Kani jobs and mutation runs before setting budgets. Add bounded arbitrary input tests for custom configuration and binary parsers.
 - [ ] Compare a maintained YAML parser with the current loader across scalar, tag, alias and multi-document cases. Adopt it only after diagnostics and fixtures agree.
 
-Exit when clean Windows and Linux checkouts pass the [quality gates](quality-standards.md) and every behavior change has a regression case.
+Exit when clean Windows and Linux checkouts pass the [quality gates](quality-standards.md) and every behavior change has a regression case. Record native macOS results before claiming macOS host support. Test destination path policies independently of the host.
 
 ## 3. Performance and scalability
+
+- [ ] Demonstrate [million-file workspace support](large-workspaces.md#million-file-acceptance-tests) on a materialized tree and a mapped Perforce client. Verify cold scans and bounded incremental discovery against the same inputs.
+
+See the [telemetry research and capture plan](telemetry-research.md) for measured gaps and sources.
+See [change risks and search costs](change-risks-and-search.md) for candidate rules, local measurements and the decision on persistent indexing.
 
 - [ ] [Measure staged Git batch reads](vcs-inputs.md#git) and evaluate blob-based cache reuse separately from working tree checks.
 
@@ -44,6 +55,11 @@ Exit when release-build measurements support agreed budgets and optimization pre
 
 ## 4. Unreal validation
 
+See [game CI and cross-language analysis](game-ci-research.md) for BuildGraph macro expansion, studio C# tasks, content checks, multi-VCS snapshots and incremental build validation.
+
+See the [Unreal source review](unreal-cook-research.md) for evidence on cook dependencies, class filters and asset inspection, and [build preflight research](game-build-preflight.md) for Unreal, Unity, Godot and artifact verification.
+
+
 - [ ] [Tighten tick detection](project-auditor.md#experimental-matcher) for parameter names and deferred lambdas. Test conditional logging in editor and shipping builds before expanding performance rules.
 
 - [x] Exercise the source-only Lyra target and infer its version from the engine build metadata.
@@ -55,10 +71,16 @@ Exit when precision and supported engine versions are documented per rule. Keep 
 
 ## 5. Distribution and integrations
 
+See [CI and toolchain research](ci-toolchains.md) for Jenkins, GitHub Actions, TeamCity, Horde, vendored runtimes and cross-platform execution.
+
+The [studio extension design](studio-extensions.md) covers private packs, VCS providers, reporters and optional upstream contribution. The [engine tools and console preflight review](engine-tools-and-consoles.md) identifies import formats, public checks and studio-only validation.
+
 - [ ] Verify clean, offline release builds, runtime dependencies, license notices, checksums and binary-only operation.
 - [ ] Put embedded YAML in a distributable crate and verify extracted archives in dependency order before registry publication.
 - [ ] Validate Perforce mappings and Lore paths against studio fixtures. Check editor and CI integrations against versioned output examples.
 
 ## 6. Additional engines and languages
+
+See [player-facing text review](player-text-review.md) for shared content and localization checks across engine exports.
 
 Use the [pinned Boss Room and Platformer samples](benchmarking.md#source-samples) as starting points. Expand coverage with Unity GUID metadata and Godot resource references before adding semantic rules. Require a named owner, representative fixtures and a measurable benefit for each new pack. Revisit SCIP ingestion, shaders, AngelScript, LSP and plugin hosting independently. Record cross-cutting choices in the [decision log](decisions.md).

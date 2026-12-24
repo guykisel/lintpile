@@ -1,0 +1,12 @@
+id: privacy/python-contact-attribute
+language: Python
+severity: warning
+message: A span attribute reads a possible personal contact field.
+rule:
+  any:
+    - pattern: $SPAN.set_attribute($KEY, $PERSON.email)
+    - pattern: $SPAN.set_attribute($KEY, $PERSON.phone_number)
+vetkit:
+  tags: [privacy, no-snippet]
+  hint:
+    message: Omit contact details. If you only need verification status, use an approved Boolean.

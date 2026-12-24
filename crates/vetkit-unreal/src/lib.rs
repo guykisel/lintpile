@@ -99,6 +99,17 @@ fn rule_meta(
 }
 
 impl Linter for UnrealLinter {
+    fn expects_source(&self, path: &camino::Utf8Path, config: &VetkitConfig) -> bool {
+        let cfg = &config.linters.unreal;
+        cfg.enabled
+            && path.extension().is_some_and(|ext| {
+                (cfg.check_ini && ext.eq_ignore_ascii_case("ini"))
+                    || (cfg.check_buildgraph && ext.eq_ignore_ascii_case("xml"))
+                    || (cfg.check_cpp_cook
+                        && cpp::CPP_EXTS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
+            })
+    }
+
     fn name(&self) -> &str {
         LINTER_NAME
     }
@@ -198,7 +209,7 @@ impl Linter for UnrealLinter {
             rule_meta(
                 RULE_CPP_HARDCODED_GAME_PATH,
                 "Avoid hardcoded /Game/ paths in C++ loaders",
-                "Flags hardcoded `\"/Game/...\"` strings inside `LoadObject`/`StaticLoadObject`/`FObjectFinder` that blind Unreal's incremental cooker.",
+                "Review literal /Game/ asset arguments to Unreal loaders for cook coverage.",
                 Severity::Warning,
                 RuleCategory::Correctness,
                 Confidence::High,

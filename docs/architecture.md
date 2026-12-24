@@ -2,6 +2,8 @@
 
 The umbrella CLI selects packs at compile time. A standalone binary supplies one pack to the same application runner. The runner owns argument parsing, configuration, policy and exit status.
 
+See [studio extensions](studio-extensions.md) for tested customization paths and proposed provider and reporter interfaces.
+
 ```mermaid
 flowchart TD
     CLI["Umbrella or standalone binary"] --> App["vetkit-app"]
@@ -15,6 +17,10 @@ flowchart TD
 ```
 
 ## Execution
+
+The [product requirements](requirements-review.md) govern coverage, reproducibility, offline operation, data handling and target-specific evidence. A policy pass alone cannot establish completeness. Each linter can declare expected source paths through `Linter::expects_source` so skipped text reads are visible independently of diagnostics.
+
+Vetkit must support workspaces containing at least one million files. With a current snapshot and a complete change list, routine checks should scale with the change and affected dependencies. The [scale acceptance tests](large-workspaces.md#million-file-acceptance-tests) define what must be demonstrated. This remains an unverified requirement.
 
 See [scoped input identity](vcs-inputs.md) for Git index semantics and proposed Perforce changelist support.
 
@@ -34,6 +40,8 @@ The configuration directory is the project root. Without configuration use the c
 - Descriptor reads are limited to 1 MiB each. Only missing targets are inferred. Explicit keys win case-insensitively. Set `detect_targets = false` under `[workspace]` to rely on configured targets. Corpus scans infer each target separately while retaining repository policy. Staged checks use working-tree project settings, like the rest of the policy.
 
 ## Boundaries
+
+See [architecture checks for game projects](architecture-checks.md) for measured limitations, proposed policies and release evidence.
 
 [Core](../crates/vetkit-core/src/lib.rs) has no Vetkit dependencies. Native pack code reads only the supplied contexts. [YAML loading](../crates/vetkit-yaml/src/lib.rs) reads rule definitions at construction. The [engine](../crates/vetkit-engine/src/lib.rs) owns file writes. An optional standalone binary may depend on the app. Check new edges in [workspace policy](../vetkit.toml) and inspect optional, renamed and target-specific dependencies manually.
 

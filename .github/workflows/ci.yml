@@ -43,6 +43,10 @@ jobs:
         run: cargo check --locked -p vetkit-cli --no-default-features --features "files,arch"
       - name: Inline rule fixture tests
         run: cargo run --quiet --locked -p vetkit-cli -- test-rules
+      - name: Rule quality probes
+        run: python experiments/rule_quality.py
+      - name: Audit rule definitions and fixtures
+        run: cargo run --quiet --locked -p vetkit-cli -- lint-rules
       - name: Test repository sync offline
         run: python -B scripts/test_scan_repo.py
       - name: Test PR safeguards offline

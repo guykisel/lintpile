@@ -8,6 +8,9 @@ use vetkit_core::{collect_files_recursive, FileContext, FileMetadata, Linter, Ve
 
 use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
+mod audit;
+pub use audit::audit_rules;
+
 /// A single assertion failure discovered while running inline `ruleid:` / `ok:` or `.fixed` tests.
 #[derive(Debug, Clone)]
 pub struct RuleTestFailure {
@@ -46,6 +49,15 @@ pub fn run_inline_rule_tests(
     linters: &[Box<dyn Linter>],
     config: &VetkitConfig,
 ) -> Result<RuleTestReport> {
+    run_suite(test_dir, linters, config, None)
+}
+
+fn run_suite(
+    test_dir: &Utf8Path,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+    mut cases: Option<&mut Vec<(FileContext, VetkitConfig)>>,
+) -> Result<RuleTestReport> {
     let mut report = RuleTestReport::default();
     anyhow::ensure!(
         test_dir.is_dir(),
@@ -72,11 +84,12 @@ pub fn run_inline_rule_tests(
             config,
             &registered,
             &mut report,
+            cases.as_deref_mut(),
         )?;
     }
 
     anyhow::ensure!(
-        report.files_tested > 0,
+        cases.is_some() || report.files_tested > 0,
         "no rule fixtures found in {test_dir}"
     );
     Ok(report)
@@ -89,6 +102,7 @@ fn run_single_fixture(
     config: &VetkitConfig,
     registered: &BTreeSet<String>,
     report: &mut RuleTestReport,
+    cases: Option<&mut Vec<(FileContext, VetkitConfig)>>,
 ) -> Result<()> {
     let rel_path = abs_path
         .strip_prefix(test_dir)
@@ -114,6 +128,7 @@ fn run_single_fixture(
     let effective_cfg = apply_fixture_targets(config, &text);
     let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes.clone());
     let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg);
+    verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
 
     verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
     verify_ok_assertions(
@@ -136,7 +151,61 @@ fn run_single_fixture(
             report,
         )?;
     }
+    if let Some(cases) = cases {
+        cases.push((ctx, effective_cfg));
+    }
     Ok(())
+}
+
+/// Compare identical inputs in both modes. Mask annotation text so a rule ID
+/// cannot supply its own literal trigger. Keep byte offsets and line endings.
+fn verify_prefilters(
+    ctx: &FileContext,
+    text: &str,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+    report: &mut RuleTestReport,
+) {
+    let mut masked = Vec::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let annotation = ["//", "#", "--", "/*"].iter().find_map(|prefix| {
+            let body = trimmed.strip_prefix(prefix)?.trim_start();
+            ["ruleid:", "ok:", "vetkit-target:"]
+                .iter()
+                .any(|marker| body.contains(marker))
+                .then_some(body)
+        });
+        let mut bytes = line.as_bytes().to_vec();
+        if let Some(body) = annotation {
+            let start = line.len() - body.len();
+            let end = start + body.split("*/").next().unwrap_or(body).trim_end().len();
+            bytes[start..end].fill(b' ');
+        }
+        masked.extend(bytes);
+    }
+    let input = FileContext::from_bytes(ctx.abs_path.clone(), ctx.rel_path.clone(), masked);
+    for linter in linters {
+        let Some(reference) = linter.check_file_unfiltered(&input, config) else {
+            continue;
+        };
+        let optimized = linter.check_file(&input, config);
+        if optimized == reference {
+            continue;
+        }
+        let mismatch = reference
+            .iter()
+            .zip(&optimized)
+            .take_while(|(a, b)| a == b)
+            .count();
+        if let Some(diag) = reference.get(mismatch).or_else(|| optimized.get(mismatch)) {
+            report.failures.push(RuleTestFailure {
+                fixture: ctx.rel_path.clone(),
+                line: diag.location.line_col.map(|lc| lc.line),
+                message: format!("prefilter changed diagnostics for {} with fixture annotations masked. Check literal triggers.", diag.rule_id),
+            });
+        }
+    }
 }
 
 /// Applies optional `vetkit-target: key=version` directives declared inside a fixture file

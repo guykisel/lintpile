@@ -27,4 +27,8 @@ void test_tautology(int x) {
     EXPECT_EQ(x, x);
     // ok: smells/cpp-tautological-assert
     EXPECT_EQ(x, 42);
+    // ruleid: smells/cpp-tautological-assert
+    ASSERT_EQ(x, x);
+    // ruleid: smells/cpp-tautological-assert
+    CHECK(x == x);
 }

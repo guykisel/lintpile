@@ -1,0 +1,83 @@
+# Linting the rules themselves
+
+Run `mise run lint-rules` on this repository. For a private pack, load the project configuration as usual and point the command at the fixture directory. The default directory is `rules`. Selecting a directory changes the examples, while the configured rule directories and built-ins determine the registry.
+
+```sh
+vetkit lint-rules
+vetkit lint-rules tests --format json
+```
+
+The audit runs locally in memory and leaves source, definitions and golden files unchanged. CI runs it separately from ordinary source checks.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Fixtures passed. Review any advisory findings |
+| 1 | Failed assertion, unknown ID, dangling directive, conflicting registered IDs or empty fixture suite |
+| 2 | Setup or execution failed. Check stderr for loader errors, invalid paths or convergence failures |
+
+The JSON report uses `vetkit.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
+
+Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well. A passing companion with a proposed safe edit on a positive counts as golden evidence. It cannot establish which edit won a conflict. Test unsafe edits separately.
+
+### Reading branch warnings
+
+The audit checks direct duplicate predicates and exact predicate/negation pairs inside `all` and `any`. A complement can indicate a contradiction or universal condition. Review captures and enclosing constraints before changing the rule.
+
+For a top-level `any` with two to sixteen alternatives, the audit recompiles the rule without each alternative and compares full diagnostics across eligible fixtures with triggers bypassed. Branch numbers start at one. A surviving removal means the current inputs did not distinguish the branch. An unannotated match can also distinguish a branch, so retain explicit assertions. Larger groups and variants that fail compilation receive separate warnings.
+
+The first run found nine surviving removals across six rules. Eight needed examples, including the Unreal static loader inside Tick. The TypeScript literal `expect(true).toBe(true)` matched the repeated-expression alternative too. A dedicated fixture now protects the literal after removing the narrower alternative.
+
+See the [rule portfolio review](rule-portfolio.md) for measured counterexamples, complexity tests, overlap with existing tools and criteria for retiring rules.
+
+## Two observed failures
+
+On the dirty Windows worktree at cd985d9, a text inventory of the 26 YAML rule IDs under rules found at least one positive and one negative directive naming each ID. This counts references only. The following probes used the debug CLI, isolated temporary files, VCS disabled and uncached checks.
+
+### A fixture can supply its own trigger
+
+Load this synthetic rule from a local rule directory.
+
+```yaml
+id: demo/debug
+language: Python
+severity: warning
+message: Check this call
+rule:
+  pattern: trace()
+vetkit:
+  triggers: [debug]
+```
+
+```python
+# ruleid: demo/debug
+trace()
+# ok: demo/debug
+other()
+```
+
+The [fixture runner](../crates/vetkit-engine/src/rule_tests.rs) passed both assertions. The [prefilter](../crates/vetkit-yaml/src/lib.rs) searches the entire file, including comments. A separate file containing only the call yielded zero findings. Removing only the trigger restriction restored one demo/debug finding at line 1. All three invocations exited 0 under the sample policy.
+
+The updated `test-rules` rejects this example at line 2. It masks directive text in a copy while preserving byte offsets and line endings. It compares complete YAML diagnostics with and without literal triggers under the same path, language and target gates. Normal assertions and golden checks still use the original. Another unrelated line can supply a trigger, so isolate tricky positives. Retain independent expected results because both modes can agree on the wrong answer.
+
+### Identical syntax can evaluate differently
+
+The [Python assertion rule](../rules/ai-smells/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. Review repeated expression captures used to claim semantic equality, particularly calls and property access. Avoid automatic rewrites.
+
+## Review a proposed rule
+
+1. Show an actionable failure and its closest valid neighbor. Change one fact. If the decision stays the same, check reachability, tautologies and whether the rule claims more than the evidence supports.
+2. Compare existing tools on both examples. Prefer integrating an equivalent diagnostic. Identify a shared policy and use language-specific extraction when two stacks enforce the same contract.
+3. Try YAML for local syntax. Document the missing fact or deployment constraint that justifies Rust. Isolate policy from expensive integrations so the decision can run on tiny fixtures.
+4. Count candidate files and matcher calls. Compare diagnostics with filtering bypassed. Measure scaling on representative data before claiming a speedup.
+5. Record ownership, likely harm and evidence of frequency. Keep speculative checks advisory. Review counterexamples, maintenance cost and overlap before promotion or retirement.
+
+## Review policy
+
+| Layer | Evidence | Handling |
+|---|---|---|
+| Load | Invalid metadata, duplicate identity in the same layer, invalid patterns, invalid trigger configuration | Reject with the rule ID and definition location. Preserve intentional layered overrides |
+| Test | Unknown fixture ID, dangling directive, lost match with prefilter enabled, incorrect edit bytes or a nonconvergent safe fix | Fail the authoring check with a minimized example |
+| Audit | Missing positive or near miss, absent golden test for an edit, unexpectedly disabled target, undocumented override, broad high-confidence claim | Start advisory. Distinguish intentional target exclusions from an inactive test |
+| Review | Side effects, behavior changes, edition differences and real-world usefulness | Require a reasoned counterexample or labeled corpus. A structural lint cannot prove semantics |
+
+Use the [testing strategy](rule-testing-strategy.md) for native Rust checks, performance measurements and independent behavioral tests. Utility, maintenance cost and the choice of implementation remain review decisions.

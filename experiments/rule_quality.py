@@ -1,0 +1,200 @@
+"""Small rule-authoring experiments. Only writes inside a temporary project."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+EXE = "vetkit.exe" if os.name == "nt" else "vetkit"
+
+
+def invoke(root, *args, trace=False):
+    env = dict(os.environ)
+    if trace:
+        env["VETKIT_LOG"] = "warn,vetkit_yaml=debug"
+    run = subprocess.run([CLI, *args], cwd=root, env=env, capture_output=True,
+                         text=True, encoding="utf-8", timeout=30)
+    if run.returncode not in (0, 1):
+        raise RuntimeError((args, run.returncode, run.stderr, run.stdout))
+    return run
+
+
+def findings(root, path, trace=None):
+    flags = ["--trace-perf", trace] if trace else []
+    run = invoke(root, *flags, "check", path, "--no-cache", "--format", "agent",
+                 trace=bool(trace))
+    return json.loads(run.stdout)["findings"]
+
+
+def write(path, text):
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def mutations(root):
+    suite = invoke(root, "test-rules", "rules")
+    if suite.returncode or ", 0 assertion(s)," in suite.stdout:
+        raise RuntimeError((suite.stdout, suite.stderr))
+    print("Baseline", suite.stdout.strip())
+    cases = [
+        ("python", "pattern: $DICT[$KEY]", "pattern: $DICT[$OTHER]",
+         "py", "if key in data:\n    use(data[other])\n", "smells/python-lbyl-dict-lookup"),
+        ("csharp", "pattern: $DICT[$KEY]", "pattern: $DICT[$OTHER]",
+         "cs", "class C { void F(){ if (d.ContainsKey(k)) { Use(d[j]); } } }\n",
+         "smells/csharp-lbyl-contains-key"),
+        ("python", "pattern: assert $X == $X", "pattern: assert $X == $Y",
+         "py", "assert a == b\n", "smells/python-tautological-assert"),
+        ("ts", "pattern: console.log($$$ARGS)", "pattern: $OBJ.log($$$ARGS)",
+         "ts", "logger.log(value);\n", "smells/ts-console-log"),
+    ]
+    for lang, original, mutant, ext, control, rule in cases:
+        path = root / "rules/ai-smells" / f"{lang}-smells.yaml"
+        body = path.read_text(encoding="utf-8")
+        if body.count(original) != 1:
+            raise ValueError(f"Update the mutation for {rule}")
+        probe = root / f"control.{ext}"
+        write(probe, control)
+
+        def hits():
+            return [d["line"] for d in findings(root, probe.name) if d["rule_id"] == rule]
+
+        before = hits()
+        write(path, body.replace(original, mutant))
+        try:
+            after = hits()
+            result = invoke(root, "test-rules", "rules")
+            if before or after != [1]:
+                raise ValueError((rule, before, after))
+            if result.returncode != 1 or f"rule `{rule}` fired" not in result.stderr:
+                raise RuntimeError((rule, "mutation survived", result.stdout, result.stderr))
+            print(rule, "caught", before, after)
+        finally:
+            write(path, body)
+
+
+def loader(root):
+    write(root / "rules/sample.yaml", """id: probe/game-path
+language: Cpp
+severity: warning
+message: Review this specific loader argument
+rule:
+  pattern: LoadObject<$T>($OUTER, TEXT($PATH))
+constraints:
+  PATH:
+    kind: string_literal
+    regex: '^"/Game/'
+""")
+    cases = [
+        ('LoadObject<UTexture>(nullptr, TEXT("/Game/A"));', True),
+        ('LoadObject<UTexture>(nullptr,\n TEXT("/Game/A"));', True),
+        ('LoadObject<UTexture>(nullptr, TEXT("/Engine/A")); Log("/Game/A");', False),
+        ('LoadObject<UTexture>(nullptr, TEXT("/Engine/A"));', False),
+    ]
+    for index, (body, expected) in enumerate(cases):
+        write(root / "asset.cpp", "void Load(){ " + body + " }\n")
+        seen = [(d["rule_id"], d["line"]) for d in findings(root, "asset.cpp")
+                if d["rule_id"] in ("unreal/cpp-hardcoded-game-path", "probe/game-path")]
+        print("loader", index, "expected", expected, "observed", seen)
+        wanted = [("probe/game-path", 1), ("unreal/cpp-hardcoded-game-path", 1)]
+        if sorted(seen) != (wanted if expected else []):
+            raise ValueError(f"Loader mismatch in case {index}")
+
+
+def trigger_variants(root):
+    path = root / "rules/ai-smells/rust-smells.yaml"
+    body = path.read_text(encoding="utf-8")
+    unfiltered = body
+    for name in ("dbg", "todo"):
+        trigger = f'  triggers: ["{name}"]\n'
+        if body.count(trigger) != 1:
+            raise ValueError(f"Update the trigger probe for {name}")
+        unfiltered = unfiltered.replace(trigger, "")
+    return path, unfiltered, body
+
+
+def trigger_cost(root):
+    sources = root / "sources"
+    sources.mkdir()
+    for n in range(20):
+        source = "dbg /* gap */ ! (1); todo!();" if n == 0 else "let x = 1;"
+        write(sources / f"source{n}.rs", "fn run(){ " + source + " }\n")
+    path, unfiltered, body = trigger_variants(root)
+    baseline = None
+    for variant, rules, expected in [("unfiltered", unfiltered, 20), ("filtered", body, 1)]:
+        write(path, rules)
+        trace = root / f"{variant}.json"
+        actual = findings(root, "sources", trace)
+        events = json.loads(trace.read_text(encoding="utf-8"))
+        if baseline is not None and actual != baseline:
+            raise ValueError("Trigger change altered the findings")
+        baseline = actual
+        for name in ("dbg", "todo"):
+            rule = f"smells/rust-{name}-macro"
+            calls = sum(e.get("ph") == "B" and e.get("args", {}).get("rule") == rule
+                        for e in events)
+            matches = [d["line"] for d in actual if d["rule_id"] == rule]
+            print(variant, rule, calls, "calls", matches)
+            if calls != expected or matches != [1]:
+                raise ValueError((rule, variant, calls, expected, matches))
+
+
+def release_comparison(root):
+    path, unfiltered, filtered = trigger_variants(root)
+    files = sorted((ROOT / "crates").rglob("*.rs"))
+    digest = hashlib.sha256()
+    for file in files:
+        rel = file.relative_to(ROOT)
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, target)
+        digest.update(rel.as_posix().encode() + b"\0" + target.read_bytes())
+    write(root / "crates/sentinel.rs", "fn run(){ dbg /* gap */ ! (1); todo!(); }\n")
+    print(len(files), "Rust files plus sentinel", digest.hexdigest())
+    reference = None
+    samples = {"unfiltered": [], "filtered": []}
+    variants = [("unfiltered", unfiltered), ("filtered", filtered)]
+    for i in range(21):
+        for label, rules in variants:
+            write(path, rules)
+            start = time.perf_counter()
+            actual = findings(root, "crates")
+            elapsed = (time.perf_counter() - start) * 1000
+            if reference is not None and actual != reference:
+                raise ValueError("Release comparison changed findings")
+            reference = actual
+            if i:
+                samples[label].append(elapsed)
+        variants.reverse()
+    for name in ("dbg", "todo"):
+        if not any(d["rule_id"] == f"smells/rust-{name}-macro" for d in reference):
+            raise ValueError(f"Missing {name} sentinel")
+    print(len(reference), "identical findings")
+    for label, times in samples.items():
+        print(label, "median ms", round(statistics.median(times), 2),
+              "p95 ms", round(sorted(times)[18], 2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--release-comparison", action="store_true")
+    release = parser.parse_args().release_comparison
+    CLI = TARGET / ("release" if release else "debug") / EXE
+    with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+        project = Path(tmp)
+        shutil.copytree(ROOT / "rules", project / "rules")
+        write(project / "vetkit.toml", '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
+              '[linters.yaml]\nuse_builtins=false\nrule_dirs=["rules"]\n')
+        if release:
+            release_comparison(project)
+        else:
+            mutations(project)
+            loader(project)
+            trigger_cost(project)

@@ -188,6 +188,17 @@ impl Engine {
             }
         }
 
+        metrics.source_coverage.max_text_read_bytes = config.workspace.max_text_read_bytes;
+        metrics.source_coverage.over_limit = file_outputs
+            .iter()
+            .filter(|out| {
+                out.skipped_large
+                    && self
+                        .linters
+                        .iter()
+                        .any(|linter| linter.expects_source(&out.summary.rel_path, config))
+            })
+            .count();
         let (mut all_diagnostics, ws_summaries, fix_candidates) =
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 

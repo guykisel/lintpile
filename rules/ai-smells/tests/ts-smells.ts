@@ -20,6 +20,9 @@ function run(fn: () => void) {
   // ok: smells/ts-console-log
   console.warn("keep");
 
+  // ok: smells/ts-console-log
+  logger.log("keep");
+
   // ruleid: smells/ts-debugger
   debugger;
 
@@ -33,4 +36,8 @@ function run(fn: () => void) {
   expect(res).toBe(res);
   // ok: smells/ts-tautological-assert
   expect(res).toBe(10);
+  // ruleid: smells/ts-tautological-assert
+  expect(true).toBe(true);
+  // ruleid: smells/ts-tautological-assert
+  expect(res).toEqual(res);
 }

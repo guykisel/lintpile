@@ -1,0 +1,90 @@
+use super::{fs, project, rule, run, Value};
+
+#[test]
+fn rule_audit_reports_effective_controls_and_overrides_without_editing_sources() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[linters.yaml]\nuse_builtins=false\nrule_dirs=['base','team']\n",
+    )
+    .unwrap();
+    for folder in ["base", "team", "tests"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(root.join("base/test.yaml"), rule("demo", "old()", "pass")).unwrap();
+    fs::write(root.join("team/demo.yaml"), rule("demo", "trace()", "pass")).unwrap();
+    let fixture = "# ruleid: test/demo\ntrace()\n# ok: test/demo\nother()\n";
+    let source = root.join("tests/example.py");
+    fs::write(&source, fixture).unwrap();
+    let args = ["lint-rules", "tests", "--format", "json"];
+    let result = run(root, &args, 0);
+    assert_eq!(result, run(root, &args, 0));
+    let report: Value = serde_json::from_str(&result).unwrap();
+    let coverage = &report["rules"]["test/demo"];
+    assert_eq!(
+        coverage["origins"],
+        serde_json::json!(["base/test.yaml", "team/demo.yaml"])
+    );
+    assert_eq!(coverage["positive"], 1);
+    assert_eq!(coverage["negative"], 1);
+    assert!(result.contains("rule-audit/override"));
+    assert!(result.contains("rule-audit/untested-fix"));
+    fs::write(
+        root.join("tests/example.fixed.py"),
+        fixture.replace("trace()", "pass"),
+    )
+    .unwrap();
+    let golden = run(root, &args, 0);
+    assert!(!golden.contains("untested-fix"), "{golden}");
+    assert_eq!(fs::read_to_string(source).unwrap(), fixture);
+    fs::write(
+        root.join("tests/invalid.py"),
+        "# ok: test/typo\nother()\n# ok: test/demo\n",
+    )
+    .unwrap();
+    let bad = run(root, &args, 1);
+    assert!(
+        bad.contains("rule-audit/unknown") && bad.contains("rule-audit/dangling"),
+        "{bad}"
+    );
+}
+
+#[test]
+fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[linters.yaml]\nuse_builtins=false\nrule_dirs=['rules']\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(root.join("rules/test.yaml"),"id: test/demo\nlanguage: Python\nseverity: warning\nmessage: test\nrule:\n  any:\n    - pattern: first()\n    - pattern: second()\n").unwrap();
+    let source = root.join("rules/example.py");
+    fs::write(&source, "# ruleid: test/demo\nfirst()\n").unwrap();
+    fs::write(
+        root.join("rules/other.rs"),
+        "// ok: test/demo\nfn other() {}\n",
+    )
+    .unwrap();
+    let first = run(root, &["lint-rules"], 0);
+    assert!(
+        first.contains("rule-audit/inactive") && first.contains("rule-audit/missing-negative"),
+        "{first}"
+    );
+    assert!(
+        first.contains("Removing any[2]") && !first.contains("Removing any[1]"),
+        "{first}"
+    );
+    fs::write(
+        &source,
+        "# ruleid: test/demo\nfirst()\n# ruleid: test/demo\nsecond()\n# ok: test/demo\nthird()\n",
+    )
+    .unwrap();
+    let second = run(root, &["lint-rules"], 0);
+    assert!(
+        !second.contains("branch-witness") && !second.contains("missing-negative"),
+        "{second}"
+    );
+}

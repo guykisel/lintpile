@@ -2,6 +2,8 @@
 
 Vetkit is a Rust static analysis framework for repositories that need a portable CLI, structured diagnostics and custom rules. It combines ast-grep and tree-sitter YAML rules with native Rust packs. Use it from a source checkout or vendor a built binary.
 
+Vetkit is a personal project I develop independently of my work in the game industry. My employer is not involved in the project, and the views expressed here are my own.
+
 ## Quick start
 
 Download a binary from [GitHub Releases](https://github.com/guykisel/vetkit/releases) for Windows, Linux or macOS. See [distribution](docs/vendoring-and-distribution.md#github-releases) for architectures, checksums and release instructions.
@@ -14,6 +16,7 @@ Install Git, [mise](https://mise.jdx.dev/) and the native compiler toolchain for
 mise trust
 mise install
 mise run verify
+mise run lint-rules
 ```
 
 Use `mise run quick` for typechecking and formatting. Full verification runs check, test, test-rules, lint and vet once each. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
@@ -51,7 +54,7 @@ vetkit check --baseline .vetkit-baseline.json
 vetkit fix --dry-run
 ```
 
-When you select a module manifest, architecture checks include unchanged manifests and report cycles and boundaries involving the selection. Git staged checks use index blobs for both sets of files and working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Keep a full scan in CI for other workspace checks. Perforce and Lore adapters require the corresponding tools and local integration testing.
+When you select a module manifest, architecture checks include unchanged manifests and report cycles and boundaries involving the selection. Git staged checks use index blobs for both sets of files and working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Keep a full scan in CI for other workspace checks. Perforce changed and staged checks read opened workspace files. Perforce `--since N` selects paths submitted after changelist N and checks their local contents. See the [local P4 smoke test and limits](docs/large-workspaces.md#repeatable-local-p4-test). Lore still needs live integration testing.
 
 For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line. Use `vetkit-ignore-next-line[rule/id]` or `vetkit-ignore-file[rule/id]` for wider scope. The default CLI recognizes comments through the language parser. Without a grammar, put the directive immediately after a leading `//`, `#`, `--` or `;` comment prefix at the top of the file.
 
@@ -59,12 +62,29 @@ For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line
 
 `fix --dry-run` counts prospective changes. Use `fix` on reviewed paths and inspect the diff. Unsafe edits require `--unsafe-fixes`. Validation applies per file and does not roll back earlier files on a later failure.
 
+## Source coverage and CI
+
+With YAML rules enabled, oversized extensionless files count as incomplete because the skipped bytes could contain a supported interpreter shebang. This conservative check can include extensionless data files.
+
+Use `vetkit check --require-source --format agent` to block when a selected source file exceeds `workspace.max_text_read_bytes`. Without the flag, the gap is reported and ordinary finding policy determines the exit code. Shadow mode reports the gap and permits the check. Baseline creation refuses a known source size gap with exit 2, including in shadow mode.
+
+Agent output now uses `vetkit.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` includes `over_limit` and `max_text_read_bytes`. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.
+
+The check covers the text size limit for source paths recognized by enabled packs. Metadata-only assets do not count as missed source. This flag cannot verify missing dependencies, unsupported syntax or the completeness of a partial checkout. See [product requirements](docs/requirements-review.md).
+
 ## License
 
 Vetkit is available under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE), at your option. Unless explicitly stated otherwise, contributions are offered under these same terms. Third-party components retain their own licenses.
 
 ## Contributor guides
 
+- [Contributing and reporting problems](CONTRIBUTING.md)
+- [Product requirements and acceptance cases](docs/requirements-review.md)
+- [Ratchet down existing findings and gate new ones](docs/ratcheting.md)
+- [FASTBuild and GameMaker research](docs/game-dsls.md)
+- [Customize Vetkit with a working example](docs/customizing-vetkit.md) and [extension skill](skills/extend-vetkit/SKILL.md)
+- [Check C# and Python projects for personal data in telemetry](docs/telemetry-research.md#checking-game-telemetry-for-personal-data)
+- [Studio extension design](docs/studio-extensions.md) and [shared framework decisions](docs/decisions.md)
 - [Agent workflow](AGENTS.md) and [rule authoring](docs/rule-authoring.md)
 - [Quality standards](docs/quality-standards.md) and [benchmarking](docs/benchmarking.md)
 - [Dogfood rule research and counterexamples](docs/dogfood-research.md)
@@ -74,3 +94,4 @@ Vetkit is available under the [MIT License](LICENSE-MIT) or [Apache License 2.0]
 - [Unicode and string checks](docs/benchmarking.md#unicode-and-string-checks) for byte spans, columns and snippets
 - [Roadmap](docs/roadmap.md), [engineering decisions](docs/decisions.md) and [historical audit](docs/project-audit-2026-12-23.md)
 - [Prior art](docs/prior-art-and-best-practices.md) and [research notes](docs/research-landscape-and-theory.md)
+- [Text and search library review](docs/text-library-review.md) and [game CI preflight](docs/game-ci-research.md)

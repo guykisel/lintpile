@@ -16,7 +16,7 @@ use crate::{
     RULE_CPP_RAW_UOBJECT_MEMBER, RULE_CPP_STL_UOBJECT, RULE_CPP_TRANSIENT_GC_NOTE,
 };
 
-const CPP_EXTS: &[&str] = &["h", "hpp", "hh", "hxx", "cpp", "cc", "cxx"];
+pub(super) const CPP_EXTS: &[&str] = &["h", "hpp", "hh", "hxx", "cpp", "cc", "cxx"];
 
 const UNREAL_MARKERS: &[&str] = &[
     "UCLASS",
@@ -45,10 +45,10 @@ const STL_CONTAINERS: &[&str] = &[
 
 const HARDCODED_LOADER_CALLS: &[&str] = &[
     "StaticLoadObject",
-    "LoadObject<",
-    "FindObject<",
-    "ConstructorHelpers::FObjectFinder",
-    "ConstructorHelpers::FClassFinder",
+    "LoadObject",
+    "FindObject",
+    "FObjectFinder",
+    "FClassFinder",
 ];
 
 /// Returns true if the file is a C++ file containing Unreal markers (or in an Unreal target repo).
@@ -90,6 +90,7 @@ pub fn check_cpp_file(ctx: &FileContext, config: &VetkitConfig) -> Vec<Diagnosti
     let mut diagnostics = Vec::new();
     scan_reflected_members(ctx, text, cfg, recommend_tobjectptr, &mut diagnostics);
     scan_line_patterns(ctx, text, &mut diagnostics);
+    check_loader_paths(ctx, text, &mut diagnostics);
     diagnostics
 }
 
@@ -298,7 +299,6 @@ fn scan_line_patterns(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagn
         if !trimmed.is_empty() {
             let span = Span::new(offset, offset + line.len());
             check_stl_uobject_container(ctx, trimmed, span, diagnostics);
-            check_hardcoded_game_path(ctx, trimmed, span, diagnostics);
             check_shipping_assertion_side_effect(ctx, trimmed, span, diagnostics);
         }
 
@@ -348,37 +348,128 @@ fn check_stl_uobject_container(
     }
 }
 
-fn check_hardcoded_game_path(
-    ctx: &FileContext,
-    trimmed: &str,
-    span: Span,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    if !trimmed.contains("\"/Game/") {
+fn check_loader_paths(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagnostic>) {
+    if !text.contains("/Game/") || !HARDCODED_LOADER_CALLS.iter().any(|s| text.contains(s)) {
         return;
     }
-    if !HARDCODED_LOADER_CALLS.iter().any(|c| trimmed.contains(c)) {
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&tree_sitter_cpp::LANGUAGE.into())
+        .is_err()
+    {
         return;
     }
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-    diagnostics.push(
-        Diagnostic::new(
-            RULE_CPP_HARDCODED_GAME_PATH,
-            LINTER_NAME,
-            Severity::Warning,
-            "Hardcoded `/Game/...` asset path in loader call blinds Unreal's cooker dependency graph",
-            loc,
+    let Some(tree) = parser.parse(text, None) else {
+        return;
+    };
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        if matches!(node.kind(), "call_expression" | "init_declarator")
+            && loader_argument(node, text).is_some_and(|arg| is_game_literal(arg, text))
+        {
+            let span = Span::new(node.start_byte(), node.end_byte());
+            let location =
+                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            diagnostics.push(
+                Diagnostic::new(
+                    RULE_CPP_HARDCODED_GAME_PATH,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    "Hardcoded /Game/ asset path in a loader call requires cook coverage review",
+                    location,
+                )
+                .with_category(RuleCategory::Correctness)
+                .with_confidence(Confidence::High)
+                .with_hint(Hint::new("Verify the package is included for the intended target or use a configured soft asset reference.")),
+            );
+        }
+        if !cursor.goto_first_child() {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn argument(list: tree_sitter::Node<'_>, index: usize) -> Option<tree_sitter::Node<'_>> {
+    let mut cursor = list.walk();
+    let mut args = list
+        .named_children(&mut cursor)
+        .filter(|arg| !arg.is_extra());
+    args.nth(index)
+}
+
+fn loader_argument<'a>(node: tree_sitter::Node<'a>, text: &str) -> Option<tree_sitter::Node<'a>> {
+    let (callee, args) = if node.kind() == "init_declarator" {
+        let value = node.child_by_field_name("value")?;
+        if !matches!(value.kind(), "argument_list" | "initializer_list") {
+            return None;
+        }
+        (node.parent()?.child_by_field_name("type")?, value)
+    } else {
+        (
+            node.child_by_field_name("function")?,
+            node.child_by_field_name("arguments")?,
         )
-        .with_category(RuleCategory::Correctness)
-        .with_confidence(Confidence::High)
-        .with_hint(
-            Hint::new("Use a `UPROPERTY()` `TSoftObjectPtr<T>` / `TSoftClassPtr<T>` or `FSoftObjectPath` configured in DataAssets/INI instead of hardcoded `/Game/` literals.")
-                .with_steps([
-                    "Declare a `UPROPERTY(EditDefaultsOnly) TSoftObjectPtr<...>` member or DeveloperSettings entry.".to_string(),
-                    "This lets Unreal's asset registry and UE 5.4+ Zen Incremental Cook track and cook the referenced package automatically.".to_string(),
-                ]),
-        ),
-    );
+    };
+    let mut name = callee;
+    let mut scope = None;
+    if name.kind() == "qualified_identifier" {
+        scope = name
+            .child_by_field_name("scope")
+            .map(|n| &text[n.byte_range()]);
+        name = name.child_by_field_name("name")?;
+    }
+    if scope.is_none()
+        && (node.kind() != "call_expression"
+            || !matches!(name.kind(), "identifier" | "template_function"))
+    {
+        return None;
+    }
+    let base = name.child_by_field_name("name").unwrap_or(name);
+    let index = match (scope, &text[base.byte_range()]) {
+        (None, "StaticLoadObject") => 2,
+        (None, "LoadObject" | "FindObject") => 1,
+        (Some("ConstructorHelpers"), "FObjectFinder" | "FClassFinder") => 0,
+        _ => return None,
+    };
+    argument(args, index)
+}
+
+fn strip_parentheses(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    while node.kind() == "parenthesized_expression" {
+        node = argument(node, 0)?;
+    }
+    Some(node)
+}
+
+fn is_game_literal(node: tree_sitter::Node<'_>, text: &str) -> bool {
+    let Some(mut node) = strip_parentheses(node) else {
+        return false;
+    };
+    if node.kind() == "call_expression" {
+        let Some(function) = node.child_by_field_name("function") else {
+            return false;
+        };
+        if &text[function.byte_range()] != "TEXT" {
+            return false;
+        }
+        let Some(inner) = node
+            .child_by_field_name("arguments")
+            .and_then(|args| argument(args, 0))
+            .and_then(strip_parentheses)
+        else {
+            return false;
+        };
+        node = inner;
+    }
+    node.kind() == "string_literal"
+        && text[node.byte_range()]
+            .split_once('"')
+            .is_some_and(|(_, s)| s.starts_with("/Game/"))
 }
 
 fn check_shipping_assertion_side_effect(
@@ -608,6 +699,68 @@ mod tests {
     use vetkit_core::{FileContext, VetkitConfig};
 
     use super::*;
+
+    fn loader_matches(text: &str) -> Vec<String> {
+        let ctx = FileContext::from_bytes(
+            "test.cpp".into(),
+            "test.cpp".into(),
+            text.as_bytes().to_vec(),
+        );
+        let mut diagnostics = Vec::new();
+        check_loader_paths(&ctx, text, &mut diagnostics);
+        diagnostics
+            .iter()
+            .map(|d| ctx.snippet(d.location.span.unwrap()).unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn loader_respects_target_file_type_and_cook_setting() {
+        let source = br#"void F() { FindObject<T>(nullptr, TEXT("/Game/A")); }"#;
+        let check = |file: &str, config: &VetkitConfig| {
+            let ctx = FileContext::from_bytes(file.into(), file.into(), source.to_vec());
+            check_cpp_file(&ctx, config)
+                .into_iter()
+                .filter(|d| d.rule_id == RULE_CPP_HARDCODED_GAME_PATH)
+                .count()
+        };
+        let mut config = VetkitConfig::default();
+        assert_eq!(check("test.cpp", &config), 0);
+        config.targets.insert("unreal".into(), "5.5".into());
+        assert_eq!(check("test.cpp", &config), 1);
+        assert_eq!(check("test.txt", &config), 0);
+        config.linters.unreal.check_cpp_cook = false;
+        assert_eq!(check("test.cpp", &config), 0);
+    }
+
+    #[test]
+    fn paths_belong_to_the_correct_loader_and_argument() {
+        let text = r#"void Init() {
+            // LoadObject<T>(nullptr, TEXT("/Game/Comment"));
+            StaticLoadObject(C, nullptr, TEXT("/Engine/A"), TEXT("/Game/Other"));
+            obj.LoadObject(nullptr, "/Game/Other");
+            FindObject<T>(nullptr, TEXT("/Game/A")); LoadObject<T>(nullptr, "/Game/B");
+            ConstructorHelpers::FClassFinder<T> Finder{TEXT("/Game/C")};
+        }"#;
+        assert_eq!(
+            loader_matches(text),
+            [
+                r#"FindObject<T>(nullptr, TEXT("/Game/A"))"#,
+                r#"LoadObject<T>(nullptr, "/Game/B")"#,
+                r#"Finder{TEXT("/Game/C")}"#,
+            ]
+        );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn loader_layout_preserves_call_span(gap in "( |\t|\r?\n|/\\*gap\\*/){0,8}", game in proptest::bool::ANY) {
+            let root = if game { "Game" } else { "Engine" };
+            let call = format!(r#"LoadObject<T>(nullptr,{gap}TEXT("/{root}/A"))"#);
+            let text = format!(r#"void Init() {{ {call}; Log("/Game/Other"); }}"#);
+            proptest::prop_assert_eq!(loader_matches(&text), if game { vec![call] } else { vec![] });
+        }
+    }
 
     #[test]
     fn flags_raw_uobject_member_but_ignores_stack_locals_and_uproperty_members() {

@@ -63,8 +63,8 @@ Representing crates, C++ headers (`#include`), Unreal `.Build.cs` / `.uasset` re
 - **Shannon Entropy** ($H(X) = -\sum p_i \log_2 p_i$): Combined with structural AST context (variable/key name matching `secret|token|key|password`), detects leaked API keys and credentials with far fewer false positives than regexes alone.
 
 ### 2.6 Fuzzy Matching & Clone Detection (Countering AI Copy-Paste Bloat)
-Empirical studies (2024–2026) show AI coding assistants dramatically increase copy-paste code clones. Three mathematical techniques scale across massive repos:
-- **Winnowing** *(Schleimer, Wilkerson & Aiken, SIGMOD 2003)*: Local rolling-hash fingerprinting over normalized token streams; guarantees detection of any verbatim/renamed clone (Type-1 & Type-2) above window length $w$ in linear time.
+Treat repeated code as a discovery opportunity regardless of who wrote it. See [idioms and reuse](idioms-and-reuse.md) for the tested scope and an opt-in pack.
+- **[Winnowing](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf)** uses local fingerprints. With unfiltered k-grams and windows of w consecutive hashes, the classical shared substring threshold is k + w − 1 tokens. Vetkit filters by control flow, so this guarantee does not apply to arbitrary code.
 - **MinHash + Locality-Sensitive Hashing (LSH)**: Approximates Jaccard similarity $J(A, B)$ across millions of function bodies in near-linear time.
 - **DECKARD** *(Jiang et al., ICSE 2007)*: Maps AST subtrees into numerical characteristic vectors in $\mathbb{R}^n$ and clusters them with Euclidean LSH — catches **Type-3 structural near-clones** (renamed variables, minor reordered/inserted statements) across polyglot codebases.
 
@@ -108,7 +108,7 @@ Key engineering upgrades to implement as `vetkit` scales to AAA projects:
 | **Unfinished stubs** (`todo!`, `unimplemented!`, UE `unimplemented()`, `NotImplementedError`, `NotImplementedException`, Lua `error("TODO")`) | Rust, C++/UE, C#, Python, Lua | `warning` | `high` | YAML AST *(implemented)* |
 | **Silent error swallowing** (empty `catch`, `except: pass`, broad catch returning default) | C++, C#, TS/JS, Python, PowerShell, Rust (`let _ = res`) | `warning` | `medium–high` | YAML AST *(partially implemented)* |
 | **Debug leftovers** (`dbg!`, `breakpoint()`, `debugger;`, `set -x`, `console.log`, `UE_LOG` temp spam) | Rust, Python, TS/JS, Bash, C++/UE | `warning` / `info` | `high` | YAML AST and manual guidance |
-| **Copy-paste near-clones** (Type-2/Type-3 duplicate functions/blocks) | Polyglot (all tree-sitter langs) | `warning` + agent hint | `medium` | Winnowing implemented, AST vectors proposed |
+| **Possible copied blocks** | Selected source extensions | `hint` | `medium` | Normalized token fingerprints, AST vectors proposed |
 | **Cognitive complexity hotspots** | Polyglot (tree-sitter CST walker) | `warning` + agent hint | `high` | Native CST nesting calculator implemented |
 | **God classes, oversized files & overly complex configs** (high method/field count, LCOM4 cohesion > 1, excessive file LOC, deeply nested/monolithic JSON/YAML/TOML/INI settings) | Polyglot + config formats | `warning` / `hint` + agent hint | `medium–high` | CST and configuration metrics partially implemented |
 | **Stringly-typed branching** (repeated raw string comparisons on the same variable instead of `enum` / `FName` / `FGameplayTag` / constants) | C++, C#, Python, Rust, TS/JS, Lua | `warning` / `hint` + agent hint | `medium` | Structural branching checks partially implemented |

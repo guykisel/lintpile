@@ -33,6 +33,14 @@ run = "cargo nextest run --locked --workspace"
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
 run = "cargo run --quiet --locked -p vetkit-cli -- test-rules"
 
+[tasks.lint-rules]
+description = "Audit effective YAML rules and their fixtures"
+run = "cargo run --quiet --locked -p vetkit-cli -- lint-rules"
+
+[tasks.test-rule-quality]
+description = "Verify seeded mutations, loader syntax and trigger evaluation counts"
+run = ["cargo build --locked -q -p vetkit-cli", "python experiments/rule_quality.py"]
+
 [tasks.probe-unity]
 description = "Exercise experimental C# symbol and callback checks on synthetic controls"
 run = "python -B scripts/probe_unity.py"

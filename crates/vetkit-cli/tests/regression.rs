@@ -24,13 +24,16 @@ fn fixture_command(root: &Path, program: &str) -> Command {
     command
         .current_dir(root)
         .env_remove("VETKIT_CONFIG")
-        .env_remove("VETKIT_RULE_DIRS")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+        .env_remove("VETKIT_RULE_DIRS");
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
+            command.env_remove(name);
+        }
+    }
     command
 }
 
@@ -669,3 +672,245 @@ fn config_diamonds_are_valid_but_cycles_typos_and_invalid_metadata_fail() {
     fs::write(root.join("rules/bad.yaml"), bad).unwrap();
     run(root, &["rules"], 2);
 }
+
+#[test]
+fn fixture_annotations_cannot_supply_a_missing_literal_trigger() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[linters.yaml]\nuse_builtins=false\nrule_dirs=['rules']\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("rules")).unwrap();
+    let path = root.join("rules/demo.yaml");
+    let rule = "id: demo/debug\nlanguage: Python\nseverity: warning\nmessage: Check this call\nrule:\n  pattern: trace()\nvetkit:\n  triggers: [debug]\n";
+    fs::write(&path, rule).unwrap();
+    let fixture = "# ruleid: demo/debug\r\ntrace()\r\n# ok: demo/debug\r\nother()\r\n";
+    fs::create_dir(root.join("tests")).unwrap();
+    let source = root.join("tests/demo.py");
+    fs::write(&source, fixture).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_vetkit"))
+        .current_dir(root)
+        .args(["test-rules", "tests"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("demo.py:2: prefilter changed diagnostics for demo/debug"),
+        "{error}"
+    );
+    fs::write(path, rule.replace("[debug]", "[trace]")).unwrap();
+    run(root, &["test-rules", "tests"], 0);
+    assert_eq!(fs::read_to_string(source).unwrap(), fixture);
+}
+
+#[test]
+fn privacy_pack_omits_source_even_for_a_second_finding_on_the_line() {
+    let dir = project();
+    let root = dir.path();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/telemetry-privacy");
+    for subdir in ["privacy-rules", "tests"] {
+        fs::create_dir(root.join(subdir)).unwrap();
+    }
+    for file in [
+        "vetkit.toml",
+        "privacy-rules/csharp.yaml",
+        "privacy-rules/python.yaml",
+        "tests/Telemetry.cs",
+        "tests/telemetry.py",
+    ] {
+        fs::copy(example.join(file), root.join(file)).unwrap();
+    }
+    run(root, &["test-rules", "tests"], 0);
+    let audit = run(root, &["lint-rules", "tests", "--format", "json"], 0);
+    let report: Value = serde_json::from_str(&audit).unwrap();
+    assert_eq!(report["findings"], serde_json::json!([]), "{audit}");
+    fs::write(root.join("tests/telemetry.py"), "").unwrap();
+    fs::write(
+        root.join("privacy-rules/other.yaml"),
+        "id: audit/tag\nlanguage: Python\nseverity: warning\nmessage: Review tag\nrule:\n  pattern: $S.set_attribute($K, $V)\n",
+    )
+    .unwrap();
+    let source = "span.set_attribute(\"PRIVATE_SENTINEL\", player.email)\n";
+    let path = root.join("game.py");
+    fs::write(&path, source).unwrap();
+    for format in ["human", "agent", "json", "sarif", "github"] {
+        let report = run(root, &["check", "--format", format], 0);
+        assert!(
+            report.contains("privacy/python-contact-attribute"),
+            "{format}"
+        );
+        assert!(report.contains("audit/tag"), "{format}");
+        assert!(!report.contains("PRIVATE_SENTINEL"), "{format}");
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn oversized_source_has_independent_coverage_findings_and_policy() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[workspace]\nvcs='none'\ncache_dir='.cache'\nmax_text_read_bytes=13\n[policy]\nfail_on_categories=[]\n",
+    )
+    .unwrap();
+    fs::write(root.join("skip.py"), "#\nbreakpoint()\n").unwrap();
+    fs::write(root.join("ok.png"), [0; 30]).unwrap();
+    fs::write(root.join("exact.py"), "breakpoint()\n").unwrap();
+    let agent = |args: &[&str], code| {
+        let mut command = vec!["check", "--format", "agent"];
+        command.extend_from_slice(args);
+        serde_json::from_str::<Value>(&run(root, &command, code)).unwrap()
+    };
+    let report = agent(&["skip.py"], 0);
+    assert_eq!(report["schema_version"], "vetkit.agent.v2");
+    assert_eq!(report["summary"]["status"], "incomplete");
+    assert_eq!(report["summary"]["enforcement"], "pass");
+    assert_eq!(report["findings"], serde_json::json!([]));
+    let strict = agent(&["skip.py", "--require-source"], 1);
+    assert_eq!(strict["summary"]["enforcement"], "block");
+    let shadow = agent(&["skip.py", "--require-source", "--shadow"], 0);
+    assert_eq!(shadow["summary"]["enforcement"], "shadow");
+    assert_eq!(shadow["summary"]["status"], "incomplete");
+    let metadata = agent(&["ok.png", "--require-source"], 0);
+    assert_eq!(metadata["summary"]["status"], "clean");
+    let exact = agent(&["exact.py"], 1);
+    assert_eq!(exact["summary"]["status"], "violations");
+    let mixed = agent(&["skip.py", "exact.py", "--no-cache"], 1);
+    assert_eq!(mixed["summary"]["status"], "incomplete");
+    assert_eq!(mixed["findings"], exact["findings"]);
+    let cached = agent(&["exact.py", "skip.py"], 1);
+    assert_eq!(cached["findings"], mixed["findings"]);
+    assert_eq!(
+        cached["summary"]["source_coverage"],
+        mixed["summary"]["source_coverage"]
+    );
+    let baseline = root.join("approved.json");
+    fs::write(&baseline, "original").unwrap();
+    fs::write(
+        root.join("script"),
+        "#!/usr/bin/env python3\nbreakpoint()\n",
+    )
+    .unwrap();
+    let script = agent(&["script", "--require-source"], 1);
+    assert_eq!(script["summary"]["status"], "incomplete");
+    run(
+        root,
+        &["check", "script", "--write-baseline", "approved.json"],
+        2,
+    );
+    assert_eq!(fs::read_to_string(&baseline).unwrap(), "original");
+    run(
+        root,
+        &["check", "skip.py", "--write-baseline", "approved.json"],
+        2,
+    );
+    assert_eq!(fs::read_to_string(baseline).unwrap(), "original");
+}
+
+#[test]
+fn all_formats_report_source_gaps_on_warm_and_uncached_checks() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("vetkit.toml"),
+        "[workspace]\nvcs='none'\ncache_dir='.cache'\nmax_text_read_bytes=12\n",
+    )
+    .unwrap();
+    fs::write(root.join("test.py"), "breakpoint()\n").unwrap();
+    for format in ["human", "github", "json", "sarif", "agent"] {
+        for cached in [false, true] {
+            let mut args = vec!["check", "test.py", "--require-source", "--format", format];
+            if !cached {
+                args.push("--no-cache");
+            }
+            let report = run(root, &args, 1);
+            if matches!(format, "human" | "github") {
+                assert!(report.contains("Incomplete source coverage"));
+                assert!(!report.contains("no issues found"));
+                continue;
+            }
+            let parsed: Value = serde_json::from_str(&report).unwrap();
+            let summary = match format {
+                "agent" => &parsed["summary"],
+                "sarif" => &parsed["runs"][0]["properties"],
+                _ => {
+                    assert_eq!(parsed["metrics"]["cache_hits"], usize::from(cached));
+                    &parsed["metrics"]
+                }
+            };
+            assert_eq!(summary["source_coverage"]["over_limit"], 1, "{format}");
+            assert_eq!(summary["source_coverage"]["max_text_read_bytes"], 12);
+            assert_eq!(summary["enforcement"], "block");
+        }
+    }
+}
+
+#[test]
+fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
+    let dir = project();
+    let root = dir.path();
+    let old = r#"{"version":2,"fingerprints":{"a":2,"b":1,"gone":1}}"#;
+    fs::write(root.join("old.json"), old).unwrap();
+    fs::write(
+        root.join("current.json"),
+        r#"{"version":2,"fingerprints":{"a":1,"b":2,"new":1}}"#,
+    )
+    .unwrap();
+    let mut args = vec![
+        "baseline-diff",
+        "old.json",
+        "current.json",
+        "--format",
+        "json",
+    ];
+    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    assert_eq!(report["unseen"], serde_json::json!({"a":1,"gone":1}));
+    assert!(report.get("resolved").is_none());
+    args.extend(["--write-ratchet", "next.json"]);
+    run(root, &args, 2);
+    assert!(!root.join("next.json").exists());
+    args.push("--complete");
+    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    assert_eq!(report["resolved"], serde_json::json!({"a":1,"gone":1}));
+    assert_eq!(report["introduced"], serde_json::json!({"b":1,"new":1}));
+    let next: Value = serde_json::from_slice(&fs::read(root.join("next.json")).unwrap()).unwrap();
+    assert_eq!(next["fingerprints"], serde_json::json!({"a":1,"b":1}));
+    assert_eq!(next["fingerprints"], report["persistent"]);
+    run(root, &args, 2);
+    assert_eq!(fs::read_to_string(root.join("old.json")).unwrap(), old);
+    fs::write(
+        root.join("v1.json"),
+        r#"{"version":1,"fingerprints":["a","b"]}"#,
+    )
+    .unwrap();
+    run(
+        root,
+        &["baseline-diff", "next.json", "v1.json", "--complete"],
+        0,
+    );
+}
+
+#[test]
+fn baseline_follows_a_line_shift_but_rejects_the_same_count_in_another_file() {
+    let dir = project();
+    let root = dir.path();
+    let path = root.join("main.py");
+    fs::write(&path, "breakpoint()\n").unwrap();
+    run(
+        root,
+        &["check", "main.py", "--write-baseline", "base.json"],
+        1,
+    );
+    fs::write(&path, "# shifted\nbreakpoint()\n").unwrap();
+    run(root, &["check", "main.py", "--baseline", "base.json"], 0);
+    fs::write(&path, "# fixed\n").unwrap();
+    fs::write(root.join("other.py"), "breakpoint()\n").unwrap();
+    run(root, &["check", "--baseline", "base.json"], 1);
+}
+
+#[path = "regression/rule_audit.rs"]
+mod rule_audit;

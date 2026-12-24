@@ -2,13 +2,17 @@
 
 Run from the project root. Record command status and identify skipped checks explicitly.
 
+Apply the [product requirements](requirements-review.md) to each claimed capability. Compare coverage, canonical findings and policy outcomes independently. Exclude volatile timing and machine-specific paths. Preserve diagnostic identity across cached, uncached, local and CI runs on equivalent inputs.
+
 | Scope | Required evidence |
 |---|---|
 | Code and rules | `mise run check`, `mise run test`, `mise run test-rules`, `mise run lint` and `mise run vet` |
+| Rule behavior and cost | `mise run lint-rules`, `mise run test-rule-quality` with Python 3.10+ and the [author review checklist](rule-audit.md#review-a-proposed-rule) |
 | Configuration | Regenerate with `mise run schema` and review the diff. `mise run schema-check` compares bytes without writing. |
 | Features and packaging | `mise run features` plus each affected standalone build in [distribution](vendoring-and-distribution.md) |
 | Parsers and edits | Counterexamples, arbitrary inputs, UTF-8 boundary checks, a repeated run and bounded Kani proofs where practical |
 | Behavior and performance | A pinned [corpus comparison](benchmarking.md) with human review of new and resolved findings |
+| Million-file scalability | Verify [discovery cost and diagnostic parity](large-workspaces.md#million-file-acceptance-tests) before claiming support. Record untested providers and incomplete coverage. |
 
 Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
 

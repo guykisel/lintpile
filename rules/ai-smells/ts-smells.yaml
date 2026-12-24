@@ -46,7 +46,6 @@ severity: warning
 message: Tautological test expectation compares an expression to itself
 rule:
   any:
-    - pattern: expect(true).toBe(true)
     - pattern: expect($X).toBe($X)
     - pattern: expect($X).toEqual($X)
 vetkit:

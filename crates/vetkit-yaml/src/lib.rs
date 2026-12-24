@@ -1,3 +1,4 @@
+mod audit;
 pub mod clones;
 pub mod structural;
 
@@ -100,6 +101,9 @@ struct RuleExtEnvelope {
 }
 
 struct CompiledYamlRule {
+    definition: serde_yaml::Value,
+    origins: Vec<String>,
+    changed_override: bool,
     config: RuleConfig<SupportLang>,
     ext: VetkitRuleExt,
     path_filter: PathFilter,
@@ -209,6 +213,26 @@ pub struct YamlRuleLinter {
     source_hash: String,
 }
 
+fn yaml_paths(abs_dir: &Utf8Path) -> Result<Vec<std::path::PathBuf>> {
+    let mut yaml_files = Vec::new();
+    let is_yaml = |path: &std::path::Path| {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+    };
+    if abs_dir.is_file() {
+        anyhow::ensure!(
+            is_yaml(abs_dir.as_std_path()),
+            "expected YAML file: {abs_dir}"
+        );
+        yaml_files.push(abs_dir.as_std_path().to_owned());
+    } else {
+        collect_files_recursive(abs_dir.as_std_path(), &is_yaml, &mut yaml_files)?;
+    }
+    yaml_files.sort();
+    Ok(yaml_files)
+}
+
 impl YamlRuleLinter {
     /// Loads embedded built-in YAML rules (when `use_builtins` is true) plus any on-disk `.yaml`/`.yml`
     /// rules from directories or individual files. Later sources override earlier IDs.
@@ -226,7 +250,8 @@ impl YamlRuleLinter {
                 inputs.update(blake3::hash(content.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(content, &globals)
                     .with_context(|| format!("failed to parse embedded built-in rule `{name}`"))?;
-                for rule in loaded {
+                for mut rule in loaded {
+                    rule.origins.push(format!("builtin:{name}"));
                     anyhow::ensure!(
                         !by_id.contains_key(&rule.config.id),
                         "duplicate embedded rule ID '{}' in {name}",
@@ -247,24 +272,7 @@ impl YamlRuleLinter {
                 debug!(dir = %abs_dir, "YAML rule directory does not exist; skipping");
                 continue;
             }
-            let mut yaml_files = Vec::new();
-            let is_yaml = |path: &std::path::Path| {
-                path.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-                    })
-            };
-            if abs_dir.is_file() {
-                anyhow::ensure!(
-                    is_yaml(abs_dir.as_std_path()),
-                    "expected YAML file: {abs_dir}"
-                );
-                yaml_files.push(abs_dir.as_std_path().to_owned());
-            } else {
-                collect_files_recursive(abs_dir.as_std_path(), &is_yaml, &mut yaml_files)?;
-            }
-            yaml_files.sort();
+            let yaml_files = yaml_paths(&abs_dir)?;
 
             let mut local_ids = std::collections::BTreeSet::new();
             for file_path in yaml_files {
@@ -275,11 +283,23 @@ impl YamlRuleLinter {
                 let loaded = parse_yaml_rule_file(&raw, &globals).with_context(|| {
                     format!("failed to parse YAML rule file `{}`", file_path.display())
                 })?;
-                for rule in loaded {
+                for mut rule in loaded {
                     anyhow::ensure!(
                         local_ids.insert(rule.config.id.clone()),
                         "duplicate rule ID '{}' in {abs_dir}",
                         rule.config.id
+                    );
+                    if let Some(previous) = by_id.remove(&rule.config.id) {
+                        rule.origins = previous.origins;
+                        rule.changed_override =
+                            previous.changed_override || previous.definition != rule.definition;
+                    }
+                    rule.origins.push(
+                        file_path
+                            .strip_prefix(root.as_std_path())
+                            .unwrap_or(&file_path)
+                            .to_string_lossy()
+                            .replace('\\', "/"),
                     );
                     by_id.insert(rule.config.id.clone(), rule);
                 }
@@ -334,7 +354,7 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
                     "duplicate rule ID {}",
                     env.id
                 );
-                ext_by_id.insert(env.id.clone(), env);
+                ext_by_id.insert(env.id.clone(), (env, value.clone()));
             }
             if let Some(map) = value.as_mapping_mut() {
                 map.remove(serde_yaml::Value::String("vetkit".to_string()));
@@ -353,7 +373,7 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
 
     let mut out = Vec::with_capacity(sg_rules.len());
     for cfg in sg_rules {
-        let env = ext_by_id.remove(&cfg.id).unwrap_or_default();
+        let (env, definition) = ext_by_id.remove(&cfg.id).unwrap_or_default();
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.vetkit.unwrap_or_default();
         anyhow::ensure!(
@@ -367,6 +387,9 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
             AhoCorasick::new(&ext.triggers).ok()
         };
         out.push(CompiledYamlRule {
+            definition,
+            origins: Vec::new(),
+            changed_override: false,
             config: cfg,
             ext,
             path_filter,
@@ -386,6 +409,13 @@ fn map_sg_severity(sev: &SgSeverity) -> Severity {
 }
 
 impl CompiledYamlRule {
+    fn eligible(&self, lang: SupportLang, path: &Utf8Path, config: &VetkitConfig) -> bool {
+        self.config.language == lang
+            && self.config.severity != SgSeverity::Off
+            && targets_satisfy(&config.targets, &self.ext.requires)
+            && self.matches_path(path)
+    }
+
     fn matches_path(&self, rel_path: &Utf8Path) -> bool {
         self.path_filter.matches(rel_path)
     }
@@ -452,6 +482,19 @@ fn check_ai_placeholder_comments(ctx: &FileContext, diags: &mut Vec<Diagnostic>)
 }
 
 impl Linter for YamlRuleLinter {
+    fn audit_rules(&self, fixtures: &[(FileContext, VetkitConfig)]) -> Vec<vetkit_core::RuleAudit> {
+        self.rules
+            .iter()
+            .map(|r| audit::inspect(r, fixtures))
+            .collect()
+    }
+
+    fn expects_source(&self, path: &Utf8Path, config: &VetkitConfig) -> bool {
+        // Without bytes we cannot rule out a supported interpreter shebang.
+        config.linters.yaml.enabled
+            && (path.extension().is_none() || SupportLang::from_path(path.as_std_path()).is_some())
+    }
+
     fn name(&self) -> &str {
         LINTER_NAME
     }
@@ -539,6 +582,32 @@ impl Linter for YamlRuleLinter {
     }
 
     fn check_file(&self, ctx: &FileContext, config: &VetkitConfig) -> Vec<Diagnostic> {
+        self.evaluate(ctx, config, true)
+    }
+
+    fn check_file_unfiltered(
+        &self,
+        ctx: &FileContext,
+        config: &VetkitConfig,
+    ) -> Option<Vec<Diagnostic>> {
+        Some(self.evaluate(ctx, config, false))
+    }
+
+    fn check_workspace(&self, ctx: &WorkspaceContext, config: &VetkitConfig) -> Vec<Diagnostic> {
+        if !config.linters.yaml.enabled {
+            return Vec::new();
+        }
+        clones::detect_workspace_clones(ctx, &config.linters.yaml.smells)
+    }
+}
+
+impl YamlRuleLinter {
+    fn evaluate(
+        &self,
+        ctx: &FileContext,
+        config: &VetkitConfig,
+        use_prefilter: bool,
+    ) -> Vec<Diagnostic> {
         if !config.linters.yaml.enabled || ctx.is_binary {
             return Vec::new();
         }
@@ -563,11 +632,8 @@ impl Linter for YamlRuleLinter {
             .rules
             .iter()
             .filter(|r| {
-                r.config.language == lang
-                    && r.config.severity != SgSeverity::Off
-                    && targets_satisfy(&config.targets, &r.ext.requires)
-                    && r.matches_path(&ctx.rel_path)
-                    && r.passes_prefilter(text)
+                r.eligible(lang, &ctx.rel_path, config)
+                    && (!use_prefilter || r.passes_prefilter(text))
             })
             .collect();
 
@@ -597,13 +663,6 @@ impl Linter for YamlRuleLinter {
         }
 
         diagnostics
-    }
-
-    fn check_workspace(&self, ctx: &WorkspaceContext, config: &VetkitConfig) -> Vec<Diagnostic> {
-        if !config.linters.yaml.enabled {
-            return Vec::new();
-        }
-        clones::detect_workspace_clones(ctx, &config.linters.yaml.smells)
     }
 }
 

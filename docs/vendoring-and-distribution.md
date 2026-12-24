@@ -1,5 +1,7 @@
 # Distribution and offline builds
 
+Include Vetkit's [MIT](../LICENSE-MIT) and [Apache-2.0](../LICENSE-APACHE) license texts in release archives. Retain required third-party notices separately. The workspace dependency allowlist governs dependency selection and does not relicense those dependencies.
+
 Build from the workspace with Git, mise, the stable Rust compiler and a native C++ toolchain. The examples use PowerShell and the checkout-local target directory configured by [mise](../mise.toml). Run [quality checks](quality-standards.md) first.
 
 ## GitHub Releases
@@ -53,4 +55,4 @@ See [Cargo vendoring](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html
 
 ## Registry status
 
-Internal workspace dependencies declare versions. Publication still needs registry availability in dependency order, license texts and packaged YAML sources. The embedded files are currently outside the YAML crate directory. Review `cargo package --list` through mise and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).
+Internal workspace dependencies declare versions and inherit the `MIT OR Apache-2.0` license identifier. Publication still needs registry availability in dependency order, verification of notices in each archive and packaged YAML sources. The embedded files are currently outside the YAML crate directory. Review `cargo package --list` through mise and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).

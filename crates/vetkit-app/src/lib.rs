@@ -1,3 +1,4 @@
+mod baseline_diff;
 mod context;
 pub mod corpus;
 pub mod trace_summary;
@@ -15,6 +16,7 @@ use vetkit_engine::rule_tests::run_inline_rule_tests;
 use vetkit_engine::{Engine, RunOptions};
 use vetkit_output::render_report;
 use vetkit_telemetry::init_tracing;
+use vetkit_telemetry::Enforcement;
 use vetkit_vcs::{detect_provider, ChangeScope};
 
 /// Metadata describing an umbrella or standalone vetkit CLI binary.
@@ -102,6 +104,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Compare diagnostic snapshots by occurrence and optionally propose a smaller baseline.
+    BaselineDiff(baseline_diff::DiffArgs),
     /// Print the host, selected VCS, project evidence and effective targets as JSON.
     Context,
     /// Run static analysis checks and report diagnostics.
@@ -124,6 +128,13 @@ enum Commands {
     TraceSummary {
         /// Path to a trace JSON file written by `--trace-perf`.
         trace_file: Utf8PathBuf,
+        #[arg(short, long, default_value = "human")]
+        format: SimpleFormat,
+    },
+    /// Audit effective YAML rules and their inline fixture coverage.
+    LintRules {
+        #[arg(default_value = "rules")]
+        dir: Utf8PathBuf,
         #[arg(short, long, default_value = "human")]
         format: SimpleFormat,
     },
@@ -246,13 +257,8 @@ struct CheckArgs {
     #[arg(long)]
     write_baseline: Option<Utf8PathBuf>,
 
-    /// Minimum severity that causes a non-zero exit code (overrides `policy.fail_on_severity`).
-    #[arg(long)]
-    fail_on: Option<FailLevel>,
-
-    /// Shadow rollout mode: report findings & telemetry but always exit 0.
-    #[arg(long)]
-    shadow: bool,
+    #[command(flatten)]
+    gate: GateArgs,
 
     /// Disable the incremental disk cache for this run.
     #[arg(long)]
@@ -261,6 +267,21 @@ struct CheckArgs {
     /// Print run telemetry and per-linter timing statistics.
     #[arg(long)]
     stats: bool,
+}
+
+#[derive(Debug, Args)]
+struct GateArgs {
+    /// Minimum severity that causes a non-zero exit code (overrides `policy.fail_on_severity`).
+    #[arg(long)]
+    fail_on: Option<FailLevel>,
+
+    /// Block if selected source files exceed `workspace.max_text_read_bytes`.
+    #[arg(long)]
+    require_source: bool,
+
+    /// Shadow rollout mode: report findings & telemetry but always exit 0.
+    #[arg(long)]
+    shadow: bool,
 }
 
 #[derive(Debug, Args)]
@@ -356,6 +377,7 @@ where
     };
 
     match cli.command {
+        Commands::BaselineDiff(args) => baseline_diff::run(args),
         Commands::Context => {
             let (mut cfg, root) = load_base_config(&cwd, cfg_arg)?;
             let project = context::apply(&root, &mut cfg);
@@ -379,6 +401,35 @@ where
         }
         Commands::TraceSummary { trace_file, format } => cmd_trace_summary(&trace_file, format),
         Commands::TestRules { dir } => cmd_test_rules(&cwd, cfg_arg, &dir, build_linters),
+        Commands::LintRules { dir, format } => {
+            let (cfg, root) = load_config_and_root(&cwd, cfg_arg)?;
+            let linters = build_linters(&root, &cfg)?;
+            let report = vetkit_engine::rule_tests::audit_rules(&root.join(dir), &linters, &cfg)?;
+            match format {
+                SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+                SimpleFormat::Human => {
+                    for f in &report.findings {
+                        let id = f.rule_id.as_deref().unwrap_or("");
+                        let origin = report
+                            .rules
+                            .get(id)
+                            .map_or_else(String::new, |r| r.origins.join(" -> "));
+                        let path = f.fixture.as_deref().unwrap_or(&origin);
+                        let location = f
+                            .line
+                            .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
+                        println!("{location} {} {} {id} {}", f.severity, f.code, f.message);
+                    }
+                    println!(
+                        "{} YAML rules, {} fixtures, {} findings",
+                        report.rules.len(),
+                        report.fixtures,
+                        report.findings.len()
+                    );
+                }
+            }
+            Ok(ExitCode::from(u8::from(report.failed())))
+        }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
         Commands::Check(args) => run_check(&cwd, cfg_arg, args, build_linters),
         Commands::Fix(args) => run_fix(&cwd, cfg_arg, args, build_linters),
@@ -620,10 +671,31 @@ where
         ..RunOptions::default()
     };
 
-    let result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
+    let mut result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
+    let threshold = match args.gate.fail_on {
+        Some(FailLevel::Error) => Severity::Error,
+        Some(FailLevel::Warning) => Severity::Warning,
+        None => cfg.policy.fail_on_severity,
+    };
+    let failed = result.diagnostics.iter().any(|d| {
+        d.severity >= threshold
+            && d.confidence >= cfg.policy.min_fail_confidence
+            && (cfg.policy.fail_on_categories.is_empty()
+                || cfg.policy.fail_on_categories.contains(&d.category))
+    });
+    result.metrics.enforcement = if args.gate.shadow || cfg.policy.shadow {
+        Enforcement::Shadow
+    } else if failed || (args.gate.require_source && result.metrics.source_coverage.incomplete()) {
+        Enforcement::Block
+    } else {
+        Enforcement::Pass
+    };
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
+        if result.metrics.source_coverage.incomplete() {
+            bail!("refusing to write baseline with incomplete source coverage. Review workspace.max_text_read_bytes and rerun");
+        }
         let base = Baseline::from_diagnostics(&result.diagnostics);
         base.save(&write_path)?;
         eprintln!(
@@ -647,26 +719,9 @@ where
         args.stats,
     )?;
 
-    if args.shadow || cfg.policy.shadow {
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    let threshold = match args.fail_on {
-        Some(FailLevel::Error) => Severity::Error,
-        Some(FailLevel::Warning) => Severity::Warning,
-        None => cfg.policy.fail_on_severity,
-    };
-    let failed = result.diagnostics.iter().any(|d| {
-        d.severity >= threshold
-            && d.confidence >= cfg.policy.min_fail_confidence
-            && (cfg.policy.fail_on_categories.is_empty()
-                || cfg.policy.fail_on_categories.contains(&d.category))
-    });
-    Ok(if failed {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    })
+    Ok(ExitCode::from(u8::from(
+        result.metrics.enforcement == Enforcement::Block,
+    )))
 }
 
 fn write_report_destination(

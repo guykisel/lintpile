@@ -1,0 +1,32 @@
+id: idiom/python-indexed-copy
+language: Python
+severity: hint
+message: This loop uses the index only to copy elements.
+rule:
+  pattern: |
+    for $I in range(len($SRC)):
+        $DST.append($SRC[$I])
+  not:
+    has:
+      field: body
+      has:
+        nthChild: 2
+vetkit:
+  category: smell
+  tags: [python, idiomatic]
+  confidence: medium
+  hint:
+    message: Consider list.extend for distinct ordinary lists. Check aliasing, custom iteration and later uses of the loop variable first.
+---
+id: studio/reuse-meta-path
+language: Python
+severity: hint
+message: The studio already has a Unity sidecar path helper.
+rule:
+  pattern: Path(str($ASSET) + ".meta")
+vetkit:
+  category: smell
+  tags: [studio, reuse]
+  confidence: medium
+  hint:
+    message: See asset_paths.py and use meta_path(asset) for local asset paths. Keep the original file extension.

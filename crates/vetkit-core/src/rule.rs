@@ -127,8 +127,27 @@ impl WorkspaceContext {
     }
 }
 
+/// Optional authoring evidence for a declarative rule. Origins are in load order.
+#[derive(Default)]
+pub struct RuleAudit {
+    pub id: String,
+    pub origins: Vec<String>,
+    pub changed_override: bool,
+    pub eligible: std::collections::BTreeSet<Utf8PathBuf>,
+    pub warnings: Vec<(&'static str, String)>,
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
+    fn audit_rules(&self, _fixtures: &[(FileContext, VetkitConfig)]) -> Vec<RuleAudit> {
+        Vec::new()
+    }
+
+    /// Whether skipping the text of this selected path leaves source checks incomplete.
+    fn expects_source(&self, _path: &camino::Utf8Path, _config: &VetkitConfig) -> bool {
+        false
+    }
+
     fn name(&self) -> &str;
     fn rules(&self) -> Vec<RuleMetadata>;
 
@@ -156,6 +175,15 @@ pub trait Linter: Send + Sync {
         true
     }
     fn check_file(&self, ctx: &FileContext, config: &VetkitConfig) -> Vec<Diagnostic>;
+
+    /// Optional reference execution for fixture tests, bypassing only search optimizations.
+    fn check_file_unfiltered(
+        &self,
+        _ctx: &FileContext,
+        _config: &VetkitConfig,
+    ) -> Option<Vec<Diagnostic>> {
+        None
+    }
 
     fn check_workspace(&self, _ctx: &WorkspaceContext, _config: &VetkitConfig) -> Vec<Diagnostic> {
         Vec::new()

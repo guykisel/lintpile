@@ -1,0 +1,44 @@
+# Which rules should Vetkit maintain?
+
+Review the defect, the implementation and the deployment separately. A sound rule can be redundant for a team already running another analyzer. A valuable check can have a brittle implementation. Distinguish the decision to repair a matcher from the decision to remove it.
+
+See [testing and choosing a rule implementation](rule-testing-strategy.md) for measured mutation survivors, a YAML versus Rust trial and a rule cost experiment.
+
+## Local audit
+
+On the dirty Windows worktree at cd985d9, I used the debug CLI with VCS disabled, Unreal target 5.5, embedded rules and `check --no-cache --format agent`. Inputs were isolated temporary files. No project rules were edited. These are selected syntax probes. They do not establish defect rates or runtime type identity.
+
+**Reachability.** I copied the ten non-golden fixtures under rules into a temporary project, retaining their relative paths. I blanked lines containing ruleid, ok and vetkit-target directives, then enabled the Unreal target in the project configuration. Every one of the 26 YAML IDs appeared in findings. The check exited 1. This establishes a reachable match for each rule in that configuration. It says nothing about individual alternatives, production activation or whether the warning is justified.
+
+**Counterexamples.** A second run used 33 one-file examples plus the configuration. It exited 1 with two errors, sixteen warnings and two hints. All twenty findings were at line one with high confidence and no fix. Each row below includes the positive and control cases.
+
+| Rule family | Observed behavior | Decision |
+|---|---|---|
+| [Unreal tick loads](../rules/unreal/unreal-cpp.yaml) | StaticLoadObject matched in Tick and stayed quiet in BeginPlay(float dt). Renaming just that parameter to Tick caused a match. A queued lambda inside Tick also matched | Repair. Bind the function name precisely. Distinguish lexical nesting from execution on the tick path |
+| Unreal header namespaces | Both a global using namespace std and one inside an inline function in a .hpp were errors. A using declaration was quiet | Restrict the global pollution claim to escaping directives. Offer an explicit local ban separately if requested |
+| Self-comparison in tests | In Python, C++, C#, Rust and TypeScript the same variable matched and distinct names stayed quiet. Repeated iterator or function calls also matched in all except the Rust probe. Rust assert_ne with the same name matched too | Share adversarial cases across languages. Separate a constant success, a likely failure and two evaluations that may differ. Do not assume identical semantics or fixes |
+| [Python dictionary access](../rules/ai-smells/python-smells.yaml) | A membership guard followed by a read or an assignment to the same key matched. A different key stayed quiet | Exclude writes from lookup advice. Preserve a present None value |
+| [Bash tracing](../rules/ai-smells/bash-smells.yaml) | set -x matched. Combined -ex, -o xtrace and the disabling +x stayed quiet | Define whether the check covers [trace enablement](https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html) or one spelling. Test option order and deliberate debug modes |
+| [Lua placeholder](../rules/ai-smells/lua-smells.yaml) | error("TODO") and error("Todos missing") matched. error("Bad file") stayed quiet | Require a plausible placeholder marker. Include localized or domain-specific words as negative controls |
+
+**Complexity experiment.** In a disposable override of [the TypeScript rules](../rules/ai-smells/ts-smells.yaml), deleting the specific expect(true).toBe(true) alternative preserved the entire findings array. Test pairs were true/true, x/x, x/y, next()/next() with toBe, and true/true with toEqual. Only x/y was quiet. The general repeated-expression pattern already matched the literal example. Both runs exited 0. A separate C# control set in those runs confirmed that a ContainsKey guard followed by an indexer assignment also receives the double-lookup hint. A same-key read matched and a different-key read stayed quiet.
+
+## What to automate
+
+1. **Prove simple contradictions first.** Detect a predicate and its exact negation on the same node in an all group, or an exhaustive predicate and its negation in any. Require identical binding and scope semantics. A universal subexpression does not make the containing rule universal. Reject only proven defects and preserve intentionally broad policy checks.
+2. **Require a witness on each side.** A defect example must produce the intended finding. A nearby valid example must stay quiet while the rule is active. Record language, target, path, parser and trigger eligibility. A disabled rule cannot establish a valid negative.
+3. **Challenge each branch.** Remove an alternative, relax a guard or bypass a literal prefilter in a temporary copy. Compare exact diagnostics and edits. An unchanged result can mean redundant logic or missing test coverage. Report which branch lacks a distinguishing case. Review deep descendant searches, broad negations and many exceptions before relying on raw line counts.
+4. **Test portability of the idea.** Define one behavioral claim and counterexamples for the family, then keep language-specific semantics in each matcher. A debug statement and a shadowed function call require different evidence. Document why a sibling is useful or omitted. Do not demand one implementation per language.
+
+## When to delegate or retire
+
+| Candidate | Existing check to compare | Evidence that could justify Vetkit coverage |
+|---|---|---|
+| Python breakpoint | [Ruff T100](https://docs.astral.sh/ruff/rules/debugger/) | Vendored Python environments without Ruff or ship-only path policy |
+| TypeScript debugger | [ESLint no-debugger](https://eslint.org/docs/latest/rules/no-debugger) | A no-install preflight for teams without configured TypeScript parsing |
+| C# dictionary lookup | [.NET CA1854](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1854) | Early feedback where semantic build analysis is unavailable. Prefer the compiler-aware result where it covers the same case |
+| Header namespace pollution | [clang-tidy global names in headers](https://clang.llvm.org/extra/clang-tidy/checks/google/global-names-in-headers.html) | An Unreal-specific build policy or coverage before generating a compilation database |
+
+These are documented overlaps. Compare actual tool versions, enabled rules, paths, latency and diagnostics on the same revision before switching defaults. Avoid double reporting. Keep a useful standalone fallback opt-in when the native linter consistently provides the better answer.
+
+Track opportunities to fire, reviewed unique catches, false alarms, duplicate reports, elapsed cost, severity and time saved before a later gate. Count distinct regressions across changes, not repeated CI runs. Zero findings with zero eligible sites gives no evidence. Retain rare high-impact checks with a credible failure and a regression fixture. Consider retirement after representative exposure, failed attempts to demonstrate unique benefit and a cheaper replacement. Preserve migration guidance for rule IDs, overrides, suppressions and baselines. Use human review for these decisions.
