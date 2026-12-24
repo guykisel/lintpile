@@ -27,6 +27,9 @@ Exit when cached and uncached findings agree for identical inputs, scoped result
 
 ## 2. Engineering quality
 
+- [ ] [Compare analyzer revisions](rule-testing-strategy.md#compare-analyzer-revisions) on pinned projects. Explain disappearing findings and report changes in source coverage separately.
+- [ ] [Check execution modes](rule-testing-strategy.md#check-execution-modes) after edits and configuration changes. Extend the two-file control to mixed-language projects.
+- [ ] [Evaluate analyzer tools](rule-testing-strategy.md#evaluate-analyzer-tools) with a focused test of edit preservation, a measured performance hotspot and a sample external report.
 - [ ] [Review sibling rules](rule-validation.md#finding-valuable-sibling-rules) for scope errors and require positive and negative evidence before expanding coverage.
 - [ ] [Review supply chain changes](quality-standards.md#supply-chain-review) with particular attention to newly introduced build scripts, procedural macros and CI tools.
 
@@ -57,6 +60,8 @@ See [change risks and search costs](change-risks-and-search.md) for candidate ru
 Exit when release-build measurements support agreed budgets and optimization preserves findings.
 
 ## 4. Unreal validation
+
+- [ ] [Generate structured package headers](rule-testing-strategy.md#generate-structured-package-headers) and check imports against the generated package contents across supported layouts.
 
 See [game CI and cross-language analysis](game-ci-research.md) for BuildGraph macro expansion, studio C# tasks, content checks, multi-VCS snapshots and incremental build validation.
 
