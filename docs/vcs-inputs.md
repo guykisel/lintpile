@@ -14,7 +14,11 @@ Vetkit already reads full staged object IDs and modes from the raw cached diff, 
 
 ## Perforce
 
-The current provider sends `p4 -ztag opened` for changed and staged scopes. These scopes lack Git's isolated index semantics. The provider passes the since argument directly to `p4 files` and looks for a client file field. Depot listings and client paths require explicit mapping. A bare changelist number passed to `--since` is unreliable for this purpose.
+`--changed` and `--staged` both use `p4 -ztag fstat -Ro` to select opened files in this client. Both read current local bytes, including edits made after opening a file.
+
+`--since N` (also `--since @N`) requires a visible submitted changelist. Vetkit checks the exact number with `p4 changes -s submitted`. Use `0` to start before the first submission. Pending, unknown and inaccessible bases are errors.
+
+Vetkit asks `p4 -ztag fstat` for local paths and head actions from change N + 1 through head under the provider root in the current client view. View exclusions are outside the scan. Deletes and move sources are skipped. A missing mapped file, including a move destination, fails the scan even if other files are present. A valid range with no matching files succeeds. The files are read from the local workspace, so sync first if you need head content.
 
 The following scopes are design proposals. Vetkit has no dedicated changelist option yet.
 
@@ -26,4 +30,4 @@ The following scopes are design proposals. Vetkit has no dedicated changelist op
 
 Start with pending changes in read-only checks. Distinguish depot, client and local paths. Check active client ownership and scope mappings to the project. Handle moves and deletes as graph changes without reading removed files. Report unmapped files, missing required bytes and command failures separately from a verified empty change. Never run edit, sync, unshelve or submit to inspect a change.
 
-Test two simultaneous changes, default membership, spaces, exclusions, moves, deletes and a newer local edit after shelving. For shelves and submissions define a base revision for unchanged manifests before claiming workspace-wide coverage. The local experiment environment lacked the Perforce CLI. Validate tagged output and path handling in a disposable client before shipping.
+Test two simultaneous changes, default membership, spaces, exclusions, moves, deletes and a newer local edit after shelving. For shelves and submissions define a base revision for unchanged manifests before claiming workspace-wide coverage. Validate tagged output and path handling in a disposable client before shipping.

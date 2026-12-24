@@ -360,25 +360,15 @@ impl VcsProvider for PerforceProvider {
 
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
         // Unlike opened, fstat returns clientFile in local filesystem syntax.
-        let range;
-        let args = match scope {
+        match scope {
             ChangeScope::WorkingTree | ChangeScope::Staged => {
-                vec!["-ztag", "fstat", "-Ro", "-T", "clientFile", "..."]
+                let args = ["-ztag", "fstat", "-Ro", "-T", "clientFile", "..."];
+                parse_p4_paths(&self.root, &run_vcs_cmd("p4", &self.root, &args)?)
             }
             ChangeScope::SinceRef(cl) => {
-                let first = cl
-                    .strip_prefix('@')
-                    .unwrap_or(cl)
-                    .parse::<u32>()
-                    .ok()
-                    .and_then(|n| n.checked_add(1))
-                    .context("Perforce --since requires a numeric base changelist")?;
-                range = format!("...@{first},#head");
-                vec!["-ztag", "fstat", "-T", "clientFile", &range]
+                perforce_since(&self.root, cl, |args| run_vcs_cmd("p4", &self.root, args))
             }
-        };
-        let out = run_vcs_cmd("p4", &self.root, &args)?;
-        parse_p4_paths(&self.root, &out)
+        }
     }
 
     fn prepare_for_edit(&self, abs_path: &Utf8Path) -> Result<()> {
@@ -388,21 +378,86 @@ impl VcsProvider for PerforceProvider {
     }
 }
 
-fn parse_p4_paths(root: &Utf8Path, output: &str) -> Result<Vec<Utf8PathBuf>> {
-    let mut files = BTreeSet::new();
-    for line in output.lines().filter(|line| !line.is_empty()) {
-        let path = line
-            .strip_prefix("... clientFile ")
-            .context("expected a local clientFile from p4 fstat")?;
-        let rel = Utf8Path::new(path)
-            .strip_prefix(root)
-            .context("p4 fstat returned a path outside the workspace")?;
-        if rel.as_str().is_empty() || rel.components().any(|part| part.as_str() == "..") {
-            bail!("invalid workspace-relative path from p4 fstat");
+fn perforce_since(
+    root: &Utf8Path,
+    cl: &str,
+    mut p4: impl FnMut(&[&str]) -> Result<String>,
+) -> Result<Vec<Utf8PathBuf>> {
+    let base = cl
+        .strip_prefix('@')
+        .unwrap_or(cl)
+        .parse::<u32>()
+        .context("Perforce --since requires a numeric base changelist")?;
+    let first = base
+        .checked_add(1)
+        .context("Perforce base changelist is too large")?;
+    if base != 0 {
+        // -e is inclusive. A gap can return a later submission, so compare the number.
+        let number = base.to_string();
+        let found = p4(&[
+            "-ztag",
+            "-F",
+            "%change%",
+            "changes",
+            "-s",
+            "submitted",
+            "-e",
+            &number,
+            "-r",
+            "-m",
+            "1",
+        ])?;
+        if found.trim() != number {
+            bail!("Perforce --since requires a visible submitted changelist, got {base}");
         }
-        files.insert(rel.to_path_buf());
+    }
+    let range = format!("...@{first},#head");
+    let output = p4(&["-ztag", "fstat", "-T", "clientFile,headAction", &range])?;
+    let mut files = BTreeSet::new();
+    let mut lines = output.lines();
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            continue;
+        }
+        let rel = p4_client_path(root, line)?;
+        let action = lines
+            .next()
+            .and_then(|s| s.strip_prefix("... headAction "))
+            .context("expected headAction for mapped p4 fstat record")?;
+        match action {
+            "delete" | "move/delete" => {}
+            "add" | "edit" | "move/add" | "branch" | "integrate" => {
+                if !root.join(&rel).is_file() {
+                    bail!("missing mapped Perforce file: {rel} ({action})");
+                }
+                files.insert(rel);
+            }
+            _ => bail!("unexpected Perforce headAction for {rel}: {action}"),
+        }
     }
     Ok(files.into_iter().collect())
+}
+
+fn p4_client_path(root: &Utf8Path, line: &str) -> Result<Utf8PathBuf> {
+    let path = line
+        .strip_prefix("... clientFile ")
+        .context("expected a local clientFile from p4 fstat")?;
+    let rel = Utf8Path::new(path)
+        .strip_prefix(root)
+        .context("p4 fstat returned a path outside the workspace")?;
+    if rel.as_str().is_empty() || rel.components().any(|part| part.as_str() == "..") {
+        bail!("invalid workspace-relative path from p4 fstat");
+    }
+    Ok(rel.to_path_buf())
+}
+
+fn parse_p4_paths(root: &Utf8Path, output: &str) -> Result<Vec<Utf8PathBuf>> {
+    output
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| p4_client_path(root, line))
+        .collect::<Result<BTreeSet<_>>>()
+        .map(|files| files.into_iter().collect())
 }
 
 /// Epic Games' Lore VCS provider (extensible CLI adapter).
@@ -455,6 +510,61 @@ impl VcsProvider for LoreProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perforce_since_requires_an_exact_submission_before_accepting_empty_ranges() {
+        let root = Utf8Path::new("workspace");
+        for invalid in ["bad", "4294967295"] {
+            assert!(perforce_since(root, invalid, |_| panic!("unexpected p4 call")).is_err());
+        }
+        for unresolved in ["", "4\n"] {
+            assert!(perforce_since(root, "3", |args| {
+                assert!(args.contains(&"submitted"));
+                Ok(unresolved.into())
+            })
+            .is_err());
+        }
+        let mut calls = 0;
+        let files = perforce_since(root, "@2", |args| {
+            calls += 1;
+            if calls == 1 {
+                assert!(args.contains(&"2"));
+                return Ok("2\r\n".into());
+            }
+            assert_eq!(args.last(), Some(&"...@3,#head"));
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(files, Vec::<Utf8PathBuf>::new());
+    }
+
+    #[test]
+    fn perforce_since_checks_every_live_mapping_and_skips_deletes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = Utf8Path::from_path(temp.path()).unwrap();
+        std::fs::write(root.join("new asset.py"), "pass\n")?;
+        let records = format!(
+            "... clientFile {root}/old.py\r\n... headAction move/delete\r\n\r\n\
+             ... clientFile {root}/gone.py\n... headAction delete\n\n\
+             ... clientFile {root}/new asset.py\n... headAction move/add\n\n"
+        );
+        let scan = |extra: &str| {
+            perforce_since(root, "0", |args| {
+                assert_eq!(args.last(), Some(&"...@1,#head"));
+                Ok(format!("{records}{extra}"))
+            })
+        };
+        assert_eq!(scan("")?, [Utf8PathBuf::from("new asset.py")]);
+        assert!(scan("... depotFile //depot/unmapped.py").is_err());
+        let missing = format!("... clientFile {root}/missing.py\n");
+        assert!(scan(&missing).is_err());
+        for action in ["add", "edit", "move/add", "branch", "integrate", "unknown"] {
+            let error = scan(&format!("{missing}... headAction {action}")).unwrap_err();
+            assert!(error.to_string().contains("missing.py"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn perforce_distinguishes_empty_and_unmapped_results() {
