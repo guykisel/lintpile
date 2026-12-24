@@ -1,0 +1,103 @@
+use super::{command, fs, tempdir, Path, Value};
+use serde_json::json;
+
+fn scan(root: &Path, workers: &str, second: &str, cached: bool) -> Value {
+    let mut cmd = command(root);
+    cmd.env("RAYON_NUM_THREADS", workers).args([
+        "check", "--format", "json", "--shadow", second, "main.rs", "a.py",
+    ]);
+    if !cached {
+        cmd.arg("--no-cache");
+    }
+    let output = cmd.output().expect("run vetkit");
+    assert!(output.status.success(), "{cmd:?}: {output:?}");
+    serde_json::from_slice(&output.stdout).expect("JSON report")
+}
+
+#[test]
+fn diagnostics_fixes_and_coverage_survive_cache_and_worker_changes() {
+    // Independent caches give each worker count a cold start. Keep both across mutations.
+    let projects = [("1", tempdir().unwrap()), ("4", tempdir().unwrap())];
+    let policy = |limit| {
+        format!("[workspace]\nvcs='none'\ncache_dir='.cache'\nmax_text_read_bytes={limit}\n")
+    };
+    for (_, dir) in &projects {
+        let root = dir.path();
+        fs::write(root.join("vetkit.toml"), policy(13)).unwrap();
+        fs::write(root.join("a.py"), "breakpoint()\n").unwrap();
+        fs::write(root.join("b.py"), "breakpoint()\n").unwrap();
+        fs::write(root.join("main.rs"), "fn main() {}").unwrap();
+    }
+
+    let compare =
+        |stage: &str, second: &str, labels: &[(&str, &str)], hits: usize, limit: usize| {
+            let mut reference = None;
+            for (workers, dir) in &projects {
+                for (mode, expected_hits) in [("uncached", 0), ("first", hits), ("warm", 3)] {
+                    let context = format!("{stage}, {workers} workers, {mode}");
+                    let mut report = scan(dir.path(), workers, second, mode != "uncached");
+                    assert_eq!(report["metrics"]["files_scanned"], 3, "{context}");
+                    assert_eq!(report["metrics"]["cache_hits"], expected_hits, "{context}");
+                    let diagnostics = report["diagnostics"].take();
+                    let coverage = report["metrics"]["source_coverage"].take();
+                    if let Some((ordered, source)) = &reference {
+                        assert_eq!(&diagnostics, ordered, "{context}");
+                        assert_eq!(&coverage, source, "{context}");
+                    } else {
+                        check_labels(&diagnostics, labels, &context);
+                        assert_eq!(coverage["max_text_read_bytes"], limit, "{context}");
+                        assert_eq!(
+                            coverage["over_limit"],
+                            if limit == 12 { 2 } else { 0 },
+                            "{context}"
+                        );
+                        reference = Some((diagnostics, coverage));
+                    }
+                }
+            }
+        };
+
+    let a = ("a.py", "smells/python-breakpoint");
+    let b = ("b.py", "smells/python-breakpoint");
+    let z = ("z.py", "smells/python-breakpoint");
+    let rust = ("main.rs", "files/final-newline");
+    compare("initial", "b.py", &[a, b, rust], 0, 13);
+    for (_, dir) in &projects {
+        fs::write(dir.path().join("b.py"), "print(12345)\n").unwrap();
+    }
+    compare("same-size edit", "b.py", &[a, rust], 2, 13);
+    for (_, dir) in &projects {
+        fs::write(dir.path().join("b.py"), "breakpoint()\n").unwrap();
+    }
+    compare("restore", "b.py", &[a, b, rust], 2, 13);
+    for (_, dir) in &projects {
+        fs::rename(dir.path().join("b.py"), dir.path().join("z.py")).unwrap();
+    }
+    compare("rename", "z.py", &[a, rust, z], 2, 13);
+    for (_, dir) in &projects {
+        let disabled = policy(13) + "[rules]\n'smells/python-breakpoint'='off'\n";
+        fs::write(dir.path().join("vetkit.toml"), disabled).unwrap();
+    }
+    compare("disable rule", "z.py", &[rust], 0, 13);
+    for (_, dir) in &projects {
+        fs::write(dir.path().join("vetkit.toml"), policy(12)).unwrap();
+    }
+    compare("lower source limit", "z.py", &[rust], 0, 12);
+}
+
+// Agreement alone could hide an identical bug in all six executions.
+fn check_labels(diagnostics: &Value, labels: &[(&str, &str)], context: &str) {
+    let findings = diagnostics.as_array().expect("ordered diagnostics");
+    assert_eq!(findings.len(), labels.len(), "{context}");
+    for (finding, &(path, rule)) in findings.iter().zip(labels) {
+        assert_eq!(finding["location"]["path"], path, "{context}");
+        assert_eq!(finding["rule_id"], rule, "{context}");
+        if path == "main.rs" {
+            assert_eq!(
+                finding["fix"]["edits"],
+                json!([{"span":{"start":12,"end":12},"replacement":"\n"}]),
+                "{context}"
+            );
+        }
+    }
+}
