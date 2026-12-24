@@ -12,6 +12,12 @@ Exercise the design first with [BuildGraph XML and C#](game-ci-research.md) and 
 
 Keep declarative AST rules for local syntax and native packs for metadata, binary formats and graphs. Share diagnostic types and the CLI runner. This keeps most rules easy to vendor while allowing reduced builds without parser dependencies. Revisit if a new pack requires sharing mutable analysis state.
 
+### When to revisit YAML
+
+The [JavaScript console rule](../rules/ai-smells/js-smells.yaml) already nests several matchers to exclude locally declared names. If another rule needs the same scope analysis, implement it once in Rust. Keep loops, mutable state and custom control flow out of YAML.
+
+Revisit scripting if several packs need reusable helpers that are awkward to express as structural patterns. Compare Python authoring that emits existing rule data with an embedded Lua runtime. Require equivalent diagnostics on the same golden fixtures, measure startup and distribution costs, and define runtime limits for executable rules. Loading executable rules must require explicit trust from the caller. Scanning a repository must never opt into running its scripts.
+
 ## 2026-12-23 · Explicit write intent
 
 Local hooks check files. Applying fixes requires an explicit command. The audit demonstrated that valid syntax and convergence can coexist with a changed result. Keep context-sensitive debugger rewrites disabled and classify trailing-space removal as unsafe. Reconsider individual edits when fixtures establish behavioral equivalence.

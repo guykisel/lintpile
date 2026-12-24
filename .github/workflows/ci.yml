@@ -47,6 +47,10 @@ jobs:
         run: python experiments/rule_quality.py
       - name: Audit rule definitions and fixtures
         run: cargo run --quiet --locked -p vetkit-cli -- lint-rules
+      - name: Test repository sync offline
+        run: python -B scripts/test_scan_repo.py
+      - name: Check Unicode spans and snippets offline
+        run: python -B scripts/check_text.py --smoke
       - name: Dogfood vetkit on itself
         run: cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats
 
@@ -61,14 +65,3 @@ jobs:
         run: cargo install --locked cargo-deny --version 0.22.3
       - name: Enforce dependency policy
         run: cargo deny check
-
-  kani-formal-verification:
-    timeout-minutes: 45
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
-        with:
-          args: --workspace

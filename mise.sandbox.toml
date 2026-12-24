@@ -1,0 +1,4 @@
+[env]
+# Windows PowerShell 5.1 drops empty environment variables. Set this in mise
+# so Cargo bypasses the sccache socket only in restricted sessions.
+RUSTC_WRAPPER = ""

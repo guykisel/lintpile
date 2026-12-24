@@ -30,6 +30,9 @@ fn default_cache_dir() -> String {
 #[derive(Debug, Deserialize)]
 pub struct CorpusTarget {
     pub name: String,
+    /// Optional controls for pinned inputs, checked independently of policy.
+    #[serde(default)]
+    pub expect: Option<CorpusExpectations>,
     #[serde(flatten)]
     pub source: CorpusSource,
     /// If true, missing local directories are skipped cleanly instead of failing.
@@ -38,6 +41,49 @@ pub struct CorpusTarget {
     /// Optional extra exclude globs for this target.
     #[serde(default)]
     pub exclude: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorpusExpectations {
+    pub files: usize,
+    pub rules: BTreeMap<String, usize>,
+}
+
+impl CorpusExpectations {
+    fn validate(
+        &self,
+        name: &str,
+        metrics: &TargetMetrics,
+        engine: &Engine,
+        cfg: &VetkitConfig,
+    ) -> Result<()> {
+        if self.files == 0 || self.files != metrics.files_scanned {
+            bail!("corpus {name}: expected {} files, scanned {} (check the pinned checkout and exclusions)", self.files, metrics.files_scanned);
+        }
+        let registered = engine.all_rules();
+        for (rule, expected) in &self.rules {
+            let metadata = registered
+                .iter()
+                .find(|r| r.id == *rule)
+                .with_context(|| format!("corpus {name}: unregistered expected rule {rule}"))?;
+            if cfg
+                .effective_severity(rule, metadata.default_severity)
+                .is_none()
+            {
+                bail!("corpus {name}: expected rule {rule} is disabled");
+            }
+            let actual = metrics
+                .diagnostics_by_rule
+                .get(rule)
+                .copied()
+                .unwrap_or_default();
+            if actual != *expected {
+                bail!("corpus {name}: expected {expected} findings for {rule}, observed {actual}");
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +130,11 @@ pub fn run_corpus(
         .with_context(|| format!("failed to read corpus manifest `{manifest_path}`"))?;
     let manifest: CorpusManifest = toml::from_str(&raw)
         .with_context(|| format!("failed to parse corpus manifest `{manifest_path}`"))?;
+    for requested in only {
+        if !manifest.targets.iter().any(|t| t.name == *requested) {
+            bail!("unknown corpus target {requested}");
+        }
+    }
 
     let cache_dir = expand_env_vars(&manifest.cache_dir);
     let cache_path = Utf8PathBuf::from(cache_dir);
@@ -119,6 +170,7 @@ pub fn run_corpus(
         };
 
         let mut cfg = base_config.clone();
+        super::context::apply(&target_root, &mut cfg);
         cfg.workspace.exclude.extend(target.exclude.clone());
 
         let vcs = FsProvider::new(target_root.clone());
@@ -164,6 +216,9 @@ pub fn run_corpus(
             delta_str
         );
 
+        if let Some(expected) = &target.expect {
+            expected.validate(&target.name, &tm, engine, &cfg)?;
+        }
         results.insert(target.name.clone(), tm);
     }
 

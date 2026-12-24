@@ -61,7 +61,7 @@ impl DiskCache {
     }
 
     pub fn cache_file_path(root: &Utf8Path, custom_dir: Option<&Utf8Path>) -> Utf8PathBuf {
-        let base_dir = custom_dir.map_or_else(default_cache_dir, Utf8Path::to_path_buf);
+        let base_dir = custom_dir.map_or_else(default_cache_dir, |dir| root.join(dir));
         let root_hash = blake3::hash(root.as_str().replace('\\', "/").as_bytes()).to_hex();
         base_dir.join(format!("vetkit-cache-{}.json", &root_hash[..16]))
     }

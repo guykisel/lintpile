@@ -34,3 +34,14 @@ fn tautology_example() {
     // ruleid: smells/rust-tautological-assert
     assert_ne!(val, val);
 }
+
+fn contains_value(values: &[u32], needle: u32) {
+    // ruleid: smells/rust-manual-contains
+    let _ = values.iter().any(|value| *value == needle);
+    // ok: smells/rust-manual-contains
+    let _ = values.iter().any(|value| *value > needle);
+    // ok: smells/rust-manual-contains
+    let _ = "values.iter().any(|value| *value == needle)";
+    // ok: smells/rust-manual-contains
+    // values.iter().any(|value| *value == needle)
+}

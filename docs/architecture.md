@@ -22,11 +22,22 @@ The [product requirements](requirements-review.md) govern coverage, reproducibil
 
 Vetkit must support workspaces containing at least one million files. With a current snapshot and a complete change list, routine checks should scale with the change and affected dependencies. The [scale acceptance tests](large-workspaces.md#million-file-acceptance-tests) define what must be demonstrated. This remains an unverified requirement.
 
+See [scoped input identity](vcs-inputs.md) for Git index semantics and proposed Perforce changelist support.
+
 1. Load the nearest configuration or explicit override. Resolve parent tables in order and overlay the child. Arrays replace prior values. Reject cycles and unknown configuration fields.
-2. Compile embedded YAML, then apply local overrides. Select explicit paths, a VCS scope or the whole root. Git staged checks use temporary copies of selected index blobs. Rendering reads the same copies. Policy and rule definitions still come from the working tree.
-3. Analyze files in parallel using a [file context](../crates/vetkit-core/src/rule.rs). File caching includes configuration, enabled linter keys, executable metadata, content and selected filesystem metadata. A scoped run keeps unrelated entries. Staged checks and fixes bypass the cache.
-4. Apply per-file suppression and severity rules. Workspace linters receive summaries and a read-only filesystem. Recompute workspace findings over selected files. A partial scan can miss a cross-file cycle.
+2. Compile embedded YAML, then apply local overrides. Select explicit paths, a VCS scope or the whole root. Git staged checks use temporary copies of selected index blobs and any unchanged manifests needed for architecture checks. Rendering reads the same copies. Policy and rule definitions still come from the working tree. Skip submodules and reject unmerged entries and symlinks in the staged inputs.
+3. Analyze files in parallel using a [file context](../crates/vetkit-core/src/rule.rs). File caching includes configuration, enabled linter keys, executable metadata, content and selected filesystem metadata. Relative cache directories resolve from the project root. Exclude the current cache file from analysis. A scoped run keeps unrelated entries. Staged checks and fixes bypass the cache.
+4. Apply per-file suppression and severity rules. Checks and fix passes share the same comment parser. Workspace linters receive summaries and a read-only filesystem. When the selection includes a module manifest, the architecture pack also reads unchanged manifests allowed by workspace filters. Keep findings with a selected primary or related path and workspace-wide coupling findings. Context files stay outside file counts, cache updates and fixes. Other workspace checks use only the selection.
 5. Filter baseline occurrences, order diagnostics, then render human, agent, JSON, GitHub or SARIF output. Severity, confidence, category and shadow mode determine the check exit status.
+
+## Project discovery
+
+The configuration directory is the project root. Without configuration use the current directory. Run `vetkit context` there to audit the decision. Host OS and architecture describe the running binary. A Windows host can still target Linux. Host detection never changes checkout line endings or narrows target platforms.
+
+- VCS selection follows CLI override, workspace setting, then the closest marker walking upward. At equal depth Lore wins over Git, then Perforce. Git worktree files count. Perforce accepts a [P4CONFIG filename](https://help.perforce.com/helix-core/server-apps/cmdref/current/Content/CmdRef/P4CONFIG.html), `.p4config` or `p4config.txt`. A nonempty `P4CLIENT` is the last fallback before filesystem mode. Discovery works offline.
+- A single root [Unreal descriptor](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Projects/FProjectDescriptor) supplies a numeric engine association and top-level target platforms. An empty association permits the source engine's `Engine/Build/Build.version` up to a Git or conventional Perforce root. Plugin allowlists do not define the game's platform list. An empty list means no explicit project list. Multiple descriptors, custom associations and unreadable files produce context warnings.
+- Unity uses the numeric portion of `m_EditorVersion` in `ProjectSettings/ProjectVersion.txt`. Godot uses the first numeric feature in the standard `project.godot` feature array. This describes the project's compatibility declaration. Format version alone is insufficient.
+- Descriptor reads are limited to 1 MiB each. Only missing targets are inferred. Explicit keys win case-insensitively. Set `detect_targets = false` under `[workspace]` to rely on configured targets. Corpus scans infer each target separately while retaining repository policy. Staged checks use working-tree project settings, like the rest of the policy.
 
 ## Boundaries
 

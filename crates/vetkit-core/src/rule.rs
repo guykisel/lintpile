@@ -151,6 +151,20 @@ pub trait Linter: Send + Sync {
     fn name(&self) -> &str;
     fn rules(&self) -> Vec<RuleMetadata>;
 
+    /// Return an index (even if empty) when a parser recognizes this source language.
+    fn suppressions(
+        &self,
+        _ctx: &FileContext,
+        _config: &VetkitConfig,
+    ) -> Option<crate::SuppressionIndex> {
+        None
+    }
+
+    /// Manifests needed to build the dependency graph even in a scoped run.
+    fn is_workspace_manifest(&self, _path: &camino::Utf8Path) -> bool {
+        false
+    }
+
     /// Additional analysis inputs that are absent from the workspace configuration.
     fn cache_key(&self) -> &str {
         self.name()

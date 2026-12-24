@@ -9,6 +9,9 @@ rule:
   has:
     kind: statement_block
     pattern: "{}"
+    not:
+      has:
+        kind: comment
 vetkit:
   tags: [ai-smells, typescript, error-handling]
   hint:

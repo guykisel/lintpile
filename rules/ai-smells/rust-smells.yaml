@@ -54,3 +54,15 @@ vetkit:
   tags: [ai-smells, rust, testing, tautology]
   hint:
     message: Assert against an independently computed expected value or observable side effect instead of a tautology.
+---
+id: smells/rust-manual-contains
+language: Rust
+severity: hint
+message: This equality search may be expressible as contains(&value).
+rule:
+  pattern: $ITEMS.iter().any(|$ITEM| *$ITEM == $VALUE)
+vetkit:
+  confidence: medium
+  tags: [rust, idioms, membership]
+  hint:
+    message: Check the receiver type and confirm the value is stable and side-effect free before using contains.

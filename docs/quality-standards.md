@@ -14,6 +14,8 @@ Apply the [product requirements](requirements-review.md) to each claimed capabil
 | Behavior and performance | A pinned [corpus comparison](benchmarking.md) with human review of new and resolved findings |
 | Million-file scalability | Verify [discovery cost and diagnostic parity](large-workspaces.md#million-file-acceptance-tests) before claiming support. Record untested providers and incomplete coverage. |
 
+Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
+
 ## What qualifies as safe
 
 A safe rewrite preserves semantics, comments and literal data. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
@@ -28,6 +30,40 @@ Use high confidence for directly demonstrated conditions. Prefer medium or low c
 
 Baseline version 2 records occurrence counts. Version 1 loads as one occurrence per fingerprint. Regenerate a reviewed baseline when duplicates or rule IDs change. Write it from an unfiltered scan.
 
+## Supply chain review
+
+Run the [supply chain skill](../.agents/skills/vetkit-supply-chain/SKILL.md) when dependencies, build tools or workflows change. Include tools installed outside Cargo and transitive changes in the review.
+
+1. Inspect the [lockfile](../Cargo.lock), manifests and [mise tasks](../mise.toml). Review changed origins, versions, checksums and enabled features against upstream releases. Confirm each addition serves a need. Run `mise exec -- cargo metadata --locked --offline --format-version 1` to inventory downloaded packages. Group external packages by target kinds `custom-build` and `proc-macro`. Review new [build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html) and [procedural macros](https://doc.rust-lang.org/reference/procedural-macros.html) before building. Counts indicate review scope, not execution in every build.
+2. Inspect [CI](../.github/workflows/ci.yml) and [Kani](../.github/workflows/kani.yml). Verify full action commit IDs against the intended upstream release, least required permissions and checkout credential handling. Review downloaded tool versions separately from action pins. Record moving toolchains such as Rust stable and the actual compiler used for a comparison.
+3. Run `mise run lint` after review. The [dependency policy](../deny.toml) checks advisories and licenses and rejects [unknown registries and Git sources](https://embarkstudios.github.io/cargo-deny/checks/sources/cfg.html). Review duplicate versions and wildcard requirements separately. The lint task also checks unused dependencies and workflow conventions. Policy success leaves manual source review outstanding. Evaluate [cargo-vet](https://mozilla.github.io/cargo-vet/) if maintainers can curate review records and trusted imports.
+
+## Filesystem coverage
+
+The CI workspace tests run on Windows and Ubuntu. The Linux CLI regression creates two paths differing only by case, sets executable permissions and creates a dangling relative symlink. It checks the real workspace twice. Run `mise exec -- cargo test --locked -p vetkit-cli --test regression linux_workspace_checks_real_modes_links_and_case_collisions` on Linux and confirm one test ran.
+
+For local reproduction use a [WSL Linux filesystem](https://learn.microsoft.com/en-us/windows/wsl/filesystems) or a Linux container with a [native volume](https://docs.docker.com/engine/storage/volumes/). Check where both the checkout and temporary directory live. A Windows bind mount can retain host behavior. The regression uses the temporary directory, so choose a case-sensitive Linux location for `TMPDIR`. Test host-mounted paths separately with capability-specific expectations. Keep build outputs and caches separate per OS. Record filesystem type, symlink support, case behavior and mode preservation before comparing results.
+
 ## Optional depth
 
+Keep mutation builds separate from ordinary Cargo artifacts. The `mutants` task uses `target/mutants`. For focused runs, set `CARGO_TARGET_DIR` to a dedicated absolute directory in the child process before invoking `cargo mutants`. A shared target can leave a mutated executable available to subsequent tests.
+
 Run `mise run install-mutants` once if needed, then `mise run mutants`. Investigate surviving mutations before expanding the mutation set. Nextest covers executable tests. CI also runs Cargo doc tests. A proof harness establishes only its stated bounds and needs a successful Kani run.
+
+The [Kani workflow](../.github/workflows/kani.yml) runs daily at 07:23 UTC and supports manual dispatch. Each proof-bearing library gets an independent 45-minute limit. Add new proof-bearing packages to the matrix. Regular pushes and pull requests keep the build, lint and test jobs. This follows the [Kani CI guidance](https://model-checking.github.io/kani/install-github-ci.html#faq) for expensive proofs.
+
+### Investigating a slow proof
+
+Use **Kani proofs → Run workflow** to select a single harness. The default `all` runs every proof in the three libraries, including new harnesses. Add new names to the manual menu if they need independent profiling. A name filter must match exactly one proof in the log. A single-harness result covers only that harness.
+
+1. Compare the same revision and harness with CaDiCaL and Kissat. The workflow pins Kani 0.69.0 and uses [Kani's default solver, CaDiCaL](https://model-checking.github.io/kani/reference/attributes.html#kanisolversolver), for scheduled runs. Repeat measurements before changing the default.
+2. Separate installation from verification using the job steps. The verification step reports wall time and peak resident memory for the whole invocation, including compilation. Single-harness runs enable verbose stage logs. Compare the last completed stage and the verifier's own timings before attributing a delay to SAT solving. A runner killed by the job timeout may lack final metrics.
+3. If the delay occurs before solving, inspect the loops and allocations reached by symbolic data. The two-edit harness already limits buffers to eight bytes and endpoint values to ten. The package header proof covers arbitrary 64-byte inputs. Shrinking either domain changes the claim. Preserve [unwinding assertions](https://model-checking.github.io/kani/tutorial-loop-unwinding.html) and treat timeouts as inconclusive.
+
+To reproduce a single run on a supported Linux installation, use `cargo kani --lib -p vetkit-engine --harness prove_edit_resolution_and_splice_never_panic --solver kissat --verbose`.
+
+### UTF-8 line index regression
+
+In [the timed-out CI job](https://github.com/guykisel/vetkit/actions/runs/51469154296/job/159053622581), Kani 0.69.0 with CBMC 6.11.0 reached more than 6,900 symbolic unwinding steps in the first harness. The input string has seven bytes. A concrete offset is clamped to its length and can move back at most three bytes to a UTF-8 boundary. The log shows symbolic expansion, not a runtime hang or a failed assertion.
+
+The [line index harness](../crates/vetkit-core/src/diagnostic.rs) uses eight unwind steps for the seven-byte scan and final condition. It retains a symbolic `usize` and checks unwinding assertions. Verify with `cargo kani --lib -p vetkit-core --harness prove_line_index_never_panics_and_is_one_based --verbose` on Linux. If the bounded run stalls, reduce it to a standalone example and compare the last expanded loop with [Kani issue 5282](https://github.com/model-checking/kani/issues/5282) before filing a new report.

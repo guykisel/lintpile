@@ -99,6 +99,8 @@ pub enum VcsSetting {
 #[serde(default, deny_unknown_fields)]
 pub struct WorkspaceConfig {
     pub vcs: VcsSetting,
+    /// Infer missing game engine targets from local project descriptors.
+    pub detect_targets: bool,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     #[schemars(with = "Option<String>")]
@@ -116,6 +118,7 @@ impl Default for WorkspaceConfig {
     fn default() -> Self {
         Self {
             vcs: VcsSetting::Auto,
+            detect_targets: true,
             include: Vec::new(),
             exclude: vec![
                 ".git/**".to_string(),

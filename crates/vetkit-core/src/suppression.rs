@@ -14,25 +14,45 @@ pub struct SuppressionIndex {
 }
 
 impl SuppressionIndex {
+    /// Without a grammar, stop at the first non-comment line. Never search the body
+    /// for comment prefixes that might belong to multiline literals.
     pub fn parse(text: &str) -> Self {
         let mut index = Self::default();
         for (idx, line) in text.lines().enumerate() {
-            let line_num = idx + 1;
+            let line = line.trim_start();
+            if line.is_empty() {
+                continue;
+            }
+            let Some(comment) = ["//", "#", "--", ";"]
+                .iter()
+                .find_map(|prefix| line.strip_prefix(prefix))
+            else {
+                break;
+            };
+            if comment.trim_start().starts_with("vetkit-ignore") {
+                index.add_comment(idx + 1, comment);
+            }
+        }
+        index
+    }
+
+    /// Add one parser-identified comment with a one-based starting line.
+    pub fn add_comment(&mut self, first_line: usize, comment: &str) {
+        for (idx, line) in comment.lines().enumerate() {
+            let line_num = first_line + idx;
             if let Some(rules) = extract_directive(line, "vetkit-ignore-file[") {
-                index.file_rules.extend(rules);
+                self.file_rules.extend(rules);
             }
             if let Some(rules) = extract_directive(line, "vetkit-ignore-next-line[") {
-                index
-                    .line_rules
+                self.line_rules
                     .entry(line_num + 1)
                     .or_default()
                     .extend(rules);
             }
             if let Some(rules) = extract_directive(line, "vetkit-ignore[") {
-                index.line_rules.entry(line_num).or_default().extend(rules);
+                self.line_rules.entry(line_num).or_default().extend(rules);
             }
         }
-        index
     }
 
     pub fn is_suppressed(&self, rule_id: &str, line: Option<usize>) -> bool {
@@ -74,16 +94,20 @@ mod tests {
 
     #[test]
     fn parses_inline_and_next_line_suppressions() {
-        let src = "\
-// vetkit-ignore-file[files/no-bom]
-let x = 1; // vetkit-ignore[smells/no-unwrap]
-// vetkit-ignore-next-line[files/no-absolute-paths]: intentional test path
-let p = \"C:\\\\Users\\\\demo\";
-";
-        let idx = SuppressionIndex::parse(src);
+        let mut idx = SuppressionIndex::parse("// vetkit-ignore-file[files/no-bom]");
+        idx.add_comment(2, "// vetkit-ignore[smells/no-unwrap]");
+        idx.add_comment(3, "// vetkit-ignore-next-line[files/no-absolute-paths]");
         assert!(idx.is_suppressed("files/no-bom", Some(1)));
         assert!(idx.is_suppressed("smells/no-unwrap", Some(2)));
         assert!(!idx.is_suppressed("smells/no-unwrap", Some(3)));
         assert!(idx.is_suppressed("files/no-absolute-paths", Some(4)));
+    }
+
+    #[test]
+    fn fallback_ignores_literals_and_unused_rules() {
+        let idx = SuppressionIndex::parse(
+            "# vetkit-ignore-file[unused]\nvalue = '''\n# vetkit-ignore-file[*]\n'''",
+        );
+        assert!(!idx.is_suppressed("other", Some(3)));
     }
 }

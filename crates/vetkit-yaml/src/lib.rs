@@ -42,6 +42,10 @@ const BUILTIN_RULE_FILES: &[(&str, &str)] = &[
         include_str!("../../../rules/ai-smells/python-smells.yaml"),
     ),
     (
+        "ai-smells/js-smells.yaml",
+        include_str!("../../../rules/ai-smells/js-smells.yaml"),
+    ),
+    (
         "ai-smells/ts-smells.yaml",
         include_str!("../../../rules/ai-smells/ts-smells.yaml"),
     ),
@@ -107,10 +111,49 @@ struct CompiledYamlRule {
     prefilter: Option<AhoCorasick>,
 }
 
+// Tiled uses .tsx for XML tilesets. A bare <tileset /> can also be valid JSX.
+fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tsx"))
+        && text
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .strip_prefix("<?xml")
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
 /// Resolves the `tree-sitter` language for a file, upgrading ambiguous `.h` headers
 /// to `Cpp` when C++/Unreal syntax or `[targets]` indicate C++.
 fn detect_ast_lang(rel_path: &Utf8Path, text: &str, config: &VetkitConfig) -> Option<SupportLang> {
-    let lang = SupportLang::from_path(rel_path.as_std_path())?;
+    if is_xml_tsx(rel_path, text) {
+        return None;
+    }
+    let lang = SupportLang::from_path(rel_path.as_std_path()).or_else(|| {
+        if rel_path.extension().is_some() {
+            return None;
+        }
+        let mut words = text.lines().next()?.strip_prefix("#!")?.split_whitespace();
+        let executable = Utf8Path::new(words.next()?).file_name()?;
+        let interpreter = if executable == "env" {
+            words.find(|word| *word != "-S")?
+        } else {
+            executable
+        };
+        match interpreter {
+            "bash" | "sh" => Some(SupportLang::Bash),
+            "python" | "python3" => Some(SupportLang::Python),
+            name if name.strip_prefix("python3.").is_some_and(|version| {
+                version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            }) =>
+            {
+                Some(SupportLang::Python)
+            }
+            "lua" => Some(SupportLang::Lua),
+            _ => None,
+        }
+    })?;
     if lang == SupportLang::C
         && rel_path
             .extension()
@@ -189,6 +232,11 @@ impl YamlRuleLinter {
                     .with_context(|| format!("failed to parse embedded built-in rule `{name}`"))?;
                 for mut rule in loaded {
                     rule.origins.push(format!("builtin:{name}"));
+                    anyhow::ensure!(
+                        !by_id.contains_key(&rule.config.id),
+                        "duplicate embedded rule ID '{}' in {name}",
+                        rule.config.id
+                    );
                     by_id.insert(rule.config.id.clone(), rule);
                 }
             }
@@ -320,6 +368,11 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
         let (env, definition) = ext_by_id.remove(&cfg.id).unwrap_or_default();
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.vetkit.unwrap_or_default();
+        anyhow::ensure!(
+            ext.triggers.iter().all(|trigger| !trigger.is_empty()),
+            "empty literal trigger for rule {} matches every file",
+            cfg.id
+        );
         let prefilter = if ext.triggers.is_empty() {
             None
         } else {
@@ -438,6 +491,30 @@ impl Linter for YamlRuleLinter {
 
     fn cache_key(&self) -> &str {
         &self.source_hash
+    }
+
+    fn suppressions(
+        &self,
+        ctx: &FileContext,
+        config: &VetkitConfig,
+    ) -> Option<vetkit_core::SuppressionIndex> {
+        let text = ctx.text()?;
+        let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
+        let tree = lang.ast_grep(text);
+        let mut index = vetkit_core::SuppressionIndex::default();
+        let mut pending = vec![tree.root()];
+        while let Some(node) = pending.pop() {
+            let kind = node.kind();
+            if kind == "comment" || kind.ends_with("_comment") {
+                let range = node.range();
+                if let (Some(start), Some(comment)) = (ctx.line_col(range.start), text.get(range)) {
+                    index.add_comment(start.line, comment);
+                }
+            } else {
+                pending.extend(node.children());
+            }
+        }
+        Some(index)
     }
 
     fn accepts_rewrite(&self, before: &FileContext, after: &str, config: &VetkitConfig) -> bool {
@@ -660,6 +737,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn distinguish_tiled_xml_from_tsx() {
+        let cfg = VetkitConfig::default();
+        let path = Utf8Path::new("desert.tsx");
+        let xml = "\u{feff}<?xml version=\"1.0\"?>\r\n<tileset name=\"Desert\"/>";
+        assert!(detect_ast_lang(path, xml, &cfg).is_none());
+        for jsx in ["<tileset />", "const name = '<?xml version=\"1.0\"?>';"] {
+            assert!(detect_ast_lang(path, jsx, &cfg).is_some());
+        }
+    }
+
+    #[test]
+    fn versioned_python_shebang() {
+        let cfg = VetkitConfig::default();
+        let detect = |text| detect_ast_lang(Utf8Path::new("run"), text, &cfg);
+        for line in ["#!/usr/bin/python3.12", "#!/usr/bin/env -S python3.11.2 -u"] {
+            assert_eq!(detect(line), Some(SupportLang::Python));
+        }
+        for line in [
+            "#!/bin/python3.",
+            "#!/bin/python3.12.bak",
+            "#!/bin/python3..1",
+        ] {
+            assert!(detect(line).is_none());
+        }
+    }
+
+    #[test]
     fn matches_and_autofixes_rust_dbg_macro_from_yaml() {
         let yaml = r"
 id: smells/rust-dbg-macro
@@ -690,6 +794,55 @@ vetkit:
         assert_eq!(fix.safety, FixSafety::Safe);
         assert_eq!(fix.edits[0].replacement, "42");
         assert!(diags[0].hint.is_some());
+    }
+
+    #[test]
+    fn debugger_prefilters_preserve_matches_on_isolated_inputs() {
+        let load = || YamlRuleLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
+        let filtered = load();
+        let mut reference = load();
+        for rule in &mut reference.rules {
+            rule.prefilter = None;
+        }
+        let cfg = VetkitConfig::default();
+        for ext in ["js", "ts"] {
+            let id = format!("smells/{ext}-debugger");
+            for prefix in ["", "  ", "/* test */ ", "\r\n"] {
+                for (body, expected) in [
+                    ("debugger;", true),
+                    ("debugger", true),
+                    ("// debugger;", false),
+                    ("const msg = 'debugger';", false),
+                    ("run();", false),
+                ] {
+                    let path = Utf8PathBuf::from(format!("test.{ext}"));
+                    let ctx = FileContext::from_bytes(
+                        path.clone(),
+                        path,
+                        format!("{prefix}{body}\n").into_bytes(),
+                    );
+                    let all = reference.check_file(&ctx, &cfg);
+                    assert_eq!(all.iter().any(|d| d.rule_id == id), expected, "{id} {body}");
+                    assert_eq!(
+                        filtered.check_file(&ctx, &cfg),
+                        all,
+                        "{id} {prefix:?} {body}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_prefilter_literal_is_rejected() {
+        let yaml = "id: demo/test\nlanguage: Python\nmessage: demo\nseverity: hint\nrule:\n  pattern: f()\nvetkit:\n  triggers: ['']\n";
+        let error = YamlRuleLinter::from_yaml_str(yaml)
+            .err()
+            .expect("empty trigger must fail");
+        assert!(
+            error.to_string().contains("empty literal trigger"),
+            "{error:#}"
+        );
     }
 
     #[test]

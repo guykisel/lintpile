@@ -43,9 +43,7 @@ pub fn detect_provider(start_dir: &Utf8Path, setting: VcsSetting) -> Result<Box<
             Ok(Box::new(GitProvider::new(root)))
         }
         VcsSetting::Perforce => {
-            let root = find_upward(start_dir, ".p4config", true)
-                .or_else(|| find_upward(start_dir, "p4config.txt", true))
-                .unwrap_or_else(|| start_dir.to_path_buf());
+            let root = find_perforce_root(start_dir).unwrap_or_else(|| start_dir.to_path_buf());
             Ok(Box::new(PerforceProvider::new(root)))
         }
         VcsSetting::Lore => {
@@ -57,19 +55,36 @@ pub fn detect_provider(start_dir: &Utf8Path, setting: VcsSetting) -> Result<Box<
     }
 }
 
+fn find_perforce_root(start_dir: &Utf8Path) -> Option<Utf8PathBuf> {
+    let custom = env::var("P4CONFIG")
+        .ok()
+        .filter(|name| Utf8Path::new(name).file_name() == Some(name.as_str()));
+    start_dir
+        .ancestors()
+        .find(|dir| {
+            custom
+                .iter()
+                .map(String::as_str)
+                .chain([".p4config", "p4config.txt"])
+                .any(|name| dir.join(name).is_file())
+        })
+        .map(Utf8Path::to_path_buf)
+}
+
 fn auto_detect_provider(start_dir: &Utf8Path) -> Box<dyn VcsProvider> {
-    if let Some(root) = find_upward(start_dir, ".lore", false) {
-        return Box::new(LoreProvider::new(root));
+    let p4 = find_perforce_root(start_dir);
+    for dir in start_dir.ancestors() {
+        if dir.join(".lore").exists() {
+            return Box::new(LoreProvider::new(dir.to_path_buf()));
+        }
+        if dir.join(".git").exists() {
+            return Box::new(GitProvider::new(dir.to_path_buf()));
+        }
+        if p4.as_deref() == Some(dir) {
+            return Box::new(PerforceProvider::new(dir.to_path_buf()));
+        }
     }
-    if let Some(root) = find_upward(start_dir, ".git", false) {
-        return Box::new(GitProvider::new(root));
-    }
-    if let Some(root) = find_upward(start_dir, ".p4config", true)
-        .or_else(|| find_upward(start_dir, "p4config.txt", true))
-    {
-        return Box::new(PerforceProvider::new(root));
-    }
-    if env::var_os("P4CLIENT").is_some() {
+    if env::var_os("P4CLIENT").is_some_and(|name| !name.is_empty()) {
         return Box::new(PerforceProvider::new(start_dir.to_path_buf()));
     }
     Box::new(FsProvider::new(start_dir.to_path_buf()))
@@ -218,7 +233,7 @@ impl GitSnapshot {
                 "--no-abbrev",
                 "--no-renames",
                 "-z",
-                "--diff-filter=AMT",
+                "--diff-filter=AMTU",
             ],
         )?;
         let dir = tempfile::tempdir()?;
@@ -243,27 +258,11 @@ impl GitSnapshot {
             let mut fields = header.split_whitespace();
             let mode = fields.nth(1).context("missing staged mode")?;
             let oid = fields.nth(1).context("missing staged object")?;
+            anyhow::ensure!(fields.next() != Some("U"), "unmerged staged path {path}");
             if mode == "160000" {
                 continue;
             }
-            anyhow::ensure!(
-                matches!(mode, "100644" | "100755"),
-                "unsupported staged file mode {mode} for {path}"
-            );
-            let dest = root.join(path);
-            std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
-            let output = std::fs::File::create_new(&dest)?;
-            let status = Command::new("git")
-                .current_dir(git_root)
-                .args(["cat-file", "blob", oid])
-                .stdout(output)
-                .status()?;
-            anyhow::ensure!(status.success(), "could not read staged blob for {path}");
-            #[cfg(unix)]
-            if mode == "100755" {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-            }
+            copy_index_blob(git_root, &root, path, mode, oid)?;
             paths.push(path.to_path_buf());
         }
         Ok(Self {
@@ -272,6 +271,70 @@ impl GitSnapshot {
             paths,
         })
     }
+
+    /// Include unchanged graph inputs without adding them to the requested paths.
+    pub fn include_manifests(
+        &self,
+        git_root: &Utf8Path,
+        project: &Utf8Path,
+        filter: &vetkit_core::PathFilter,
+        is_manifest: impl Fn(&Utf8Path) -> bool,
+    ) -> Result<()> {
+        let selected: BTreeSet<_> = self.paths.iter().map(Utf8PathBuf::as_path).collect();
+        let index = run_vcs_cmd("git", git_root, &["ls-files", "--stage", "-z"])?;
+        for record in index.split_terminator('\0') {
+            let (header, rel) = record.split_once('\t').context("missing index path")?;
+            let full = git_root.join(rel);
+            let Ok(path) = full.strip_prefix(project) else {
+                continue;
+            };
+            if !is_manifest(path) || selected.contains(path) || !filter.matches(path) {
+                continue;
+            }
+            let mut fields = header.split_whitespace();
+            let mode = fields.next().context("missing index mode")?;
+            let oid = fields.next().context("missing index object")?;
+            anyhow::ensure!(fields.next() == Some("0"), "unmerged manifest {path}");
+            if mode != "160000" {
+                copy_index_blob(git_root, &self.root, path, mode, oid)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn copy_index_blob(
+    git_root: &Utf8Path,
+    root: &Utf8Path,
+    path: &Utf8Path,
+    mode: &str,
+    oid: &str,
+) -> Result<()> {
+    anyhow::ensure!(
+        path.as_std_path()
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_))),
+        "invalid index path {path}"
+    );
+    anyhow::ensure!(
+        matches!(mode, "100644" | "100755"),
+        "unsupported staged file mode {mode} for {path}"
+    );
+    let dest = root.join(path);
+    std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
+    let output = std::fs::File::create_new(&dest)?;
+    let status = Command::new("git")
+        .current_dir(git_root)
+        .args(["cat-file", "blob", oid])
+        .stdout(output)
+        .status()?;
+    anyhow::ensure!(status.success(), "could not read staged blob for {path}");
+    #[cfg(unix)]
+    if mode == "100755" {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 /// Perforce (Helix Core / `p4`) VCS provider.

@@ -1,0 +1,35 @@
+[[targets]]
+name = "tiled"
+expect = { files = 122, rules = { "files/final-newline" = 1 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/tiled/examples"
+
+[[targets]]
+name = "gltf-models"
+expect = { files = 26, rules = { "files/final-newline" = 4 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/gltf-models/Models"
+
+[[targets]]
+name = "gltf-cases"
+expect = { files = 138, rules = { "files/final-newline" = 69 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/gltf-cases/Output"
+
+[[targets]]
+name = "defold"
+expect = { files = 104, rules = { "files/final-newline" = 7 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/defold/examples"
+
+[[targets]]
+name = "superjumper"
+expect = { files = 42, rules = { "files/final-newline" = 2 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/superjumper"
+
+[[targets]]
+name = "bytepath"
+expect = { files = 90, rules = { "smells/duplicate-code-clone" = 40 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/bytepath"

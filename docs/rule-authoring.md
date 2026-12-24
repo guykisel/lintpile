@@ -8,6 +8,8 @@ Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
+If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+
 ## Structural example
 
 A local TypeScript rule can match a logging call with a variable argument list.

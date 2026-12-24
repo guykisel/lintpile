@@ -146,7 +146,7 @@ impl Linter for UnrealLinter {
             rule_meta(
                 RULE_INI_INVALID_REDIRECTOR,
                 "Valid Unreal CoreRedirects syntax",
-                "Validates `+CoreRedirects` and `+*Redirects` entries contain balanced parentheses with `OldName` and `NewName`.",
+                "Checks redirect tuple syntax and fields for object, package, enum, game and gameplay tag redirects.",
                 Severity::Warning,
                 RuleCategory::Correctness,
                 Confidence::High,

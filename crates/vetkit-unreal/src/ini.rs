@@ -56,9 +56,11 @@ pub struct ParsedIni {
 pub fn parse_unreal_ini(text: &str) -> ParsedIni {
     let mut parsed = ParsedIni::default();
     let mut current_section: Option<String> = None;
-    let mut offset = 0usize;
+    // Preserve source byte offsets even when the first line starts with a BOM.
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut offset = text.len() - body.len();
 
-    for raw_line in text.split_inclusive('\n') {
+    for raw_line in body.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
         let line_len = line.len();
         parse_ini_line(line, offset, line_len, &mut current_section, &mut parsed);
@@ -172,7 +174,7 @@ pub fn is_unreal_ini_file(ctx: &FileContext) -> bool {
             .iter()
             .any(|prefix| name.starts_with(prefix)))
         || ctx.text().is_some_and(|t| {
-            t.lines().any(|line| {
+            t.strip_prefix('\u{feff}').unwrap_or(t).lines().any(|line| {
                 let line = line.trim_start();
                 line.starts_with("[/Script/") || line.starts_with("[CoreRedirects]")
             })
@@ -334,6 +336,41 @@ fn is_truthy_cvar_value(val: &str) -> bool {
     cleaned.parse::<f64>().is_ok_and(|n| n != 0.0)
 }
 
+/// Check field names in common redirect tuples. This is a syntax hint, not
+/// validation of the referenced objects or a full Unreal property parser.
+fn redirect_error(key: &str, value: &str) -> Option<&'static str> {
+    let Some(fields) = value.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return Some("wrap redirect fields in parentheses");
+    };
+    let field = |name: &str| {
+        fields.split(',').find_map(|member| {
+            let (key, value) = member.split_once('=')?;
+            (key.trim().eq_ignore_ascii_case(name) && !value.trim().is_empty())
+                .then(|| value.trim())
+        })
+    };
+    if key.eq_ignore_ascii_case("GameplayTagRedirects") {
+        return (field("OldTagName").is_none() || field("NewTagName").is_none())
+            .then_some("specify OldTagName and NewTagName");
+    }
+    if key.eq_ignore_ascii_case("ActiveGameNameRedirects") {
+        return (field("OldGameName").is_none() || field("NewGameName").is_none())
+            .then_some("specify OldGameName and NewGameName");
+    }
+    if field("OldName").is_none() {
+        return Some("specify OldName");
+    }
+    let renamed = field("NewName").is_some();
+    if key.eq_ignore_ascii_case("PackageRedirects") {
+        let removed = field("Removed").is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        return (renamed == removed).then_some("specify either NewName or Removed=true");
+    }
+    if key.eq_ignore_ascii_case("EnumRedirects") && field("ValueChanges").is_some() {
+        return None;
+    }
+    (!renamed).then_some("specify NewName")
+}
+
 fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut Vec<Diagnostic>) {
     for entry in entries {
         let is_redirect =
@@ -341,11 +378,7 @@ fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut 
         if !is_redirect || entry.op == IniOp::Clear {
             continue;
         }
-        let val = entry.value.as_str();
-        let has_old = val.contains("OldName=");
-        let has_new = val.contains("NewName=");
-        let balanced_parens = val.starts_with('(') && val.ends_with(')');
-        if !(has_old && has_new && balanced_parens) {
+        if let Some(reason) = redirect_error(&entry.key, &entry.value) {
             let loc = Location::file(ctx.rel_path.clone())
                 .with_span(entry.span, ctx.line_col(entry.span.start));
             diagnostics.push(
@@ -353,17 +386,12 @@ fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut 
                     RULE_INI_INVALID_REDIRECTOR,
                     LINTER_NAME,
                     Severity::Warning,
-                    format!(
-                        "Malformed Unreal redirector `{}` (expected `(OldName=\"...\",NewName=\"...\")`)",
-                        entry.key
-                    ),
+                    format!("Malformed Unreal redirector `{}` ({reason})", entry.key),
                     loc,
                 )
                 .with_category(RuleCategory::Correctness)
                 .with_confidence(Confidence::High)
-                .with_hint(Hint::new(
-                    "Format CoreRedirects entries as `+ClassRedirects=(OldName=\"/Script/Old.Foo\",NewName=\"/Script/New.Foo\")`.",
-                )),
+                .with_hint(Hint::new(format!("For {}, {reason}.", entry.key))),
             );
         }
     }
@@ -378,13 +406,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn handles_bom_and_redirect_variants_without_losing_source_offsets() {
+        let ini = concat!(
+            "\u{feff}[CoreRedirects]\r\n",
+            "+EnumRedirects=(OldName=\"EKind\",ValueChanges=((\"A\",\"B\")))\r\n",
+            "+PackageRedirects=(OldName=\"/Game/Obsolete\",Removed=true)\r\n",
+            "[/Script/GameplayTags.GameplayTagsSettings]\r\n",
+            "+GameplayTagRedirects=(OldTagName=\"A.B\",NewTagName=\"A.C\")\r\n",
+            "+GameplayTagRedirects=(OldTagName=\"Bad\")\r\n",
+        );
+        let ctx = FileContext::from_bytes(
+            "test.ini".into(),
+            "test.ini".into(),
+            ini.as_bytes().to_vec(),
+        );
+        let diagnostics = check_ini_file(&ctx, &UnrealLinterConfig::default());
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].rule_id, RULE_INI_INVALID_REDIRECTOR);
+        let span = diagnostics[0].location.span.unwrap();
+        assert_eq!(
+            ctx.snippet(span),
+            Some("+GameplayTagRedirects=(OldTagName=\"Bad\")")
+        );
+    }
+
+    #[test]
     fn detects_duplicate_keys_dev_cvars_and_bad_redirectors() {
         let ini = "\
 [/Script/Engine.Engine]
 bSmoothFrameRate=true
 bSmoothFrameRate=false
-+ActiveGameNameRedirects=(OldName=\"/Script/Old\",NewName=\"/Script/New\")
-+ActiveGameNameRedirects=(OldName=\"/Script/Broken\")
++ActiveGameNameRedirects=(OldGameName=\"/Script/Old\",NewGameName=\"/Script/New\")
++ActiveGameNameRedirects=(OldGameName=\"/Script/Broken\")
 
 [ConsoleVariables]
 r.ForceDebugViewModes=1

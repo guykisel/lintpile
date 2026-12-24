@@ -26,3 +26,51 @@ path = "${HOME}/UnrealProjects/LyraStarterGame"
 env_var = "VETKIT_LYRA_DIR"
 optional = true
 exclude = ["Intermediate/**", "Saved/**", "DerivedDataCache/**", "Binaries/**"]
+
+[[targets]]
+name = "unreal-lyra-source"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/unreal-lyra-source/Samples/Games/Lyra"
+optional = true
+
+[[targets]]
+name = "unity-bossroom"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/unity-bossroom"
+optional = true
+
+[[targets]]
+name = "godot-platformer"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/godot-platformer/2d/platformer"
+optional = true
+
+[[targets]]
+name = "python-flask"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/python-flask/examples/tutorial"
+optional = true
+
+[[targets]]
+name = "cpp-catch2"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/cpp-catch2/src"
+optional = true
+
+[[targets]]
+name = "typescript-ky"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/typescript-ky/source"
+optional = true
+
+[[targets]]
+name = "bash-bats"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/bash-bats/lib"
+optional = true
+
+[[targets]]
+name = "lua-socket"
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/lua-socket/src"
+optional = true
