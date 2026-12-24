@@ -34,6 +34,7 @@ Keep product-specific behavior in adapters. Share policy across them when the un
 
 ## Make results trustworthy
 
+- Prefer maintained format readers or declarative schemas when they preserve the required version coverage, resource limits and diagnostics. Name the format changes that control parsing and test them against independent fixtures. See [parsing versioned files](quality-standards.md#parsing-versioned-files).
 - Separate findings, coverage and enforcement. Show skipped inputs and unavailable capabilities even when policy passes.
 - Identify the snapshot, relevant configuration, versions and target so someone can reproduce a result. Disclose when settings and analyzed files come from different snapshots.
 - Explain the evidence, impact and remedy to people. Give editors, agents and CI stable identifiers and versioned structured output. Plan migrations for incompatible changes.
@@ -46,5 +47,7 @@ Let teams start with a single check, vendor selected packs, add private rules an
 Measure time, memory and I/O on representative projects. Bound resource use and make incomplete work visible. Compare incremental, cached and parallel results with a full scan of equivalent inputs under the same reporting scope.
 
 ## Review a change
+
+When a recommendation establishes a reusable practice, update these principles or the relevant contributor guide in the same change without waiting for a separate documentation request. Explain when the practice applies and why. If Vetkit can detect violations reliably, add a focused rule with positive and negative examples.
 
 Identify the user benefit, the assumptions the change depends on and a realistic case where those assumptions differ. Test the combinations that could change the result. Document unsupported cases and record lasting trade-offs in [engineering decisions](decisions.md).

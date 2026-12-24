@@ -17,6 +17,7 @@ path = "src/main.rs"
 required-features = ["standalone"]
 
 [dependencies]
+binrw.workspace = true
 camino.workspace = true
 petgraph.workspace = true
 roxmltree.workspace = true
