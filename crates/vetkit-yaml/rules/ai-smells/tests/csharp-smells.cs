@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 
 public class BuildToolExample {
-    public void Run(Dictionary<string, int> map) {
+    public void Run(Dictionary<string, int> map, Dictionary<string, int> defaults) {
         try {
             DoWork();
         // ruleid: smells/csharp-empty-catch
@@ -28,6 +28,34 @@ public class BuildToolExample {
         // ok: smells/csharp-lbyl-contains-key
         if (map.TryGetValue("fps", out var fps)) {
             Console.WriteLine(fps);
+        }
+
+        // ok: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
+            map["fps"] = 60;
+        }
+
+        // ok: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
+            map["fps"] += 1;
+        }
+
+        // ok: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
+            map["fps"]++;
+            --map["fps"];
+        }
+
+        // ruleid: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
+            defaults["fps"] = -map["fps"];
+        }
+
+        // ok: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
+            // Console.WriteLine(map["fps"]);
+            Console.WriteLine("map[\"fps\"]");
+            Console.WriteLine(defaults["fps"]);
         }
     }
 

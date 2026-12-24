@@ -70,7 +70,7 @@ vetkit:
 id: smells/python-lbyl-dict-lookup
 language: Python
 severity: hint
-message: Look-before-you-leap dict lookup (`if key in d:` followed by `d[key]`)
+message: A membership check guards a read of the same dictionary key
 rule:
   kind: if_statement
   all:
@@ -82,13 +82,29 @@ rule:
         has:
           pattern: $DICT[$KEY]
           stopBy: end
+          not:
+            any:
+              - inside:
+                  field: left
+                  stopBy: end
+                  any:
+                    - kind: assignment
+                    - kind: augmented_assignment
+                    - kind: for_statement
+                    - kind: for_in_clause
+              - inside:
+                  kind: delete_statement
+                  stopBy: end
+              - inside:
+                  kind: as_pattern
+                  field: alias
+                  stopBy: end
 vetkit:
   tags: [smells, python, idiomatic, eafp]
   hint:
-    message: Prefer Pythonic EAFP (`try/except KeyError`) or `dict.get()` to avoid double hashing and improve clarity.
+    message: For a dict, fetch the value once while preserving the difference between a missing key and a stored `None`.
     steps:
-      - "Use `val = d.get(key)` (or `if (val := d.get(key)) is not None:` on Python 3.8+)."
-      - "Or use `try: val = d[key]` / `except KeyError:` when missing keys are exceptional."
+      - "Use `missing = object()`, then `val = d.get(key, missing)` and `if val is not missing:`."
 ---
 id: smells/python-lbyl-path-exists-open
 language: Python

@@ -28,7 +28,7 @@ vetkit:
 id: smells/csharp-lbyl-contains-key
 language: CSharp
 severity: hint
-message: Double dictionary lookup (`ContainsKey` followed by indexer)
+message: "`ContainsKey` guards a read of the same dictionary key"
 rule:
   kind: if_statement
   all:
@@ -40,6 +40,19 @@ rule:
         has:
           pattern: $DICT[$KEY]
           stopBy: end
+          not:
+            any:
+              - inside:
+                  kind: assignment_expression
+                  field: left
+                  stopBy: end
+              - inside:
+                  stopBy: end
+                  any:
+                    - kind: prefix_unary_expression
+                      regex: '^(\+\+|--)'
+                    - kind: postfix_unary_expression
+                      regex: '(\+\+|--)$'
 vetkit:
   triggers: ["ContainsKey"]
   tags: [smells, csharp, idiomatic, performance]

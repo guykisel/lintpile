@@ -23,9 +23,63 @@ def run(task, cfg, path):
         use(cfg["platform"])
 
     # ok: smells/python-lbyl-dict-lookup
-    mode = cfg.get("mode")
-    if mode is not None:
+    missing = object()
+    mode = cfg.get("mode", missing)
+    if mode is not missing:
         use(mode)
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        cfg["mode"] = None
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "count" in cfg:
+        cfg["count"] += 1
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        del cfg["mode"]
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        cfg["mode"], other = ("windowed", 2)
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        for cfg["mode"] in ("windowed", "borderless"):
+            task()
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        use([task() for cfg["mode"] in ("windowed", "borderless")])
+
+    # ruleid: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        cfg["previous"] = cfg["mode"]
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        other = cfg["mode"] = None
+
+    # ruleid: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        other = mode = cfg["mode"]
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "stream" in cfg:
+        with open(path) as cfg["stream"]:
+            task()
+
+    # ruleid: smells/python-lbyl-dict-lookup
+    if "stream" in cfg:
+        with cfg["stream"] as stream:
+            use(stream)
+
+    # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        # use(cfg["mode"])
+        use('cfg["mode"]')
+        use(os.environ["mode"])
 
     # ruleid: smells/python-lbyl-path-exists-open
     if os.path.exists(path):
