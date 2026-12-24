@@ -1,23 +1,19 @@
-# AGENTS.md — vetkit
+# Developing Vetkit
 
-`vetkit` is an **agent-first, vendoring-friendly** Rust monorepo for an extensible static analysis and linting framework combining Tier 1 declarative YAML structural rules (`ast-grep` / `tree-sitter` in `rules/` and `crates/vetkit-yaml`) with Tier 2 native Rust rule packs (`crates/vetkit-files`, `crates/vetkit-arch`, and the experimental Unreal pack).
+## Development checks
 
----
+Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](benchmarking.md) for sample setup and text checks.
 
-## 1. Fast Verification Loops (Always Run via `mise`)
+Run `mise run verify` for the standard checks. Corpus, schema and feature checks are separate.
 
-Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](docs/benchmarking.md) for sample setup and text checks.
-
-Use `mise run verify` for the full loop below. In restricted Windows shells where mise fails creating state at the drive root, substitute `.\scripts\mise-sandbox.cmd` for `mise` (for example, `.\scripts\mise-sandbox.cmd run quick`). This uses preinstalled tools and disables sccache for that command.
-
-Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Always execute commands through `mise`:
+Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Use `mise` to reproduce the development environment.
 
 - **Typecheck**: `mise run check` (`cargo check --workspace --all-targets`)
 - **Unit + Property (`proptest`) + Snapshot (`insta`) Tests**: `mise run test` (`cargo nextest run --workspace`)
 - **Inline Rule Fixture Tests (`ruleid:` / `ok:` / `.fixed`)**: `mise run test-rules`
 - **Format + Clippy + Dependency Audit**: `mise run lint` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny check`)
 - **Self-Check (Dogfooding)**: `mise run vet` (runs `vetkit-files`, `vetkit-yaml`, `vetkit-arch` and `vetkit-unreal` without the cache against this repository)
-- **Agent-Structured Self-Check**: `mise exec -- cargo run --quiet -p vetkit-cli -- check --no-cache --format agent`
+- **Structured self-check**: `mise exec -- cargo run --quiet -p vetkit-cli -- check --no-cache --format agent`
 - **Corpus Regression Check**: `mise run corpus` (or `--only ripgrep` / set `VETKIT_LYRA_DIR` for Unreal Lyra)
 - **Regenerate Config JSON Schema** (after any `VetkitConfig` change): `mise run schema`
 
@@ -25,23 +21,23 @@ After any code or rule change, verify **`mise run test`**, **`mise run test-rule
 
 ---
 
-After configuration changes, run `mise run schema` and `mise run schema-check`. For packaging or feature changes also run `mise run features`. The [roadmap](docs/roadmap.md) tracks remaining validation work.
+After configuration changes, run `mise run schema` and `mise run schema-check`. For packaging or feature changes also run `mise run features`. The [roadmap](roadmap.md) tracks remaining validation work.
 
-## 2. Agent-First Commands for Debugging & Performance Profiling
+## Diagnostics and performance
 
 - **Structured diagnostics**: `vetkit check --no-cache --format agent` emits structured JSON (`vetkit.agent.v2`) with optional spans, source snippets, `fix.safety`, structured `hint.steps`, and `recommended_next_command`. Read findings, source coverage and enforcement separately. Use `--require-source` to block skipped oversized source.
 - **Inspect any rule**: `vetkit explain <rule_id> --format json`
 - **List all rules**: `vetkit rules --format json`
-- **Autonomous performance profiling**:
+- **Performance profiling**:
   1. Capture trace: `vetkit --trace-perf perf.json check`
   2. Summarize bottlenecks as JSON: `vetkit trace-summary perf.json --format json`
   3. Use `check --stats` for slow files. Inspect per-span `p95_ms` / `max_ms` / `total_ms` without needing a GUI.
 
 ---
 
-## 3. Architectural invariants
+## Architectural invariants
 
-Review [layer boundaries](docs/architecture.md) manually for optional, renamed and target-specific dependencies. Use [quality standards](docs/quality-standards.md) for acceptance checks.
+Review [layer boundaries](architecture.md) manually for optional, renamed and target-specific dependencies. Use [quality standards](quality-standards.md) for acceptance checks.
 
 1. **`unsafe_code = "forbid"`** across the entire workspace.
 2. **`clippy::unwrap_used = "deny"`** and **`clippy::pedantic = "warn"`** in non-test code (`allow-unwrap-in-tests = true` in `clippy.toml`).
@@ -61,16 +57,16 @@ Review [layer boundaries](docs/architecture.md) manually for optional, renamed a
 
 ---
 
-## 4. How to Add New Rules & Standalone Linters
+## Adding rules and standalone linters
 
 ### Adding a Tier 1 Declarative YAML Rule (Preferred for Structural Multi-Language Patterns)
-1. Follow the [rule authoring guide](docs/rule-authoring.md). Add or edit a rule file under `rules/<pack>/<lang>.yaml`.
+1. Follow the [rule authoring guide](rule-authoring.md). Add or edit a rule file under `rules/<pack>/<lang>.yaml`.
 2. If adding a new built-in YAML file, register it in `BUILTIN_RULE_FILES` in `crates/vetkit-yaml/src/lib.rs` so single-binary vendored builds include it automatically.
 3. Add inline `ruleid: <id>` and `ok: <id>` fixtures (and optional `.fixed.<ext>` golden file) under `rules/<pack>/tests/`.
 4. Run `mise run test-rules` and `mise run vet`.
 
 ### Adding a Tier 2 Native Rust Linter Pack (Publishable Standalone + Bundled in `vetkit`)
 1. Create `crates/vetkit-<name>/` implementing `vetkit_core::Linter`.
-2. Add optional `standalone = ["dep:vetkit-app"]` feature and `[[bin]] name = "vetkit-<name>"` (15-line `src/main.rs`) for a standalone workspace build. Review [publication prerequisites](docs/vendoring-and-distribution.md) separately.
+2. Add optional `standalone = ["dep:vetkit-app"]` feature and `[[bin]] name = "vetkit-<name>"` (15-line `src/main.rs`) for a standalone workspace build. Review [publication prerequisites](vendoring-and-distribution.md) separately.
 3. Wire it as an optional Cargo feature in `crates/vetkit-cli/Cargo.toml` and `crates/vetkit-cli/src/main.rs`.
 4. Add unit tests, `proptest` invariants, and layer boundary entries in `vetkit.toml`.

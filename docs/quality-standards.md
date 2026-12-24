@@ -32,7 +32,7 @@ Baseline version 2 records occurrence counts. Version 1 loads as one occurrence 
 
 ## Supply chain review
 
-Run the [supply chain skill](../.agents/skills/vetkit-supply-chain/SKILL.md) when dependencies, build tools or workflows change. Include tools installed outside Cargo and transitive changes in the review.
+Review provenance, licenses, build scripts and CI permissions when dependencies, build tools or workflows change. Include tools installed outside Cargo and transitive changes in the review.
 
 1. Inspect the [lockfile](../Cargo.lock), manifests and [mise tasks](../mise.toml). Review changed origins, versions, checksums and enabled features against upstream releases. Confirm each addition serves a need. Run `mise exec -- cargo metadata --locked --offline --format-version 1` to inventory downloaded packages. Group external packages by target kinds `custom-build` and `proc-macro`. Review new [build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html) and [procedural macros](https://doc.rust-lang.org/reference/procedural-macros.html) before building. Counts indicate review scope, not execution in every build.
 2. Inspect [CI](../.github/workflows/ci.yml) and [Kani](../.github/workflows/kani.yml). Verify full action commit IDs against the intended upstream release, least required permissions and checkout credential handling. Review downloaded tool versions separately from action pins. Record moving toolchains such as Rust stable and the actual compiler used for a comparison.

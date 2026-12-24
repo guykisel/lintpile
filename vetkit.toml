@@ -16,8 +16,6 @@ vcs = "auto"
 exclude = [
   "target/**",
   ".git/**",
-  ".claude/**",
-  ".serena/**",
   "schemas/**",
   "rules/**/tests/**",
   "**/fixtures/**",
