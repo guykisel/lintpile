@@ -192,10 +192,11 @@ fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
             .find_map(|(path, lines)| lines.first().map(|line| (path, *line)))
         {
             let message = format!("Removing any[{branch}] loses matches without breaking a positive assertion. Add a ruleid directive above this example.");
-            Finding::new("warning", "branch-unasserted", Some(id), &message).at(path, Some(line))
+            Finding::new(Severity::Warning, "branch-unasserted", Some(id), &message)
+                .at(path, Some(line))
         } else {
             let message = format!("Removing any[{branch}] changes diagnostics but keeps every matching line. Isolate the alternative or test the diagnostic details.");
-            Finding::new("warning", "branch-detail", Some(id), &message)
+            Finding::new(Severity::Warning, "branch-detail", Some(id), &message)
         };
         report.findings.push(finding);
     }
