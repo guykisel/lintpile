@@ -59,10 +59,14 @@ mise exec -- python -B scripts/setup_corpus.py --games-only
 mise run corpus-games
 ```
 
-The [game manifest](../corpus/games.toml) requires all six [pinned selections](../corpus/sources.toml). Setup only checks out data. Keep the samples outside Vetkit and consult each project's asset licenses before redistribution.
+The [game manifest](../corpus/games.toml) requires all eight [pinned selections](../corpus/sources.toml). Setup only checks out data. Keep the samples outside Vetkit and consult each project's asset licenses before redistribution.
+
+For Unreal package checks without an Epic installation, use the two GitHub samples below. Both include source and configuration. Their sparse selections omit dependencies and are intended for static scans only. The manifest expects zero invalid headers and one redirector finding in Bomber's main map to verify that the reader reached its imports. A parsed header does not establish that an asset will load or cook. The optional full Lyra target remains separate.
 
 | Sample | Files | What to check |
 | --- | ---: | --- |
+| [Bomber](https://github.com/JanSeliv/Bomber/tree/0894f21af0767c2de582aba887aebe5f86add9b6) | 266 | UE 5.7, two maps and 35 assets including external actors. Package version 1018 stores a saved hash before the header size. |
+| [Building Escape](https://github.com/UnrealCourse/03_BuildingEscape/tree/c346e42ed2ef62cb46d9f6c5dc374ae93c13a50b/BuildingEscape) | 23 | UE 4.18, one map and four assets using the older summary layout. Starter content excluded. |
 | [Tiled examples](https://github.com/mapeditor/tiled/tree/16425af0e532cfdc64b067a6e05ffbcbe035cd45/examples) | 122 | Maps, tilesets, image references and XML in five `.tsx` files |
 | [Khronos glTF samples](https://github.com/KhronosGroup/glTF-Sample-Assets) | 26 | Box and SimpleSkin cover embedded and external buffers, a binary container and skinning |
 | [Khronos generated tests](https://github.com/KhronosGroup/glTF-Asset-Generator/tree/3d99767e9a67fbfe109f0d298c1e8d909bcac9db/Output) | 138 | Negative meshes and positive primitive modes, JSON metadata, PNG images and binary buffers |
