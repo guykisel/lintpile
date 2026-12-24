@@ -1,5 +1,5 @@
 use super::{
-    companion_fixed_path, parse_expectations, run_suite, BTreeMap, FileContext, Linter, Result,
+    companion_path, parse_expectations, run_suite, BTreeMap, FileContext, Linter, Result,
     RuleTestReport, Utf8Path, VetkitConfig,
 };
 use serde::Serialize;
@@ -168,7 +168,7 @@ fn check_controls(
     let expected = parse_expectations(text);
     let lines: Vec<_> = text.lines().collect();
     let path = &ctx.rel_path;
-    let golden = companion_fixed_path(&ctx.abs_path).is_some_and(|p| p.is_file())
+    let golden = companion_path(&ctx.abs_path, "fixed").is_some_and(|p| p.is_file())
         && !tests.failures.iter().any(|f| f.fixture == *path);
     let mut hits = BTreeMap::new();
     for diag in linters.iter().flat_map(|l| l.check_file(ctx, cfg)) {

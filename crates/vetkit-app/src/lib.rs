@@ -138,7 +138,7 @@ enum Commands {
         #[arg(short, long, default_value = "human")]
         format: SimpleFormat,
     },
-    /// Run Semgrep-style inline `ruleid:` / `ok:` and `.fixed` rule fixture tests.
+    /// Run inline rule assertions and .fixed or .unchanged fixture tests.
     TestRules {
         /// Directory containing rule test fixtures (defaults to `rules`).
         #[arg(default_value = "rules")]
@@ -611,10 +611,11 @@ where
         eprintln!("FAIL {loc}: {}", fail.message);
     }
     println!(
-        "Rule tests: {} fixture(s), {} assertion(s), {} `.fixed` golden check(s), {} failure(s).",
+        "Rule tests: {} fixture(s), {} assertion(s), {} transformation(s), {} unchanged check(s), {} failure(s).",
         report.files_tested,
         report.assertions_checked,
         report.fixed_files_checked,
+        report.unchanged_files_checked,
         report.failures.len()
     );
     Ok(if report.passed() {
