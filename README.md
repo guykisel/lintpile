@@ -88,10 +88,10 @@ Vetkit is available under the [MIT License](LICENSE-MIT) or [Apache License 2.0]
 - [Product requirements and acceptance cases](docs/requirements-review.md)
 - [Ratchet down existing findings and gate new ones](docs/ratcheting.md)
 - [FASTBuild and GameMaker research](docs/game-dsls.md)
-- [Customize Vetkit with a working example](docs/customizing-vetkit.md) and [extension skill](skills/extend-vetkit/SKILL.md)
+- [Customize Vetkit with a working example](docs/customizing-vetkit.md) and [extension options](docs/extending-vetkit.md)
 - [Check C# and Python projects for personal data in telemetry](docs/telemetry-research.md#checking-game-telemetry-for-personal-data)
 - [Studio extension design](docs/studio-extensions.md) and [shared framework decisions](docs/decisions.md)
-- [Agent workflow](AGENTS.md) and [rule authoring](docs/rule-authoring.md)
+- [Development checks](docs/development.md) and [rule authoring](docs/rule-authoring.md)
 - [Quality standards](docs/quality-standards.md) and [benchmarking](docs/benchmarking.md)
 - [Dogfood rule research and counterexamples](docs/dogfood-research.md)
 - [Known-problem corpus](docs/benchmarking.md#known-problem-corpus) with upstream fixtures, paired exercises and solutions, and Unreal project source
