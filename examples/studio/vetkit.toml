@@ -1,0 +1,6 @@
+[workspace]
+vcs = "none"
+
+[linters.yaml]
+use_builtins = true
+rule_dirs = ["studio-rules"]

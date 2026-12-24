@@ -20,6 +20,8 @@ required-features = ["standalone"]
 camino.workspace = true
 petgraph.workspace = true
 roxmltree.workspace = true
+tree-sitter.workspace = true
+tree-sitter-cpp.workspace = true
 vetkit-app = { workspace = true, optional = true }
 vetkit-core.workspace = true
 

@@ -1,6 +1,10 @@
 # Vetkit
 
+[MIT License](LICENSE)
+
 Vetkit is a Rust static analysis framework for repositories that need a portable CLI, structured diagnostics and custom rules. It combines ast-grep and tree-sitter YAML rules with native Rust packs. Use it from a source checkout or vendor a built binary.
+
+Vetkit is a personal project I develop independently of my work in the game industry. My employer is not involved in the project, and the views expressed here are my own.
 
 ## Quick start
 
@@ -12,6 +16,7 @@ mise install
 mise run check
 mise run test
 mise run test-rules
+mise run lint-rules
 mise run lint
 mise run vet
 ```
@@ -45,15 +50,31 @@ vetkit check --baseline .vetkit-baseline.json
 vetkit fix --dry-run
 ```
 
-Git staged checks read index blobs and use working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Run a full scan in CI for graph coverage. Perforce and Lore adapters require the corresponding tools and local integration testing.
+Git staged checks read index blobs and use working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Run a full scan in CI for graph coverage. Perforce changed and staged checks read opened workspace files. Perforce `--since N` selects paths submitted after changelist N and checks their local contents. See the [local P4 smoke test and limits](docs/large-workspaces.md#repeatable-local-p4-test). Lore still needs live integration testing.
 
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 2 baselines track duplicate occurrences and accept version 1 input.
 
 `fix --dry-run` counts prospective changes. Use `fix` on reviewed paths and inspect the diff. Unsafe edits require `--unsafe-fixes`. Validation applies per file and does not roll back earlier files on a later failure.
 
+## Source coverage and CI
+
+Use `vetkit check --require-source --format agent` to block when a selected source file exceeds `workspace.max_text_read_bytes`. Without the flag, the gap is reported and ordinary finding policy determines the exit code. Shadow mode reports the gap and permits the check. Baseline creation refuses a known source size gap with exit 2, including in shadow mode.
+
+Agent output now uses `vetkit.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` includes `over_limit` and `max_text_read_bytes`. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.
+
+The check covers the text size limit for source paths recognized by enabled packs. Metadata-only assets do not count as missed source. This flag cannot verify missing dependencies, unsupported syntax or the completeness of a partial checkout. See [product requirements](docs/requirements-review.md).
+
 ## Contributor guides
 
+- [Contributing and reporting problems](CONTRIBUTING.md)
+- [Product requirements and acceptance cases](docs/requirements-review.md)
+- [Ratchet down existing findings and gate new ones](docs/ratcheting.md)
+- [FASTBuild and GameMaker research](docs/game-dsls.md)
+- [Customize Vetkit with a working example](docs/customizing-vetkit.md) and [extension skill](skills/extend-vetkit/SKILL.md)
+- [Check C# and Python projects for personal data in telemetry](docs/telemetry-research.md#checking-game-telemetry-for-personal-data)
+- [Studio extension design](docs/studio-extensions.md) and [shared framework decisions](docs/decisions.md)
 - [Agent workflow](AGENTS.md) and [rule authoring](docs/rule-authoring.md)
 - [Quality standards](docs/quality-standards.md) and [benchmarking](docs/benchmarking.md)
 - [Roadmap](docs/roadmap.md), [engineering decisions](docs/decisions.md) and [historical audit](docs/project-audit-2026-12-23.md)
 - [Prior art](docs/prior-art-and-best-practices.md) and [research notes](docs/research-landscape-and-theory.md)
+- [Text and search library review](docs/text-library-review.md) and [game CI preflight](docs/game-ci-research.md)

@@ -1,0 +1,6 @@
+[workspace]
+vcs = "none"
+
+[linters.yaml]
+use_builtins = false
+rule_dirs = ["privacy-rules"]

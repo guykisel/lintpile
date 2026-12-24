@@ -1,0 +1,248 @@
+use super::{
+    companion_fixed_path, parse_expectations, run_suite, BTreeMap, FileContext, Linter, Result,
+    RuleTestReport, Utf8Path, VetkitConfig,
+};
+use serde::Serialize;
+use vetkit_core::{FixSafety, RuleAudit};
+
+#[derive(Serialize)]
+pub struct AuditReport {
+    pub schema: &'static str,
+    pub fixtures: usize,
+    pub rules: BTreeMap<String, Coverage>,
+    pub findings: Vec<Finding>,
+}
+
+#[derive(Serialize, Default)]
+pub struct Coverage {
+    pub origins: Vec<String>,
+    pub positive: usize,
+    pub negative: usize,
+    pub golden: bool,
+}
+
+#[derive(Serialize)]
+pub struct Finding {
+    pub code: String,
+    pub severity: &'static str,
+    pub rule_id: Option<String>,
+    pub fixture: Option<String>,
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl AuditReport {
+    pub fn failed(&self) -> bool {
+        self.findings.iter().any(|f| f.severity == "error")
+    }
+
+    fn warn(&mut self, id: &str, code: &str, message: &str) {
+        self.findings
+            .push(Finding::new("warning", code, Some(id), message));
+    }
+}
+
+impl Finding {
+    fn new(severity: &'static str, code: &str, id: Option<&str>, message: &str) -> Self {
+        Self {
+            code: format!("rule-audit/{code}"),
+            severity,
+            rule_id: id.map(String::from),
+            fixture: None,
+            line: None,
+            message: message.into(),
+        }
+    }
+    fn at(mut self, path: &Utf8Path, line: Option<usize>) -> Self {
+        self.fixture = Some(path.as_str().replace('\\', "/"));
+        self.line = line;
+        self
+    }
+}
+
+pub fn audit_rules(
+    dir: &Utf8Path,
+    linters: &[Box<dyn Linter>],
+    config: &VetkitConfig,
+) -> Result<AuditReport> {
+    let mut cases = Vec::new();
+    let tests = run_suite(dir, linters, config, Some(&mut cases))?;
+    let mut report = AuditReport {
+        schema: "vetkit.rule-audit.v1",
+        fixtures: cases.len(),
+        rules: BTreeMap::new(),
+        findings: Vec::new(),
+    };
+    let mut registry = BTreeMap::new();
+    let mut definitions = BTreeMap::new();
+    for linter in linters {
+        for meta in linter.rules() {
+            let id = meta.id.clone();
+            if registry.insert(id.clone(), meta).is_some() {
+                report.findings.push(Finding::new(
+                    "error",
+                    "duplicate-id",
+                    Some(&id),
+                    "Resolve conflicting IDs across registered rules",
+                ));
+            }
+        }
+        for info in linter.audit_rules(&cases) {
+            report.rules.insert(
+                info.id.clone(),
+                Coverage {
+                    origins: info.origins.clone(),
+                    ..Coverage::default()
+                },
+            );
+            definitions.insert(info.id.clone(), info);
+        }
+    }
+    for fail in &tests.failures {
+        let message = fail.message.lines().next().unwrap_or("Fixture failed");
+        report
+            .findings
+            .push(Finding::new("error", "fixture", None, message).at(&fail.fixture, fail.line));
+    }
+    if cases.is_empty() {
+        report.findings.push(Finding::new(
+            "error",
+            "empty",
+            None,
+            "Add annotated fixtures or select the correct directory",
+        ));
+    }
+    for (ctx, cfg) in &cases {
+        check_controls(
+            ctx,
+            cfg,
+            linters,
+            &registry,
+            &definitions,
+            &tests,
+            &mut report,
+        );
+    }
+    for (id, info) in definitions {
+        if info.changed_override {
+            report.warn(
+                &id,
+                "override",
+                "Confirm the final definition intentionally replaces the earlier one",
+            );
+        }
+        for (code, message) in info.warnings {
+            report.warn(&id, code, &message);
+        }
+        if report.rules[&id].positive == 0 {
+            report.warn(
+                &id,
+                "missing-positive",
+                "Add a ruleid example that produces this finding",
+            );
+        }
+        if report.rules[&id].negative == 0 {
+            report.warn(
+                &id,
+                "missing-negative",
+                "Add an eligible ok example differing by one fact",
+            );
+        }
+        if registry.get(&id).is_some_and(|m| m.fixable) && !report.rules[&id].golden {
+            report.warn(&id,"untested-fix","Add a passing .fixed companion for a positive with a safe edit. Review unsafe edits separately");
+        }
+    }
+    Ok(report)
+}
+
+fn check_controls(
+    ctx: &FileContext,
+    cfg: &VetkitConfig,
+    linters: &[Box<dyn Linter>],
+    registry: &BTreeMap<String, vetkit_core::RuleMetadata>,
+    definitions: &BTreeMap<String, RuleAudit>,
+    tests: &RuleTestReport,
+    report: &mut AuditReport,
+) {
+    let text = ctx.text().unwrap_or_default();
+    let expected = parse_expectations(text);
+    let lines: Vec<_> = text.lines().collect();
+    let path = &ctx.rel_path;
+    let golden = companion_fixed_path(&ctx.abs_path).is_some_and(|p| p.is_file())
+        && !tests.failures.iter().any(|f| f.fixture == *path);
+    let mut hits = BTreeMap::new();
+    for diag in linters.iter().flat_map(|l| l.check_file(ctx, cfg)) {
+        let line = diag.location.line_col.map_or(1, |lc| lc.line);
+        let safe = diag
+            .fix
+            .is_some_and(|fix| fix.safety == FixSafety::Safe && !fix.edits.is_empty());
+        *hits.entry((line, diag.rule_id)).or_insert(false) |= safe;
+    }
+    for (positive, controls) in [(true, expected.ruleid), (false, expected.ok)] {
+        for (line, ids) in controls {
+            for id in ids {
+                if let Some(problem) = control_problem(
+                    &id,
+                    registry.contains_key(&id),
+                    definitions.get(&id),
+                    path,
+                    lines.get(line - 1).copied(),
+                ) {
+                    report.findings.push(problem.at(path, Some(line - 1)));
+                    continue;
+                }
+                if let Some(coverage) = report.rules.get_mut(&id) {
+                    coverage.record(positive, hits.get(&(line, id)).copied(), golden);
+                }
+            }
+        }
+    }
+}
+
+fn control_problem(
+    id: &str,
+    registered: bool,
+    info: Option<&RuleAudit>,
+    path: &Utf8Path,
+    example: Option<&str>,
+) -> Option<Finding> {
+    if !registered {
+        return Some(Finding::new(
+            "error",
+            "unknown",
+            Some(id),
+            "Use an ID from the effective rule registry",
+        ));
+    }
+    if example.is_none_or(|l| l.trim().is_empty()) {
+        return Some(Finding::new(
+            "error",
+            "dangling",
+            Some(id),
+            "Place the directive immediately above its example",
+        ));
+    }
+    if info.is_some_and(|rule| !rule.eligible.contains(path)) {
+        return Some(Finding::new(
+            "warning",
+            "inactive",
+            Some(id),
+            "Check severity, language, path filters and fixture targets",
+        ));
+    }
+    None
+}
+
+impl Coverage {
+    // None means no diagnostic. A matching diagnostic may lack a safe edit.
+    fn record(&mut self, positive: bool, hit: Option<bool>, golden: bool) {
+        match (positive, hit) {
+            (true, Some(safe_edit)) => {
+                self.positive += 1;
+                self.golden |= golden && safe_edit;
+            }
+            (false, None) => self.negative += 1,
+            _ => {}
+        }
+    }
+}

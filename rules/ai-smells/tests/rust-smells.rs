@@ -31,4 +31,6 @@ fn tautology_example() {
     assert!(true);
     // ok: smells/rust-tautological-assert
     assert_eq!(val, 42);
+    // ruleid: smells/rust-tautological-assert
+    assert_ne!(val, val);
 }

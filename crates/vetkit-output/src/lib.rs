@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 
@@ -13,6 +13,24 @@ use vetkit_core::{
 use vetkit_telemetry::RunMetrics;
 
 type SourceCache = BTreeMap<String, Option<(String, LineIndex)>>;
+
+// Mark affected files unavailable before rendering. Another diagnostic could
+// otherwise quote the same sensitive line first.
+fn source_cache(rules: &[RuleMetadata], diagnostics: &[Diagnostic]) -> SourceCache {
+    let private: BTreeSet<_> = rules
+        .iter()
+        .filter(|rule| rule.tags.iter().any(|tag| tag == "no-snippet"))
+        .map(|rule| rule.id.as_str())
+        .collect();
+    if private.is_empty() {
+        return SourceCache::new();
+    }
+    diagnostics
+        .iter()
+        .filter(|diag| private.contains(diag.rule_id.as_str()))
+        .map(|diag| (diag.location.path.to_string(), None))
+        .collect()
+}
 
 #[derive(Debug, Serialize)]
 struct JsonReport<'a> {
@@ -33,11 +51,20 @@ pub fn render_report<W: Write>(
     show_stats: bool,
 ) -> Result<()> {
     match format {
-        OutputFormat::Human => render_human(writer, root, diagnostics, metrics, show_stats),
-        OutputFormat::Agent => render_agent(writer, root, diagnostics, metrics),
+        OutputFormat::Human => render_human(writer, root, rules, diagnostics, metrics, show_stats),
+        OutputFormat::Agent => render_agent(writer, root, rules, diagnostics, metrics),
         OutputFormat::Json => render_json(writer, diagnostics, metrics),
-        OutputFormat::Sarif => render_sarif(writer, rules, diagnostics),
-        OutputFormat::Github => render_github(writer, diagnostics),
+        OutputFormat::Sarif => render_sarif(writer, rules, diagnostics, metrics),
+        OutputFormat::Github => {
+            if metrics.source_coverage.incomplete() {
+                writeln!(
+                    writer,
+                    "::warning title=Incomplete source coverage::{}",
+                    coverage_message(metrics)
+                )?;
+            }
+            render_github(writer, diagnostics)
+        }
     }
 }
 
@@ -62,11 +89,12 @@ fn lookup_line_text<'a>(
 fn render_human<W: Write>(
     w: &mut W,
     root: &Utf8Path,
+    rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
     metrics: &RunMetrics,
     show_stats: bool,
 ) -> Result<()> {
-    let mut file_cache = SourceCache::new();
+    let mut file_cache = source_cache(rules, diagnostics);
     for diag in diagnostics {
         render_human_diagnostic(w, root, diag, &mut file_cache)?;
     }
@@ -168,11 +196,29 @@ fn render_source_snippet<W: Write>(
     Ok(())
 }
 
+fn coverage_message(metrics: &RunMetrics) -> String {
+    format!(
+        "{} source file(s) exceeded workspace.max_text_read_bytes ({} bytes). Review the limit and rerun.",
+        metrics.source_coverage.over_limit,
+        metrics.source_coverage.max_text_read_bytes
+    )
+}
+
 fn render_human_summary<W: Write>(
     w: &mut W,
     diagnostics: &[Diagnostic],
     metrics: &RunMetrics,
 ) -> Result<()> {
+    if metrics.source_coverage.incomplete() {
+        writeln!(
+            w,
+            "Incomplete source coverage. {}",
+            coverage_message(metrics)
+        )?;
+        if diagnostics.is_empty() {
+            return Ok(());
+        }
+    }
     if diagnostics.is_empty() {
         writeln!(
             w,
@@ -244,10 +290,11 @@ fn render_human_stats<W: Write>(w: &mut W, metrics: &RunMetrics) -> Result<()> {
 fn render_agent<W: Write>(
     w: &mut W,
     root: &Utf8Path,
+    rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
     metrics: &RunMetrics,
 ) -> Result<()> {
-    let mut file_cache = SourceCache::new();
+    let mut file_cache = source_cache(rules, diagnostics);
     let errors = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -311,9 +358,11 @@ fn render_agent<W: Write>(
         .collect();
 
     let payload = json!({
-        "schema_version": "vetkit.agent.v1",
+        "schema_version": "vetkit.agent.v2",
         "summary": {
-            "status": if diagnostics.is_empty() { "clean" } else { "violations" },
+            "status": if metrics.source_coverage.incomplete() { "incomplete" } else if diagnostics.is_empty() { "clean" } else { "violations" },
+            "source_coverage": metrics.source_coverage,
+            "enforcement": metrics.enforcement,
             "files_scanned": metrics.files_scanned,
             "duration_ms": metrics.total_duration_ms,
             "errors": errors,
@@ -348,6 +397,14 @@ pub fn build_sarif(
     rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
 ) -> Result<serde_sarif::sarif::Sarif> {
+    build_run_sarif(rules, diagnostics, None)
+}
+
+fn build_run_sarif(
+    rules: &[RuleMetadata],
+    diagnostics: &[Diagnostic],
+    metrics: Option<&RunMetrics>,
+) -> Result<serde_sarif::sarif::Sarif> {
     let sarif_rules: Vec<Value> = rules
         .iter()
         .map(|r| {
@@ -374,7 +431,7 @@ pub fn build_sarif(
 
     let sarif_results: Vec<Value> = diagnostics.iter().map(diagnostic_to_sarif_result).collect();
 
-    let raw = json!({
+    let mut raw = json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
@@ -389,6 +446,12 @@ pub fn build_sarif(
         }]
     });
 
+    if let Some(metrics) = metrics {
+        raw["runs"][0]["properties"] = json!({
+            "source_coverage": metrics.source_coverage,
+            "enforcement": metrics.enforcement,
+        });
+    }
     let sarif: serde_sarif::sarif::Sarif = serde_json::from_value(raw)?;
     Ok(sarif)
 }
@@ -481,8 +544,9 @@ fn render_sarif<W: Write>(
     w: &mut W,
     rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
+    metrics: &RunMetrics,
 ) -> Result<()> {
-    let sarif = build_sarif(rules, diagnostics)?;
+    let sarif = build_run_sarif(rules, diagnostics, Some(metrics))?;
     writeln!(w, "{}", serde_json::to_string_pretty(&sarif)?)?;
     Ok(())
 }

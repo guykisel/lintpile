@@ -1,0 +1,30 @@
+# FASTBuild and GameMaker preflight
+
+These are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
+
+## FASTBuild
+
+Treat BFF as a language. The [syntax guide](https://fastbuild.org/docs/syntaxguide.html) describes includes, imports, variables and conditional evaluation. Preserve the use site and definition chain for expanded paths. Use a pinned platform, environment and configuration. A file on disk can contain mutually exclusive targets.
+
+| Check | Example | Evidence needed |
+|---|---|---|
+| Input coverage | An asset generator reads a settings file mentioned in its arguments, yet editing the settings leaves generated content stale | Compare a declared tool contract with [Exec inputs](https://fastbuild.org/docs/functions/exec.html), directory patterns and exclusions. An argument can be a destination. Warn on uncertain reads |
+| Output conflicts | Two active generators write the same output after variable expansion | Normalize relative to each working directory and target filesystem. Test distinct Debug and Release roots and exclusive branches |
+| Remote tool completeness | The compiler succeeds locally but a worker lacks a required companion library | Compare known tool requirements with the [Compiler distribution settings](https://fastbuild.org/docs/functions/compiler.html), including ExtraFiles and the worker image |
+| Target drift | BuildGraph or a CI wrapper requests an alias missing from the selected BFF configuration | Resolve wrapper arguments, includes and aliases. Hidden targets may be absent from the public listing |
+| Compile impact | A shared settings edit expands the set of affected translation units | Compare evaluated graphs and compilation databases. Verify predictions against actual rebuilds before making skip decisions |
+
+The [FASTBuild command reference](https://fastbuild.org/docs/options.html) makes an artifact adapter a practical first step. Import `-dotfull` for known file dependencies because ordinary DOT output prunes leaf files. Compare representative paths with `-showdeps`, use `-compdb` for compilation commands and correlate with a JSON build report. Record tool version, target, revision and whether dependency discovery ran. A cold graph can be incomplete. Test one input edit, one unrelated edit and one missing output against clean and incremental builds. Reuse the same analysis for private build DSLs through [shared CI contracts](ci-toolchains.md).
+
+## GameMaker
+
+Start at the project boundary. Join project resource entries in .yyp to .yy descriptors, event scripts, sprite frames and actual files with exact case. Check for missing resources and path collisions on a clean export. Diagnose mismatches between event declarations and available event code only for understood versions. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
+
+| Existing work | What to evaluate |
+|---|---|
+| [Feather](https://manual.gamemaker.io/monthly/en/Setting_Up_And_Version_Information/IDE_Preferences/Feather_Settings.htm) | Compare IDE diagnostics under the team's selected type settings with CLI results |
+| [gmcheck](https://github.com/Yuliosity/gmcheck) | The README describes GML 2.3 features, resource and type checks and HTML output. It lists unsupported regions and possible false positives. Verify current syntax, diagnostic locations and output stability before integrating |
+| [Stitch](https://github.com/bscotch/stitch) | First candidate for a CI comparison. It documents a GML checker, semantic analysis, project tooling and YY validation. Verify machine output, installed runtime compatibility and distribution requirements independently |
+| [Project format history](https://github.com/bscotch/gamemaker-info/blob/develop/notes/gamemaker-projects.md) | Pin fixtures by IDE and project format. An unfamiliar version should produce an explicit coverage gap |
+
+For a pilot, remove a referenced sprite frame, rename a script with a case-only change, introduce a known bad resource reference and leave one valid dynamic lookup intact. Compare results across editor, analyzer and clean build. Preserve the original tool and rule ID. Collapse duplicate findings only with matching evidence. Prefer importing versioned reports over executing project scripts. Apply the [same adoption workflow](ratcheting.md) after diagnostic identity is stable.

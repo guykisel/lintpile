@@ -9,11 +9,29 @@
 void AMyActor::Tick(float DeltaTime)
 {
     // ruleid: unreal/cpp-tick-synchronous-load
+    StaticLoadObject(UTexture::StaticClass(), nullptr, TEXT("/Engine/Icon"));
+    // ruleid: unreal/cpp-tick-synchronous-load
     UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("Mesh"));
 }
 
 void AMyActor::BeginPlay()
 {
+    // ruleid: unreal/cpp-hardcoded-game-path
+    LoadObject<UTexture>(nullptr,
+        TEXT("/Game/Icons/Health"));
+
+    // ok: unreal/cpp-hardcoded-game-path
+    LoadObject<UTexture>(nullptr, TEXT("/Engine/Icon")); Log("/Game/Other");
+
+    // ruleid: unreal/cpp-hardcoded-game-path
+    StaticLoadObject(UTexture::StaticClass(), nullptr, TEXT("/Game/Icon"));
+
+    // ruleid: unreal/cpp-hardcoded-game-path
+    static ConstructorHelpers::FObjectFinder<UTexture> Icon(TEXT("/Game/Icon"));
+
+    // ok: unreal/cpp-hardcoded-game-path
+    FindObject<UTexture>(nullptr, TEXT("/Engine/Icon"));
+
     // ok: unreal/cpp-tick-synchronous-load
     UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("Mesh"));
 }

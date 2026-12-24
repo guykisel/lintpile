@@ -25,7 +25,7 @@ After configuration changes, run `mise run schema` and `mise run schema-check`. 
 
 ## 2. Agent-First Commands for Debugging & Performance Profiling
 
-- **Structured diagnostics**: `vetkit check --no-cache --format agent` emits structured JSON (`vetkit.agent.v1`) with optional spans, source snippets, `fix.safety`, structured `hint.steps`, and `recommended_next_command`.
+- **Structured diagnostics**: `vetkit check --no-cache --format agent` emits structured JSON (`vetkit.agent.v2`) with optional spans, source snippets, `fix.safety`, structured `hint.steps`, and `recommended_next_command`. Read findings, source coverage and enforcement separately. Use `--require-source` to block skipped oversized source.
 - **Inspect any rule**: `vetkit explain <rule_id> --format json`
 - **List all rules**: `vetkit rules --format json`
 - **Autonomous performance profiling**:

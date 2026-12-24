@@ -296,23 +296,26 @@ impl VcsProvider for PerforceProvider {
     }
 
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
-        let args: Vec<&str> = match scope {
-            ChangeScope::WorkingTree | ChangeScope::Staged => vec!["-ztag", "opened"],
-            ChangeScope::SinceRef(cl) => vec!["-ztag", "files", cl.as_str()],
+        // Unlike opened, fstat returns clientFile in local filesystem syntax.
+        let range;
+        let args = match scope {
+            ChangeScope::WorkingTree | ChangeScope::Staged => {
+                vec!["-ztag", "fstat", "-Ro", "-T", "clientFile", "..."]
+            }
+            ChangeScope::SinceRef(cl) => {
+                let first = cl
+                    .strip_prefix('@')
+                    .unwrap_or(cl)
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|n| n.checked_add(1))
+                    .context("Perforce --since requires a numeric base changelist")?;
+                range = format!("...@{first},#head");
+                vec!["-ztag", "fstat", "-T", "clientFile", &range]
+            }
         };
         let out = run_vcs_cmd("p4", &self.root, &args)?;
-        let mut files = BTreeSet::new();
-        for client_file in out
-            .lines()
-            .filter_map(|l| l.strip_prefix("... clientFile "))
-        {
-            let p = Utf8Path::new(client_file.trim());
-            let rel = p
-                .strip_prefix(&self.root)
-                .map_or_else(|_| p.to_path_buf(), Utf8Path::to_path_buf);
-            files.insert(rel);
-        }
-        Ok(files.into_iter().collect())
+        parse_p4_paths(&self.root, &out)
     }
 
     fn prepare_for_edit(&self, abs_path: &Utf8Path) -> Result<()> {
@@ -320,6 +323,23 @@ impl VcsProvider for PerforceProvider {
         let _ = run_vcs_cmd("p4", &self.root, &["edit", abs_path.as_str()])?;
         Ok(())
     }
+}
+
+fn parse_p4_paths(root: &Utf8Path, output: &str) -> Result<Vec<Utf8PathBuf>> {
+    let mut files = BTreeSet::new();
+    for line in output.lines().filter(|line| !line.is_empty()) {
+        let path = line
+            .strip_prefix("... clientFile ")
+            .context("expected a local clientFile from p4 fstat")?;
+        let rel = Utf8Path::new(path)
+            .strip_prefix(root)
+            .context("p4 fstat returned a path outside the workspace")?;
+        if rel.as_str().is_empty() || rel.components().any(|part| part.as_str() == "..") {
+            bail!("invalid workspace-relative path from p4 fstat");
+        }
+        files.insert(rel.to_path_buf());
+    }
+    Ok(files.into_iter().collect())
 }
 
 /// Epic Games' Lore VCS provider (extensible CLI adapter).
@@ -366,5 +386,30 @@ impl VcsProvider for LoreProvider {
         debug!(path = %abs_path, "preparing file for edit via lore");
         let _ = run_vcs_cmd(&self.bin, &self.root, &["edit", abs_path.as_str()])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perforce_distinguishes_empty_and_unmapped_results() {
+        let root = Utf8Path::new("workspace");
+        assert_eq!(parse_p4_paths(root, "").unwrap(), Vec::<Utf8PathBuf>::new());
+        for invalid in [
+            "... depotFile //depot/file.py",
+            "... clientFile //fixture/file.py",
+            "... clientFile workspace/../other.py",
+            "... clientFile workspace",
+        ] {
+            assert!(parse_p4_paths(root, invalid).is_err());
+        }
+        let records =
+            "... clientFile workspace/new asset.py\r\n\r\n... clientFile workspace/new asset.py\n";
+        assert_eq!(
+            parse_p4_paths(root, records).unwrap(),
+            [Utf8PathBuf::from("new asset.py")]
+        );
     }
 }

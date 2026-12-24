@@ -1,0 +1,12 @@
+id: studio/explicit-cook-target
+language: Python
+severity: error
+message: Choose the cook target explicitly so the worker uses the intended platform.
+rule:
+  pattern: cook_assets()
+vetkit:
+  category: correctness
+  confidence: high
+  triggers: ["cook_assets"]
+  hint:
+    message: Pass the target selected by the build job.

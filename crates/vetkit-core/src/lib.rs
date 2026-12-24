@@ -20,6 +20,8 @@ pub use diagnostic::{
 pub use fs::{
     collect_files_recursive, FileMetadata, MemoryReadOnlyFs, OsReadOnlyFs, PathFilter, ReadOnlyFs,
 };
-pub use rule::{FileContext, Linter, RuleMetadata, WorkspaceContext, WorkspaceFileSummary};
+pub use rule::{
+    FileContext, Linter, RuleAudit, RuleMetadata, WorkspaceContext, WorkspaceFileSummary,
+};
 pub use suppression::SuppressionIndex;
 pub use version::{targets_satisfy, version_satisfies};

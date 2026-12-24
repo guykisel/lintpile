@@ -1944,6 +1944,8 @@ dependencies = [
  "petgraph",
  "proptest",
  "roxmltree",
+ "tree-sitter",
+ "tree-sitter-cpp",
  "vetkit-app",
  "vetkit-core",
 ]

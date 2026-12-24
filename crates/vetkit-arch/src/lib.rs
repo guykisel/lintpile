@@ -64,6 +64,17 @@ fn arch_meta(
 }
 
 impl Linter for ArchLinter {
+    fn expects_source(&self, path: &camino::Utf8Path, config: &VetkitConfig) -> bool {
+        let cfg = &config.linters.arch;
+        if !cfg.enabled || cfg.forbidden_imports.is_empty() {
+            return false;
+        }
+        let normalized = path.as_str().replace('\\', "/");
+        cfg.forbidden_imports
+            .iter()
+            .any(|rule| path_matches(&normalized, &rule.files, &rule.exclude))
+    }
+
     fn name(&self) -> &str {
         LINTER_NAME
     }

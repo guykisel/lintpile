@@ -19,6 +19,10 @@ def run(task, cfg, path):
         use(cfg["mode"])
 
     # ok: smells/python-lbyl-dict-lookup
+    if "mode" in cfg:
+        use(cfg["platform"])
+
+    # ok: smells/python-lbyl-dict-lookup
     mode = cfg.get("mode")
     if mode is not None:
         use(mode)
@@ -46,3 +50,5 @@ def test_tautology(x):
     assert x == x
     # ok: smells/python-tautological-assert
     assert x == 42
+    # ruleid: smells/python-tautological-assert
+    self.assertEqual(x, x)

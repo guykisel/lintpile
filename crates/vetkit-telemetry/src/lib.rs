@@ -19,9 +19,36 @@ pub struct FileTiming {
     pub duration_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Enforcement {
+    #[default]
+    Unevaluated,
+    Pass,
+    Block,
+    Shadow,
+}
+
+/// Coverage of selected source files subject to the workspace text read limit.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct SourceCoverage {
+    pub over_limit: usize,
+    pub max_text_read_bytes: u64,
+}
+
+impl SourceCoverage {
+    pub fn incomplete(self) -> bool {
+        self.over_limit != 0
+    }
+}
+
 /// Structured performance and findings metrics captured for each vetkit run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunMetrics {
+    #[serde(default)]
+    pub source_coverage: SourceCoverage,
+    #[serde(default)]
+    pub enforcement: Enforcement,
     pub timestamp_unix_secs: u64,
     pub files_scanned: usize,
     pub files_skipped_binary: usize,

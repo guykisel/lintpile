@@ -21,6 +21,11 @@ public class BuildToolExample {
         }
 
         // ok: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
+            Console.WriteLine(map["resolution"]);
+        }
+
+        // ok: smells/csharp-lbyl-contains-key
         if (map.TryGetValue("fps", out var fps)) {
             Console.WriteLine(fps);
         }
@@ -39,5 +44,9 @@ public class BuildToolExample {
         Assert.Equal(actual, actual);
         // ok: smells/csharp-tautological-assert
         Assert.Equal(42, actual);
+        // ruleid: smells/csharp-tautological-assert
+        Assert.True(true);
+        // ruleid: smells/csharp-tautological-assert
+        Assert.AreEqual(actual, actual);
     }
 }
