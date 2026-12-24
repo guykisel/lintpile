@@ -28,9 +28,9 @@ Revisit scripting if several packs need reusable helpers that are awkward to exp
 
 Local hooks check files. Applying fixes requires an explicit command. The audit demonstrated that valid syntax and convergence can coexist with a changed result. Keep context-sensitive debugger rewrites disabled and classify trailing-space removal as unsafe. Reconsider individual edits when fixtures establish behavioral equivalence.
 
-## 2026-12-23 · Staged inputs
+## 2026-12-24 · Staged inputs
 
-Read selected Git index blobs into a temporary directory for analysis and report snippets. This preserves partially staged content at the cost of disk space and subprocesses. Configuration still comes from the checkout. Staged writes are refused. Profile larger commits before adding batch object reads.
+Resolve project policy and related manifests from the [proposed Git snapshot](vcs-inputs.md#git) so unstaged edits cannot silently change the default check. Stage new policy files or use an explicit configuration override to select working-tree policy. Reading blobs into a temporary directory keeps analysis and snippets consistent at the cost of disk space and subprocesses. Staged writes are refused. Profile larger commits before adding batch object reads.
 
 ## 2026-12-23 · Binary distribution first
 
