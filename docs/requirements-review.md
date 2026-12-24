@@ -2,7 +2,9 @@
 
 These requirements guide implementation and acceptance testing. They apply when claiming the corresponding capability. They leave the storage engine, deployment model and choice of provider open. The [million-file target](large-workspaces.md#million-file-acceptance-tests) remains unverified. See the [roadmap](roadmap.md) for outstanding work.
 
-## First priority — make a passing result trustworthy
+## Make early feedback trustworthy
+
+To evaluate [faster feedback](principles.md), reproduce a failure from a real workflow. Record where it surfaced before, where Vetkit can reliably detect it and how long each path takes. Include a valid change to check for unnecessary interruptions. State which later checks are still required.
 
 ### Report findings, coverage and policy separately
 

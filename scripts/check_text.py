@@ -3,10 +3,10 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from setup_corpus import CACHE, ROOT
 
@@ -39,11 +39,13 @@ def load_cases():
         "blns": list(strings(blns)),
         "unicode-breaks": list(break_cases(breaks)),
         "json-strings": [
-            text for path in sorted(json_dir.glob("y_string_*.json"))
+            text
+            for path in sorted(json_dir.glob("y_string_*.json"))
             for text in strings(json.loads(path.read_bytes()))
         ],
         "toml-strings": [
-            text for path in sorted(toml_dir.glob("*.toml"))
+            text
+            for path in sorted(toml_dir.glob("*.toml"))
             for text in strings(tomllib.loads(path.read_text(encoding="utf-8")))
         ],
     }
@@ -67,7 +69,9 @@ def check(exe: Path, root: Path, name: str, cases: list[str], newline: bytes):
     path.write_bytes(source)
     result = subprocess.run(
         [exe, "check", "--no-cache", "--format", "agent", path.name],
-        cwd=root, check=True, stdout=subprocess.PIPE,
+        cwd=root,
+        check=True,
+        stdout=subprocess.PIPE,
     )
     findings = json.loads(result.stdout)["findings"]
     for finding in findings:
@@ -78,7 +82,9 @@ def check(exe: Path, root: Path, name: str, cases: list[str], newline: bytes):
         if expected.pop(line, None) != actual:
             raise ValueError(f"{name} line {line}: wrong or duplicate diagnostic")
     if expected:
-        raise ValueError(f"{name}: missing {len(expected)} diagnostics starting at line {min(expected)}")
+        raise ValueError(
+            f"{name}: missing {len(expected)} diagnostics starting at line {min(expected)}"
+        )
     if path.read_bytes() != source:
         raise ValueError(f"{name}: check modified its input")
 
@@ -103,8 +109,7 @@ def main():
     with TemporaryDirectory(prefix="vetkit text ") as temp:
         root = Path(temp)
         (root / "vetkit.toml").write_bytes(
-            b'[workspace]\nvcs = "none"\n[policy]\nshadow = true\n'
-            b'[linters.yaml]\nenabled = false\n'
+            b'[workspace]\nvcs = "none"\n[policy]\nshadow = true\n[linters.yaml]\nenabled = false\n'
         )
         for name, cases in groups.items():
             for newline in (b"\n", b"\r\n"):

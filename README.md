@@ -1,5 +1,7 @@
 # Vetkit
 
+[Documentation](https://guykisel.github.io/vetkit/) · [Rule catalog](https://guykisel.github.io/vetkit/#rules) · [Releases](https://github.com/guykisel/vetkit/releases)
+
 Vetkit focuses on checks that existing tools miss, including problems that span languages, assets and build systems. See the [project principles](docs/principles.md) for how we choose and design checks.
 
 Vetkit is a Rust static analysis framework for repositories that need a portable CLI, structured diagnostics and custom rules. It combines ast-grep and tree-sitter YAML rules with native Rust packs. Use it from a source checkout or vendor a built binary.
@@ -65,6 +67,8 @@ For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 2 baselines track duplicate occurrences and accept version 1 input.
 
 `fix --dry-run` counts prospective edits. `fix --diff` implies a dry run and prints a unified patch on stdout, with notices on stderr. Review the patch before running `fix` on the same paths. Unsafe edits require `--unsafe-fixes` for both preview and application.
+
+**File hygiene edits now require explicit opt-in.** Adding a final newline, normalizing line endings, removing a BOM or trimming whitespace can change embedded data, even in source files. Preview with `vetkit fix --diff --unsafe-fixes <path>`. The flag enables every unsafe fix on the selected paths. Check the whole patch and any consumers that depend on exact bytes before applying it.
 
 `fix --dry-run --format agent` returns `vetkit.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 

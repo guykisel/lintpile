@@ -1,10 +1,22 @@
 # Vetkit project principles
 
+**Shorten the time between making a change and learning what needs fixing.** Prioritize problems people would otherwise discover late in a slow CI pipeline, during packaging or after delivery. Aim to give useful feedback while the author still has the change in mind.
+
+For example, if a build script names a missing input, show the reference and the path it resolves to before the build starts. If an earlier step might generate that file, check the dependency or explain what remains unknown. A fast local check should make clear which work still needs CI.
+
 Use these principles to choose work, design features and review changes. They describe the direction of the project. For current behavior see the [architecture](architecture.md). For evidence required to claim support see the [product requirements](requirements-review.md).
+
+## Learn from prior work
+
+For any meaningful change, including configuration, diagnostics and infrastructure, look for comparable tools, packages and standards when practical. Try the closest alternatives on the same representative task. Compare results, setup effort, failure behavior and cost. For example, [actionlint](https://github.com/rhysd/actionlint) integrates ShellCheck for shell scripts embedded in workflows. Consider whether Vetkit can supply the project context and reuse a specialist analyzer.
+
+Decide whether to reuse a package, integrate a tool, adapt an approach or build something specific. Consider maintenance, licensing, portability and offline use. Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
 
 ## Prioritize gaps in coverage
 
 Start with a failure someone can act on. Compare the closest existing tools against a failing example and a similar valid one. Describe what a Vetkit user would learn that they cannot readily learn today.
+
+Expand language, domain-specific language (DSL) and domain coverage gradually. Start with a real project and a task someone needs to complete. Reduce the case to a shareable fixture, then check representative projects for missed failures, false positives and the effort needed to act on a finding. Use that evidence to decide where broader support is worthwhile.
 
 Give priority to missed failures and to proven checks that can reach an underserved stack or domain. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
 
@@ -34,6 +46,7 @@ Keep product-specific behavior in adapters. Share policy across them when the un
 
 ## Make results trustworthy
 
+- Across engines, prefer a maintained format reader that meets the rule's version, resource and diagnostic needs. Default to `binrw` for custom byte-aligned records and bounded binary headers. Choose a specialist when the layout or input requires it. Justify handwritten parsing with a concrete gap or measurements. See [choosing a binary reader](quality-standards.md#choosing-a-binary-reader).
 - Separate findings, coverage and enforcement. Show skipped inputs and unavailable capabilities even when policy passes.
 - Identify the snapshot, relevant configuration, versions and target so someone can reproduce a result. Disclose when settings and analyzed files come from different snapshots.
 - Explain the evidence, impact and remedy to people. Give editors, agents and CI stable identifiers and versioned structured output. Plan migrations for incompatible changes.
@@ -41,10 +54,16 @@ Keep product-specific behavior in adapters. Share policy across them when the un
 
 ## Support gradual adoption at scale
 
+Make the first useful check easy to run with little or no configuration. Choose defaults that surface high-confidence, actionable problems. Group repeated reports, keep opinionated checks opt-in and make exceptions easy to scope. Show which settings took effect and how to correct a mistake.
+
+Try the same task as a person and through an agent. A person should be able to locate the issue, understand the next step and verify the fix. An agent should be able to do the same using structured output and predictable exit codes without parsing prose.
+
 Let teams start with a single check, vendor selected packs, add private rules and ratchet policy against a baseline. Keep optional integrations optional for standalone and disconnected use.
 
-Measure time, memory and I/O on representative projects. Bound resource use and make incomplete work visible. Compare incremental, cached and parallel results with a full scan of equivalent inputs under the same reporting scope.
+Measure time to the first actionable result and total time on representative projects. Include cold starts, repeated edits, full scans, memory and I/O. Compare with the existing workflow, including any CI wait the check can avoid. Track regressions and test recovery from missing tools, interrupted runs and stale caches. Bound resource use and make incomplete work visible. Compare incremental, cached and parallel results with a full scan of equivalent inputs under the same reporting scope.
 
 ## Review a change
+
+When a recommendation establishes a reusable practice, update these principles or the relevant contributor guide in the same change without waiting for a separate documentation request. Explain when the practice applies and why. If Vetkit can detect violations reliably, add a focused rule with positive and negative examples.
 
 Identify the user benefit, the assumptions the change depends on and a realistic case where those assumptions differ. Test the combinations that could change the result. Document unsupported cases and record lasting trade-offs in [engineering decisions](decisions.md).
