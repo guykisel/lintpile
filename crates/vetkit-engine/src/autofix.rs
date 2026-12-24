@@ -436,7 +436,7 @@ mod proptests {
         }
 
         #[test]
-        fn files_linter_never_panics_and_safe_fix_is_idempotent(
+        fn file_hygiene_requires_opt_in_and_converges(
             raw in prop::collection::vec(any::<u8>(), 0..256),
         ) {
             let linters: Vec<Box<dyn Linter>> = vec![Box::new(FilesLinter::new())];
@@ -451,6 +451,7 @@ mod proptests {
                     prop_assert!(span.end <= raw.len());
                 }
                 if let Some(fix) = diag.fix {
+                    prop_assert_eq!(fix.safety, FixSafety::Unsafe);
                     for edit in fix.edits {
                         prop_assert!(edit.span.start <= edit.span.end);
                         prop_assert!(edit.span.end <= raw.len());
@@ -470,10 +471,10 @@ mod proptests {
                 &meta,
                 &linters,
                 &cfg,
-                false,
+                true,
                 DEFAULT_MAX_FIX_PASSES,
             );
-            prop_assert!(first.converged, "FilesLinter safe fixes must converge");
+            prop_assert!(first.converged, "File hygiene fixes must converge");
 
             let second = converge_file_fixes(
                 &path,
@@ -482,7 +483,7 @@ mod proptests {
                 &meta,
                 &linters,
                 &cfg,
-                false,
+                true,
                 DEFAULT_MAX_FIX_PASSES,
             );
             prop_assert!(second.converged);

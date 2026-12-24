@@ -20,6 +20,10 @@ Use the [rule validation guide](rule-validation.md) for paired examples, adversa
 
 A safe rewrite preserves semantics, comments and literal data. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
 
+The [executable Rust fixtures](../crates/vetkit-cli/tests/regression/behavior.rs) compile and run controlled programs before and after a CLI fix during workspace tests. One fixture requires an actual transformation and compares output including evaluation count. Another checks unchanged consumers of embedded bytes. Its unsafe control must break a fixed-size array and change a string comparison even when compilation succeeds. Add similar controls for each new class of behavior-sensitive rewrite. Keep external fixtures and corpus code inert. Ordinary checks, fixes and rule fixture tests never invoke this harness.
+
+File-local checks cannot determine how other programs consume a path. All file hygiene edits require review, including BOM removal, line-ending normalization and final-newline insertion. The same policy applies to scoped fixes and source files.
+
 The engine groups related edits, rejects malformed ranges and defers whole competing groups. An oscillation, exhausted budget or rejected syntax change returns an error before writing that file. The YAML pack checks previously parseable supported languages. A parser cannot prove semantic equivalence. File-only builds lack this parser check.
 
 Writes use same-directory replacement and recheck content. A multi-file command can have already updated earlier files when a later file fails. Review changes in version control. Never stage or publish changes automatically.

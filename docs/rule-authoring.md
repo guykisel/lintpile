@@ -69,7 +69,7 @@ console.info(value);
 
 - Prefer structural constraints such as `kind`, `inside`, `has` and `not`. Reserve regular expressions for names and string contents. A prefilter must be necessary for every match. Check spaces, comments and line endings.
 - Register new built-in files in [BUILTIN_RULE_FILES](../crates/vetkit-yaml/src/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Vetkit metadata must fail loading.
-- Leave uncertain edits out. Add a companion `.fixed` file before the extension whenever output matters, including cases where a diagnostic must leave the source unchanged. Test parser validity and behavior as well as convergence.
+- Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p vetkit-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
 
 ## Native packs
