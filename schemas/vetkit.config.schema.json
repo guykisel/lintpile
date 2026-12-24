@@ -155,6 +155,7 @@
         "baseline": null,
         "cache": true,
         "cache_dir": null,
+        "detect_targets": true,
         "exclude": [
           ".git/**",
           "target/**",
@@ -814,6 +815,11 @@
             "string",
             "null"
           ]
+        },
+        "detect_targets": {
+          "description": "Infer missing game engine targets from local project descriptors.",
+          "default": true,
+          "type": "boolean"
         },
         "exclude": {
           "default": [

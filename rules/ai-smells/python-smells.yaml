@@ -106,3 +106,15 @@ vetkit:
   tags: [ai-smells, python, testing, tautology]
   hint:
     message: Replace vacuous/tautological assertions with checks against expected outputs or state changes.
+---
+id: smells/python-identity-comprehension
+language: Python
+severity: hint
+message: Consider list(iterable) for an unfiltered list comprehension that copies every item.
+rule:
+  pattern: "[$ITEM for $ITEM in $SOURCE]"
+vetkit:
+  confidence: medium
+  tags: [python, idioms, builtins]
+  hint:
+    message: Check for a shadowed list builtin or a custom length hint before changing the expression.

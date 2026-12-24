@@ -2,6 +2,8 @@
 
 Use YAML for local syntax and Rust for binary formats, metadata, workspace graphs or stateful parsers. Choose a stable, namespaced rule ID. Describe the observable problem, confidence and a specific remediation.
 
+If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+
 ## Structural example
 
 A local TypeScript rule can match a logging call with a variable argument list.

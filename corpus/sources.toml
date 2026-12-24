@@ -1,0 +1,247 @@
+# Sparse source selections for scripts/setup_corpus.py. Keep revisions immutable.
+
+[otio]
+repo = "AcademySoftwareFoundation/OpenTimelineIO"
+rev = "8d601ce3c8591942306ffb65d46acddec9c6fb7b"
+group = "media"
+patterns = ["/tests/sample_data/*.otio"]
+
+[usdchecker]
+repo = "PixarAnimationStudios/OpenUSD"
+rev = "3d49ffee96f05243d9958512fc414b4f28c81cd2"
+group = "media"
+patterns = [
+    "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/bad/*.usda",
+    "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/bad/broken*.usd",
+    "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/clean/clean.usd",
+]
+
+[tiled]
+repo = "mapeditor/tiled"
+rev = "16425af0e532cfdc64b067a6e05ffbcbe035cd45"
+group = "games"
+patterns = ["/examples/"]
+
+[gltf-models]
+repo = "KhronosGroup/glTF-Sample-Assets"
+rev = "6927e3f720516e33929f0361d564a2c075f4b3d2"
+group = "games"
+patterns = ["/Models/Box/", "/Models/SimpleSkin/"]
+
+[gltf-cases]
+repo = "KhronosGroup/glTF-Asset-Generator"
+rev = "3d99767e9a67fbfe109f0d298c1e8d909bcac9db"
+group = "games"
+patterns = ["/Output/Negative/", "/Output/Positive/Mesh_PrimitiveMode/"]
+
+[defold]
+repo = "defold/defold-examples"
+rev = "375edde5dacd29aa442c29fc0f8aa6b10c5c58c3"
+group = "games"
+patterns = ["/examples/"]
+
+[superjumper]
+repo = "libgdx/libgdx-demo-superjumper"
+rev = "aaee0c267d519007ef008e82afeda5f551340291"
+group = "games"
+patterns = ["/core/src/", "/android/assets/", "/gradlew"]
+
+[bytepath]
+repo = "a327ex/BYTEPATH"
+rev = "51ee3086ae3369a2c80e4e47d4b62d480af4fe89"
+group = "games"
+patterns = ["/*.lua", "/objects/", "/rooms/"]
+
+[ruff-cases]
+repo = "astral-sh/ruff"
+rev = "0dfa810e9aad9a465596768b0211c31dd41d3e73"
+group = "problems"
+patterns = [
+  "/crates/ruff_linter/resources/test/fixtures/flake8_bandit/S110.py",
+  "/crates/ruff_linter/resources/test/fixtures/flake8_comprehensions/C416.py",
+  "/crates/ruff_linter/resources/test/fixtures/flake8_debugger/T100.py",
+  "/crates/ruff_linter/resources/test/fixtures/flake8_pytest_style/PT015.py",
+  "/crates/ruff_linter/resources/test/fixtures/pycodestyle/E722.py",
+]
+
+[clippy-cases]
+repo = "rust-lang/rust-clippy"
+rev = "a1af8474b5fde655471f6bdebee735b89720b9d8"
+group = "problems"
+patterns = [
+  "/tests/ui/dbg_macro/**/*.rs",
+  "/tests/ui/eq_op.rs",
+  "/tests/ui/eq_op_macros.rs",
+  "/tests/ui/assertions_on_constants.rs",
+  "/tests/ui/manual_contains.rs",
+  "/tests/ui/manual_find.rs",
+  "/tests/ui/manual_find_fixable.rs",
+  "/tests/ui/unnecessary_fold.rs",
+  "/tests/ui/unnecessary_fold_unfixable.rs",
+]
+
+[rustlings]
+repo = "rust-lang/rustlings"
+rev = "e636ebeffee74f77b0bb1d6efa6e3f530447fa51"
+group = "problems"
+patterns = [
+  "/exercises/**/*.rs",
+  "/solutions/**/*.rs",
+]
+
+[editorconfig-cases]
+repo = "editorconfig/editorconfig-core-test"
+rev = "895b3a65d0d823dbd0acf2bc402376381995d1b1"
+group = "problems"
+patterns = [
+  "/parser/*.in",
+]
+
+[biome-cases]
+repo = "biomejs/biome"
+rev = "fe187124fb362f8e52a74609199a9f3b736f55ec"
+group = "problems"
+patterns = [
+  "/crates/biome_js_analyze/tests/specs/suspicious/noConsole/*.js",
+  "/crates/biome_js_analyze/tests/specs/suspicious/noDebugger/*.js",
+  "/crates/biome_js_analyze/tests/specs/suspicious/noEmptyBlockStatements/*.ts",
+  "/crates/biome_js_analyze/tests/specs/suspicious/noEmptyBlockStatements/*.js",
+]
+
+[unreal-orion]
+repo = "tomlooman/ActionRoguelike"
+rev = "42a9f05f678373fddc86346b1470e3147d14ace9"
+group = "problems"
+patterns = [
+  "/*.uproject",
+  "/Config/*.ini",
+  "/Source/**/*.cpp",
+  "/Source/**/*.h",
+  "/Source/**/*.cs",
+  "/Plugins/**/*.uplugin",
+  "/Plugins/**/Source/**/*.h",
+  "/Plugins/**/Source/**/*.cpp",
+  "/Plugins/**/Source/**/*.cs",
+]
+
+[unity-bossroom]
+repo = "Unity-Technologies/com.unity.multiplayer.samples.coop"
+rev = "1299ba4fc97d83b634e7d32a86c438ba668d7f9c"
+group = "samples"
+patterns = [
+  "/Assets/**/*.cs",
+  "/Assets/**/*.asmdef",
+  "/ProjectSettings/ProjectVersion.txt",
+  "/Packages/manifest.json",
+  "/LICENSE.md",
+]
+
+[godot-platformer]
+repo = "godotengine/godot-demo-projects"
+rev = "64e8cd6dd1495acf1dfa1461d632b9b18abeab0e"
+group = "samples"
+patterns = [
+  "/2d/platformer/**/*.gd",
+  "/2d/platformer/**/*.tscn",
+  "/2d/platformer/project.godot",
+  "/LICENSE.md",
+]
+
+[python-flask]
+repo = "pallets/flask"
+rev = "49943b5a94413a530761350f04e896f76e8d620e"
+group = "samples"
+patterns = [
+  "/examples/tutorial/",
+  "/LICENSE.txt",
+]
+
+[cpp-catch2]
+repo = "catchorg/Catch2"
+rev = "0b6d5ed30b2ee59437c016d0587ced3b778470a4"
+group = "samples"
+patterns = [
+  "/src/",
+  "/LICENSE.txt",
+]
+
+[typescript-ky]
+repo = "sindresorhus/ky"
+rev = "1feef4d0774c3704a5bf1e36f3c9f4e10367b72a"
+group = "samples"
+patterns = [
+  "/source/",
+  "/license",
+]
+
+[bash-bats]
+repo = "bats-core/bats-core"
+rev = "76427d91811320feb57b36edb6107ef6791af692"
+group = "samples"
+patterns = [
+  "/lib/",
+  "/LICENSE.md",
+]
+
+[lua-socket]
+repo = "lunarmodules/luasocket"
+rev = "9e5a5efe14b8b79c5f16cdf0fd902cacee50e2a3"
+group = "samples"
+patterns = [
+  "/src/*.lua",
+  "/LICENSE",
+]
+
+[unreal-lyra-source]
+repo = "EpicGames/UnrealEngine"
+rev = "57158df66100894d30bfab1ef1050c8ca62b4707"
+group = "lyra"
+patterns = [
+  "/Engine/Build/Build.version",
+  "/Samples/Games/Lyra/*.uproject",
+  "/Samples/Games/Lyra/Source/",
+  "/Samples/Games/Lyra/Config/",
+  "/Samples/Games/Lyra/Plugins/**/Source/",
+  "/Samples/Games/Lyra/Plugins/**/*.uplugin",
+  "/Samples/Games/Lyra/Plugins/**/Config/",
+  "/Samples/Games/Lyra/Platforms/**/Config/",
+]
+
+[blns]
+repo = "minimaxir/big-list-of-naughty-strings"
+rev = "db33ec7b1d5d9616a88c76394b7d0897bd0b97eb"
+group = "text"
+patterns = [
+  "/blns.json",
+  "/LICENSE",
+]
+
+[unicode-breaks]
+repo = "unicode-org/unicodetools"
+rev = "243a758f24ad7d9a900235c580d3ac97de8668e8"
+group = "text"
+patterns = [
+  "/unicodetools/data/ucd/17.0.0/auxiliary/GraphemeBreakTest.txt",
+  "/LICENSE",
+]
+
+[json-strings]
+repo = "nst/JSONTestSuite"
+rev = "1ef36fa01286573e846ac449e8683f8833c5b26a"
+group = "text"
+patterns = [
+  "/test_parsing/y_string_*.json",
+  "/LICENSE",
+]
+
+[toml-strings]
+repo = "toml-lang/toml-test"
+rev = "96fd088448ec0f4d9f061c730ed7854399c46faf"
+group = "text"
+patterns = [
+  "/tests/valid/string/multibyte.toml",
+  "/tests/valid/string/multiline.toml",
+  "/tests/valid/string/multiline-quotes.toml",
+  "/tests/valid/string/escaped-escape.toml",
+  "/LICENSE",
+]

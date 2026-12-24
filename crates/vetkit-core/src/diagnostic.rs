@@ -387,6 +387,36 @@ mod tests {
     }
 
     #[test]
+    fn line_index_rounds_inside_utf8_and_clamps_past_eof() {
+        let text = "a\né\r\nz";
+        let index = LineIndex::new(text);
+        let expected = [
+            (1, 1),
+            (1, 2),
+            (2, 1),
+            (2, 1),
+            (2, 2),
+            (2, 3),
+            (3, 1),
+            (3, 2),
+        ];
+        for (offset, (line, column)) in expected.into_iter().enumerate() {
+            assert_eq!(index.line_col(text, offset), LineCol { line, column });
+        }
+        assert_eq!(
+            index.line_col(text, usize::MAX),
+            LineCol { line: 3, column: 2 }
+        );
+
+        let text = "a🦀b";
+        let index = LineIndex::new(text);
+        for offset in 1..=4 {
+            assert_eq!(index.line_col(text, offset), LineCol { line: 1, column: 2 });
+        }
+        assert_eq!(index.line_col(text, 5), LineCol { line: 1, column: 3 });
+    }
+
+    #[test]
     fn fingerprint_normalizes_path_separators() {
         let a = compute_fingerprint("files/no-bom", "src\\main.rs", "msg", Some("fn main()"));
         let b = compute_fingerprint("files/no-bom", "src/main.rs", "msg", Some("fn main()"));
@@ -398,9 +428,11 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
-    /// Proves that `LineIndex::line_col` never panics for any arbitrary offset `0..=usize::MAX`
-    /// (including mid-UTF-8-character offsets) and always returns 1-based coordinates.
+    /// Check every usize offset on this fixed, seven-byte UTF-8 and CRLF example.
+    /// Building the index scans seven bytes. A UTF-8 boundary is at most three
+    /// bytes back. Include the final loop condition and keep unwinding checks on.
     #[kani::proof]
+    #[kani::unwind(8)]
     fn prove_line_index_never_panics_and_is_one_based() {
         let text = "a\né\r\nz";
         let idx = LineIndex::new(text);

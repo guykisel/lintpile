@@ -1,0 +1,11 @@
+[[targets]]
+name = "otio"
+expect = { files = 13, rules = { "files/no-absolute-paths" = 37 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/otio/tests/sample_data"
+
+[[targets]]
+name = "usdchecker"
+expect = { files = 18, rules = { "files/final-newline" = 2 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/usdchecker/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker"

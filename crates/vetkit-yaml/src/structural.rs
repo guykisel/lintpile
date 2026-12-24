@@ -15,9 +15,18 @@ pub const RULE_COGNITIVE_COMPLEXITY: &str = "smells/cognitive-complexity";
 pub const RULE_GOD_CLASS: &str = "smells/god-class";
 pub const RULE_COMPLEX_CONFIG: &str = "smells/complex-config";
 pub const RULE_STRINGLY_TYPED_BRANCHING: &str = "smells/stringly-typed-branching";
+const RULE_SIMILAR_NAMES: &str = "smells/similar-function-names";
 
 pub fn structural_rule_metadata() -> Vec<RuleMetadata> {
     vec![
+        smell_meta(
+            RULE_SIMILAR_NAMES,
+            "Possible typo in sibling function names",
+            "Reports long sibling names separated by one transposition or an extra interior letter.",
+            Severity::Hint,
+            Confidence::Low,
+            &["smells", "naming", "multi-language"],
+        ),
         smell_meta(
             RULE_FILE_TOO_LARGE,
             "Oversized source file",
@@ -300,8 +309,68 @@ fn walk_cst(
         }
     }
 
+    let mut names = BTreeMap::new();
     for child in node.children() {
+        if let Some((name, span)) = function_name(&child) {
+            names.entry(name).or_insert(span);
+        }
         walk_cst(ctx, &child, cfg, diags);
+    }
+    if names.len() > 1 {
+        check_similar_names(ctx, &names, diags);
+    }
+}
+
+fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
+    if !is_function_node(&node.kind()) {
+        return None;
+    }
+    let name = node.field("name")?;
+    let text = name.text();
+    if !(8..=64).contains(&text.len())
+        || !text.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
+    {
+        return None;
+    }
+    let range = name.range();
+    Some((text.into_owned(), Span::new(range.start, range.end)))
+}
+
+/// Probe a bounded set of edits per declaration instead of comparing all pairs.
+fn check_similar_names(
+    ctx: &FileContext,
+    names: &BTreeMap<String, Span>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let location =
+        |span: Span| Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    for (name, span) in names {
+        let bytes = name.as_bytes();
+        for i in 0..bytes.len() - 1 {
+            let (a, b) = (bytes[i], bytes[i + 1]);
+            if !a.is_ascii_lowercase() || !b.is_ascii_lowercase() {
+                continue;
+            }
+            let mut candidate = name.clone();
+            let removed = candidate.remove(i);
+            // A word prefix often signals a variant, e.g. test_glob and test_iglob.
+            if i == 0 || !bytes[i - 1].is_ascii_lowercase() || !names.contains_key(&candidate) {
+                // One ordering suffices for each transposed pair.
+                if a >= b {
+                    continue;
+                }
+                candidate.insert(i + 1, removed);
+            }
+            if let Some(other) = names.get(&candidate) {
+                diags.push(Diagnostic::new(
+                    RULE_SIMILAR_NAMES, LINTER_NAME, Severity::Hint,
+                    format!("Sibling functions `{name}` and `{candidate}` have nearly identical names. Check their spelling and callers."),
+                    location(*span),
+                ).with_category(RuleCategory::Smell).with_confidence(Confidence::Low)
+                 .with_related(location(*other), "Similar declaration"));
+                break;
+            }
+        }
     }
 }
 

@@ -1,0 +1,60 @@
+name: Kani proofs
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Verify all libraries or isolate one proof
+        type: choice
+        default: all
+        options:
+          - all
+          - vetkit-core/prove_line_index_never_panics_and_is_one_based
+          - vetkit-engine/validated_text_edits_respect_multibyte_boundaries
+          - vetkit-engine/prove_edit_resolution_and_splice_never_panic
+          - vetkit-unreal/parse_uasset_header_never_panics_on_arbitrary_bytes
+      solver:
+        description: SAT solver
+        type: choice
+        default: cadical
+        options: [cadical, kissat]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kani-${{ github.ref }}-${{ github.event_name }}-${{ inputs.target || 'all' }}-${{ inputs.solver || 'cadical' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Kani (${{ matrix.target == 'selected' && inputs.target || matrix.target }}, ${{ inputs.solver || 'cadical' }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the nightly run unfiltered so new harnesses in these crates run too.
+        target: ${{ fromJSON((inputs.target && inputs.target != 'all') && '["selected"]' || '["vetkit-core","vetkit-engine","vetkit-unreal"]') }}
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Kani and report verifier versions
+        uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
+        with:
+          kani-version: '0.69.0'
+          args: --version
+      - name: Time verification and report peak memory
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target == 'selected' && inputs.target || matrix.target }}
+          SOLVER: ${{ inputs.solver || 'cadical' }}
+        run: |
+          args=(--lib -p "${TARGET%%/*}" --solver "$SOLVER")
+          if [[ "$TARGET" == */* ]]; then
+            args+=(--harness "${TARGET#*/}" --verbose)
+          fi
+          /usr/bin/time -v cargo-kani "${args[@]}"

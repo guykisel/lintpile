@@ -11,6 +11,9 @@ function run(fn: () => void) {
     throw err;
   }
 
+  // ok: smells/ts-empty-catch
+  try { fn(); } catch (err) { /* Optional cleanup can fail. */ }
+
   // ruleid: smells/ts-console-log
   console.log("debug");
 

@@ -1,3 +1,4 @@
+mod context;
 pub mod corpus;
 pub mod trace_summary;
 
@@ -44,6 +45,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Print the host, selected VCS, project evidence and effective targets as JSON.
+    Context,
     /// Run static analysis checks and report diagnostics.
     Check(CheckArgs),
     /// Run checks and apply automated fixes (safe fixes by default, bounded convergence).
@@ -285,6 +288,21 @@ where
     let cfg_arg = cli.config.as_deref();
 
     match cli.command {
+        Commands::Context => {
+            let (mut cfg, root) = load_base_config(&cwd, cfg_arg)?;
+            let project = context::apply(&root, &mut cfg);
+            let vcs = detect_provider(&root, cfg.workspace.vcs)?;
+            let report = serde_json::json!({
+                "host_os": env::consts::OS,
+                "host_arch": env::consts::ARCH,
+                "vcs": vcs.kind(),
+                "detect_targets": cfg.workspace.detect_targets,
+                "project": project,
+                "targets": cfg.targets,
+            });
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(ExitCode::SUCCESS)
+        }
         Commands::Init { force } => cmd_init(&cwd, force),
         Commands::Schema { output } => cmd_schema(output.as_deref()),
         Commands::Rules { format } => cmd_rules(&cwd, cfg_arg, format, build_linters),
@@ -465,7 +483,7 @@ fn cmd_corpus<F>(
 where
     F: Fn(&Utf8Path, &VetkitConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let (cfg, root) = load_config_and_root(cwd, explicit_cfg)?;
+    let (cfg, root) = load_base_config(cwd, explicit_cfg)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
     let manifest = if args.manifest.is_absolute() {
         args.manifest
@@ -684,6 +702,15 @@ where
 }
 
 fn load_config_and_root(
+    cwd: &Utf8Path,
+    explicit_cfg: Option<&Utf8Path>,
+) -> Result<(VetkitConfig, Utf8PathBuf)> {
+    let (mut cfg, root) = load_base_config(cwd, explicit_cfg)?;
+    context::apply(&root, &mut cfg);
+    Ok((cfg, root))
+}
+
+fn load_base_config(
     cwd: &Utf8Path,
     explicit_cfg: Option<&Utf8Path>,
 ) -> Result<(VetkitConfig, Utf8PathBuf)> {
