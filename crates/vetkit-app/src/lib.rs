@@ -255,7 +255,7 @@ struct CheckArgs {
     #[arg(long)]
     baseline: Option<Utf8PathBuf>,
 
-    /// Record current findings into a baseline JSON file.
+    /// Record findings as JSON. Requires both --baseline and workspace.baseline to be unset.
     #[arg(long)]
     write_baseline: Option<Utf8PathBuf>,
 
@@ -680,6 +680,9 @@ where
         policy_root
     };
     let baseline_path = args.baseline.or_else(|| cfg.workspace.baseline.clone());
+    if args.write_baseline.is_some() && baseline_path.is_some() {
+        bail!("cannot use --write-baseline with an active baseline. Remove --baseline and unset workspace.baseline so the snapshot includes existing findings");
+    }
     let baseline = match baseline_path {
         Some(p) => {
             let resolved = if p.is_absolute() {
