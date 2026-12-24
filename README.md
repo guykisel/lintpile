@@ -64,7 +64,7 @@ When you select a module manifest, architecture checks include unchanged manifes
 
 For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line. Use `vetkit-ignore-next-line[rule/id]` or `vetkit-ignore-file[rule/id]` for wider scope. The default CLI recognizes comments through the language parser. Without a grammar, put the directive immediately after a leading `//`, `#`, `--` or `;` comment prefix at the top of the file.
 
-`check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 2 baselines track duplicate occurrences and accept version 1 input.
+`check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 3 baselines track duplicate occurrences and scan provenance. Versions 1 and 2 still work for enforcement and read-only comparisons. [Reducing allowances](docs/ratcheting.md) requires comparable full scans.
 
 `fix --dry-run` counts prospective edits. `fix --diff` implies a dry run and prints a unified patch on stdout, with notices on stderr. Review the patch before running `fix` on the same paths. Unsafe edits require `--unsafe-fixes` for both preview and application.
 

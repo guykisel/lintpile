@@ -1,6 +1,7 @@
 pub mod autofix;
 pub mod cache;
 mod fix_files;
+mod provenance;
 pub mod rule_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +48,8 @@ pub struct RunOptions {
     pub baseline: Option<Baseline>,
     /// Disable incremental disk cache for this run.
     pub no_cache: bool,
+    /// Capture scan identity only for a requested baseline snapshot.
+    pub record_provenance: bool,
 }
 
 impl Default for RunOptions {
@@ -62,6 +65,7 @@ impl Default for RunOptions {
             max_fix_passes: DEFAULT_MAX_FIX_PASSES,
             baseline: None,
             no_cache: false,
+            record_provenance: false,
         }
     }
 }
@@ -86,6 +90,7 @@ pub struct RunResult {
     pub fix_notices: Vec<FixNotice>,
     pub fix_summaries: Vec<FileFixSummary>,
     pub snapshot: Option<vetkit_vcs::Snapshot>,
+    pub provenance: Option<vetkit_core::baseline::Provenance>,
 }
 
 /// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
@@ -232,6 +237,14 @@ impl Engine {
         }
 
         metrics.source_coverage = self.source_coverage(&file_outputs, config);
+        let provenance = provenance::capture(
+            self,
+            config,
+            vcs.kind(),
+            options,
+            metrics.source_coverage,
+            &file_outputs,
+        )?;
         let (mut all_diagnostics, ws_summaries, fix_candidates) =
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
@@ -263,6 +276,7 @@ impl Engine {
         finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
 
         Ok(RunResult {
+            provenance,
             snapshot,
             diagnostics: all_diagnostics,
             metrics,

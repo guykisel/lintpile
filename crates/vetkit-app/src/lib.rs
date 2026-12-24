@@ -729,6 +729,7 @@ where
         change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
         baseline,
         no_cache: args.no_cache,
+        record_provenance: args.write_baseline.is_some(),
         ..RunOptions::default()
     };
 
@@ -757,7 +758,8 @@ where
         if result.metrics.source_coverage.incomplete() {
             bail!("refusing to write baseline with incomplete source coverage. Check the text read limit, binary classification and UTF-8 encoding before retrying");
         }
-        let base = Baseline::from_diagnostics(&result.diagnostics);
+        let mut base = Baseline::from_diagnostics(&result.diagnostics);
+        base.provenance = result.provenance.take();
         base.save(&write_path)?;
         eprintln!(
             "Wrote baseline with {} fingerprint(s) to `{write_path}`",

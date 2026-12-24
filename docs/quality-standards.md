@@ -60,7 +60,7 @@ Writes use same-directory replacement and recheck content. A multi-file command 
 
 Use high confidence for directly demonstrated conditions. Prefer medium or low confidence for heuristic inference. Keep experimental rules advisory until reviewed on real examples. Check policy thresholds, category filters and shadow mode independently of the number of errors. Test the exit code, report and filesystem effects together.
 
-Baseline version 2 records occurrence counts. Version 1 loads as one occurrence per fingerprint. Regenerate a reviewed baseline when duplicates or rule IDs change. Write it from an unfiltered scan.
+Baseline version 3 records occurrence counts and scan provenance. Version 2 retains counts and version 1 loads as one occurrence per fingerprint. Only comparable full version 3 scans can authorize [reductions](ratcheting.md). Regenerate a reviewed baseline when duplicates or rule IDs change. Write it from an unfiltered scan.
 
 ## Supply chain review
 

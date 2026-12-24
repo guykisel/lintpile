@@ -17,7 +17,7 @@ pub(super) struct DiffArgs {
     previous: Utf8PathBuf,
     /// Fresh unfiltered snapshot from check --write-baseline.
     current: Utf8PathBuf,
-    /// Confirm both snapshots cover comparable full workspaces with the same policy.
+    /// Confirm external coverage and verify matching full-scan provenance in both snapshots.
     #[arg(long)]
     complete: bool,
     /// Create a new snapshot retaining only previously approved occurrences still observed.
@@ -43,8 +43,13 @@ fn total(counts: &Counts) -> u128 {
 }
 
 pub(super) fn run(args: DiffArgs) -> Result<ExitCode> {
-    let old = Baseline::load(&args.previous)?.fingerprints;
-    let new = Baseline::load(&args.current)?.fingerprints;
+    let previous = Baseline::load(&args.previous)?;
+    let current = Baseline::load(&args.current)?;
+    if args.complete {
+        previous.verify_reduction(&current)?;
+    }
+    let old = previous.fingerprints;
+    let new = current.fingerprints;
     let introduced = excess(&new, &old);
     let missing = excess(&old, &new);
     let persistent = excess(&old, &missing);
@@ -53,6 +58,7 @@ pub(super) fn run(args: DiffArgs) -> Result<ExitCode> {
         let mut bytes = serde_json::to_vec_pretty(&json!({
             "version": Baseline::CURRENT_VERSION,
             "fingerprints": persistent,
+            "provenance": current.provenance,
         }))?;
         bytes.push(b'\n');
         File::create_new(&path)

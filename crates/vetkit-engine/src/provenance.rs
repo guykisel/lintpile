@@ -1,0 +1,81 @@
+//! Evidence for baseline reductions, independent of cache hits and report formatting.
+use anyhow::{ensure, Result};
+use serde::Serialize;
+use vetkit_core::baseline::{Provenance, ScanScope};
+use vetkit_core::{VcsSetting, VetkitConfig};
+
+use super::{Engine, FileAnalysisOutput, RunOptions};
+
+fn digest(value: &impl Serialize) -> Result<String> {
+    Ok(blake3::hash(&serde_json::to_vec(value)?)
+        .to_hex()
+        .to_string())
+}
+
+pub(super) fn capture(
+    engine: &Engine,
+    config: &VetkitConfig,
+    provider: VcsSetting,
+    options: &RunOptions,
+    coverage: vetkit_telemetry::SourceCoverage,
+    outputs: &[FileAnalysisOutput],
+) -> Result<Option<Provenance>> {
+    if !options.record_provenance || coverage.incomplete() {
+        return Ok(None);
+    }
+    ensure!(
+        options.baseline.is_none() && !options.apply_fixes,
+        "baseline provenance requires an unfiltered check"
+    );
+    let scope = if options.change_scope.is_some() {
+        ScanScope::Changes
+    } else if !options.paths.is_empty() {
+        ScanScope::Paths
+    } else {
+        ScanScope::Workspace
+    };
+    let workspace = &config.workspace;
+    let packs: Vec<_> = engine
+        .linters()
+        .iter()
+        .map(|l| (l.name(), l.cache_key()))
+        .collect();
+    // Full discovery sorts by relative path. Hash the actual selection to catch
+    // changed ignore files, even when an omitted path emitted no diagnostics.
+    let mut inventory = blake3::Hasher::new();
+    let mut filters = blake3::Hasher::new();
+    filters.update(&serde_json::to_vec(&(
+        &workspace.include,
+        &workspace.exclude,
+    ))?);
+    for file in outputs {
+        let path = file.summary.rel_path.as_str().as_bytes();
+        inventory.update(path).update(&[0]);
+        if file.suppressed_count != 0 {
+            // A suppression can move to a different finding without changing totals.
+            filters
+                .update(path)
+                .update(&[0])
+                .update(file.content_hash.as_bytes());
+        }
+    }
+    Ok(Some(Provenance {
+        scope,
+        configuration: digest(&(
+            &config.policy,
+            &config.linters,
+            &config.rules,
+            provider,
+            workspace.detect_targets,
+            workspace.max_text_read_bytes,
+        ))?,
+        targets: digest(&(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            &config.targets,
+        ))?,
+        rules: digest(&(env!("CARGO_PKG_VERSION"), packs, engine.all_rules()))?,
+        inventory: inventory.finalize().to_hex().to_string(),
+        filters: filters.finalize().to_hex().to_string(),
+    }))
+}

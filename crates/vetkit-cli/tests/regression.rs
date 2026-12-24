@@ -799,50 +799,8 @@ fn privacy_pack_omits_source_even_for_a_second_finding_on_the_line() {
 #[path = "regression/source_coverage.rs"]
 mod source_coverage;
 
-#[test]
-fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
-    let dir = project();
-    let root = dir.path();
-    let old = r#"{"version":2,"fingerprints":{"a":2,"b":1,"gone":1}}"#;
-    fs::write(root.join("old.json"), old).unwrap();
-    fs::write(
-        root.join("current.json"),
-        r#"{"version":2,"fingerprints":{"a":1,"b":2,"new":1}}"#,
-    )
-    .unwrap();
-    let mut args = vec![
-        "baseline-diff",
-        "old.json",
-        "current.json",
-        "--format",
-        "json",
-    ];
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
-    assert_eq!(report["unseen"], serde_json::json!({"a":1,"gone":1}));
-    assert!(report.get("resolved").is_none());
-    args.extend(["--write-ratchet", "next.json"]);
-    run(root, &args, 2);
-    assert!(!root.join("next.json").exists());
-    args.push("--complete");
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
-    assert_eq!(report["resolved"], serde_json::json!({"a":1,"gone":1}));
-    assert_eq!(report["introduced"], serde_json::json!({"b":1,"new":1}));
-    let next: Value = serde_json::from_slice(&fs::read(root.join("next.json")).unwrap()).unwrap();
-    assert_eq!(next["fingerprints"], serde_json::json!({"a":1,"b":1}));
-    assert_eq!(next["fingerprints"], report["persistent"]);
-    run(root, &args, 2);
-    assert_eq!(fs::read_to_string(root.join("old.json")).unwrap(), old);
-    fs::write(
-        root.join("v1.json"),
-        r#"{"version":1,"fingerprints":["a","b"]}"#,
-    )
-    .unwrap();
-    run(
-        root,
-        &["baseline-diff", "next.json", "v1.json", "--complete"],
-        0,
-    );
-}
+#[path = "regression/ratchet.rs"]
+mod ratchet;
 
 #[test]
 fn baseline_follows_a_line_shift_but_rejects_the_same_count_in_another_file() {
