@@ -55,6 +55,16 @@ fn source_build(root: &Utf8Path) -> Option<String> {
     None
 }
 
+pub(super) fn is_input(path: &Utf8Path) -> bool {
+    path == "ProjectSettings/ProjectVersion.txt"
+        || path == "Engine/Build/Build.version"
+        || path == "project.godot"
+        || (path.components().count() == 1
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("uproject")))
+}
+
 fn descriptors(root: &Utf8Path) -> Vec<Utf8PathBuf> {
     let mut files: Vec<_> = fs::read_dir(root)
         .into_iter()

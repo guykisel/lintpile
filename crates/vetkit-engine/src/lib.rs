@@ -30,6 +30,8 @@ pub struct RunOptions {
     pub paths: Vec<Utf8PathBuf>,
     /// Optional VCS change scope (`--changed`, `--staged`, `--since`).
     pub change_scope: Option<ChangeScope>,
+    /// Pin the same exact submission used to resolve the staged policy.
+    pub submission: Option<Arc<vetkit_vcs::Submission>>,
     /// Apply autofixes to disk.
     pub apply_fixes: bool,
     /// Allow applying `FixSafety::Unsafe` fixes when `apply_fixes` is true.
@@ -51,6 +53,7 @@ impl Default for RunOptions {
         Self {
             paths: Vec::new(),
             change_scope: None,
+            submission: None,
             apply_fixes: false,
             unsafe_fixes: false,
             dry_run: false,
@@ -81,7 +84,7 @@ pub struct RunResult {
     pub metrics: RunMetrics,
     pub fix_notices: Vec<FixNotice>,
     pub fix_summaries: Vec<FileFixSummary>,
-    pub snapshot: Option<vetkit_vcs::GitSnapshot>,
+    pub snapshot: Option<vetkit_vcs::Snapshot>,
 }
 
 /// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
@@ -153,15 +156,25 @@ impl Engine {
             !staged || !options.apply_fixes,
             "staged files are read-only, use check --staged"
         );
-        let snapshot = if staged && vcs.kind() == vetkit_core::VcsSetting::Git {
+        ensure!(
+            staged || options.submission.is_none(),
+            "submissions require staged scope"
+        );
+        let snapshot = if staged
+            && (options.submission.is_some()
+                || vcs.staged_source() != vetkit_vcs::StagedSource::LocalPaths)
+        {
             let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-            let view = vetkit_vcs::GitSnapshot::staged(vcs.root(), root, &filter)?;
-            let is_manifest =
-                |path: &Utf8Path| self.linters.iter().any(|l| l.is_workspace_manifest(path));
-            if view.paths.iter().any(|path| is_manifest(path)) {
-                view.include_manifests(vcs.root(), root, &filter, is_manifest)?;
-            }
-            Some(view)
+            let owned;
+            let submission = if let Some(input) = &options.submission {
+                input.as_ref()
+            } else {
+                owned = vcs.submission()?;
+                &owned
+            };
+            Some(submission.materialize(root, &filter, |path| {
+                self.linters.iter().any(|l| l.is_workspace_manifest(path))
+            })?)
         } else {
             None
         };
@@ -234,7 +247,11 @@ impl Engine {
         self.run_workspace_checks(
             root,
             ws_summaries,
-            scoped,
+            scoped.then(|| {
+                snapshot
+                    .as_ref()
+                    .map_or(&[][..], |view| view.deleted.as_slice())
+            }),
             config,
             &linter_timings,
             &mut all_diagnostics,
@@ -368,7 +385,7 @@ impl Engine {
         &self,
         root: &Utf8Path,
         ws_summaries: Vec<WorkspaceFileSummary>,
-        scoped: bool,
+        scoped_deletions: Option<&[Utf8PathBuf]>,
         config: &VetkitConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
@@ -382,13 +399,8 @@ impl Engine {
         for linter in &self.linters {
             let _lspan = info_span!("vetkit::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
-            let ws_diags = if scoped
-                && ws_ctx
-                    .files
-                    .iter()
-                    .any(|f| linter.is_workspace_manifest(&f.rel_path))
-            {
-                scoped_graph_checks(&ws_ctx, config, linter.as_ref())?
+            let ws_diags = if let Some(deleted) = scoped_deletions {
+                scoped_graph_checks(&ws_ctx, config, linter.as_ref(), deleted)?
             } else {
                 linter.check_workspace(&ws_ctx, config)
             };
@@ -601,11 +613,23 @@ fn scoped_graph_checks(
     ctx: &WorkspaceContext,
     config: &VetkitConfig,
     linter: &dyn Linter,
+    deleted: &[Utf8PathBuf],
 ) -> Result<Vec<Diagnostic>> {
+    if !ctx
+        .files
+        .iter()
+        .any(|file| linter.is_workspace_manifest(&file.rel_path))
+        && !deleted
+            .iter()
+            .any(|path| linter.is_workspace_manifest(path))
+    {
+        return Ok(linter.check_workspace(ctx, config));
+    }
     let selected: BTreeSet<_> = ctx
         .files
         .iter()
         .map(|file| file.rel_path.as_path())
+        .chain(deleted.iter().map(Utf8PathBuf::as_path))
         .collect();
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
     let mut paths = Vec::new();
@@ -758,6 +782,52 @@ mod tests {
     use vetkit_yaml::YamlRuleLinter;
 
     use super::*;
+
+    #[test]
+    fn offline_submission_matches_filesystem_without_editing_local_bytes() -> Result<()> {
+        use vetkit_vcs::{Manifest, Submission};
+        let dir = tempdir()?;
+        let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+        let name = "case with spaces.rs";
+        let source = b"fn main() {}";
+        let local = root.join(name);
+        fs::write(&local, source)?;
+        let fs_provider = FsProvider::new(root.clone());
+        let engine = Engine::new(vec![Box::new(FilesLinter::new())]);
+        let cfg = VetkitConfig::default();
+        let options = RunOptions {
+            no_cache: true,
+            ..RunOptions::default()
+        };
+        let normalize = |result: RunResult| {
+            result
+                .diagnostics
+                .into_iter()
+                .map(|d| (d.rule_id, d.location.path, d.message))
+                .collect::<Vec<_>>()
+        };
+        let full = normalize(engine.run(&root, &cfg, &fs_provider, &options)?);
+        assert!(full.iter().any(|(id, _, _)| id == "files/final-newline"));
+        fs::write(&local, "fn main() {}\n")?;
+        let submission = Submission::from_manifests(
+            &root,
+            Manifest::new(),
+            Manifest::from([(name.into(), source.to_vec())]),
+        )?;
+        let mut staged = RunOptions {
+            change_scope: Some(ChangeScope::Staged),
+            submission: Some(Arc::new(submission)),
+            ..options
+        };
+        assert_eq!(
+            normalize(engine.run(&root, &cfg, &fs_provider, &staged)?),
+            full
+        );
+        staged.apply_fixes = true;
+        assert!(engine.run(&root, &cfg, &fs_provider, &staged).is_err());
+        assert_eq!(fs::read(local)?, b"fn main() {}\n");
+        Ok(())
+    }
 
     #[test]
     fn end_to_end_multi_pass_autofix_converges_cleanly() {

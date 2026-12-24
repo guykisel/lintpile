@@ -4,7 +4,11 @@ The [provider](../crates/vetkit-vcs/src/lib.rs) selects inputs. The [engine](../
 
 ## Git
 
-Vetkit already reads full staged object IDs and modes from the raw cached diff, then uses `git cat-file blob` to materialize the selected blobs for `check --staged`. It reads unchanged graph manifests from the index too. Rules and policy still come from the working tree. Staged checks currently bypass the disk cache.
+For `check --staged`, Vetkit pins HEAD, inventories its tree and applies the cached raw diff with full object IDs. An unborn branch starts empty. A move is a deletion plus an addition, preserving both spellings. Deleted manifests can invalidate unchanged callers. Vetkit reads selected blobs and graph inputs with `git cat-file blob` into a temporary directory. Unmerged entries and unsupported selected modes fail the check. Git LFS pointers are checked as stored, without fetching payloads. Staged checks bypass the disk cache and refuse fixes.
+
+Vetkit discovers `vetkit.toml` from the proposed inventory, from the invocation directory up to the repository root. It resolves inherited TOML, project-relative YAML rule directories, configured baselines and project target descriptors from the same inventory. Stage an untracked project policy or pass `--config` to use a working-tree configuration and its associated inputs. The same override applies to `VETKIT_CONFIG`. Explicit baseline and rule arguments and environment rule directories are external inputs. Keep automatic rule and baseline paths within the project. With no proposed configuration, defaults apply at the invocation directory.
+
+A complete inventory identifies available paths. A scoped check still analyzes selected files and related manifests. It does not run every rule over every unchanged file.
 
 [Git index entries](https://git-scm.com/docs/git-ls-files) include a path, mode, object ID and stage. The object ID identifies stored content. It omits the path, executable mode and analysis settings. An unmerged path can have several stages. [Checkout conversions](https://git-scm.com/docs/gitattributes) can change bytes even when Git considers a path clean.
 
@@ -31,3 +35,15 @@ The following scopes are design proposals. Vetkit has no dedicated changelist op
 Start with pending changes in read-only checks. Distinguish depot, client and local paths. Check active client ownership and scope mappings to the project. Handle moves and deletes as graph changes without reading removed files. Report unmapped files, missing required bytes and command failures separately from a verified empty change. Never run edit, sync, unshelve or submit to inspect a change.
 
 Test two simultaneous changes, default membership, spaces, exclusions, moves, deletes and a newer local edit after shelving. For shelves and submissions define a base revision for unchanged manifests before claiming workspace-wide coverage. Validate tagged output and path handling in a disposable client before shipping.
+
+## Lore
+
+The wrapper contract for `status --short` is one status token (`A`, `M`, `?`, `??` or `D`), a separator and a workspace-relative path. Deletions are omitted. `diff --name-only` emits one entire path per line. Spaces and Unicode within names are preserved. Unrecognized statuses are errors. Both staged and changed checks read local files. Live studio wrapper compatibility remains unverified.
+
+## Offline manifests
+
+The [submission API](../crates/vetkit-vcs/src/submission.rs) distinguishes exact input, a local selection and an unsupported staged comparison. Git supplies exact input. Perforce and Lore supply local paths and refuse requests for exact submissions. A plain filesystem supports full scans and rejects historical comparisons.
+
+An embedding application can pass two complete, trusted maps of relative paths to bytes to `Submission::from_manifests`. Use `config` to resolve proposed TOML and pass the same submission in `RunOptions::submission` with staged scope. The caller supplies its linter setup. This API accepts in-memory inventories. It has no CLI file format. Exporters must reject incomplete exports before construction because omission means absence. An empty byte vector represents an existing empty file. A failed blob read is an error.
+
+Base and proposed IDs fingerprint ordered inventory entries. Git entries include path, mode and object ID. Offline entries include path and a content digest. Compare IDs within one representation. External policy inputs, tool versions and rule versions require separate records.
