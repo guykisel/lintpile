@@ -17,7 +17,7 @@ Replace studio identifiers, asset paths, credentials and proprietary material wi
 3. Follow the [rule guide](docs/rule-authoring.md) and [architecture](docs/architecture.md). Keep default builds independent of studio services. Prefer a small adapter and synthetic fixture when a real engine integration requires licensed tools.
 4. Run the [quality checks](docs/quality-standards.md) and report results and any untested platform assumptions. Include a before-and-after diagnostic when changing the CLI.
 
-The [extension skill](skills/extend-vetkit/SKILL.md) provides the corresponding workflow for coding agents.
+See [development checks and architecture](docs/development.md) for local verification and [extension options](docs/extending-vetkit.md) for downstream integrations.
 
 ## Choosing and testing tools
 
