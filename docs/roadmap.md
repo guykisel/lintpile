@@ -44,6 +44,8 @@ Exit when release-build measurements support agreed budgets and optimization pre
 
 ## 4. Unreal validation
 
+- [ ] [Tighten tick detection](project-auditor.md#experimental-matcher) for parameter names and deferred lambdas. Test conditional logging in editor and shipping builds before expanding performance rules.
+
 - [x] Exercise the source-only Lyra target and infer its version from the engine build metadata.
 - [ ] Review repeated INI keys against the engine's merged configuration and distinguish array entries from accidental overrides.
 - [ ] Compare hard and soft dependencies to Asset Registry exports from versioned projects, including Lyra. Separate name-table candidates from confirmed edges and incomplete prefixes from corrupt packages.
