@@ -18,8 +18,24 @@ fn project() -> TempDir {
     dir
 }
 
+// Git hooks export repository paths that take precedence over current_dir.
+// Isolate both setup and the CLI's own Git subprocesses from the caller.
+fn project_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 fn run(root: &Path, args: &[&str], code: i32) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_vetkit"))
+    let output = project_command(env!("CARGO_BIN_EXE_vetkit"))
         .current_dir(root)
         .args(args)
         .output()
@@ -202,7 +218,7 @@ fn check_staged_reads_index_including_snippets() {
     let dir = project();
     let root = dir.path();
     let git = |args: &[&str]| {
-        assert!(Command::new("git")
+        assert!(project_command("git")
             .current_dir(root)
             .args(args)
             .status()
