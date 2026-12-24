@@ -6,6 +6,8 @@ Use this workflow for substantive recommendations, unfamiliar failure modes, new
 
 Write down the decision, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
 
+Before describing a past result as current behavior, check whether the target revision contains the change. For example, use `git merge-base --is-ancestor <change> <target>` and look for equivalent changes after a squash or backport. A later revert can also invalidate the result. Run the regression or a [focused control](rule-testing-strategy.md#compare-clone-checks-across-scopes) on the target. If you cannot verify it, keep the claim tied to the revision tested.
+
 ## Compare alternatives
 
 - Include the current approach as a baseline. Pick alternatives that test different assumptions. Compare them on the same inputs, failure modes, cost and deployment constraints.

@@ -48,6 +48,7 @@ Keep product-specific behavior in adapters. Share policy across them when the un
 
 - Across engines, prefer a maintained format reader that meets the rule's version, resource and diagnostic needs. Default to `binrw` for custom byte-aligned records and bounded binary headers. Choose a specialist when the layout or input requires it. Justify handwritten parsing with a concrete gap or measurements. See [choosing a binary reader](quality-standards.md#choosing-a-binary-reader).
 - Separate findings, coverage and enforcement. Show skipped inputs and unavailable capabilities even when policy passes.
+- Before calling a missing finding a fix, verify that the rule ran with comparable inputs, dependencies and policy. Check whether a suppression or baseline hid the result. If you cannot establish why it disappeared, record it as unresolved. See the [scoped clone example](rule-testing-strategy.md#compare-clone-checks-across-scopes).
 - Identify the snapshot, relevant configuration, versions and target so someone can reproduce a result. Disclose when settings and analyzed files come from different snapshots.
 - Explain the evidence, impact and remedy to people. Give editors, agents and CI stable identifiers and versioned structured output. Plan migrations for incompatible changes.
 - Keep ordinary checks local, offline and read-only. Require explicit intent for writes, executable extensions and data export. Validate fixes against behavior and repeated application. See the [quality standards](quality-standards.md).

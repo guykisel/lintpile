@@ -100,6 +100,26 @@ Start with a small, pinned subset of the [game corpus](benchmarking.md). Clippy'
 
 Test the comparison itself by dropping one duplicate occurrence, moving a finding to a different line and excluding a file. A reviewer should be able to tell which occurrence disappeared, which location changed and which input went unchecked.
 
+### Compare clone checks across scopes
+
+Can a check of one file detect a duplicate in an unchanged file? In an empty project, set `clone_min_tokens = 20` under `[linters.yaml.smells]` in `vetkit.toml`. Put the same line in both `a.rs` and `b.rs` with a final newline.
+
+```rust
+fn compute(x: i32) -> i32 { if x > 0 { return x + 1; } else { x - 1 } }
+```
+
+Run these checks from the project root with the same binary.
+
+```sh
+vetkit check --no-cache --format agent
+vetkit check --no-cache --format agent a.rs b.rs
+vetkit check --no-cache --format agent b.rs
+```
+
+On Windows with Rust 1.100.1 and Vetkit `a7bfa68`, the full and paired checks each reported `smells/duplicate-code-clone`. Selecting only `b.rs` left the other half of the pair outside the [workspace check](architecture.md#execution). All three runs exited 0 with `summary.source_coverage.over_limit` equal to zero.
+
+Replace the contents of `b.rs` with `fn main() {}` and repeat. The clone disappeared from the full and paired reports and returned in both after restoring the original line. The single-file report stayed empty throughout. If scoped checks gain access to unchanged clone candidates, require the single-file run to detect the original and restored pair and stay quiet after the replacement.
+
 ## Check execution modes
 
 First establish that the same binary gives repeatable results. On Windows with Rust 1.100.1 and Vetkit revision `328cadd`, the following control produced identical ordered findings and source coverage across six runs per state. It extends the [CLI coverage cases](../crates/vetkit-cli/tests/regression.rs) with a same-size edit and a restore.

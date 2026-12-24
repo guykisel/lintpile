@@ -17,9 +17,10 @@ The [autofix evaluation](research/autofix-validation.md) records the embedded-da
 
 The CLI regression suite now covers debugger expressions, string whitespace, syntax regressions, oscillation, staged Git blobs, cache invalidation, duplicate baselines and configuration errors. Keep hooks check-only.
 
-- [x] Share comment-aware suppression handling between checks and fixes. Cover Python and Rust literals, inline and block comments, unused rule IDs and the restricted fallback.
+- [x] Share comment-aware suppression handling between checks and fixes. Cover Python and Rust literals, inline and block comments and the restricted fallback. An unmatched rule ID leaves unrelated findings visible.
+- [ ] Report unused suppression IDs only when the relevant rules ran with complete inputs. For a comment listing two IDs where only one suppressed a finding, identify just the unused ID. Verify the same result on cache hits and withhold the warning when execution is unknown.
 - [x] Compare full, explicit, cached, changed and staged architecture checks with unchanged dependencies. Document [staged input handling](architecture.md#execution).
-- [ ] Extend comment fixtures to the remaining grammars and decide how to report unused directives. Test staged mode errors and measure the cost of reading unchanged manifests. Check scoped coverage for case collisions, clones and asset references.
+- [ ] Extend comment fixtures to the remaining grammars. Test staged mode errors and measure the cost of reading unchanged manifests. Check scoped coverage for case collisions, [clones](rule-testing-strategy.md#compare-clone-checks-across-scopes) and asset references.
 - [x] Preview validated fixes as a unified diff or agent report. Explain skipped, deferred and refused fixes.
 - [ ] Confirm interrupted checkout, read-only files and competing edits on both Linux and Windows. Exercise process termination during replacement separately.
 
