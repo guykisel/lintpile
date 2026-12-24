@@ -1,10 +1,10 @@
 """Offline sync tests using a temporary Git remote."""
 
 import argparse
-from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from scan_repo import git, repository, sync
 

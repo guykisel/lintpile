@@ -8,38 +8,72 @@ import finish_pr as gate
 
 class FinishTests(unittest.TestCase):
     def setUp(self):
-        self.threads = {"nodes": [], "pageInfo": {"hasNextPage": False}}
-        self.pr = dict(state="OPEN", isDraft=True, author={"login": "owner"},
-                       headRepository={"nameWithOwner": gate.REPO}, headRefName="topic",
-                       headRefOid="head", baseRefName="main", baseRefOid="base",
-                       reviewDecision="", reviewRequests=[], mergeable="MERGEABLE",
-                       mergeStateStatus="DRAFT", title="A change",
-                       statusCheckRollup=[dict(__typename="CheckRun", workflowName="CI",
-                                               name=name, conclusion="SUCCESS", status="COMPLETED")
-                                          for name in gate.JOBS])
+        self.page_info = {"hasNextPage": False}
+        self.nodes: list[dict[str, bool]] = []
+        self.threads = {"nodes": self.nodes, "pageInfo": self.page_info}
+        self.checks = [
+            {
+                "__typename": "CheckRun",
+                "workflowName": "CI",
+                "name": name,
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+            }
+            for name in gate.JOBS
+        ]
+        self.pr = dict(
+            state="OPEN",
+            isDraft=True,
+            author={"login": "owner"},
+            headRepository={"nameWithOwner": gate.REPO},
+            headRefName="topic",
+            headRefOid="head",
+            baseRefName="main",
+            baseRefOid="base",
+            reviewDecision="",
+            reviewRequests=[],
+            mergeable="MERGEABLE",
+            mergeStateStatus="DRAFT",
+            title="A change",
+            statusCheckRollup=self.checks,
+        )
 
     def verify(self, **changes):
         gate.verify(self.pr | changes, "owner", self.threads, "topic", "head", "base")
 
+    def test_same_job_names_from_another_workflow_do_not_count(self):
+        unrelated = [check | {"workflowName": "Other"} for check in self.checks]
+        with self.assertRaisesRegex(SystemExit, "Missing Vetkit CI jobs"):
+            self.verify(statusCheckRollup=unrelated)
+
     def test_requires_complete_checks_and_current_review(self):
         self.verify()
-        checks = self.pr["statusCheckRollup"]
+        checks = self.checks
         for change in [
-            dict(state="CLOSED"), dict(headRefOid="other"), dict(baseRefOid="other"),
-            dict(baseRefName="release"), dict(headRefName="another"), dict(author={"login": "other"}),
-            dict(headRepository={"nameWithOwner": "fork/vetkit"}), dict(reviewRequests=["reviewer"]),
-            dict(reviewDecision="CHANGES_REQUESTED"), dict(mergeable="UNKNOWN"),
-            dict(mergeStateStatus="BLOCKED"), dict(isDraft=False), dict(statusCheckRollup=[]),
-            dict(statusCheckRollup=checks[1:]), dict(statusCheckRollup=checks + [{"state": "PENDING"}]),
+            dict(state="CLOSED"),
+            dict(headRefOid="other"),
+            dict(baseRefOid="other"),
+            dict(baseRefName="release"),
+            dict(headRefName="another"),
+            dict(author={"login": "other"}),
+            dict(headRepository={"nameWithOwner": "fork/vetkit"}),
+            dict(reviewRequests=["reviewer"]),
+            dict(reviewDecision="CHANGES_REQUESTED"),
+            dict(mergeable="UNKNOWN"),
+            dict(mergeStateStatus="BLOCKED"),
+            dict(isDraft=False),
+            dict(statusCheckRollup=[]),
+            dict(statusCheckRollup=checks[1:]),
+            dict(statusCheckRollup=checks + [{"state": "PENDING"}]),
             dict(statusCheckRollup=checks + [checks[0] | {"conclusion": "FAILURE"}]),
         ]:
             with self.subTest(change=change), self.assertRaises(SystemExit):
                 self.verify(**change)
-        self.threads["pageInfo"]["hasNextPage"] = True
+        self.page_info["hasNextPage"] = True
         with self.assertRaises(SystemExit):
             self.verify()
-        self.threads["pageInfo"]["hasNextPage"] = False
-        self.threads["nodes"].append({"isResolved": False})
+        self.page_info["hasNextPage"] = False
+        self.nodes.append({"isResolved": False})
         with self.assertRaises(SystemExit):
             self.verify()
 

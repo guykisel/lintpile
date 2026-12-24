@@ -1,14 +1,14 @@
 """Read-only Unity rule experiments on controlled fixtures and pinned Boss Room."""
 
 import argparse
-from collections import Counter
-from itertools import product
 import json
-from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
 import tomllib
+from collections import Counter
+from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from setup_corpus import CACHE, ROOT, validate
 
@@ -26,57 +26,108 @@ def one_edit(a, b):
         return False
     i = next((i for i, c in enumerate(a) if c != b[i]), len(a))
     if len(a) < len(b):
-        return a[i:] == b[i + 1:]
-    return (a[i + 1:] == b[i + 1:] or
-            (a[i:i + 2] == b[i:i + 2][::-1] and a[i + 2:] == b[i + 2:]))
+        return a[i:] == b[i + 1 :]
+    return a[i + 1 :] == b[i + 1 :] or (
+        a[i : i + 2] == b[i : i + 2][::-1] and a[i + 2 :] == b[i + 2 :]
+    )
 
 
 def suggest(word, catalog):
     if catalog is None or word in catalog or len(word) < 3:
         return None
     numbers = re.findall(r"[0-9]+", word)
-    matches = [key for key in catalog if one_edit(word, key)
-               and re.findall(r"[0-9]+", key) == numbers]
+    matches = [
+        key for key in catalog if one_edit(word, key) and re.findall(r"[0-9]+", key) == numbers
+    ]
     return matches[0] if len(matches) == 1 else None
 
 
 METHOD = {
     "kind": "method_declaration",
     "has": {"field": "name", "pattern": "$NAME"},
-    "inside": {"kind": "declaration_list", "inside": {
-        "kind": "class_declaration", "has": {"field": "name", "pattern": "$OWNER"},
-    }},
+    "inside": {
+        "kind": "declaration_list",
+        "inside": {
+            "kind": "class_declaration",
+            "has": {"field": "name", "pattern": "$OWNER"},
+        },
+    },
 }
 RULES = {
-    "flag": {"kind": "identifier", "inside": {
-        "any": [{"kind": "preproc_if"}, {"kind": "preproc_elif"}],
-        "field": "condition", "stopBy": "end",
-    }},
+    "flag": {
+        "kind": "identifier",
+        "inside": {
+            "any": [{"kind": "preproc_if"}, {"kind": "preproc_elif"}],
+            "field": "condition",
+            "stopBy": "end",
+        },
+    },
     "local": {"any": [{"kind": "preproc_define"}, {"kind": "preproc_undef"}]},
     "method": METHOD,
-    "eligible": {"all": [
-        METHOD,
-        {"has": {"field": "returns", "pattern": "void"}},
-        {"has": {"field": "parameters", "kind": "parameter_list",
-                 "not": {"has": {"kind": "parameter"}}}},
-        {"not": {"has": {"any": [
-            {"kind": "modifier", "not": {"any": [
-                {"pattern": {"context": f"class C {{ {access} void M() {{}} }}", "selector": "modifier"}}
-                for access in ("public", "private", "protected")
-            ]}},
-            {"kind": "type_parameter_list"}, {"kind": "explicit_interface_specifier"},
-        ]}}},
-    ]},
+    "eligible": {
+        "all": [
+            METHOD,
+            {"has": {"field": "returns", "pattern": "void"}},
+            {
+                "has": {
+                    "field": "parameters",
+                    "kind": "parameter_list",
+                    "not": {"has": {"kind": "parameter"}},
+                }
+            },
+            {
+                "not": {
+                    "has": {
+                        "any": [
+                            {
+                                "kind": "modifier",
+                                "not": {
+                                    "any": [
+                                        {
+                                            "pattern": {
+                                                "context": f"class C {{ {access} void M() {{}} }}",
+                                                "selector": "modifier",
+                                            }
+                                        }
+                                        for access in ("public", "private", "protected")
+                                    ]
+                                },
+                            },
+                            {"kind": "type_parameter_list"},
+                            {"kind": "explicit_interface_specifier"},
+                        ]
+                    }
+                }
+            },
+        ]
+    },
 }
 
 
 def scan(root, version, owners, catalog):
-    config = "\n---\n".join(json.dumps({
-        "id": key, "language": "CSharp", "rule": rule, "severity": "hint", "message": key,
-    }) for key, rule in RULES.items())
-    raw = subprocess.check_output([
-        "ast-grep", "scan", "--inline-rules", config, "--json=compact", ".",
-    ], cwd=root)
+    config = "\n---\n".join(
+        json.dumps(
+            {
+                "id": key,
+                "language": "CSharp",
+                "rule": rule,
+                "severity": "hint",
+                "message": key,
+            }
+        )
+        for key, rule in RULES.items()
+    )
+    raw = subprocess.check_output(
+        [
+            "ast-grep",
+            "scan",
+            "--inline-rules",
+            config,
+            "--json=compact",
+            ".",
+        ],
+        cwd=root,
+    )
     rows = json.loads(raw)
     local = {Path(r["file"]) for r in rows if r["ruleId"] == "local"}
     stats = Counter()
@@ -102,7 +153,9 @@ def scan(root, version, owners, catalog):
             receiver = (path.as_posix(), captures["OWNER"]["text"])
             if kind == "eligible" and version == VERSION and receiver in owners:
                 action = "implicit" if name["text"] == target else target
-                results.append((receiver[0], name["range"]["start"]["line"] + 1, name["text"], action))
+                results.append(
+                    (receiver[0], name["range"]["start"]["line"] + 1, name["text"], action)
+                )
     return stats, sorted(results)
 
 
@@ -162,8 +215,14 @@ class Derived : Unknown {{ public override void Update() {{}} }}
     owners = {("Host.cs", "Host"), ("Host.cs", "Derived")}
     stats, findings = scan(root, VERSION, owners, FLAGS)
     expect((stats["flag"], stats["method_names"], stats["eligible_names"]), (4, 10, 4))
-    expect(findings, [("Host.cs", 1, typo, "UNITY_EDITOR"), ("Host.cs", 6, "update", "Update"),
-                      ("Host.cs", 7, "OnDestroy", "implicit")])
+    expect(
+        findings,
+        [
+            ("Host.cs", 1, typo, "UNITY_EDITOR"),
+            ("Host.cs", 6, "update", "Update"),
+            ("Host.cs", 7, "OnDestroy", "implicit"),
+        ],
+    )
     expect(scan(root, "unknown", owners, FLAGS)[1], findings[:1])
     expect(scan(root, VERSION, set(), FLAGS)[1], findings[:1])
     expect(scan(root, VERSION, owners, FLAGS | {typo})[1], findings[1:])
@@ -183,8 +242,10 @@ def sample(root):
     expect(results, [(RUNNER, 24, "OnDestroy", "implicit"), (RUNNER, 81, "Update", "implicit")])
     print(pin["rev"], stats, results)
     with TemporaryDirectory() as temp:
-        for relative, before, after in [(RUNNER, b"void Update()", b"void update()"),
-                                        (GRAPHIC, b"UNITY_EDITOR", b"UNITY_EDITOr")]:
+        for relative, before, after in [
+            (RUNNER, b"void Update()", b"void update()"),
+            (GRAPHIC, b"UNITY_EDITOR", b"UNITY_EDITOr"),
+        ]:
             data = (root / relative).read_bytes()
             changed = data.replace(before, after, 1)
             if data == changed:
@@ -193,8 +254,14 @@ def sample(root):
             copy.parent.mkdir(parents=True, exist_ok=True)
             copy.write_bytes(changed)
         _, mutated = scan(Path(temp), VERSION, owners, FLAGS)
-        expect(mutated, [(RUNNER, 24, "OnDestroy", "implicit"), (RUNNER, 81, "update", "Update"),
-                         (GRAPHIC, 6, "UNITY_EDITOr", "UNITY_EDITOR")])
+        expect(
+            mutated,
+            [
+                (RUNNER, 24, "OnDestroy", "implicit"),
+                (RUNNER, 81, "update", "Update"),
+                (GRAPHIC, 6, "UNITY_EDITOr", "UNITY_EDITOR"),
+            ],
+        )
         print("mutated", mutated)
 
 
