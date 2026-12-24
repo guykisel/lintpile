@@ -48,6 +48,10 @@ run = "python -B scripts/probe_unity.py"
 [tasks.quick]
 run = [{ task = "check" }, "cargo fmt --all -- --check"]
 
+[tasks.finish-pr]
+description = "Check one reviewed Vetkit PR and optionally squash-merge it"
+run = "python -B scripts/finish_pr.py"
+
 [tasks.verify]
 description = "Run the required verification steps sequentially, stopping on failure"
 run = [
@@ -55,6 +59,7 @@ run = [
   { task = "test" },
   { task = "test-rules" },
   "python -B scripts/test_scan_repo.py",
+  "python -B scripts/test_finish_pr.py",
   { task = "lint" },
   { task = "vet" },
 ]
