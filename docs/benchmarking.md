@@ -118,6 +118,12 @@ The runner checks the file count and selected rule counts per target. Missing in
 
 | Source | Files | Observation on the pinned input |
 | --- | ---: | --- |
+| [Clang-Tidy C++ fixtures](https://github.com/llvm/llvm-project/tree/4587c4f81f6c17fa47e799a011e095488df420dd/clang-tools-extra/test/clang-tidy/checkers) | 2 | 18 empty catches across the empty-catch and catch-by-reference tests. |
+| [Exercism C#](https://github.com/exercism/csharp/tree/d7c5ba3c9ab8593cb0392126745d749fc99fa482/exercises/practice) | 18 | Seven NotImplementedException throws in six starters. The tests and example solutions contribute none. |
+| [Docker Official Images tests](https://github.com/docker-library/official-images/tree/9f247351003d1e580476c069a8586237c12d5be8/test/tests) | 3 | Four Bash trace commands, including one gated by DEBUG in spiped-basics. The embedded Dockerfile in the WordPress script contributes none. |
+| [Express examples](https://github.com/expressjs/express/tree/43fca52d28a422c8be48fd489cbd4f2d6152bab6/examples) | 25 | 32 console.log calls in JavaScript entry points. Logging a listening port is expected in a demo. |
+| [Exercism Lua](https://github.com/exercism/lua/tree/ea560cc6453b8db67111a10e3a3b955645dde4f7/exercises/practice/high-scores) | 3 | The high-scores starter has a TODO comment. The starter, tests and solution produce zero placeholder error findings. |
+| [Pallene compiler](https://github.com/pallene-lang/pallene/tree/b814ba20021a154be339896c94ade59dfcdcd1e5/src/pallene) | 27 | Two Lua placeholder errors, one in the parser and one in the intermediate representation generator. |
 | [Ruff fixtures](https://github.com/astral-sh/ruff/tree/0dfa810e9aad9a465596768b0211c31dd41d3e73/crates/ruff_linter/resources/test/fixtures) | 5 | Two breakpoints, two identity comprehensions and eight empty exception handlers. |
 | [Clippy UI cases](https://github.com/rust-lang/rust-clippy/tree/a1af8474b5fde655471f6bdebee735b89720b9d8/tests/ui) | 11 | Seventeen debug macros, three manual membership searches and six tautological assertions. |
 | [Rustlings](https://github.com/rust-lang/rustlings/tree/e636ebeffee74f77b0bb1d6efa6e3f530447fa51) | 95 + 95 | Five unfinished macros in exercises, zero in the corresponding solutions. |

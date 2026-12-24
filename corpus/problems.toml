@@ -1,6 +1,42 @@
 # Required, source-only inputs installed with scripts/setup_corpus.py --problems-only.
 
 [[targets]]
+name = "clang-catches"
+expect = { files = 2, rules = { "smells/cpp-empty-catch" = 18 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/clang-catches/clang-tools-extra/test/clang-tidy/checkers"
+
+[[targets]]
+name = "csharp-exercises"
+expect = { files = 18, rules = { "smells/csharp-not-implemented" = 7 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/csharp-exercises/exercises/practice"
+
+[[targets]]
+name = "docker-tracing"
+expect = { files = 3, rules = { "smells/bash-debug-trace" = 4 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/docker-tracing/test/tests"
+
+[[targets]]
+name = "express-examples"
+expect = { files = 25, rules = { "smells/js-console-log" = 32 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/express-examples/examples"
+
+[[targets]]
+name = "lua-high-scores"
+expect = { files = 3, rules = { "smells/lua-todo-error" = 0 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/lua-high-scores/exercises/practice/high-scores"
+
+[[targets]]
+name = "pallene-lua"
+expect = { files = 27, rules = { "smells/lua-todo-error" = 2 } }
+kind = "local"
+path = "${HOME}/.vetkit-corpus/source-v1/pallene-lua/src/pallene"
+
+[[targets]]
 name = "ruff-cases"
 expect = { files = 5, rules = { "smells/python-breakpoint" = 2, "smells/python-identity-comprehension" = 2, "smells/python-empty-except" = 8 } }
 kind = "local"
