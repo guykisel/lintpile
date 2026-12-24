@@ -29,16 +29,20 @@ pub enum Enforcement {
     Shadow,
 }
 
-/// Coverage of selected source files subject to the workspace text read limit.
+/// Mutually exclusive reasons selected source files lacked usable text.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct SourceCoverage {
     pub over_limit: usize,
+    #[serde(default)]
+    pub binary: usize,
+    #[serde(default)]
+    pub invalid_utf8: usize,
     pub max_text_read_bytes: u64,
 }
 
 impl SourceCoverage {
     pub fn incomplete(self) -> bool {
-        self.over_limit != 0
+        self.over_limit != 0 || self.binary != 0 || self.invalid_utf8 != 0
     }
 }
 

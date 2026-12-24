@@ -31,12 +31,21 @@ pub fn analysis_key(config: &VetkitConfig, linters: &[Box<dyn Linter>]) -> Strin
     hasher.finalize().to_hex().to_string()
 }
 
-const CACHE_SCHEMA_VERSION: u32 = 1;
+const CACHE_SCHEMA_VERSION: u32 = 2;
+
+/// Preserve the original text classification without decoding cache hits again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextState {
+    Available,
+    OverLimit,
+    Binary,
+    InvalidUtf8,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CachedFileEntry {
     pub content_hash: String,
-    pub is_binary: bool,
+    pub text_state: TextState,
     pub size: usize,
     pub diagnostics: Vec<Diagnostic>,
     pub suppressed_count: usize,
@@ -118,6 +127,7 @@ impl DiskCache {
         rel_path: &Utf8Path,
         content_hash: String,
         summary: &WorkspaceFileSummary,
+        text_state: TextState,
         diagnostics: Vec<Diagnostic>,
         suppressed_count: usize,
     ) {
@@ -126,7 +136,7 @@ impl DiskCache {
             key,
             CachedFileEntry {
                 content_hash,
-                is_binary: summary.is_binary,
+                text_state,
                 size: summary.size,
                 diagnostics,
                 suppressed_count,

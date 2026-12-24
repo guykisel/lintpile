@@ -17,10 +17,11 @@ use vetkit_core::{
     Baseline, Diagnostic, FileContext, FileMetadata, Linter, OsReadOnlyFs, PathFilter,
     RuleMetadata, SuppressionIndex, VetkitConfig, WorkspaceContext, WorkspaceFileSummary,
 };
-use vetkit_telemetry::{FileTiming, RunMetrics};
+use vetkit_telemetry::{FileTiming, RunMetrics, SourceCoverage};
 use vetkit_vcs::{ChangeScope, VcsProvider};
 
 use crate::autofix::{FixAction, FixNotice, DEFAULT_MAX_FIX_PASSES};
+use crate::cache::TextState;
 
 /// Options controlling a single vetkit execution pass.
 #[derive(Debug, Clone)]
@@ -230,17 +231,7 @@ impl Engine {
             }
         }
 
-        metrics.source_coverage.max_text_read_bytes = config.workspace.max_text_read_bytes;
-        metrics.source_coverage.over_limit = file_outputs
-            .iter()
-            .filter(|out| {
-                out.skipped_large
-                    && self
-                        .linters
-                        .iter()
-                        .any(|linter| linter.expects_source(&out.summary.rel_path, config))
-            })
-            .count();
+        metrics.source_coverage = self.source_coverage(&file_outputs, config);
         let (mut all_diagnostics, ws_summaries, fix_candidates) =
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
@@ -311,7 +302,6 @@ impl Engine {
                 loaded_cache,
                 next_cache,
                 file_start,
-                skipped_large,
             ) {
                 return Ok(hit);
             }
@@ -323,9 +313,16 @@ impl Engine {
             bytes,
             metadata.clone(),
         );
-        if skipped_large {
+        let text_state = if skipped_large {
             ctx.is_binary = true;
-        }
+            TextState::OverLimit
+        } else if ctx.is_binary {
+            TextState::Binary
+        } else if ctx.text.is_none() {
+            TextState::InvalidUtf8
+        } else {
+            TextState::Available
+        };
         let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
         let (kept, suppressed_count) = filter_diagnostics(raw_diags, config, suppressions.as_ref());
@@ -344,6 +341,7 @@ impl Engine {
                     rel_path,
                     content_hash.clone(),
                     &summary,
+                    text_state,
                     kept.clone(),
                     suppressed_count,
                 );
@@ -358,8 +356,35 @@ impl Engine {
             content_hash,
             has_applicable_fix,
             cache_hit: false,
-            skipped_large,
+            text_state,
         })
+    }
+
+    fn source_coverage(
+        &self,
+        outputs: &[FileAnalysisOutput],
+        config: &VetkitConfig,
+    ) -> SourceCoverage {
+        let mut coverage = SourceCoverage {
+            max_text_read_bytes: config.workspace.max_text_read_bytes,
+            ..SourceCoverage::default()
+        };
+        for out in outputs {
+            let count = match out.text_state {
+                TextState::Available => continue,
+                TextState::OverLimit => &mut coverage.over_limit,
+                TextState::Binary => &mut coverage.binary,
+                TextState::InvalidUtf8 => &mut coverage.invalid_utf8,
+            };
+            if self
+                .linters
+                .iter()
+                .any(|linter| linter.expects_source(&out.summary.rel_path, config))
+            {
+                *count += 1;
+            }
+        }
+        coverage
     }
 
     fn run_file_linters(
@@ -429,7 +454,6 @@ fn read_file_guarded(
     fs::read(abs_path).with_context(|| format!("cannot read {abs_path}"))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lookup_cache_hit(
     abs_path: &Utf8Path,
     rel_path: &Utf8Path,
@@ -438,13 +462,12 @@ fn lookup_cache_hit(
     loaded_cache: &cache::DiskCache,
     next_cache: &Mutex<cache::DiskCache>,
     file_start: Instant,
-    skipped_large: bool,
 ) -> Option<FileAnalysisOutput> {
     let cached = loaded_cache.get(rel_path, content_hash)?;
     let summary = WorkspaceFileSummary {
         abs_path: abs_path.to_path_buf(),
         rel_path: rel_path.to_path_buf(),
-        is_binary: cached.is_binary,
+        is_binary: matches!(cached.text_state, TextState::Binary | TextState::OverLimit),
         size: cached.size,
         metadata: metadata.clone(),
     };
@@ -453,6 +476,7 @@ fn lookup_cache_hit(
             rel_path,
             content_hash.to_string(),
             &summary,
+            cached.text_state,
             cached.diagnostics.clone(),
             cached.suppressed_count,
         );
@@ -465,7 +489,7 @@ fn lookup_cache_hit(
         content_hash: content_hash.to_owned(),
         has_applicable_fix: cached.diagnostics.iter().any(|d| d.fix.is_some()),
         cache_hit: true,
-        skipped_large,
+        text_state: cached.text_state,
     })
 }
 
@@ -526,7 +550,7 @@ fn aggregate_file_outputs(
         metrics.files_scanned += 1;
         metrics.bytes_read += out.summary.size as u64;
         metrics.files_skipped_binary += usize::from(out.summary.is_binary);
-        metrics.files_skipped_large += usize::from(out.skipped_large);
+        metrics.files_skipped_large += usize::from(out.text_state == TextState::OverLimit);
         if out.cache_hit {
             metrics.cache_hits += 1;
         } else {
@@ -605,7 +629,7 @@ struct FileAnalysisOutput {
     content_hash: String,
     has_applicable_fix: bool,
     cache_hit: bool,
-    skipped_large: bool,
+    text_state: TextState,
 }
 
 /// Keep graph inputs separate from files counted, cached or offered to the fixer.
