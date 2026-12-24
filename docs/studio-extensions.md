@@ -36,7 +36,7 @@ vetkit:
   confidence: high
 ```
 
-Observed with the current debug CLI and JSON output using the default policy:
+With the default optional-directory policy, the debug CLI produced these results. To require the studio layer, restrict replacements or inspect the winning source, see [rule loading](rule-authoring.md).
 
 | Experiment | Finding | Exit |
 |---|---|---|

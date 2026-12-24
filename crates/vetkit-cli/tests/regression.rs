@@ -864,3 +864,6 @@ fn baseline_follows_a_line_shift_but_rejects_the_same_count_in_another_file() {
 
 #[path = "regression/rule_audit.rs"]
 mod rule_audit;
+
+#[path = "regression/pack_policy.rs"]
+mod pack_policy;

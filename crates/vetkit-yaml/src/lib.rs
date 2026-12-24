@@ -16,7 +16,7 @@ use tracing::{debug, warn};
 use vetkit_core::{
     collect_files_recursive, targets_satisfy, Confidence, Diagnostic, FileContext, Fix, FixSafety,
     Hint, Linter, Location, PathFilter, RuleCategory, RuleMetadata, Severity, Span, TextEdit,
-    VetkitConfig, WorkspaceContext,
+    VetkitConfig, WorkspaceContext, YamlLinterConfig,
 };
 
 pub const LINTER_NAME: &str = "yaml";
@@ -229,6 +229,17 @@ fn yaml_paths(abs_dir: &Utf8Path) -> Result<Vec<std::path::PathBuf>> {
     Ok(yaml_files)
 }
 
+fn check_overrides(rules: &BTreeMap<String, CompiledYamlRule>, allowed: &[String]) -> Result<()> {
+    for (id, rule) in rules {
+        anyhow::ensure!(
+            rule.origins.len() == 1 || allowed.contains(id),
+            "override of '{id}' is not in linters.yaml.allowed_overrides (sources: {})",
+            rule.origins.join(", ")
+        );
+    }
+    Ok(())
+}
+
 impl YamlRuleLinter {
     /// Loads embedded built-in YAML rules (when `use_builtins` is true) plus any on-disk `.yaml`/`.yml`
     /// rules from directories or individual files. Later sources override earlier IDs.
@@ -237,11 +248,29 @@ impl YamlRuleLinter {
         use_builtins: bool,
         rule_dirs: &[Utf8PathBuf],
     ) -> Result<Self> {
+        Self::load_configured(
+            root,
+            &YamlLinterConfig {
+                use_builtins,
+                rule_dirs: rule_dirs.to_vec(),
+                ..YamlLinterConfig::default()
+            },
+        )
+    }
+
+    /// Load layers in order, checking required packs before any cached results can be used.
+    pub fn load_configured(root: &Utf8Path, config: &YamlLinterConfig) -> Result<Self> {
+        for dir in &config.required_rule_dirs {
+            anyhow::ensure!(
+                config.enabled && !dir.as_str().is_empty() && config.rule_dirs.contains(dir),
+                "required YAML rule directory '{dir}' must be in rule_dirs with YAML enabled"
+            );
+        }
         let globals = GlobalRules::default();
         let mut by_id: BTreeMap<String, CompiledYamlRule> = BTreeMap::new();
 
         let mut inputs = blake3::Hasher::new();
-        if use_builtins {
+        if config.use_builtins {
             for (name, content) in BUILTIN_RULE_FILES
                 .iter()
                 .chain(vetkit_unreal_rules::RULE_FILES)
@@ -261,13 +290,18 @@ impl YamlRuleLinter {
             }
         }
 
-        for dir in rule_dirs {
+        for dir in &config.rule_dirs {
             let abs_dir = if dir.is_absolute() {
                 dir.clone()
             } else {
                 root.join(dir)
             };
-            if !abs_dir.exists() {
+            let required = config.required_rule_dirs.contains(dir);
+            anyhow::ensure!(
+                !required || abs_dir.is_dir(),
+                "missing required YAML rule directory '{dir}'"
+            );
+            if !required && !abs_dir.exists() {
                 debug!(dir = %abs_dir, "YAML rule directory does not exist; skipping");
                 continue;
             }
@@ -303,8 +337,15 @@ impl YamlRuleLinter {
                     by_id.insert(rule.config.id.clone(), rule);
                 }
             }
+            anyhow::ensure!(
+                !required || !local_ids.is_empty(),
+                "required YAML rule directory '{dir}' contains no rules"
+            );
         }
 
+        if let Some(allowed) = &config.allowed_overrides {
+            check_overrides(&by_id, allowed)?;
+        }
         Ok(Self {
             source_hash: inputs.finalize().to_hex().to_string(),
             rules: by_id.into_values().collect(),

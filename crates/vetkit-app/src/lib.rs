@@ -383,7 +383,8 @@ where
     let cfg_arg = &cli.rules;
     let build_linters = &|root: &Utf8Path, cfg: &VetkitConfig| {
         let linters = build_linters(root, cfg)?;
-        let requested_yaml = !cfg_arg.rule_dir.is_empty()
+        let requested_yaml = !cfg.linters.yaml.required_rule_dirs.is_empty()
+            || !cfg_arg.rule_dir.is_empty()
             || !cfg_arg.rule.is_empty()
             || cfg_arg.no_builtin_rules
             || env::var_os("VETKIT_RULE_DIRS").is_some_and(|paths| !paths.is_empty());
@@ -549,10 +550,32 @@ where
     let Some(rule) = engine.all_rules().into_iter().find(|r| r.id == rule_id) else {
         bail!("unknown rule `{rule_id}` (run `rules` to list registered rule IDs)");
     };
+    let effective = cfg
+        .effective_severity(&rule.id, rule.default_severity)
+        .map_or("off", Severity::as_str);
+    let origins = engine
+        .linters()
+        .iter()
+        .filter(|linter| linter.name() == rule.linter)
+        .flat_map(|linter| linter.audit_rules(&[]))
+        .find(|audit| audit.id == rule.id)
+        .map_or_default(|audit| audit.origins);
     match format {
-        SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&rule)?),
+        SimpleFormat::Json => {
+            let mut report = serde_json::to_value(&rule)?;
+            report["effective_severity"] = effective.into();
+            report["origins"] = serde_json::json!(origins);
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
         SimpleFormat::Human => {
             println!("Rule:        {}", rule.id);
+            println!("Effective:   {effective}");
+            if let Some((winner, earlier)) = origins.split_last() {
+                println!("Source:      {winner}");
+                for origin in earlier {
+                    println!("Replaces:    {origin}");
+                }
+            }
             println!("Name:        {}", rule.name);
             println!("Linter:      {}", rule.linter);
             println!("Category:    {}", rule.category.as_str());
