@@ -47,7 +47,7 @@ Keep line 3 blank when removing Compile. The [element reference](https://dev.epi
 | false | true | Yes | Exit 0 |
 | Removed | false | No | Exit 1 at 4:1 |
 
-Both failures reported `unreal/buildgraph-undefined-ref`. Test that a false node behaves like an omitted node for both producers and consumers. If a condition cannot be evaluated, retain that uncertainty when checking references.
+Both exit-1 cases reported `unreal/buildgraph-undefined-ref`. The table records the original behavior. The validator now skips subtrees with a literal false `If` (case-insensitive, ignoring surrounding whitespace), including nested tag producers. The third case now reports the missing dependency and the fourth stays quiet. Other expressions still participate in the raw graph. A clean result cannot establish coverage for a specific invocation.
 
 ### Resolve the graph for one invocation
 
