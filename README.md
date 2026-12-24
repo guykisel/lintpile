@@ -52,6 +52,8 @@ vetkit check --no-cache --format sarif --output results.sarif
 vetkit check --write-baseline .vetkit-baseline.json
 vetkit check --baseline .vetkit-baseline.json
 vetkit fix --dry-run
+vetkit fix --diff
+vetkit fix --dry-run --format agent
 ```
 
 When you select a module manifest, architecture checks include unchanged manifests and report cycles and boundaries involving the selection. Git staged checks use index blobs for both sets of files and working-tree policy. Staged writes and mixed VCS and explicit path scopes are refused. Keep a full scan in CI for other workspace checks. Perforce changed and staged checks read opened workspace files. Perforce `--since N` selects paths submitted after changelist N and checks their local contents. See the [local P4 smoke test and limits](docs/large-workspaces.md#repeatable-local-p4-test). Lore still needs live integration testing.
@@ -60,7 +62,9 @@ For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line
 
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 2 baselines track duplicate occurrences and accept version 1 input.
 
-`fix --dry-run` counts prospective changes. Use `fix` on reviewed paths and inspect the diff. Unsafe edits require `--unsafe-fixes`. Validation applies per file and does not roll back earlier files on a later failure.
+`fix --dry-run` counts prospective edits. `fix --diff` implies a dry run and prints a unified patch on stdout, with notices on stderr. Review the patch before running `fix` on the same paths. Unsafe edits require `--unsafe-fixes` for both preview and application.
+
+`fix --dry-run --format agent` returns `vetkit.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 
 ## Source coverage and CI
 
