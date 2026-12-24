@@ -1,4 +1,7 @@
 // vetkit-ignore-file[files/no-absolute-paths]: this file implements and unit-tests absolute path detection
+mod file_kind;
+
+use file_kind::FileKind;
 use std::collections::BTreeMap;
 
 use vetkit_core::{
@@ -27,13 +30,6 @@ const WINDOWS_RESERVED_NAMES: &[&str] = &[
 ];
 
 const WINDOWS_INVALID_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
-
-const NON_EXECUTABLE_EXTENSIONS: &[&str] = &[
-    "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "cs", "ts", "tsx", "js", "jsx",
-    "json", "toml", "yaml", "yml", "xml", "ini", "cfg", "md", "txt", "uasset", "umap", "uplugin",
-    "uproject", "unity", "prefab", "meta", "tscn", "tres", "png", "jpg", "jpeg", "tga", "dds",
-    "wav", "ogg",
-];
 
 /// First-party file hygiene & security linter: encodings, BOM, line endings, whitespace,
 /// hardcoded absolute paths, cross-platform paths/case-collisions, Trojan Source `BiDi` / Unicode
@@ -73,17 +69,11 @@ fn rule_meta(
 
 impl Linter for FilesLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &VetkitConfig) -> bool {
-        const TEXT_EXTENSIONS: &[&str] = &[
-            "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "cs", "ts", "tsx", "js",
-            "jsx", "json", "toml", "yaml", "yml", "xml", "ini", "cfg", "md", "txt", "uplugin",
-            "uproject", "tscn", "tres", "py", "gd", "gml", "bff", "sh", "ps1", "lua",
-        ];
         config.linters.files.enabled
-            && path.extension().is_some_and(|ext| {
-                TEXT_EXTENSIONS
-                    .iter()
-                    .any(|known| ext.eq_ignore_ascii_case(known))
-            })
+            && matches!(
+                path.extension().and_then(FileKind::from_extension),
+                Some(FileKind::Text | FileKind::Script)
+            )
     }
 
     fn name(&self) -> &str {
@@ -241,10 +231,10 @@ impl Linter for FilesLinter {
 
         if cfg.check_unexpected_executable && ctx.metadata.is_executable {
             if let Some(ext) = ctx.extension() {
-                if NON_EXECUTABLE_EXTENSIONS
-                    .iter()
-                    .any(|e| e.eq_ignore_ascii_case(ext))
-                {
+                if matches!(
+                    FileKind::from_extension(ext),
+                    Some(FileKind::Text | FileKind::Asset)
+                ) {
                     diags.push(
                         Diagnostic::new(
                             RULE_NO_UNEXPECTED_EXECUTABLE,

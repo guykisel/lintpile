@@ -17,7 +17,7 @@ exclude = [
   "target/**",
   ".git/**",
   "schemas/**",
-  "crates/vetkit-yaml/rules/**/tests/**",
+  "crates/*/rules/**/tests/**",
   "**/fixtures/**",
 ]
 
@@ -35,7 +35,7 @@ max_file_size_bytes = 10485760
 [linters.yaml]
 enabled = true
 use_builtins = true
-rule_dirs = ["crates/vetkit-yaml/rules"]
+rule_dirs = ["crates/vetkit-yaml/rules", "crates/vetkit-unreal/rules", "crates/vetkit-cli/rules"]
 
 [linters.arch]
 enabled = true

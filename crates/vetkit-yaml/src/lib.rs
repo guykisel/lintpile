@@ -57,10 +57,6 @@ const BUILTIN_RULE_FILES: &[(&str, &str)] = &[
         "ai-smells/lua-smells.yaml",
         include_str!("../rules/ai-smells/lua-smells.yaml"),
     ),
-    (
-        "unreal/unreal-cpp.yaml",
-        include_str!("../rules/unreal/unreal-cpp.yaml"),
-    ),
 ];
 
 /// Common AI-generated code omission/truncation markers that accidentally get pasted into commits.
@@ -246,7 +242,10 @@ impl YamlRuleLinter {
 
         let mut inputs = blake3::Hasher::new();
         if use_builtins {
-            for (name, content) in BUILTIN_RULE_FILES {
+            for (name, content) in BUILTIN_RULE_FILES
+                .iter()
+                .chain(vetkit_unreal_rules::RULE_FILES)
+            {
                 inputs.update(blake3::hash(content.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(content, &globals)
                     .with_context(|| format!("failed to parse embedded built-in rule `{name}`"))?;
@@ -804,6 +803,16 @@ vetkit:
         assert_eq!(fix.safety, FixSafety::Safe);
         assert_eq!(fix.edits[0].replacement, "42");
         assert!(diags[0].hint.is_some());
+    }
+
+    #[test]
+    fn standalone_builtins_include_unreal_but_exclude_repository_policy() {
+        let linter = YamlRuleLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
+        let rules = linter.rules();
+        assert!(rules
+            .iter()
+            .any(|r| r.id == "unreal/cpp-tick-synchronous-load"));
+        assert!(!rules.iter().any(|r| r.id.starts_with("project/")));
     }
 
     #[test]

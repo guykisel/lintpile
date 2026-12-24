@@ -9,6 +9,7 @@ members = [
     "crates/vetkit-yaml",
     "crates/vetkit-arch",
     "crates/vetkit-unreal",
+    "crates/vetkit-unreal/rules",
     "crates/vetkit-engine",
     "crates/vetkit-app",
     "crates/vetkit-cli",
@@ -80,6 +81,7 @@ vetkit-output = { version = "0.1.0", path = "crates/vetkit-output" }
 vetkit-files = { version = "0.1.0", path = "crates/vetkit-files" }
 vetkit-yaml = { version = "0.1.0", path = "crates/vetkit-yaml" }
 vetkit-arch = { version = "0.1.0", path = "crates/vetkit-arch" }
+vetkit-unreal-rules = { version = "0.1.0", path = "crates/vetkit-unreal/rules" }
 vetkit-unreal = { version = "0.1.0", path = "crates/vetkit-unreal" }
 vetkit-engine = { version = "0.1.0", path = "crates/vetkit-engine" }
 vetkit-app = { version = "0.1.0", path = "crates/vetkit-app" }
