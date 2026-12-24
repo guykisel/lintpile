@@ -1,12 +1,12 @@
 """Sync a Git sample into a dedicated cache and run the local Vetkit CLI."""
 
 import argparse
-from hashlib import sha256
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from hashlib import sha256
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
@@ -17,8 +17,14 @@ def repository(value: str) -> str:
     if re.fullmatch(r"[\w-]+/[\w.-]+", value) and value.split("/")[1] not in {".", ".."}:
         return f"https://github.com/{value.removesuffix('.git')}.git"
     url = urlsplit(value)
-    if (url.scheme == "https" and url.hostname and url.path.strip("/")
-            and url.username is None and not url.query and not url.fragment):
+    if (
+        url.scheme == "https"
+        and url.hostname
+        and url.path.strip("/")
+        and url.username is None
+        and not url.query
+        and not url.fragment
+    ):
         return value
     raise argparse.ArgumentTypeError("Use owner/repo or an HTTPS Git URL without credentials")
 
@@ -26,8 +32,9 @@ def repository(value: str) -> str:
 def fetch(root: Path, ref: str) -> str:
     if not ref or ref.startswith(("-", "+", "^")) or any(c in ref for c in ":*"):
         raise ValueError("Expected a single Git branch, tag or commit")
-    git(root, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules",
-        "origin", ref)
+    git(
+        root, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "origin", ref
+    )
     revision = git(root, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
     git(root, "checkout", "--quiet", "--detach", revision)
     return revision
@@ -59,14 +66,18 @@ def sync(cache: Path, url: str, ref: str) -> tuple[Path, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", type=repository, help="GitHub owner/repo or HTTPS Git URL")
-    parser.add_argument("--ref", default="HEAD", help="Branch, tag or commit (default: remote HEAD)")
-    parser.add_argument("--format", choices=["human", "json", "agent", "sarif", "github"],
-                        default="human")
+    parser.add_argument(
+        "--ref", default="HEAD", help="Branch, tag or commit (default: remote HEAD)"
+    )
+    parser.add_argument(
+        "--format", choices=["human", "json", "agent", "sarif", "github"], default="human"
+    )
     parser.add_argument("--strict", action="store_true", help="Apply Vetkit's failure policy")
     args = parser.parse_args()
     try:
-        subprocess.run(["cargo", "build", "--quiet", "--locked", "-p", "vetkit-cli"],
-                       cwd=ROOT, check=True)
+        subprocess.run(
+            ["cargo", "build", "--quiet", "--locked", "-p", "vetkit-cli"], cwd=ROOT, check=True
+        )
         target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
         exe = target / "debug" / ("vetkit.exe" if os.name == "nt" else "vetkit")
         root, revision = sync(CACHE.parent / "repos-v1", args.repo, args.ref)
