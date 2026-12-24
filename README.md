@@ -4,6 +4,10 @@ Vetkit is a Rust static analysis framework for repositories that need a portable
 
 ## Quick start
 
+Download a binary from [GitHub Releases](https://github.com/guykisel/vetkit/releases) for Windows, Linux or macOS. See [distribution](docs/vendoring-and-distribution.md#github-releases) for architectures, checksums and release instructions.
+
+### Build from source
+
 Install Git, [mise](https://mise.jdx.dev/) and the native compiler toolchain for Rust and tree-sitter. On Windows use the MSVC C++ build tools. Review [mise tasks](mise.toml) before trusting the checkout.
 
 ```powershell
@@ -31,6 +35,8 @@ All four packs are enabled in the default build. See [architecture](docs/archite
 
 Run `vetkit context` in the project root to see the host OS and architecture, selected VCS, engine evidence and effective targets as JSON. Explicit targets win. Set `workspace.detect_targets = false` to disable engine discovery, or set `workspace.vcs` independently. See [project discovery](docs/architecture.md#project-discovery) and the [source samples](docs/benchmarking.md#source-samples).
 
+Load [extra YAML rules](docs/rule-authoring.md#loading-extra-rules) with `vetkit check --rule-dir team-rules --rule custom.yaml`. Set `VETKIT_RULE_DIRS` for shared directories or `VETKIT_CONFIG` to select a project configuration.
+
 From a checkout run `mise exec -- cargo run --locked -q -p vetkit-cli -- check --no-cache --format agent`. With the built executable on PATH use the shorter form.
 
 ```powershell
@@ -52,6 +58,10 @@ For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](vetkit.toml) and [generated schema](schemas/vetkit.config.schema.json). Unknown configuration fields fail loading. Version 2 baselines track duplicate occurrences and accept version 1 input.
 
 `fix --dry-run` counts prospective changes. Use `fix` on reviewed paths and inspect the diff. Unsafe edits require `--unsafe-fixes`. Validation applies per file and does not roll back earlier files on a later failure.
+
+## License
+
+Vetkit is available under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE), at your option. Unless explicitly stated otherwise, contributions are offered under these same terms. Third-party components retain their own licenses.
 
 ## Contributor guides
 
