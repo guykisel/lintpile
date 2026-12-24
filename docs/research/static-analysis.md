@@ -2,6 +2,10 @@
 
 Start with two questions. Can the validator tell whether a BuildGraph node runs? Can a structural rule tell whether a C++ literal exceeds a studio threshold? Both need value interpretation, but their languages and evidence differ. Test each in its own pack before sharing code.
 
+## Evidence check
+
+**Reproduced on Windows.** The original revision `5b9bee1` is an ancestor of `0c5df64`. The intervening Perforce change left the YAML and Unreal packs, fixtures and dependency lock unchanged. On that target the four BuildGraph cases and seven C++ probes below produced the same exit codes and matching lines. The Git regression `scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings` also passed. Comparison with Unreal's own preprocessor remains unverified because the probes used only the Vetkit CLI.
+
 ## Establish the active graph
 
 The [inactive node probe](../game-ci-research.md#inactive-node-probe) produced both a missed dependency and an erroneous warning. Start with literal conditions. For each target, classify a node as active, inactive or unresolved. An unresolved producer could satisfy a requirement. Preserve that gap instead of declaring the reference missing. Compare active nodes and required edges with Unreal's preprocessed output for each invocation before extending this to macros or platform sets.
