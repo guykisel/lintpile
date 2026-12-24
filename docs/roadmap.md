@@ -82,7 +82,7 @@ See [CI and toolchain research](ci-toolchains.md) for Jenkins, GitHub Actions, T
 The [studio extension design](studio-extensions.md) covers private packs, VCS providers, reporters and optional upstream contribution. The [engine tools and console preflight review](engine-tools-and-consoles.md) identifies import formats, public checks and studio-only validation.
 
 - [ ] Verify clean, offline release builds, runtime dependencies, license notices, checksums and binary-only operation.
-- [ ] Put embedded YAML in a distributable crate and verify extracted archives in dependency order before registry publication.
+- [ ] Verify extracted archives, including the embedded YAML sources, in dependency order before registry publication.
 - [ ] Validate Perforce mappings and Lore paths against studio fixtures. Check editor and CI integrations against versioned output examples.
 
 ## 6. Additional engines and languages

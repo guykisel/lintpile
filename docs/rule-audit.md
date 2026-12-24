@@ -61,7 +61,7 @@ The updated `test-rules` rejects this example at line 2. It masks directive text
 
 ### Identical syntax can evaluate differently
 
-The [Python assertion rule](../rules/ai-smells/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. Review repeated expression captures used to claim semantic equality, particularly calls and property access. Avoid automatic rewrites.
+The [Python assertion rule](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. Review repeated expression captures used to claim semantic equality, particularly calls and property access. Avoid automatic rewrites.
 
 ## Review a proposed rule
 

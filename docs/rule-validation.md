@@ -49,4 +49,4 @@ def f(breakpoint):
     breakpoint()
 ```
 
-The current [structural pattern](../rules/ai-smells/python-smells.yaml) sees a call with the expected spelling. It cannot establish that Python resolves it to the builtin. A follow-up should preserve true positives outside the function and check nested scopes before relaxing the rule. This is a targeted experiment, with no population accuracy estimate.
+The current [structural pattern](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) sees a call with the expected spelling. It cannot establish that Python resolves it to the builtin. A follow-up should preserve true positives outside the function and check nested scopes before relaxing the rule. This is a targeted experiment, with no population accuracy estimate.

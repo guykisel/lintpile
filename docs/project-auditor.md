@@ -69,7 +69,7 @@ vetkit:
 
 The matcher found one site in 438 implementation files, the editor-only Orion warning. It accepted direct, inline and component callbacks and rejected startup, comments, an unrelated parameter named `Tick`, logging outside a range loop and two nested lambda variants. It also flagged an `if (first)` guard. This unresolved case and the limited sample are reasons to leave it disabled. An immediately invoked lambda could also be missed.
 
-The same controls exposed a problem in the [existing synchronous load rule](../rules/unreal/unreal-cpp.yaml). Test these reduced examples with the built-in rules enabled. The engine should distinguish a parameter from the function name, and deferred work from a direct call.
+The same controls exposed a problem in the [existing synchronous load rule](../crates/vetkit-yaml/rules/unreal/unreal-cpp.yaml). Test these reduced examples with the built-in rules enabled. The engine should distinguish a parameter from the function name, and deferred work from a direct call.
 
 ```cpp
 void AProbe::Other(int Tick) { LoadObject<UTexture>(nullptr, TEXT("x")); }

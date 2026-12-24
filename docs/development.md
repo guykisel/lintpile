@@ -63,9 +63,9 @@ Review [layer boundaries](architecture.md) manually for optional, renamed and ta
 ## Adding rules and standalone linters
 
 ### Adding a Tier 1 Declarative YAML Rule (Preferred for Structural Multi-Language Patterns)
-1. Follow the [rule authoring guide](rule-authoring.md). Add or edit a rule file under `rules/<pack>/<lang>.yaml`.
+1. Follow the [rule authoring guide](rule-authoring.md). Add or edit a rule file under `crates/vetkit-yaml/rules/<pack>/<lang>.yaml`.
 2. If adding a new built-in YAML file, register it in `BUILTIN_RULE_FILES` in `crates/vetkit-yaml/src/lib.rs` so single-binary vendored builds include it automatically.
-3. Add inline `ruleid: <id>` and `ok: <id>` fixtures (and optional `.fixed.<ext>` golden file) under `rules/<pack>/tests/`.
+3. Add inline `ruleid: <id>` and `ok: <id>` fixtures (and optional `.fixed.<ext>` golden file) under `crates/vetkit-yaml/rules/<pack>/tests/`.
 4. Run `mise run test-rules` and `mise run vet`.
 
 ### Adding a Tier 2 Native Rust Linter Pack (Publishable Standalone + Bundled in `vetkit`)
