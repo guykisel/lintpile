@@ -46,7 +46,7 @@ Keep product-specific behavior in adapters. Share policy across them when the un
 
 ## Make results trustworthy
 
-- Prefer maintained format readers or declarative schemas when they preserve the required version coverage, resource limits and diagnostics. Name the format changes that control parsing and test them against independent fixtures. See [parsing versioned files](quality-standards.md#parsing-versioned-files).
+- Across engines, prefer a maintained format reader that meets the rule's version, resource and diagnostic needs. Default to `binrw` for custom byte-aligned records and bounded binary headers. Choose a specialist when the layout or input requires it. Justify handwritten parsing with a concrete gap or measurements. See [choosing a binary reader](quality-standards.md#choosing-a-binary-reader).
 - Separate findings, coverage and enforcement. Show skipped inputs and unavailable capabilities even when policy passes.
 - Identify the snapshot, relevant configuration, versions and target so someone can reproduce a result. Disclose when settings and analyzed files come from different snapshots.
 - Explain the evidence, impact and remedy to people. Give editors, agents and CI stable identifiers and versioned structured output. Plan migrations for incompatible changes.
