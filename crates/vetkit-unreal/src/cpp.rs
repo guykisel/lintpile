@@ -439,7 +439,17 @@ fn loader_argument<'a>(node: tree_sitter::Node<'a>, text: &str) -> Option<tree_s
     argument(args, index)
 }
 
-fn is_game_literal(mut node: tree_sitter::Node<'_>, text: &str) -> bool {
+fn strip_parentheses(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    while node.kind() == "parenthesized_expression" {
+        node = argument(node, 0)?;
+    }
+    Some(node)
+}
+
+fn is_game_literal(node: tree_sitter::Node<'_>, text: &str) -> bool {
+    let Some(mut node) = strip_parentheses(node) else {
+        return false;
+    };
     if node.kind() == "call_expression" {
         let Some(function) = node.child_by_field_name("function") else {
             return false;
@@ -450,6 +460,7 @@ fn is_game_literal(mut node: tree_sitter::Node<'_>, text: &str) -> bool {
         let Some(inner) = node
             .child_by_field_name("arguments")
             .and_then(|args| argument(args, 0))
+            .and_then(strip_parentheses)
         else {
             return false;
         };

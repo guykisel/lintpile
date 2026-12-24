@@ -482,7 +482,9 @@ impl Linter for YamlRuleLinter {
     }
 
     fn expects_source(&self, path: &Utf8Path, config: &VetkitConfig) -> bool {
-        config.linters.yaml.enabled && SupportLang::from_path(path.as_std_path()).is_some()
+        // Without bytes we cannot rule out a supported interpreter shebang.
+        config.linters.yaml.enabled
+            && (path.extension().is_none() || SupportLang::from_path(path.as_std_path()).is_some())
     }
 
     fn name(&self) -> &str {

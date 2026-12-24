@@ -60,6 +60,8 @@ For file diagnostics, put `vetkit-ignore[rule/id]` in a comment on the same line
 
 ## Source coverage and CI
 
+With YAML rules enabled, oversized extensionless files count as incomplete because the skipped bytes could contain a supported interpreter shebang. This conservative check can include extensionless data files.
+
 Use `vetkit check --require-source --format agent` to block when a selected source file exceeds `workspace.max_text_read_bytes`. Without the flag, the gap is reported and ordinary finding policy determines the exit code. Shadow mode reports the gap and permits the check. Baseline creation refuses a known source size gap with exit 2, including in shadow mode.
 
 Agent output now uses `vetkit.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` includes `over_limit` and `max_text_read_bytes`. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.

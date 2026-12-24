@@ -20,6 +20,13 @@ void AMyActor::BeginPlay()
     LoadObject<UTexture>(nullptr,
         TEXT("/Game/Icons/Health"));
 
+    // ruleid: unreal/cpp-hardcoded-game-path
+    LoadObject<UTexture>(nullptr, (TEXT("/Game/A")));
+    // ok: unreal/cpp-hardcoded-game-path
+    LoadObject<UTexture>(nullptr, (TEXT("/Engine/A")));
+    // ruleid: unreal/cpp-hardcoded-game-path
+    LoadObject<UTexture>(nullptr, ((TEXT((/* asset */ "/Game/B")))));
+
     // ok: unreal/cpp-hardcoded-game-path
     LoadObject<UTexture>(nullptr, TEXT("/Engine/Icon")); Log("/Game/Other");
 

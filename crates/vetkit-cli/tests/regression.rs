@@ -686,6 +686,19 @@ fn oversized_source_has_independent_coverage_findings_and_policy() {
     );
     let baseline = root.join("approved.json");
     fs::write(&baseline, "original").unwrap();
+    fs::write(
+        root.join("script"),
+        "#!/usr/bin/env python3\nbreakpoint()\n",
+    )
+    .unwrap();
+    let script = agent(&["script", "--require-source"], 1);
+    assert_eq!(script["summary"]["status"], "incomplete");
+    run(
+        root,
+        &["check", "script", "--write-baseline", "approved.json"],
+        2,
+    );
+    assert_eq!(fs::read_to_string(&baseline).unwrap(), "original");
     run(
         root,
         &["check", "skip.py", "--write-baseline", "approved.json"],
