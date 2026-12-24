@@ -36,6 +36,8 @@ offline test discovery. This is part of `mise run verify`. Both tools check scri
 experiments. Examples and intentional rule fixtures stay outside their scope.
 Add tests as `scripts/test_*.py` and run them alone with
 `mise exec -- python -B -m unittest discover -s scripts`.
+The separate [release signature integration test](scripts/integration_release_tag.py)
+requires Git and ssh-keygen. It runs in full local verification and on Linux CI.
 
 Keep dependencies for development in the `dev` group in [pyproject.toml](pyproject.toml).
 Commit [uv.lock](uv.lock) after changing them. Use `mise exec -- uv run --locked ruff format`

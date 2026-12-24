@@ -69,6 +69,7 @@ run = [
   { task = "test" },
   { task = "test-rules" },
   { task = "check-python" },
+  "python -B scripts/integration_release_tag.py",
   { task = "lint" },
   { task = "vet" },
 ]
