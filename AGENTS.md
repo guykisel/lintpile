@@ -6,7 +6,7 @@
 
 ## 1. Fast Verification Loops (Always Run via `mise`)
 
-Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](docs/benchmarking.md) for sample setup and text checks.
+Follow the [tooling policy](CONTRIBUTING.md#choosing-and-testing-tools) for repository automation. Run `mise run check-python` for Python 3.11+ scripts and experiments. See the [corpus guide](docs/benchmarking.md) for sample setup and text checks.
 
 Use `mise run verify` for the full loop below. In restricted Windows shells where mise fails creating state at the drive root, substitute `.\scripts\mise-sandbox.cmd` for `mise` (for example, `.\scripts\mise-sandbox.cmd run quick`). This uses preinstalled tools and disables sccache for that command.
 

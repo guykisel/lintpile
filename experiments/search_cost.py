@@ -1,17 +1,16 @@
 """Compare literal file lookup on a pinned tree. Run from the repository root."""
 
-from contextlib import closing
-from io import BytesIO
-from pathlib import Path
 import platform
 import sqlite3
-from statistics import median
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
+from io import BytesIO
+from pathlib import Path
+from statistics import median
 from time import perf_counter_ns
 from zipfile import ZipFile
-
 
 REV = "cd985d91921f3114abbcd02adff56fdc4bdb3321"
 QUERIES = ("compute_fingerprint", "WorkspaceContext", "zz_missing_symbol", "let")
@@ -45,14 +44,18 @@ def experiment(root):
             for copy in range(1, 32)
             for body in tuple(docs)
         ]
-    print(platform.platform(), platform.processor(), platform.python_version(), sqlite3.sqlite_version)
+    print(
+        platform.platform(), platform.processor(), platform.python_version(), sqlite3.sqlite_version
+    )
     print(len(docs), "files", sum(len(s.encode()) for s in docs), "bytes")
     path = root / "search.db"
 
     def build():
         path.unlink(missing_ok=True)
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("""CREATE VIRTUAL TABLE docs USING fts5(body, tokenize="trigram case_sensitive 1")""")
+            db.execute(
+                """CREATE VIRTUAL TABLE docs USING fts5(body, tokenize="trigram case_sensitive 1")"""
+            )
             db.executemany("INSERT INTO docs(body) VALUES (?)", ((s,) for s in docs))
             return db.execute("SELECT count(*) FROM docs").fetchone()[0]
 
@@ -60,6 +63,7 @@ def experiment(root):
     print(path.stat().st_size, "database bytes")
     with closing(sqlite3.connect(path)) as db:
         for term in QUERIES:
+
             def scan(query=term):
                 return [i for i, body in enumerate(docs, 1) if query in body]
 

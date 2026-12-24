@@ -2,12 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import time
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target/p4-lab/bin"
@@ -24,20 +23,37 @@ def exercise(tmp):
         sock.bind(("127.0.0.1", 0))
         port = f"127.0.0.1:{sock.getsockname()[1]}"
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("P4")}
-    env.update(PATH=str(BIN) + os.pathsep + env["PATH"], P4PORT=port,
-               P4USER="vetkit", P4CLIENT="fixture", P4CONFIG=".fixture-p4",
-               P4ENVIRO=str(tmp / "env"), P4TICKETS=str(tmp / "tickets"),
-               P4TRUST=str(tmp / "trust"))
+    env.update(
+        PATH=str(BIN) + os.pathsep + env["PATH"],
+        P4PORT=port,
+        P4USER="vetkit",
+        P4CLIENT="fixture",
+        P4CONFIG=".fixture-p4",
+        P4ENVIRO=str(tmp / "env"),
+        P4TICKETS=str(tmp / "tickets"),
+        P4TRUST=str(tmp / "trust"),
+    )
 
     def p4(*args, data=None):
-        result = subprocess.run([BIN / ("p4" + EXT), "-p", port, *args], env=env,
-                                cwd=work, input=data, capture_output=True, text=True, timeout=15)
+        result = subprocess.run(
+            [BIN / ("p4" + EXT), "-p", port, *args],
+            env=env,
+            cwd=work,
+            input=data,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         if result.returncode:
             raise RuntimeError((args, result.stdout, result.stderr))
         return result.stdout
 
-    proc = subprocess.Popen([BIN / ("p4d" + EXT), "-r", server, "-p", port, "-L", "log"],
-                            cwd=server, env=env, stdout=subprocess.DEVNULL)
+    proc = subprocess.Popen(
+        [BIN / ("p4d" + EXT), "-r", server, "-p", port, "-L", "log"],
+        cwd=server,
+        env=env,
+        stdout=subprocess.DEVNULL,
+    )
     try:
         for _ in range(100):
             if proc.poll() is not None:
@@ -51,17 +67,31 @@ def exercise(tmp):
             raise RuntimeError("Local p4d did not start")
         if f"... serverRoot {server}" not in info or proc.poll() is not None:
             raise RuntimeError("Could not verify disposable server root")
-        p4("client", "-i", data=f"Client: fixture\nRoot: {work}\nView:\n\t//depot/... //fixture/...\n")
-        (work / "vetkit.toml").write_text('[workspace]\nvcs="perforce"\ncache_dir=".cache"\n[policy]\nfail_on_categories=[]\n', newline="\n")
+        p4(
+            "client",
+            "-i",
+            data=f"Client: fixture\nRoot: {work}\nView:\n\t//depot/... //fixture/...\n",
+        )
+        (work / "vetkit.toml").write_text(
+            '[workspace]\nvcs="perforce"\ncache_dir=".cache"\n[policy]\nfail_on_categories=[]\n',
+            newline="\n",
+        )
         (work / "base.py").write_text("breakpoint()\n", newline="\n")
         p4("add", "base.py")
         p4("submit", "-d", "base")
         name = "new asset.py"
         (work / name).write_text("breakpoint()\n", newline="\n")
         p4("add", name)
+
         def check(expected, *args):
-            result = subprocess.run([VETKIT, "check", "--no-cache", "--format", "json", *args],
-                                    cwd=work, env=env, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(
+                [VETKIT, "check", "--no-cache", "--format", "json", *args],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
             if result.returncode != int(bool(expected)):
                 raise RuntimeError((args, result.returncode, result.stdout, result.stderr))
             report = json.loads(result.stdout)
@@ -71,10 +101,17 @@ def exercise(tmp):
             if expected:
                 direct = subprocess.run(
                     [VETKIT, "check", "--vcs", "none", "--format", "json", *reversed(expected)],
-                    cwd=work, env={**env, "RAYON_NUM_THREADS": "1"}, capture_output=True,
-                    text=True, timeout=30)
+                    cwd=work,
+                    env={**env, "RAYON_NUM_THREADS": "1"},
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
                 other = json.loads(direct.stdout)
-                if direct.returncode != result.returncode or other["diagnostics"] != report["diagnostics"]:
+                if (
+                    direct.returncode != result.returncode
+                    or other["diagnostics"] != report["diagnostics"]
+                ):
                     raise RuntimeError(("different results for equivalent filesystem inputs", args))
                 for field in ("source_coverage", "enforcement"):
                     if other["metrics"][field] != report["metrics"][field]:

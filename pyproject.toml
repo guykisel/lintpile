@@ -1,0 +1,25 @@
+[project]
+name = "vetkit-tools"
+version = "0.0.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["ruff", "ty"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+include = ["scripts/**/*.py", "experiments/**/*.py"]
+src = ["scripts", "experiments"]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ty.src]
+include = ["scripts", "experiments"]
+
+[tool.ty.environment]
+root = ["scripts", "experiments"]

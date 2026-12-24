@@ -18,3 +18,25 @@ Replace studio identifiers, asset paths, credentials and proprietary material wi
 4. Run the [quality checks](docs/quality-standards.md) and report results and any untested platform assumptions. Include a before-and-after diagnostic when changing the CLI.
 
 The [extension skill](skills/extend-vetkit/SKILL.md) provides the corresponding workflow for coding agents.
+
+## Choosing and testing tools
+
+Before adding automation, check whether a maintained tool already covers the job.
+Document any gaps in the pull request and keep custom code focused on Vetkit's requirements.
+
+- Implement functionality that ships to Vetkit users in Rust.
+- Use Python 3.11+ and the standard library for repository automation in `scripts/`.
+  Keep platform-specific wrappers small and put disposable research in `experiments/`.
+- Require regression tests for automation that can merge, publish, overwrite or delete.
+  Exercise refusal paths and verify what remains unchanged. Use temporary directories,
+  local remotes or mocks so tests cannot affect a real checkout or service.
+
+Run `mise run check-python` for Ruff linting and formatting checks, ty type checking and
+offline test discovery. This is part of `mise run verify`. Both tools check scripts and
+experiments. Examples and intentional rule fixtures stay outside their scope.
+Add tests as `scripts/test_*.py` and run them alone with
+`mise exec -- python -B -m unittest discover -s scripts`.
+
+Keep dependencies for development in the `dev` group in [pyproject.toml](pyproject.toml).
+Commit [uv.lock](uv.lock) after changing them. Use `mise exec -- uv run --locked ruff format`
+to format the utilities. Individual scripts must still run with plain Python.

@@ -15,5 +15,7 @@ Thumbs.db
 .claude/
 .serena/
 __pycache__/
+/.venv/
+/.ruff_cache/
 /mutants.out*/
 /nimbalyst-local/

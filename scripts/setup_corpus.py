@@ -2,10 +2,10 @@
 
 import argparse
 import os
-from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = Path.home() / ".vetkit-corpus" / "source-v1"
@@ -52,11 +52,29 @@ def install(cache: Path, name: str, source: dict) -> None:
         # A failed install must not leave a checkout that looks ready.
         with TemporaryDirectory(dir=cache, prefix=f".{name}-") as temp:
             staging = Path(temp) / "source"
-            git(Path(temp), "clone", "--quiet", "-c", "core.autocrlf=false",
-                "-c", "core.eol=lf", "--filter=blob:none", "--no-checkout",
-                "--depth=1", f"--revision={revision}", url, "source")
-            git(staging, "sparse-checkout", "set", "--no-cone", "--stdin",
-                stdin="\n".join(patterns) + "\n")
+            git(
+                Path(temp),
+                "clone",
+                "--quiet",
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                "core.eol=lf",
+                "--filter=blob:none",
+                "--no-checkout",
+                "--depth=1",
+                f"--revision={revision}",
+                url,
+                "source",
+            )
+            git(
+                staging,
+                "sparse-checkout",
+                "set",
+                "--no-cone",
+                "--stdin",
+                stdin="\n".join(patterns) + "\n",
+            )
             git(staging, "checkout", "--quiet", "--detach", revision)
             validate(staging, url, revision, patterns)
             staging.rename(dest)
@@ -69,7 +87,9 @@ def main() -> None:
     mode.add_argument("--include-lyra", action="store_true", help="Add licensed Unreal sources")
     mode.add_argument("--problems-only", action="store_true", help="Install known-problem inputs")
     mode.add_argument("--games-only", action="store_true", help="Install game and asset samples")
-    mode.add_argument("--media-only", action="store_true", help="Install editorial and VFX fixtures")
+    mode.add_argument(
+        "--media-only", action="store_true", help="Install editorial and VFX fixtures"
+    )
     mode.add_argument("--text-only", action="store_true", help="Install Unicode and string data")
     args = parser.parse_args()
     groups = {"samples"}
