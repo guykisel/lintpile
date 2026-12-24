@@ -14,6 +14,41 @@ void AMyActor::Tick(float DeltaTime)
     UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("Mesh"));
 }
 
+void Namespace::Actor::Tick(float dt) {
+    [] {
+        // ruleid: unreal/cpp-tick-synchronous-load
+        StaticLoadObject(nullptr);
+    }();
+    Register([] {
+        // ok: unreal/cpp-tick-synchronous-load
+        StaticLoadObject(nullptr);
+    });
+    // ruleid: unreal/cpp-tick-synchronous-load
+    StaticLoadObject(nullptr);
+}
+
+void Other(int Tick) {
+    // ok: unreal/cpp-tick-synchronous-load
+    StaticLoadObject(nullptr);
+}
+
+struct Example {
+    void TickComponent(float dt) {
+        // ruleid: unreal/cpp-tick-synchronous-load
+        StaticLoadObject(nullptr);
+        auto deferred = [] {
+            // ok: unreal/cpp-tick-synchronous-load
+            StaticLoadObject(nullptr);
+        };
+        struct Helper {
+            void Other() {
+                // ok: unreal/cpp-tick-synchronous-load
+                StaticLoadObject(nullptr);
+            }
+        };
+    }
+};
+
 void AMyActor::BeginPlay()
 {
     // ruleid: unreal/cpp-hardcoded-game-path

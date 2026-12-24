@@ -51,14 +51,32 @@ rule:
     - pattern: StaticLoadObject($$$)
     - pattern: LoadObject<$T>($$$)
   inside:
+    field: body
     kind: function_definition
-    stopBy: end
+    stopBy:
+      any:
+        - kind: function_definition
+        - kind: lambda_expression
+          not:
+            inside:
+              kind: call_expression
+              field: function
     has:
+      field: declarator
       kind: function_declarator
       has:
-        stopBy: end
-        kind: identifier
-        regex: "^(Tick|TickComponent)$"
+        field: declarator
+        any:
+          - any:
+              - kind: identifier
+              - kind: field_identifier
+            regex: "^(Tick|TickComponent)$"
+          - kind: qualified_identifier
+            has:
+              field: name
+              stopBy: end
+              kind: identifier
+              regex: "^(Tick|TickComponent)$"
 vetkit:
   category: performance
   confidence: high
