@@ -13,7 +13,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag_oid: ${{ steps.verify.outputs.tag_oid }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.event.repository.default_branch || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag
+        if: github.event_name == 'push'
+        id: verify
+        env:
+          VETKIT_RELEASE_SSH_KEY: ${{ vars.VETKIT_RELEASE_SSH_KEY }}
+        run: |
+          oid=$(python3 -B scripts/verify_release_tag.py "$GITHUB_REF_NAME" "$GITHUB_SHA")
+          echo "tag_oid=$oid" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: authorize
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +93,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: assemble
+    needs: [authorize, assemble]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -89,6 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERIFIED_TAG: ${{ needs.authorize.outputs.tag_oid }}
         run: |
           sha256sum --check SHA256SUMS
           result=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
@@ -97,10 +119,33 @@ jobs:
             echo "::error::Wait for successful main CI on $GITHUB_SHA before retrying"
             exit 1
           fi
-          current=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
-          [[ "$current" == "$GITHUB_SHA" ]]
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          [[ -n "$VERIFIED_TAG" && "$current" == "$VERIFIED_TAG" ]]
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
             flags+=(--prerelease)
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" vetkit-* SHA256SUMS
+
+  verify-published:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Verify published release and downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME"
+          for attempt in 1 2 3 4 5; do
+            if gh release verify "$GITHUB_REF_NAME"; then break; fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep 10
+          done
+          gh release verify-asset "$GITHUB_REF_NAME" SHA256SUMS
+          sha256sum --check --strict SHA256SUMS

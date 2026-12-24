@@ -60,6 +60,7 @@ run = [
   { task = "test-rules" },
   "python -B scripts/test_scan_repo.py",
   "python -B scripts/test_package_release.py",
+  "python -B scripts/test_release_tag.py",
   "python -B scripts/test_finish_pr.py",
   { task = "lint" },
   { task = "vet" },
