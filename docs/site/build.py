@@ -1,0 +1,98 @@
+"""Generate a static reference from the CLI built at the latest stable tag."""
+
+import argparse
+import html
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+SITE = Path(__file__).resolve().parent
+REPO = "https://github.com/guykisel/vetkit"
+esc = html.escape
+
+
+def rule_card(rule):
+    name = esc(rule["id"])
+    severity = esc(rule["default_severity"])
+    labels = [rule["category"], rule["confidence"] + " confidence", *rule["tags"]]
+    if rule["fixable"]:
+        labels.append("fix available")
+    return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}">
+    <summary><span><code>{name}</code><strong>{esc(rule['name'])}</strong></span>
+    <small class="{severity}">{severity}</small></summary>
+    <p>{esc(rule['description'])}</p><p class="labels">{esc(' · '.join(labels))}</p>
+    <a href="#rule-{name}">Permalink</a></details>"""
+
+
+def config_sections(schema):
+    for key, spec in schema["properties"].items():
+        ref = spec.get("allOf", [spec])[0].get("$ref")
+        definition = schema["definitions"][ref.split("/")[-1]] if ref else spec
+        fields = []
+        for field, option in definition.get("properties", {}).items():
+            description = option.get("description", "")
+            default = json.dumps(option["default"], ensure_ascii=False) if "default" in option else ""
+            if len(default) > 100 or not default:
+                reference = option.get("$ref") or option.get("allOf", [{}])[0].get("$ref")
+                default = reference.split("/")[-1] if reference else option.get("type", "See schema")
+                if isinstance(default, list):
+                    default = " or ".join(default)
+            fields.append(f"<dt>{esc(field)}</dt><dd>{esc(description)} <code>{esc(default)}</code></dd>")
+        yield (f'<details id="config-{esc(key)}"><summary><code>{esc(key)}</code></summary>'
+               f'<p>{esc(spec.get("description") or definition.get("description", ""))}</p>'
+               f'<dl>{"".join(fields)}</dl></details>')
+
+
+def build(binary, tag, out):
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("Expected a stable tag")
+    binary = binary.resolve(strict=True)
+    with tempfile.TemporaryDirectory() as cwd:
+        Path(cwd, "vetkit.toml").touch()
+
+        def cli(*args):
+            return subprocess.check_output([binary, *args], encoding="utf-8", cwd=cwd).strip()
+
+        if cli("--version").split()[-1] != tag[1:]:
+            raise ValueError("Tag and CLI version disagree")
+        rules = json.loads(cli("rules", "--format", "json"))
+        schema = json.loads(cli("schema"))
+        help_text = cli("--help")
+        commands = re.findall(r"^  ([a-z][a-z-]+) +", help_text, flags=re.MULTILINE)
+        if not rules or "check" not in commands or not schema["properties"]:
+            raise ValueError("Incomplete CLI data")
+        help_blocks = []
+        for cmd in commands:
+            if cmd != "help":
+                help_blocks.append(f'<details id="cmd-{cmd}"><summary><code>vetkit {cmd}</code>'
+                                   f'</summary><pre>{esc(cli(cmd, "--help"))}</pre></details>')
+
+    packs = sorted({r["linter"] for r in rules})
+    values = {
+        "tag": tag, "repo": REPO, "count": str(len(rules)),
+        "options": "".join(f'<option>{esc(p)}</option>' for p in packs),
+        "rules": "\n".join(map(rule_card, sorted(rules, key=lambda r: r["id"]))),
+        "config": "\n".join(config_sections(schema)), "commands": "\n".join(help_blocks),
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    template = (SITE / "index.html").read_text(encoding="utf-8")
+    page = re.sub(r"{{(\w+)}}", lambda match: values[match[1]], template)
+    (out / "index.html").write_text(page, encoding="utf-8")
+    (out / "version.txt").write_text(tag + "\n", encoding="utf-8")
+    for name, data in [("rules", rules), ("vetkit.config.schema", schema)]:
+        (out / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    for name in ["style.css", "search.js"]:
+        shutil.copyfile(SITE / name, out / name)
+    print(f"Generated {tag} reference for {len(rules)} rules and {len(help_blocks)} commands")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("tag")
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    build(args.binary, args.tag, args.output)
