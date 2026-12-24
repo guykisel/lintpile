@@ -1,5 +1,7 @@
 # Writing and testing rules
 
+Before choosing an implementation, [compare coverage](principles.md#prioritize-gaps-in-coverage) in the intended project context. For a port, identify the original check and the gap in the destination stack.
+
 Use YAML for local syntax and Rust for binary formats, metadata, workspace graphs or stateful parsers. Choose a stable, namespaced rule ID. Describe the observable problem, confidence and a specific remediation.
 
 Run `mise run lint-rules` or `vetkit lint-rules tests --format json` for a private project whose fixtures live under tests. Review the [rule audit examples](rule-audit.md) before trusting a passing fixture. Test a positive case without its annotation and isolate it from unrelated triggers.

@@ -1,5 +1,7 @@
 # Vetkit
 
+Vetkit focuses on checks that existing tools miss, including problems that span languages, assets and build systems. See the [project principles](docs/principles.md) for how we choose and design checks.
+
 Vetkit is a Rust static analysis framework for repositories that need a portable CLI, structured diagnostics and custom rules. It combines ast-grep and tree-sitter YAML rules with native Rust packs. Use it from a source checkout or vendor a built binary.
 
 Vetkit is a personal project I develop independently of my work in the game industry. My employer is not involved in the project, and the views expressed here are my own.
