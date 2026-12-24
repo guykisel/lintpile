@@ -35,12 +35,48 @@ pub(crate) fn span_diag(
         .with_confidence(Confidence::High)
 }
 
-/// Returns `Some(text)` when `enabled` is true and `ctx` has ASCII extension `ext` and UTF-8 text.
-pub(crate) fn text_with_ext<'a>(ctx: &'a FileContext, enabled: bool, ext: &str) -> Option<&'a str> {
-    if !enabled || !ctx.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-        return None;
+/// File routing is shared by source validation and the individual analyzers.
+/// Content and target checks still decide whether a candidate is Unreal-specific.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum SourceKind {
+    Ini,
+    Xml,
+    Cpp,
+}
+
+impl SourceKind {
+    fn from_path(path: &camino::Utf8Path) -> Option<Self> {
+        let ext = path.extension()?;
+        if ext.eq_ignore_ascii_case("ini") {
+            Some(Self::Ini)
+        } else if ext.eq_ignore_ascii_case("xml") {
+            Some(Self::Xml)
+        } else if vetkit_core::fs::is_cpp_extension(ext) {
+            Some(Self::Cpp)
+        } else {
+            None
+        }
     }
-    ctx.text()
+
+    fn enabled(self, cfg: &vetkit_core::UnrealLinterConfig) -> bool {
+        match self {
+            Self::Ini => cfg.check_ini,
+            Self::Xml => cfg.check_buildgraph,
+            Self::Cpp => cfg.check_cpp_cook,
+        }
+    }
+
+    fn text<'a>(
+        self,
+        ctx: &'a FileContext,
+        cfg: &vetkit_core::UnrealLinterConfig,
+    ) -> Option<&'a str> {
+        if self.enabled(cfg) && Self::from_path(&ctx.rel_path) == Some(self) {
+            ctx.text()
+        } else {
+            None
+        }
+    }
 }
 
 pub const RULE_INI_SYNTAX_ERROR: &str = "unreal/ini-syntax-error";
@@ -101,13 +137,7 @@ fn rule_meta(
 impl Linter for UnrealLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &VetkitConfig) -> bool {
         let cfg = &config.linters.unreal;
-        cfg.enabled
-            && path.extension().is_some_and(|ext| {
-                (cfg.check_ini && ext.eq_ignore_ascii_case("ini"))
-                    || (cfg.check_buildgraph && ext.eq_ignore_ascii_case("xml"))
-                    || (cfg.check_cpp_cook
-                        && cpp::CPP_EXTS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
-            })
+        cfg.enabled && SourceKind::from_path(path).is_some_and(|kind| kind.enabled(cfg))
     }
 
     fn name(&self) -> &str {

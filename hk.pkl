@@ -16,8 +16,8 @@ hooks {
         check = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache -- {{files}}"
       }
       ["vetkit-test-rules"] {
-        glob = "crates/vetkit-yaml/rules/**"
-        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-yaml/rules"
+        glob = "crates/*/rules/**"
+        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-yaml/rules crates/vetkit-unreal/rules crates/vetkit-cli/rules"
       }
       ["detect-private-key"] = Builtins.detect_private_key
       ["gitleaks"] = Builtins.gitleaks
@@ -51,7 +51,7 @@ hooks {
         check = "cargo machete"
       }
       ["vetkit-test-rules"] {
-        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-yaml/rules"
+        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-yaml/rules crates/vetkit-unreal/rules crates/vetkit-cli/rules"
       }
       ["vetkit-self-check"] {
         check = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"

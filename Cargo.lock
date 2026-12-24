@@ -1989,6 +1989,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vetkit-unreal-rules"
+version = "0.1.0"
+
+[[package]]
 name = "vetkit-vcs"
 version = "0.1.0"
 dependencies = [
@@ -2017,6 +2021,7 @@ dependencies = [
  "tracing",
  "vetkit-app",
  "vetkit-core",
+ "vetkit-unreal-rules",
 ]
 
 [[package]]

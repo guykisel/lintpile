@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use vetkit_core::{Baseline, Linter, OutputFormat, Severity, VcsSetting, VetkitConfig};
-use vetkit_engine::rule_tests::run_inline_rule_tests;
+use vetkit_engine::rule_tests::run_inline_rule_dirs;
 use vetkit_engine::{Engine, RunOptions};
 use vetkit_output::render_report;
 use vetkit_telemetry::init_tracing;
@@ -134,15 +134,15 @@ enum Commands {
     /// Audit effective YAML rules and their inline fixture coverage.
     LintRules {
         #[arg(default_value = "rules")]
-        dir: Utf8PathBuf,
+        dirs: Vec<Utf8PathBuf>,
         #[arg(short, long, default_value = "human")]
         format: SimpleFormat,
     },
     /// Run inline rule assertions and .fixed or .unchanged fixture tests.
     TestRules {
-        /// Directory containing rule test fixtures (defaults to `rules`).
+        /// Directories containing rule test fixtures (defaults to `rules`).
         #[arg(default_value = "rules")]
-        dir: Utf8PathBuf,
+        dirs: Vec<Utf8PathBuf>,
     },
     /// Run ecosystem/corpus regression & performance checks against GitHub repos or local projects (e.g. Unreal Lyra).
     Corpus(CorpusArgs),
@@ -415,11 +415,12 @@ where
             cmd_explain(&cwd, cfg_arg, &rule_id, format, build_linters)
         }
         Commands::TraceSummary { trace_file, format } => cmd_trace_summary(&trace_file, format),
-        Commands::TestRules { dir } => cmd_test_rules(&cwd, cfg_arg, &dir, build_linters),
-        Commands::LintRules { dir, format } => {
+        Commands::TestRules { dirs } => cmd_test_rules(&cwd, cfg_arg, &dirs, build_linters),
+        Commands::LintRules { dirs, format } => {
             let (cfg, root) = load_config_and_root(&cwd, cfg_arg)?;
             let linters = build_linters(&root, &cfg)?;
-            let report = vetkit_engine::rule_tests::audit_rules(&root.join(dir), &linters, &cfg)?;
+            let dirs = fixture_dirs(&root, &dirs);
+            let report = vetkit_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?;
             match format {
                 SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
                 SimpleFormat::Human => {
@@ -433,7 +434,12 @@ where
                         let location = f
                             .line
                             .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
-                        println!("{location} {} {} {id} {}", f.severity, f.code, f.message);
+                        println!(
+                            "{location} {} {} {id} {}",
+                            f.severity.as_str(),
+                            f.code,
+                            f.message
+                        );
                     }
                     println!(
                         "{} YAML rules, {} fixtures, {} findings",
@@ -586,10 +592,14 @@ fn cmd_trace_summary(trace_file: &Utf8Path, format: SimpleFormat) -> Result<Exit
     Ok(ExitCode::SUCCESS)
 }
 
+fn fixture_dirs(root: &Utf8Path, dirs: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
+    dirs.iter().map(|dir| root.join(dir)).collect()
+}
+
 fn cmd_test_rules<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
-    dir: &Utf8Path,
+    dirs: &[Utf8PathBuf],
     build_linters: &F,
 ) -> Result<ExitCode>
 where
@@ -597,12 +607,7 @@ where
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
-    let target_dir = if dir.is_absolute() {
-        dir.to_path_buf()
-    } else {
-        root.join(dir)
-    };
-    let report = run_inline_rule_tests(&target_dir, engine.linters(), &cfg)?;
+    let report = run_inline_rule_dirs(&fixture_dirs(&root, dirs), engine.linters(), &cfg)?;
     for fail in &report.failures {
         let loc = fail.line.map_or_else(
             || fail.fixture.to_string(),

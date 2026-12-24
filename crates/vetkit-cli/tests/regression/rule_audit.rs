@@ -1,6 +1,41 @@
 use super::{fs, project, rule, run, Value};
 
 #[test]
+fn rule_commands_combine_controls_across_pack_roots() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "positive", "negative"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("positive/demo.py"),
+        "# ruleid: test/demo\ntrace()\n",
+    )
+    .unwrap();
+    let quiet = root.join("negative/quiet.py");
+    fs::write(&quiet, "# ok: test/demo\nother()\n").unwrap();
+    let result = run(
+        root,
+        &["lint-rules", "positive", "negative", "--format", "json"],
+        0,
+    );
+    let report: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(report["fixtures"], 2);
+    assert_eq!(report["rules"]["test/demo"]["positive"], 1);
+    assert_eq!(report["rules"]["test/demo"]["negative"], 1);
+    run(root, &["test-rules", "positive", "negative"], 0);
+    fs::write(&quiet, "# ok: test/demo\ntrace()\n").unwrap();
+    run(root, &["test-rules", "positive", "negative"], 1);
+    fs::rename(quiet, root.join("negative/demo.py")).unwrap();
+    run(root, &["lint-rules", "positive", "negative"], 2);
+}
+
+#[test]
 fn rule_audit_reports_effective_controls_and_overrides_without_editing_sources() {
     let dir = project();
     let root = dir.path();
@@ -44,6 +79,12 @@ fn rule_audit_reports_effective_controls_and_overrides_without_editing_sources()
     )
     .unwrap();
     let bad = run(root, &args, 1);
+    let report: Value = serde_json::from_str(&bad).unwrap();
+    assert!(report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|finding| finding["code"] == "rule-audit/unknown" && finding["severity"] == "error"));
     assert!(
         bad.contains("rule-audit/unknown") && bad.contains("rule-audit/dangling"),
         "{bad}"

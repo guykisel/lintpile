@@ -16,8 +16,6 @@ use crate::{
     RULE_CPP_RAW_UOBJECT_MEMBER, RULE_CPP_STL_UOBJECT, RULE_CPP_TRANSIENT_GC_NOTE,
 };
 
-pub(super) const CPP_EXTS: &[&str] = &["h", "hpp", "hh", "hxx", "cpp", "cc", "cxx"];
-
 const UNREAL_MARKERS: &[&str] = &[
     "UCLASS",
     "USTRUCT",
@@ -53,10 +51,7 @@ const HARDCODED_LOADER_CALLS: &[&str] = &[
 
 /// Returns true if the file is a C++ file containing Unreal markers (or in an Unreal target repo).
 pub fn is_unreal_cpp_file(ctx: &FileContext, config: &VetkitConfig) -> bool {
-    let is_cpp = ctx
-        .extension()
-        .is_some_and(|e| CPP_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)));
-    if !is_cpp {
+    if crate::SourceKind::from_path(&ctx.rel_path) != Some(crate::SourceKind::Cpp) {
         return false;
     }
     let Some(text) = ctx.text() else {

@@ -12,7 +12,7 @@ use vetkit_core::{
 };
 
 use crate::{
-    span_diag, text_with_ext, LINTER_NAME, RULE_INI_DEV_CVAR, RULE_INI_DUPLICATE_KEY,
+    span_diag, SourceKind, LINTER_NAME, RULE_INI_DEV_CVAR, RULE_INI_DUPLICATE_KEY,
     RULE_INI_INVALID_REDIRECTOR, RULE_INI_SYNTAX_ERROR,
 };
 
@@ -155,10 +155,7 @@ fn split_unreal_op(raw_key: &str) -> (IniOp, &str) {
 
 /// Returns true if the file looks like an Unreal Engine `.ini` configuration file.
 pub fn is_unreal_ini_file(ctx: &FileContext) -> bool {
-    if !ctx
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("ini"))
-    {
+    if SourceKind::from_path(&ctx.rel_path) != Some(SourceKind::Ini) {
         return false;
     }
     let normalized = ctx.rel_path.as_str().replace('\\', "/");
@@ -190,7 +187,7 @@ pub(crate) fn check_ini_for_target(
     cfg: &UnrealLinterConfig,
     explicit_target: bool,
 ) -> Vec<Diagnostic> {
-    let Some(text) = text_with_ext(ctx, cfg.check_ini, "ini") else {
+    let Some(text) = SourceKind::Ini.text(ctx, cfg) else {
         return Vec::new();
     };
     if !explicit_target && !is_unreal_ini_file(ctx) {
