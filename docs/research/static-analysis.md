@@ -8,7 +8,7 @@ Start with two questions. Can the validator tell whether a BuildGraph node runs?
 
 ## Establish the active graph
 
-The [inactive node probe](../game-ci-research.md#inactive-node-probe) produced both a missed dependency and an erroneous warning. Start with literal conditions. For each target, classify a node as active, inactive or unresolved. An unresolved producer could satisfy a requirement. Preserve that gap instead of declaring the reference missing. Compare active nodes and required edges with Unreal's preprocessed output for each invocation before extending this to macros or platform sets.
+The [inactive node probe](../game-ci-research.md#inactive-node-probe) originally produced both a missed dependency and an erroneous warning. **Superseded by `3da92ff`.** A literal false condition now excludes the subtree. The four cases in table order returned 0, 1, 1 and 0. The two findings had identical fingerprints and started at line 4, column 1. For each input, uncached and two cached runs agreed. The broader question remains open. An unresolved producer could satisfy a requirement. Compare active nodes and required edges with Unreal's preprocessed output for each invocation before extending this to macros or platform sets.
 
 ## Separate matching from numeric interpretation
 
@@ -57,3 +57,47 @@ Keep extraction in the owning pack. A candidate fact records its identity, sourc
 | Would an index or incremental queries help? | Measure discovery, staged reads, parsing and repeated joins separately under the [benchmark protocol](../benchmarking.md). Compare cold, warm and uncached diagnostics after edits, renames and deletions. | Stop if coverage or spans differ, or reuse costs more than recomputation. See [cache probes](../incremental-analysis.md). |
 | Would Datalog simplify a recursive query? | Compare a real cross-pack query with typed Rust indexes. Retain the existing strongly connected component algorithm as the cycle baseline. | A chain of N nodes has N−1 edges but N(N−1)/2 reachable pairs. Avoid materializing all pairs to answer a cycle question. |
 | Can repository conventions suggest useful rules? | Adapt [PR-Miner](https://cs.brown.edu/courses/cs295-11/2007/PRMiner.pdf) to one API pair. Deduplicate generated copies, hold out later changes and have reviewers classify exceptions. | Keep candidates out of CI until they outperform a manual baseline on reviewed examples. |
+
+## Results from the first eight experiments
+
+The active graph result above is the only change to default lint behavior. The remaining seven probes test the assumptions behind possible rules and infrastructure. Run them from the repository root. The [syntax controls](../../experiments/analysis_controls.py) require the standalone ast-grep CLI. The [history probe](../../experiments/analysis_history.py) requires full Git history. Neither executes sample code.
+
+```sh
+mise exec -- python experiments/analysis_controls.py
+mise exec -- python experiments/analysis_history.py
+```
+
+The Windows run used Python 3.12.9 and ast-grep 0.51.4 at `3da92ff` with the research scripts added locally. The CLI checks used the equivalent pre-squash tree `00a855f` with Rust 1.100.1. No installed Unreal preprocessor or studio schema was available for comparison.
+
+### Literal thresholds and helper calls
+
+For the written policy of more than 16 ms, exact decimal comparison selected lines 4, 5 and 7. The variable on line 6 stayed unknown. Comparing a binary32 literal promoted to binary64 with a binary64 threshold also selected line 3 (`0.016f`). Rounding the threshold to binary32 dropped line 7 (`0.0160000001f`). A Rust control parsing the five numeric spellings as `f32` reproduced both differences. Choose written decimal semantics for this policy. Keep the experiment outside YAML until a language-specific parser covers suffixes, expressions and unsupported forms.
+
+Following one local helper added a trace from line 8 to line 12. The unrelated class and deferred callback contributed no trace. The explicit other receiver remained unresolved and adding a second overload made both sites unresolved. The fixture uses exact owner and method spellings. It cannot resolve inheritance, overloads or dispatch in general. No Clang effect or runtime comparison was available.
+
+### XML task calls and differential review
+
+The synthetic Bake registration linked a required integer field and an optional string property at C# lines 4 and 5. The control accepted the omitted optional property, caught an absent field, a nonnumeric argument and an extra attribute, and returned unknown for a substitution or stale contract. Renaming Count to Size without touching XML exposed both names. This only tests a fixed declaration shape and unsigned decimal examples. Freshness is an explicit input. Real assembly identity, signed values, macro expansion and generated schema drift still need engine fixtures.
+
+Adding Mythic to a closed enum exposed exactly one missing member in an unchanged save switch. Moving a line or updating both sides produced no delta. The fixture assumes an exhaustive contract and uses only case labels as member accesses. Open registries, versioned fallbacks and partial snapshots require independent evidence before issuing a diagnostic.
+
+### Reuse and impact
+
+The history probe pins `94d7af4`, before the nested Unreal rules crate. It reads 11 top-level crate manifests once, then measures extraction in memory. The graph contains 26 ordinary dependency edges with a Vetkit name. Replacing the architecture pack's core dependency with the YAML dependency changed exactly one edge pair. Every run checked edge equality against full extraction.
+
+| Input | Full parse | Empty cache | Primed cache |
+|---|---:|---:|---:|
+| Unchanged | 1613 / 2442 | 1966 / 5306 | 26 / 62 |
+| One edit | 1775 / 13317 | 1728 / 5310 | 178 / 210 |
+
+Values are median / p95 microseconds over 100 serial trials after one warmup per cell, on AMD64 family 25 model 116. Incremental peak Python allocations for full, empty and primed runs were 18,718, 19,963 and 3,937 bytes on unchanged input. The edited primed run used 11,033 bytes. These exclude retained cache entries and input buffers. The prototype hashes path-associated bytes and copies the seed dictionary. It excludes filesystem I/O, persistence, diagnostics and Rust execution. The noisy timings cannot justify a persistent index.
+
+As a separate CLI control, check B alone while changing A → B → X to A ↔ B and finally A → C with B → A. Use Unity assembly definitions with VCS disabled and caching enabled. Uncached and repeated cached runs agreed on exits 0, 1 and 0 across those states. The cycle report named unchanged A. This verifies the existing CLI cache only.
+
+Core had ten reverse dependents. Unreal and architecture each had one. Of 42 first-parent commits, 35 changed 1–20 paths. Only one such commit touched the architecture library and one touched core configuration. The size cutoff cannot identify every generated edit. Show dependency paths and sample counts. Avoid a risk score without more history and measured rebuilds.
+
+### Convention mining
+
+The initial split at `14bbca6` left zero changed function trees through `94d7af4`. Moving training back to `8145491` yielded 42 distinct Python function trees and 28 new or modified trees under scripts and experiments. Deduplication uses exact AST dumps and permits related revisions of the same function.
+
+The most frequent partner for `read_text` was `loads` in five of six training readers. Seven held-out readers produced four exceptions. Manual inspection found two YAML text mutations and two public key reads. All four suggestions were false alarms. A format-specific review requiring JSON evidence before recommending a JSON parser would have raised none on these four. One apparent pair read a log and decoded unrelated process output. Reject the name-only rule. The sample contains no established missing decode, so recall remains unknown.
