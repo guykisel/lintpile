@@ -12,8 +12,5 @@
 Thumbs.db
 .idea/
 .vscode/*.log
-.claude/
-.serena/
 __pycache__/
 /mutants.out*/
-/nimbalyst-local/

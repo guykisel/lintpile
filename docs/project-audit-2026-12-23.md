@@ -8,7 +8,7 @@ Until the fixes below land, use a full `mise exec -- cargo run --quiet --locked 
 
 ## What passed and what it establishes
 
-The audit covered the [roadmap](research-landscape-and-theory.md), [prior art](prior-art-and-best-practices.md), [distribution guide](vendoring-and-distribution.md), [README](../README.md), [project instructions](../AGENTS.md), all 11 workspace crates, rule packs, configuration, hooks and CI. Reproduction cases ran in separate temporary projects using the locally built CLI. No project source was autofixed.
+The audit covered the [roadmap](research-landscape-and-theory.md), [prior art](prior-art-and-best-practices.md), [distribution guide](vendoring-and-distribution.md), [README](../README.md), project instructions, all 11 workspace crates, rule packs, configuration, hooks and CI. Reproduction cases ran in separate temporary projects using the locally built CLI. No project source was autofixed.
 
 | Check | Result before adding this report |
 |---|---|
@@ -82,7 +82,7 @@ The project already has a useful split between severity, confidence and category
 
 - [mise configuration](../mise.toml) floats on stable and latest. The [Rust override](../rust-toolchain.toml) also tracks stable. The Rust target in [Vetkit configuration](../vetkit.toml) controls rule selection. Pin the release toolchain, declare the supported Rust floor, and use a separate floating compatibility job. Adopt a cross-platform [mise lockfile](https://mise.jdx.dev/dev-tools/mise-lock.html) or explicit versions for required tools. Provide a home-directory fallback for the Windows-specific build path and isolate target directories per checkout.
 - Only sample Git hooks were present locally and Git reported no custom hooks path at inspection time. Document the [hk installation and stash behavior](https://hk.jdx.dev/hooks) after disabling automatic Vetkit writes. A workspace-wide formatting fix can touch files beyond the staged list. Test a partially staged file before making that the default. Keep [downstream pre-commit integration](../.pre-commit-hooks.yaml) independent. Document that consumers supply the executable. For consumers on 4.4 or newer, [pre-commit](https://pre-commit.com/#unsupported) renamed the system language to `unsupported`. Retain the alias only while supporting older clients.
-- The [agent stop hook](../.agents/hooks/stop-check.ps1) can select an existing debug executable from a shared target directory and skip unavailable checks. Treat it as optional feedback. Use the pinned environment for authoritative checks. Align Git checkout behavior with [EditorConfig](../.editorconfig) through [Git attributes](https://git-scm.com/docs/gitattributes) for LF text, with explicit exceptions for binary and byte-sensitive fixtures.
+- Use the pinned environment for authoritative checks. Align Git checkout behavior with [EditorConfig](../.editorconfig) through [Git attributes](https://git-scm.com/docs/gitattributes) for LF text, with explicit exceptions for binary and byte-sensitive fixtures.
 - The installed mutation CLI rejected `--in-place=false`. Remove that argument from the task, provision cargo-mutants explicitly and smoke-test the task with a small filtered run. Keep expensive mutation and corpus jobs scheduled.
 
 ### Align CI with release claims
