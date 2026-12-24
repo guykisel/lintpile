@@ -15,6 +15,8 @@ pub struct AuditReport {
 
 #[derive(Serialize, Default)]
 pub struct Coverage {
+    #[serde(skip)]
+    asserted: BTreeMap<camino::Utf8PathBuf, std::collections::BTreeSet<usize>>,
     pub origins: Vec<String>,
     pub positive: usize,
     pub negative: usize,
@@ -142,6 +144,7 @@ pub fn audit_rule_dirs(
         );
     }
     for (id, info) in definitions {
+        report_branch_losses(&mut report, &info);
         if info.changed_override {
             report.warn(
                 &id,
@@ -171,6 +174,31 @@ pub fn audit_rule_dirs(
         }
     }
     Ok(report)
+}
+
+fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
+    let id = &info.id;
+    let asserted = &report.rules[id].asserted;
+    for (branch, losses) in &info.branch_losses {
+        if losses.iter().any(|(path, lines)| {
+            asserted
+                .get(path)
+                .is_some_and(|targets| lines.iter().any(|line| targets.contains(line)))
+        }) {
+            continue;
+        }
+        let finding = if let Some((path, line)) = losses
+            .iter()
+            .find_map(|(path, lines)| lines.first().map(|line| (path, *line)))
+        {
+            let message = format!("Removing any[{branch}] loses matches without breaking a positive assertion. Add a ruleid directive above this example.");
+            Finding::new("warning", "branch-unasserted", Some(id), &message).at(path, Some(line))
+        } else {
+            let message = format!("Removing any[{branch}] changes diagnostics but keeps every matching line. Isolate the alternative or test the diagnostic details.");
+            Finding::new("warning", "branch-detail", Some(id), &message)
+        };
+        report.findings.push(finding);
+    }
 }
 
 fn check_controls(
@@ -210,7 +238,15 @@ fn check_controls(
                     continue;
                 }
                 if let Some(coverage) = report.rules.get_mut(&id) {
-                    coverage.record(positive, hits.get(&(line, id)).copied(), golden);
+                    let hit = hits.get(&(line, id)).copied();
+                    if positive && hit.is_some() {
+                        coverage
+                            .asserted
+                            .entry(path.clone())
+                            .or_default()
+                            .insert(line);
+                    }
+                    coverage.record(positive, hit, golden);
                 }
             }
         }

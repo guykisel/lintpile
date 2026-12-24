@@ -118,6 +118,33 @@ fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
         first.contains("Removing any[2]") && !first.contains("Removing any[1]"),
         "{first}"
     );
+    for (example, code) in [
+        ("first()\nsecond()", "branch-unasserted"),
+        (
+            "first()\n# ruleid: test/demo\nfirst(); second()",
+            "branch-detail",
+        ),
+    ] {
+        fs::write(&source, format!("# ruleid: test/demo\n{example}\n")).unwrap();
+        let audit: Value =
+            serde_json::from_str(&run(root, &["lint-rules", "--format", "json"], 0)).unwrap();
+        let warnings: Vec<_> = audit["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| {
+                f["code"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("rule-audit/branch-")
+            })
+            .collect();
+        assert_eq!(warnings.len(), 1, "{audit}");
+        assert_eq!(warnings[0]["code"], format!("rule-audit/{code}"));
+        assert_eq!(warnings[0]["rule_id"], "test/demo");
+        assert_eq!(warnings[0]["severity"], "warning");
+        assert!(warnings[0]["message"].as_str().unwrap().contains("any[2]"));
+    }
     fs::write(
         &source,
         "# ruleid: test/demo\nfirst()\n# ruleid: test/demo\nsecond()\n# ok: test/demo\nthird()\n",
@@ -125,7 +152,7 @@ fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
     .unwrap();
     let second = run(root, &["lint-rules"], 0);
     assert!(
-        !second.contains("branch-witness") && !second.contains("missing-negative"),
+        !second.contains("rule-audit/branch-") && !second.contains("missing-negative"),
         "{second}"
     );
 }
