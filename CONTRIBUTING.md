@@ -1,5 +1,7 @@
 # Contributing to Vetkit
 
+Use the [project principles](docs/principles.md) when proposing, implementing or reviewing changes. Explain the gap you are addressing and which project contexts you tested.
+
 Vetkit is distributed under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at the recipient's option. Submit only material you can contribute under those terms.
 
 Want to try a studio rule first? The [customization walkthrough](docs/customizing-vetkit.md) uses a small Python build helper. You can run it without an engine, a game checkout or a vendor SDK. You can keep the result in your own repository.
