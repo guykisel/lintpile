@@ -24,3 +24,37 @@ function localLogger(logger) {
   // ok: smells/js-console-log
   console.log("application event");
 }
+
+function custom(console) {
+  // ok: smells/js-console-log
+  console.log("local");
+  return () => {
+    // ok: smells/js-console-log
+    console.log("captured");
+  };
+}
+
+const logWith = (console) => {
+  // ok: smells/js-console-log
+  console.log("arrow");
+};
+function nested() {
+  {
+    const console = makeLogger();
+    // ok: smells/js-console-log
+    console.log("block");
+  }
+  // ruleid: smells/js-console-log
+  console.log("global");
+}
+// ok: smells/js-console-log
+const single = console => console.log("own");
+function supplied(console = makeLogger()) {
+  // ok: smells/js-console-log
+  console.log("own");
+}
+
+function defaults(logger = console) {
+  // ruleid: smells/js-console-log
+  console.log("global");
+}

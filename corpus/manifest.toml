@@ -29,6 +29,7 @@ exclude = ["Intermediate/**", "Saved/**", "DerivedDataCache/**", "Binaries/**"]
 
 [[targets]]
 name = "unreal-lyra-source"
+expect = { files = 811, rules = { "unreal/ini-duplicate-key" = 1 } }
 kind = "local"
 path = "${HOME}/.vetkit-corpus/source-v1/unreal-lyra-source/Samples/Games/Lyra"
 optional = true
