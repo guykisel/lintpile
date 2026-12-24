@@ -32,6 +32,12 @@ See [scoped input identity](vcs-inputs.md) for Git index semantics and proposed 
 4. Apply per-file suppression and severity rules. Checks and fix passes share the same comment parser. Workspace linters receive summaries and a read-only filesystem. When the selection includes a module manifest, the architecture pack also reads unchanged manifests allowed by workspace filters. Keep findings with a selected primary or related path and workspace-wide coupling findings. Context files stay outside file counts, cache updates and fixes. Other workspace checks use only the selection.
 5. Filter baseline occurrences, order diagnostics, then render human, agent, JSON, GitHub or SARIF output. Severity, confidence, category and shadow mode determine the check exit status.
 
+## Autofix previews and writes
+
+Both modes run the same suppression, baseline, edit selection and syntax checks on every pass. A malformed group fails the file. If two valid groups overlap, the later group waits for reanalysis. Only a fixed point qualifies for a patch or a write. The engine compares the original bytes with the final bytes for previews. Intermediate versions stay out of the report.
+
+The CLI uses `Engine::run_with_fix_report` to retain successful files and structured refusals together. `Engine::run` turns refusals into errors for existing callers. Previews skip checkout and replacement, so a successful preview cannot guarantee write permission. For writes, the engine syncs a temporary file beside the target, asks the VCS to prepare the target, copies permissions and checks the source fingerprint again before replacement. A concurrent change between the last check and the rename can still race with the write.
+
 ## Project discovery
 
 The configuration directory is the project root. Without configuration use the current directory. Run `vetkit context` there to audit the decision. Host OS and architecture describe the running binary. A Windows host can still target Linux. Host detection never changes checkout line endings or narrows target platforms.

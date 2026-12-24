@@ -634,26 +634,8 @@ fn rule_edits_and_deletions_invalidate_cache() {
     run(root, &args, 0);
 }
 
-#[test]
-fn oscillation_and_syntax_errors_never_reach_disk() {
-    let dir = project();
-    let root = dir.path();
-    fs::create_dir(root.join("rules")).unwrap();
-    let path = root.join("rules/test.yaml");
-    let src = root.join("main.py");
-    let original = "report(1)\n";
-    fs::write(&src, original).unwrap();
-    let first = rule("a", "report($A)", "other($A)");
-    let second = rule("b", "other($A)", "report($A)");
-    for yaml in [
-        format!("{first}---\n{second}"),
-        rule("bad", "report($A)", "x = )"),
-    ] {
-        fs::write(&path, yaml).unwrap();
-        run(root, &["fix", "main.py"], 2);
-        assert_eq!(fs::read_to_string(&src).unwrap(), original);
-    }
-}
+#[path = "regression/autofix.rs"]
+mod autofix;
 
 #[test]
 fn default_fix_preserves_multiline_literals_and_debug_expressions() {

@@ -1,5 +1,6 @@
 pub mod autofix;
 pub mod cache;
+mod fix_files;
 pub mod rule_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +20,7 @@ use vetkit_core::{
 use vetkit_telemetry::{FileTiming, RunMetrics};
 use vetkit_vcs::{ChangeScope, VcsProvider};
 
-use crate::autofix::{converge_with_baseline, DEFAULT_MAX_FIX_PASSES};
+use crate::autofix::{FixAction, FixNotice, DEFAULT_MAX_FIX_PASSES};
 
 /// Options controlling a single vetkit execution pass.
 #[derive(Debug, Clone)]
@@ -35,6 +36,8 @@ pub struct RunOptions {
     pub unsafe_fixes: bool,
     /// Preview fixes without writing files.
     pub dry_run: bool,
+    /// Include a unified diff. Requires a dry run.
+    pub preview_diff: bool,
     /// Maximum bounded autofix passes per file (Ruff convergence pattern).
     pub max_fix_passes: usize,
     /// Optional baseline file to suppress existing findings.
@@ -51,6 +54,7 @@ impl Default for RunOptions {
             apply_fixes: false,
             unsafe_fixes: false,
             dry_run: false,
+            preview_diff: false,
             max_fix_passes: DEFAULT_MAX_FIX_PASSES,
             baseline: None,
             no_cache: false,
@@ -61,6 +65,7 @@ impl Default for RunOptions {
 /// Planned or applied fix summary for a single file.
 #[derive(Debug, Clone)]
 pub struct FileFixSummary {
+    pub diff: Option<String>,
     pub rel_path: Utf8PathBuf,
     pub edits_applied: usize,
     pub passes: usize,
@@ -74,6 +79,7 @@ pub struct FileFixSummary {
 pub struct RunResult {
     pub diagnostics: Vec<Diagnostic>,
     pub metrics: RunMetrics,
+    pub fix_notices: Vec<FixNotice>,
     pub fix_summaries: Vec<FileFixSummary>,
     pub snapshot: Option<vetkit_vcs::GitSnapshot>,
 }
@@ -109,6 +115,29 @@ impl Engine {
         vcs: &dyn VcsProvider,
         options: &RunOptions,
     ) -> Result<RunResult> {
+        let result = self.run_with_fix_report(root, config, vcs, options)?;
+        if let Some(issue) = result
+            .fix_notices
+            .iter()
+            .find(|n| n.action == FixAction::Refused)
+        {
+            anyhow::bail!("{}: {}", issue.file, issue.message);
+        }
+        Ok(result)
+    }
+
+    /// Keeps per-file refusals in the report. Callers must check for refused fixes.
+    pub fn run_with_fix_report(
+        &self,
+        root: &Utf8Path,
+        config: &VetkitConfig,
+        vcs: &dyn VcsProvider,
+        options: &RunOptions,
+    ) -> Result<RunResult> {
+        ensure!(
+            !options.preview_diff || options.dry_run,
+            "a diff requires dry-run mode"
+        );
         let _run_span = info_span!("vetkit::run", root = %root).entered();
         let run_start = Instant::now();
         let mut metrics = RunMetrics::new_now();
@@ -217,10 +246,10 @@ impl Engine {
             &mut metrics,
         );
 
-        let fix_summaries = if options.apply_fixes && !fix_candidates.is_empty() {
-            self.apply_converged_fixes(fix_candidates, config, vcs, options, &mut metrics)?
+        let (fix_summaries, fix_notices) = if options.apply_fixes && !fix_candidates.is_empty() {
+            self.apply_converged_fixes(fix_candidates, config, vcs, options, &mut metrics)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
 
         finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
@@ -230,6 +259,7 @@ impl Engine {
             diagnostics: all_diagnostics,
             metrics,
             fix_summaries,
+            fix_notices,
         })
     }
 
@@ -374,89 +404,6 @@ impl Engine {
         }
         Ok(())
     }
-
-    fn apply_converged_fixes(
-        &self,
-        fix_candidates: Vec<FixCandidate>,
-        config: &VetkitConfig,
-        vcs: &dyn VcsProvider,
-        options: &RunOptions,
-        metrics: &mut RunMetrics,
-    ) -> Result<Vec<FileFixSummary>> {
-        let _fix_span = info_span!("vetkit::autofix", files = fix_candidates.len()).entered();
-        let mut fix_summaries = Vec::new();
-        for (abs_path, rel_path, meta, expected) in fix_candidates {
-            let initial = fs::read(&abs_path)
-                .with_context(|| format!("failed to read `{abs_path}` for autofix"))?;
-            ensure!(
-                cache::DiskCache::file_fingerprint(&initial, &meta) == expected,
-                "source changed during analysis: {rel_path}"
-            );
-            let conv = converge_with_baseline(
-                &abs_path,
-                &rel_path,
-                initial,
-                &meta,
-                &self.linters,
-                config,
-                options.unsafe_fixes,
-                options.max_fix_passes,
-                options.baseline.as_ref(),
-            );
-            ensure!(
-                conv.converged,
-                "autofix failed validation or did not converge for {rel_path} (oscillation: {})",
-                conv.oscillated
-            );
-            if !conv.changed {
-                continue;
-            }
-            if !options.dry_run {
-                replace_file(&abs_path, &meta, &expected, &conv.final_bytes, vcs)?;
-            }
-            metrics.fixes_applied += conv.edits_applied;
-            metrics.fix_passes_total += conv.passes;
-            fix_summaries.push(FileFixSummary {
-                rel_path,
-                edits_applied: conv.edits_applied,
-                passes: conv.passes,
-                converged: conv.converged,
-                oscillated: conv.oscillated,
-                dry_run: options.dry_run,
-            });
-        }
-        Ok(fix_summaries)
-    }
-}
-
-fn replace_file(
-    path: &Utf8Path,
-    meta: &FileMetadata,
-    expected: &str,
-    bytes: &[u8],
-    vcs: &dyn VcsProvider,
-) -> Result<()> {
-    use std::io::Write;
-    let parent = path.parent().context("missing file parent")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    ensure!(
-        fs::symlink_metadata(path)?.is_file(),
-        "expected regular file: {path}"
-    );
-    vcs.prepare_for_edit(path)?;
-    let permissions = fs::symlink_metadata(path)?.permissions();
-    ensure!(!permissions.readonly(), "read-only file: {path}");
-    tmp.as_file().set_permissions(permissions)?;
-    ensure!(
-        fs::symlink_metadata(path)?.is_file()
-            && cache::DiskCache::file_fingerprint(&fs::read(path)?, meta) == expected,
-        "source changed before write: {path}"
-    );
-    tmp.persist(path)
-        .with_context(|| format!("cannot replace {path}"))?;
-    Ok(())
 }
 
 fn read_file_guarded(
