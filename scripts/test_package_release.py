@@ -36,7 +36,10 @@ class ReleaseTests(unittest.TestCase):
             supplements = {("demo", "1"): {"url": "https://example.org/abc/LICENSE", "text": "terms"}}
             vcs = root / ".cargo_vcs_info.json"
             vcs.write_text(json.dumps({"git": {"sha1": "abc"}}), encoding="utf-8")
-            self.assertIn("terms", license_texts(package, supplements))
+            (root / "NOTICE.txt").write_text("credit", encoding="utf-8")
+            text = license_texts(package, supplements)
+            self.assertIn("terms", text)
+            self.assertIn("credit", text)
             vcs.write_text(json.dumps({"git": {"sha1": "def"}}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 license_texts(package, supplements)
