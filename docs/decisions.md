@@ -10,6 +10,10 @@ Accepted direction for future work. Share cross-language definition and referenc
 
 Exercise the design first with [BuildGraph XML and C#](game-ci-research.md) and [CI toolchains](ci-toolchains.md). Verify reuse against a second engine and equivalent snapshots from multiple providers before widening the common interface. Keep studio-specific rules, VCS integration and presentation independently replaceable. See [extension boundaries](studio-extensions.md). The default CLI does not yet expose all these extension points.
 
+### Evidence for widening the interface
+
+Use the [static analysis experiments](research/static-analysis.md) to test the shared analysis direction. Keep the first implementation local to its pack. Before sharing a representation, show that two consumers agree on identity, snapshot, target and missing evidence. Before adding a query engine or persistent store, compare a specific workload with the existing implementation and verify identical findings and coverage. No storage format or query language has been selected.
+
 ## 2026-12-23 · Two rule tiers
 
 Keep declarative AST rules for local syntax and native packs for metadata, binary formats and graphs. Share diagnostic types and the CLI runner. This keeps most rules easy to vendor while allowing reduced builds without parser dependencies. Revisit if a new pack requires sharing mutable analysis state.
@@ -24,9 +28,9 @@ Revisit scripting if several packs need reusable helpers that are awkward to exp
 
 Local hooks check files. Applying fixes requires an explicit command. The audit demonstrated that valid syntax and convergence can coexist with a changed result. Keep context-sensitive debugger rewrites disabled and classify trailing-space removal as unsafe. Reconsider individual edits when fixtures establish behavioral equivalence.
 
-## 2026-12-23 · Staged inputs
+## 2026-12-24 · Staged inputs
 
-Read selected Git index blobs into a temporary directory for analysis and report snippets. This preserves partially staged content at the cost of disk space and subprocesses. Configuration still comes from the checkout. Staged writes are refused. Profile larger commits before adding batch object reads.
+Resolve project policy and related manifests from the [proposed Git snapshot](vcs-inputs.md#git) so unstaged edits cannot silently change the default check. Stage new policy files or use an explicit configuration override to select working-tree policy. Reading blobs into a temporary directory keeps analysis and snippets consistent at the cost of disk space and subprocesses. Staged writes are refused. Profile larger commits before adding batch object reads.
 
 ## 2026-12-23 · Binary distribution first
 
