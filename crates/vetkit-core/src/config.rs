@@ -433,12 +433,26 @@ impl VetkitConfig {
             return Ok((Self::default(), None));
         };
 
-        let mut visited = HashSet::new();
-        let merged_value = load_merged_toml(&cfg_path, &mut visited)?;
-        let cfg: Self = merged_value
-            .try_into()
-            .with_context(|| format!("failed to deserialize merged config from `{cfg_path}`"))?;
+        let cfg = Self::load_from(&cfg_path, |path| {
+            let canonical = path
+                .canonicalize_utf8()
+                .with_context(|| format!("cannot resolve config {path}"))?;
+            let raw = fs::read_to_string(path)
+                .with_context(|| format!("failed to read config file `{path}`"))?;
+            Ok((canonical, raw))
+        })?;
         Ok((cfg, Some(cfg_path)))
+    }
+
+    /// Resolve the entire extends chain through one source, including cycle detection.
+    /// The reader returns a stable path identity and the TOML text.
+    pub fn load_from(
+        path: &Utf8Path,
+        read: impl Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
+    ) -> Result<Self> {
+        load_merged_toml(path, &mut HashSet::new(), &read)?
+            .try_into()
+            .with_context(|| format!("failed to deserialize merged config from `{path}`"))
     }
 
     /// Resolves effective severity for a rule (`None` means disabled).
@@ -462,16 +476,15 @@ impl VetkitConfig {
     }
 }
 
-fn load_merged_toml(path: &Utf8Path, visited: &mut HashSet<String>) -> Result<toml::Value> {
-    let canonical = path
-        .canonicalize_utf8()
-        .with_context(|| format!("cannot resolve config {path}"))?
-        .into_string();
+fn load_merged_toml(
+    path: &Utf8Path,
+    visited: &mut HashSet<Utf8PathBuf>,
+    read: &dyn Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
+) -> Result<toml::Value> {
+    let (canonical, raw) = read(path)?;
     if !visited.insert(canonical.clone()) {
         bail!("circular `extends` reference involving `{path}`");
     }
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read config file `{path}`"))?;
     let child: toml::Value =
         toml::from_str(&raw).with_context(|| format!("failed to parse config file `{path}`"))?;
 
@@ -484,7 +497,7 @@ fn load_merged_toml(path: &Utf8Path, visited: &mut HashSet<String>) -> Result<to
                 builtin_preset_toml(preset_name)?
             } else {
                 let target = base_dir.join(spec);
-                load_merged_toml(&target, visited)?
+                load_merged_toml(&target, visited, read)?
             };
             merge_toml_values(&mut base, parent_val);
         }
