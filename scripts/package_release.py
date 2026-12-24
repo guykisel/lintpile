@@ -1,0 +1,148 @@
+"""Package and exercise a native Vetkit release with no third-party Python modules."""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+
+def output(*args, cwd=None):
+    return subprocess.check_output(args, cwd=cwd, encoding="utf-8").strip()
+
+
+def release_tag(version, tag):
+    base = f"v{version}"
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", base):
+        raise ValueError(f"Expected a stable Cargo version, got {version}")
+    if tag and not re.fullmatch(re.escape(base) + r"(-rc\.[1-9]\d*)?", tag):
+        raise ValueError(f"Expected {base} or {base}-rc.N, got {tag}")
+    return tag or base
+
+
+def license_texts(package, supplements):
+    directory = Path(package["manifest_path"]).parent
+    files = sorted(p for p in directory.iterdir() if p.is_file() and
+                   p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "UNLICENSE", "NOTICE")))
+    if any(not path.name.upper().startswith("NOTICE") for path in files):
+        return "\n\n".join(p.name + "\n" + p.read_text(encoding="utf-8").strip() for p in files)
+    name = package["name"]
+    # The three ast-grep crates share one upstream license and revision.
+    key = "ast-grep-core" if name in ("ast-grep-config", "ast-grep-language") else name
+    entry = supplements.get((key, package["version"]))
+    if not entry:
+        raise ValueError(f"Review missing license for {name} {package['version']}")
+    revision = json.loads((directory / ".cargo_vcs_info.json").read_bytes())["git"]["sha1"]
+    if f"/{revision}/" not in entry["url"]:
+        raise ValueError(f"Review changed source revision for {name}")
+    return entry["url"] + "\n" + entry["text"]
+
+
+def inventory(target, compiler):
+    """Use Cargo's active normal dependency graph, excluding test and build tooling."""
+    metadata = json.loads(output("cargo", "metadata", "--locked", "--format-version", "1",
+                                 "--filter-platform", target))
+    packages = {(p["name"], p["version"]): p for p in metadata["packages"]}
+    supplements = {(p["name"], p["version"]): p for p in
+                   json.loads(Path("scripts/release-licenses.json").read_bytes())}
+    tree = output("cargo", "tree", "--locked", "-p", "vetkit-cli", "--target", target,
+                  "--prefix", "depth", "--edges", "normal,no-proc-macro", "--format", "|{p}")
+    components, edges, texts = {}, {}, {}
+    stack = []
+    for line in tree.splitlines():
+        depth, item = line.split("|", 1)
+        name, version = item.split()[:2]
+        version = version.removeprefix("v")
+        package = packages[name, version]
+        ref = f"pkg:cargo/{name}@{version}"
+        stack[int(depth):] = [ref]
+        if len(stack) > 1:
+            edges[stack[-2]].add(ref)
+        if ref in components:
+            continue
+        edges[ref] = set()
+        components[ref] = {
+            "type": "application" if name == "vetkit-cli" else "library",
+            "bom-ref": ref, "purl": ref, "name": name, "version": version,
+            "licenses": [{"expression": package["license"].replace("/", " OR ")}],
+        }
+        if package["source"]:
+            text = license_texts(package, supplements)
+            texts.setdefault(text, []).append(f"{name} {version} ({package['license']})")
+    root = components.pop(next(iter(components)))
+    bom = {
+        "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
+        "metadata": {"component": root, "properties": [
+            {"name": "vetkit:target", "value": target},
+            {"name": "vetkit:compiler", "value": compiler},
+        ]},
+        "components": list(components.values()),
+        "dependencies": [{"ref": ref, "dependsOn": sorted(deps)} for ref, deps in edges.items()],
+    }
+    notices = "\n\n".join("\n".join(names) + "\n\n" + text for text, names in texts.items())
+    return bom, notices
+
+
+def package(tag, dist):
+    version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    tag = release_tag(version, tag)
+    compiler = output("rustc", "-vV")
+    target = next(line.split()[1] for line in compiler.splitlines() if line.startswith("host: "))
+    base = f"vetkit-{tag}-{target}"
+    binary = "vetkit.exe" if "windows" in target else "vetkit"
+    bom, notices = inventory(target, compiler)
+    dist.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp) / base
+        stage.mkdir()
+        shutil.copy2(Path("target/release") / binary, stage)
+        for path in ["LICENSE-MIT", "LICENSE-APACHE", "schemas/vetkit.config.schema.json",
+                     "docs/release/README.md"]:
+            shutil.copy2(path, stage)
+        example = Path("docs/release/vetkit.example.toml").read_text(encoding="utf-8")
+        (stage / "vetkit.example.toml").write_text(
+            example.replace("../../schemas/", "./"), encoding="utf-8", newline="\n")
+        (stage / "THIRD-PARTY-NOTICES.txt").write_text(notices + "\n", encoding="utf-8", newline="\n")
+        archive = shutil.make_archive(str(dist / base), "zip" if "windows" in target else "gztar",
+                                      root_dir=tmp, base_dir=base)
+        test = Path(tmp) / "smoke"
+        if archive.endswith(".zip"):
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(test)
+        else:
+            with tarfile.open(archive) as tar:
+                tar.extractall(test, filter="data")
+        work = test / base
+        exe = work / binary
+        shutil.copy2(work / "vetkit.example.toml", work / "vetkit.toml")
+        rules = json.loads(output(exe, "rules", "--format", "json", cwd=work))
+        if not any(r["id"] == "smells/python-empty-except" for r in rules):
+            raise ValueError("Missing embedded Python rule")
+        fixture = work / "example.txt"
+        fixture.write_bytes(b"hello")
+        output(exe, "fix", "--dry-run", "example.txt", cwd=work)
+        if fixture.read_bytes() != b"hello":
+            raise ValueError("Dry run modified the fixture")
+        fixture.write_bytes(b"hello\n")
+        output(exe, "check", "--no-cache", "example.txt", cwd=work)
+        if target == "x86_64-unknown-linux-gnu":
+            write_json(dist / f"vetkit-{tag}-rules.json", rules)
+        write_json(dist / f"{base}.cdx.json", bom)
+        print(f"{archive}: {len(rules)} rules, {len(bom['components'])} dependencies")
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tag")
+    parser.add_argument("--dist", type=Path, default=Path("target/dist"))
+    args = parser.parse_args()
+    package(args.tag, args.dist)

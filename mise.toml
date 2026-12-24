@@ -59,6 +59,7 @@ run = [
   { task = "test" },
   { task = "test-rules" },
   "python -B scripts/test_scan_repo.py",
+  "python -B scripts/test_package_release.py",
   "python -B scripts/test_finish_pr.py",
   { task = "lint" },
   { task = "vet" },
@@ -73,7 +74,7 @@ run = [
   "cargo machete",
   "taplo check",
   "actionlint",
-  "arbitre .github/workflows/ci.yml",
+  "arbitre .github/workflows/ci.yml .github/workflows/release.yml",
   "arbitre .github/workflows/kani.yml",
   "typos",
 ]
@@ -158,4 +159,4 @@ run = [
 
 [tasks.workflow]
 description = "Check workflow conventions with arbitre"
-run = ["arbitre .github/workflows/ci.yml", "arbitre .github/workflows/kani.yml"]
+run = ["arbitre .github/workflows/ci.yml .github/workflows/release.yml", "arbitre .github/workflows/kani.yml"]

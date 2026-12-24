@@ -35,12 +35,16 @@ fn fixture_command(root: &Path, program: &str) -> Command {
 }
 
 fn run(root: &Path, args: &[&str], code: i32) -> String {
-    let output = fixture_command(root, env!("CARGO_BIN_EXE_vetkit"))
-        .args(args)
-        .output()
-        .expect("run vetkit");
+    let output = command(root).args(args).output().expect("run vetkit");
     assert_eq!(output.status.code(), Some(code), "{args:?} {output:?}");
     String::from_utf8(output.stdout).expect("UTF-8 report")
+}
+
+fn command(root: &Path) -> Command {
+    let mut cmd = fixture_command(root, env!("CARGO_BIN_EXE_vetkit"));
+    cmd.env_remove("VETKIT_CONFIG")
+        .env_remove("VETKIT_RULE_DIRS");
+    cmd
 }
 
 #[test]
@@ -487,6 +491,106 @@ fn rule(name: &str, pattern: &str, fix: &str) -> String {
 }
 
 #[test]
+fn rule_sources_are_additive_and_ordered() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("config")).unwrap();
+    fs::write(
+        root.join("config/team.toml"),
+        "[linters.yaml]\nrule_dirs = ['base']\n",
+    )
+    .unwrap();
+    for name in ["config/base", "first", "second", "cli", "last"] {
+        fs::create_dir(root.join(name)).unwrap();
+        let id = name.rsplit('/').next().unwrap();
+        let local = rule(id, "other($A)", "pass");
+        let shared = rule("shared", "other($A)", "pass")
+            .replace("message: test", &format!("message: from-{id}"));
+        fs::write(
+            root.join(name).join("rules.yaml"),
+            format!("{local}---\n{shared}"),
+        )
+        .unwrap();
+    }
+    let list = |args: &[&str]| {
+        let output = command(root)
+            .env("VETKIT_CONFIG", "config/team.toml")
+            .env(
+                "VETKIT_RULE_DIRS",
+                std::env::join_paths(["first", "second"]).unwrap(),
+            )
+            .arg("rules")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let env = list(&[]);
+    for expected in [
+        "test/base",
+        "test/first",
+        "test/second",
+        "from-second",
+        "smells/python-empty-except",
+    ] {
+        assert!(env.contains(expected), "{expected}");
+    }
+    assert!(!list(&["--config", "vetkit.toml"]).contains("test/base"));
+    let cli = list(&[
+        "--rule-dir",
+        "cli",
+        "--rule-dir",
+        "last",
+        "--no-builtin-rules",
+    ]);
+    assert!(cli.contains("test/cli") && cli.contains("from-last"));
+    assert!(!cli.contains("smells/python-empty-except"));
+    let files = list(&[
+        "--rule",
+        "first/rules.yaml",
+        "--rule",
+        "cli/rules.yaml",
+        "--rule-dir",
+        "last",
+    ]);
+    assert!(files.contains("from-cli"));
+}
+
+#[test]
+fn explicit_yaml_file_is_isolated_and_invalidates_cache() {
+    let dir = project();
+    let root = dir.path();
+    let src = root.join("main.py");
+    let file = root.join("one.yml");
+    fs::write(&src, "report(1)\n").unwrap();
+    fs::write(root.join("broken.yaml"), "invalid").unwrap();
+    let args = ["check", "main.py", "--rule", "one.yml"];
+    run(root, &args, 2);
+    fs::write(&file, rule("one", "other($A)", "pass")).unwrap();
+    run(root, &args, 0);
+    fs::write(&file, rule("one", "report($A)", "pass")).unwrap();
+    run(root, &args, 1);
+    run(
+        root,
+        &["--rule", "one.yml", "check", "main.py", "--no-cache"],
+        1,
+    );
+    run(root, &["check", "main.py"], 0);
+    run(root, &["fix", "--rule-dir", "missing"], 2);
+    run(root, &["rules", "--rule", "main.py"], 2);
+    run(root, &["rules", "--rule-dir", "one.yml"], 2);
+    let output = command(root)
+        .env("VETKIT_RULE_DIRS", "missing")
+        .arg("rules")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("VETKIT_RULE_DIRS"));
+    assert_eq!(fs::read_to_string(src).unwrap(), "report(1)\n");
+}
+
+#[test]
 fn rule_edits_and_deletions_invalidate_cache() {
     let dir = project();
     let root = dir.path();
@@ -808,91 +912,5 @@ fn baseline_follows_a_line_shift_but_rejects_the_same_count_in_another_file() {
     run(root, &["check", "--baseline", "base.json"], 1);
 }
 
-#[test]
-fn rule_audit_reports_effective_controls_and_overrides_without_editing_sources() {
-    let dir = project();
-    let root = dir.path();
-    fs::write(
-        root.join("vetkit.toml"),
-        "[linters.yaml]\nuse_builtins=false\nrule_dirs=['base','team']\n",
-    )
-    .unwrap();
-    for folder in ["base", "team", "tests"] {
-        fs::create_dir(root.join(folder)).unwrap();
-    }
-    fs::write(root.join("base/test.yaml"), rule("demo", "old()", "pass")).unwrap();
-    fs::write(root.join("team/demo.yaml"), rule("demo", "trace()", "pass")).unwrap();
-    let fixture = "# ruleid: test/demo\ntrace()\n# ok: test/demo\nother()\n";
-    let source = root.join("tests/example.py");
-    fs::write(&source, fixture).unwrap();
-    let args = ["lint-rules", "tests", "--format", "json"];
-    let result = run(root, &args, 0);
-    assert_eq!(result, run(root, &args, 0));
-    let report: Value = serde_json::from_str(&result).unwrap();
-    let coverage = &report["rules"]["test/demo"];
-    assert_eq!(
-        coverage["origins"],
-        serde_json::json!(["base/test.yaml", "team/demo.yaml"])
-    );
-    assert_eq!(coverage["positive"], 1);
-    assert_eq!(coverage["negative"], 1);
-    assert!(result.contains("rule-audit/override"));
-    assert!(result.contains("rule-audit/untested-fix"));
-    fs::write(
-        root.join("tests/example.fixed.py"),
-        fixture.replace("trace()", "pass"),
-    )
-    .unwrap();
-    let golden = run(root, &args, 0);
-    assert!(!golden.contains("untested-fix"), "{golden}");
-    assert_eq!(fs::read_to_string(source).unwrap(), fixture);
-    fs::write(
-        root.join("tests/invalid.py"),
-        "# ok: test/typo\nother()\n# ok: test/demo\n",
-    )
-    .unwrap();
-    let bad = run(root, &args, 1);
-    assert!(
-        bad.contains("rule-audit/unknown") && bad.contains("rule-audit/dangling"),
-        "{bad}"
-    );
-}
-
-#[test]
-fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
-    let dir = project();
-    let root = dir.path();
-    fs::write(
-        root.join("vetkit.toml"),
-        "[linters.yaml]\nuse_builtins=false\nrule_dirs=['rules']\n",
-    )
-    .unwrap();
-    fs::create_dir(root.join("rules")).unwrap();
-    fs::write(root.join("rules/test.yaml"),"id: test/demo\nlanguage: Python\nseverity: warning\nmessage: test\nrule:\n  any:\n    - pattern: first()\n    - pattern: second()\n").unwrap();
-    let source = root.join("rules/example.py");
-    fs::write(&source, "# ruleid: test/demo\nfirst()\n").unwrap();
-    fs::write(
-        root.join("rules/other.rs"),
-        "// ok: test/demo\nfn other() {}\n",
-    )
-    .unwrap();
-    let first = run(root, &["lint-rules"], 0);
-    assert!(
-        first.contains("rule-audit/inactive") && first.contains("rule-audit/missing-negative"),
-        "{first}"
-    );
-    assert!(
-        first.contains("Removing any[2]") && !first.contains("Removing any[1]"),
-        "{first}"
-    );
-    fs::write(
-        &source,
-        "# ruleid: test/demo\nfirst()\n# ruleid: test/demo\nsecond()\n# ok: test/demo\nthird()\n",
-    )
-    .unwrap();
-    let second = run(root, &["lint-rules"], 0);
-    assert!(
-        !second.contains("branch-witness") && !second.contains("missing-negative"),
-        "{second}"
-    );
-}
+#[path = "regression/rule_audit.rs"]
+mod rule_audit;

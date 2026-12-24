@@ -1,12 +1,14 @@
 # Vetkit
 
-[MIT License](LICENSE)
-
 Vetkit is a Rust static analysis framework for repositories that need a portable CLI, structured diagnostics and custom rules. It combines ast-grep and tree-sitter YAML rules with native Rust packs. Use it from a source checkout or vendor a built binary.
 
 Vetkit is a personal project I develop independently of my work in the game industry. My employer is not involved in the project, and the views expressed here are my own.
 
 ## Quick start
+
+Download a binary from [GitHub Releases](https://github.com/guykisel/vetkit/releases) for Windows, Linux or macOS. See [distribution](docs/vendoring-and-distribution.md#github-releases) for architectures, checksums and release instructions.
+
+### Build from source
 
 Install Git, [mise](https://mise.jdx.dev/) and the native compiler toolchain for Rust and tree-sitter. On Windows use the MSVC C++ build tools. Review [mise tasks](mise.toml) before trusting the checkout.
 
@@ -35,6 +37,8 @@ All four packs are enabled in the default build. See [architecture](docs/archite
 ## Running checks
 
 Run `vetkit context` in the project root to see the host OS and architecture, selected VCS, engine evidence and effective targets as JSON. Explicit targets win. Set `workspace.detect_targets = false` to disable engine discovery, or set `workspace.vcs` independently. See [project discovery](docs/architecture.md#project-discovery) and the [source samples](docs/benchmarking.md#source-samples).
+
+Load [extra YAML rules](docs/rule-authoring.md#loading-extra-rules) with `vetkit check --rule-dir team-rules --rule custom.yaml`. Set `VETKIT_RULE_DIRS` for shared directories or `VETKIT_CONFIG` to select a project configuration.
 
 From a checkout run `mise exec -- cargo run --locked -q -p vetkit-cli -- check --no-cache --format agent`. With the built executable on PATH use the shorter form.
 
@@ -67,6 +71,10 @@ Use `vetkit check --require-source --format agent` to block when a selected sour
 Agent output now uses `vetkit.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` includes `over_limit` and `max_text_read_bytes`. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.
 
 The check covers the text size limit for source paths recognized by enabled packs. Metadata-only assets do not count as missed source. This flag cannot verify missing dependencies, unsupported syntax or the completeness of a partial checkout. See [product requirements](docs/requirements-review.md).
+
+## License
+
+Vetkit is available under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE), at your option. Unless explicitly stated otherwise, contributions are offered under these same terms. Third-party components retain their own licenses.
 
 ## Contributor guides
 

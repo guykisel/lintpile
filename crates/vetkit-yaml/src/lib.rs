@@ -213,9 +213,29 @@ pub struct YamlRuleLinter {
     source_hash: String,
 }
 
+fn yaml_paths(abs_dir: &Utf8Path) -> Result<Vec<std::path::PathBuf>> {
+    let mut yaml_files = Vec::new();
+    let is_yaml = |path: &std::path::Path| {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+    };
+    if abs_dir.is_file() {
+        anyhow::ensure!(
+            is_yaml(abs_dir.as_std_path()),
+            "expected YAML file: {abs_dir}"
+        );
+        yaml_files.push(abs_dir.as_std_path().to_owned());
+    } else {
+        collect_files_recursive(abs_dir.as_std_path(), &is_yaml, &mut yaml_files)?;
+    }
+    yaml_files.sort();
+    Ok(yaml_files)
+}
+
 impl YamlRuleLinter {
     /// Loads embedded built-in YAML rules (when `use_builtins` is true) plus any on-disk `.yaml`/`.yml`
-    /// rules from `rule_dirs`. On-disk rules with the same `id` cleanly override embedded built-ins.
+    /// rules from directories or individual files. Later sources override earlier IDs.
     pub fn load_with_builtins(
         root: &Utf8Path,
         use_builtins: bool,
@@ -252,19 +272,7 @@ impl YamlRuleLinter {
                 debug!(dir = %abs_dir, "YAML rule directory does not exist; skipping");
                 continue;
             }
-            let mut yaml_files = Vec::new();
-            collect_files_recursive(
-                abs_dir.as_std_path(),
-                &|path| {
-                    path.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|ext| {
-                            ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-                        })
-                },
-                &mut yaml_files,
-            )?;
-            yaml_files.sort();
+            let yaml_files = yaml_paths(&abs_dir)?;
 
             let mut local_ids = std::collections::BTreeSet::new();
             for file_path in yaml_files {
@@ -278,7 +286,7 @@ impl YamlRuleLinter {
                 for mut rule in loaded {
                     anyhow::ensure!(
                         local_ids.insert(rule.config.id.clone()),
-                        "duplicate rule ID '{}' in directory {abs_dir}",
+                        "duplicate rule ID '{}' in {abs_dir}",
                         rule.config.id
                     );
                     if let Some(previous) = by_id.remove(&rule.config.id) {

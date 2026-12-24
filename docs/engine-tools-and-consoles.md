@@ -4,7 +4,7 @@ Research, 2026-12-23. Source inspection and public documentation only. No engine
 
 ## Unreal tools beyond UnrealAssetStringify
 
-Use the smallest artifact that answers the question. For a dependency check, start with registry evidence. For an object property, inspect that package. For a shipping size budget, measure staged content. The links below point to the inspected Unreal 5.9 snapshot and require engine source access. Discover tool availability per fork and revision.
+Use the smallest artifact that answers the question. For a dependency check, start with registry evidence. For an object property, inspect that package. For a shipping size budget, measure staged content. The links below point to the Unreal 5.9 development snapshot inspected during this review. Discover tool availability per fork and revision.
 
 | Question | Source and useful output | Important limitation |
 |---|---|---|

@@ -29,8 +29,8 @@ const WINDOWS_RESERVED_NAMES: &[&str] = &[
 const WINDOWS_INVALID_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
 
 const NON_EXECUTABLE_EXTENSIONS: &[&str] = &[
-    "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "inl", "cs", "ts", "tsx", "js", "jsx", "json",
-    "toml", "yaml", "yml", "xml", "ini", "cfg", "md", "txt", "uasset", "umap", "uplugin",
+    "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "cs", "ts", "tsx", "js", "jsx",
+    "json", "toml", "yaml", "yml", "xml", "ini", "cfg", "md", "txt", "uasset", "umap", "uplugin",
     "uproject", "unity", "prefab", "meta", "tscn", "tres", "png", "jpg", "jpeg", "tga", "dds",
     "wav", "ogg",
 ];
@@ -74,9 +74,9 @@ fn rule_meta(
 impl Linter for FilesLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &VetkitConfig) -> bool {
         const TEXT_EXTENSIONS: &[&str] = &[
-            "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "inl", "cs", "ts", "tsx", "js", "jsx",
-            "json", "toml", "yaml", "yml", "xml", "ini", "cfg", "md", "txt", "uplugin", "uproject",
-            "tscn", "tres", "py", "gd", "gml", "bff", "sh", "ps1", "lua",
+            "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "cs", "ts", "tsx", "js",
+            "jsx", "json", "toml", "yaml", "yml", "xml", "ini", "cfg", "md", "txt", "uplugin",
+            "uproject", "tscn", "tres", "py", "gd", "gml", "bff", "sh", "ps1", "lua",
         ];
         config.linters.files.enabled
             && path.extension().is_some_and(|ext| {
@@ -856,6 +856,15 @@ mod tests {
     use vetkit_core::{FileMetadata, WorkspaceFileSummary};
 
     use super::*;
+
+    #[test]
+    fn files_only_coverage_includes_cpp_headers() {
+        let config = VetkitConfig::default();
+        for path in ["a.h", "a.hh", "a.hpp", "a.hxx", "a.HXX"] {
+            assert!(FilesLinter::new().expects_source(camino::Utf8Path::new(path), &config));
+        }
+        assert!(!FilesLinter::new().expects_source(camino::Utf8Path::new("a.uasset"), &config));
+    }
 
     fn ctx_from(rel: &str, bytes: &[u8]) -> FileContext {
         FileContext::from_bytes(

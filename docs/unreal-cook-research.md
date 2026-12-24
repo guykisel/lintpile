@@ -1,10 +1,10 @@
 # Unreal incremental cook checks and asset inspection
 
-Source review, 2026-12-23. This supplements the [game CI design](game-ci-research.md). No engine executable, plugin or project cook was run. GitHub links require Unreal source access. Recheck the exact studio fork before enabling enforcement.
+Source review, 2026-12-23. This supplements the [game CI design](game-ci-research.md). No engine executable, plugin or project cook was run. The pinned source links were publicly readable at review time. Access can change. Recheck the exact studio fork before enabling enforcement.
 
 | Snapshot | Evidence inspected |
 |---|---|
-| [Epic 5.6.1 release](https://github.com/EpicGames/UnrealEngine/commit/6978b63c8951e57d97048d8424a0bebd637dde1d) | [Object hooks](https://github.com/EpicGames/UnrealEngine/blob/6978b63c8951e57d97048d8424a0bebd637dde1d/Engine/Source/Runtime/CoreUObject/Public/UObject/Object.h#L298), [cook events](https://github.com/EpicGames/UnrealEngine/blob/6978b63c8951e57d97048d8424a0bebd637dde1d/Engine/Source/Runtime/CoreUObject/Public/Cooker/CookEvents.h#L21-L107), [class filters](https://github.com/EpicGames/UnrealEngine/blob/6978b63c8951e57d97048d8424a0bebd637dde1d/Engine/Config/BaseEditor.ini#L421-L438) |
+| [Epic 5.6.1 release](https://github.com/UnrealEngine/UnrealEngine/commit/6978b63c8951e57d97048d8424a0bebd637dde1d) | [Object hooks](https://github.com/UnrealEngine/UnrealEngine/blob/6978b63c8951e57d97048d8424a0bebd637dde1d/Engine/Source/Runtime/CoreUObject/Public/UObject/Object.h#L298), [cook events](https://github.com/UnrealEngine/UnrealEngine/blob/6978b63c8951e57d97048d8424a0bebd637dde1d/Engine/Source/Runtime/CoreUObject/Public/Cooker/CookEvents.h#L21-L107), [class filters](https://github.com/UnrealEngine/UnrealEngine/blob/6978b63c8951e57d97048d8424a0bebd637dde1d/Engine/Config/BaseEditor.ini#L421-L438) |
 | [Linked repository, 5.9.0 snapshot](https://github.com/UnrealEngine/UnrealEngine/blob/57158df66100894d30bfab1ef1050c8ca62b4707/Engine/Build/Build.version) | [Object hooks](https://github.com/UnrealEngine/UnrealEngine/blob/57158df66100894d30bfab1ef1050c8ca62b4707/Engine/Source/Runtime/CoreUObject/Public/UObject/Object.h#L268-L299), [cook events](https://github.com/UnrealEngine/UnrealEngine/blob/57158df66100894d30bfab1ef1050c8ca62b4707/Engine/Source/Runtime/CoreUObject/Public/Cooker/CookEvents.h#L21-L110), configuration loading, class policy and package inspection below |
 
 ## What to detect in C++
