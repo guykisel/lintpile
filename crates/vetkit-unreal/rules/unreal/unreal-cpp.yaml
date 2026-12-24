@@ -29,9 +29,13 @@ files:
   - "**/*.hpp"
   - "**/*.hh"
   - "**/*.hxx"
-message: "`using namespace` inside a header pollutes Unreal Unity/jumbo build translation units"
+message: "A namespace-scope `using namespace` directive in a header can change name lookup in files that include it"
 rule:
   pattern: using namespace $NS;
+  not:
+    inside:
+      kind: compound_statement
+      stopBy: end
 vetkit:
   category: correctness
   confidence: high
@@ -40,7 +44,7 @@ vetkit:
   triggers: ["namespace"]
   tags: [unreal, cpp, unity-build, headers]
   hint:
-    message: Remove `using namespace` from headers and qualify symbols explicitly or restrict `using` to `.cpp` function scopes.
+    message: Qualify names explicitly or move the directive into the function block that needs it.
 ---
 id: unreal/cpp-tick-synchronous-load
 language: Cpp
