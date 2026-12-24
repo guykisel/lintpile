@@ -37,17 +37,33 @@ rule:
     inside:
       stopBy: end
       any:
-        - kind: program
-        - kind: statement_block
-      has:
-        any:
-          - kind: lexical_declaration
-          - kind: variable_declaration
-        has:
-          kind: variable_declarator
+        - any:
+            - kind: program
+            - kind: statement_block
           has:
-            field: name
+            any:
+              - kind: lexical_declaration
+              - kind: variable_declaration
+            has:
+              kind: variable_declarator
+              has:
+                field: name
+                pattern: console
+        - kind: arrow_function
+          has:
+            field: parameter
             pattern: console
+        - has:
+            field: parameters
+            kind: formal_parameters
+            has:
+              any:
+                - kind: identifier
+                  regex: "^console$"
+                - kind: assignment_pattern
+                  has:
+                    field: left
+                    pattern: console
 vetkit:
   confidence: low
   tags: [javascript, debug]

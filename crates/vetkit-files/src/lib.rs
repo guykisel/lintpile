@@ -792,10 +792,10 @@ fn check_path_portability(ctx: &FileContext, max_path_length: usize, diags: &mut
     }
 
     for component in ctx.rel_path.components() {
-        let seg = component.as_str();
-        if seg.is_empty() || seg == "." || seg == ".." {
+        // Drive, UNC and verbatim prefixes describe the root, not a file name.
+        let camino::Utf8Component::Normal(seg) = component else {
             continue;
-        }
+        };
         if let Some(bad) = seg.chars().find(|c| WINDOWS_INVALID_CHARS.contains(c)) {
             diags.push(
                 Diagnostic::new(
@@ -872,6 +872,19 @@ mod tests {
             Utf8PathBuf::from(rel),
             bytes.to_vec(),
         )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn portability_checks_names_below_windows_roots() {
+        for root in [r"C:\work", r"\\server\share", r"\\?\C:\work"] {
+            for (file, expected) in [("fine.txt", 0), ("CON.txt", 1), ("bad?.txt", 1)] {
+                let ctx = ctx_from(&format!(r"{root}\{file}"), b"ok\n");
+                let mut findings = Vec::new();
+                check_path_portability(&ctx, 260, &mut findings);
+                assert_eq!(findings.len(), expected, "{root} {file}");
+            }
+        }
     }
 
     #[test]
