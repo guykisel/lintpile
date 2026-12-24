@@ -12,14 +12,38 @@ Each archive includes a quick start, sample configuration, schema, both project 
 
 To rehearse, use **Actions → Release → Run workflow**. Download the `release-assets` artifact and check its contents. Manual runs never publish, even on a tag. To exercise the native packaging step locally, build the default release binary and run `mise exec -- python -B scripts/package_release.py` with Python 3.12 or newer.
 
-To publish, start from a tested commit containing the workflow. Confirm the stable workspace version and lockfile are current. For version `0.1.0`, run:
+### Signing a release tag
+
+Future releases require an annotated Git tag signed with an approved Ed25519 SSH key. The repository administrator sets the Actions repository variable `VETKIT_RELEASE_SSH_KEY` to the single OpenSSH public key line, after independently confirming its fingerprint. Keep the private key on the maintainer's device or in their SSH agent. Do not upload it to GitHub Actions. Coordinate key rotation before creating the next tag.
+
+The example below assumes the key is already loaded in an SSH agent. Replace the example public key path and version with the real values. Use a clean checkout of a commit with successful main push CI. Check the workspace version and lockfile first.
 
 ```powershell
-mise exec -- git tag -a v0.1.0 -m "Vetkit 0.1.0"
-mise exec -- git push origin refs/tags/v0.1.0
+$publicKey = (Resolve-Path ~/.ssh/vetkit-release.pub).Path
+$env:VETKIT_RELEASE_SSH_KEY = (Get-Content -Raw $publicKey).Trim()
+$tag = 'v0.1.1'
+mise exec -- git -c gpg.format=ssh -c "user.signingkey=$publicKey" tag -s $tag -m "Vetkit $tag"
+if ($LASTEXITCODE) { throw "Tag signing failed" }
+$commit = mise exec -- git rev-parse HEAD
+mise exec -- python -B scripts/verify_release_tag.py $tag $commit
+if ($LASTEXITCODE) { throw "Tag verification failed" }
+mise exec -- git push origin "refs/tags/$tag"
 ```
 
-The [workflow](../.github/workflows/release.yml) requires a successful push CI run on main for that exact commit and verifies the tag still points to it. Tags match the stable workspace version. Add a suffix such as `-rc.1` to publish a GitHub prerelease of that version. The binary reports the underlying Cargo version. After all four archives pass smoke tests, the workflow creates a GitHub Release with generated notes and checksums. No crates are published.
+The [workflow](../.github/workflows/release.yml) checks the tag signature, name and commit before building. It refuses publication if the public key is absent, the tag object changes or main CI did not succeed for that commit. Anyone able to edit workflows or repository settings remains trusted. Tags match the stable workspace version. Add a suffix such as `-rc.1` to publish a GitHub prerelease of that version. The binary reports the underlying Cargo version. After all four archives pass smoke tests, the workflow creates a GitHub Release with generated notes and checksums. No crates are published.
+
+### Verifying downloads
+
+GitHub immutable releases are enabled for future publications. The original v0.1.0 predates this policy and has no signed tag or GitHub release attestation. For later releases, use a current authenticated GitHub CLI in an empty directory. Replace the example tag with the version you downloaded.
+
+```sh
+gh release verify v0.1.1 --repo guykisel/vetkit
+gh release download v0.1.1 --repo guykisel/vetkit
+gh release verify-asset v0.1.1 SHA256SUMS --repo guykisel/vetkit
+sha256sum --check SHA256SUMS
+```
+
+You can also use `gh release verify-asset` directly on an individual downloaded archive. The post-publication job checks GitHub's signed release attestation and the downloads. If it fails, investigate before distributing the files. Publish corrections under a new version. Git tag signatures and GitHub release attestations do not provide Windows Authenticode or Apple Developer ID signatures.
 
 When updating dependencies, review the generated notices. For crates missing license files, record upstream texts and revision-specific URLs in the [license supplements](../scripts/release-licenses.json). Packaging checks these against Cargo's recorded source revision.
 
