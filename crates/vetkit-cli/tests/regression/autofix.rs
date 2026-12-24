@@ -5,6 +5,63 @@ use serde_json::Value;
 use super::{project, rule, run};
 
 #[test]
+fn exact_bytes_require_opt_in_even_for_source_extensions() {
+    let dir = project();
+    let root = dir.path();
+    let path = root.join("embedded.rs");
+    let input = "\u{feff}// é\r\nfn demo() {}";
+    fs::write(&path, input).unwrap();
+    let report: Value =
+        serde_json::from_str(&run(root, &["fix", "--format", "agent", "embedded.rs"], 0)).unwrap();
+    assert_eq!(report["summary"]["edits"], 0);
+    assert_eq!(
+        report["notices"][0]["rule_ids"],
+        serde_json::json!(["files/final-newline", "files/line-endings", "files/no-bom"])
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), input);
+    run(root, &["fix", "--unsafe-fixes", "embedded.rs"], 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "// é\nfn demo() {}\n");
+    assert_eq!(
+        run(root, &["fix", "--unsafe-fixes", "--diff", "embedded.rs"], 0),
+        ""
+    );
+}
+
+#[test]
+fn golden_companions_must_distinguish_edits_from_preservation() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::create_dir(root.join("rules")).unwrap();
+    let source = root.join("tests/example.py");
+    let fixed = root.join("tests/example.fixed.py");
+    let unchanged = root.join("tests/example.unchanged.py");
+    let input = "# ruleid: test/demo\ntrace()\n";
+    let yaml = root.join("rules/test.yaml");
+    let safe = rule("demo", "trace()", "pass");
+    fs::write(&yaml, safe.replace("safety: safe", "safety: unsafe")).unwrap();
+    fs::write(&source, input).unwrap();
+    fs::write(&fixed, input).unwrap();
+    let args = ["test-rules", "tests"];
+    run(root, &args, 1);
+    fs::write(&unchanged, input).unwrap();
+    run(root, &args, 1);
+    fs::remove_file(&fixed).unwrap();
+    let result = run(root, &args, 0);
+    assert!(
+        result.contains("0 transformation(s), 1 unchanged check(s)"),
+        "{result}"
+    );
+    fs::write(&yaml, safe).unwrap();
+    run(root, &args, 1);
+    fs::write(&unchanged, input.replace("trace()", "pass")).unwrap();
+    run(root, &args, 1);
+    fs::rename(&unchanged, &fixed).unwrap();
+    run(root, &args, 0);
+    assert_eq!(fs::read_to_string(source).unwrap(), input);
+}
+
+#[test]
 fn diff_previews_only_the_final_validated_bytes() {
     let dir = project();
     let root = dir.path();
@@ -18,10 +75,13 @@ fn diff_previews_only_the_final_validated_bytes() {
     )
     .unwrap();
     let path = root.join("main.py");
-    let original = "report(1)";
+    let original = "report(1)\n";
     fs::write(&path, original).unwrap();
     let diff = run(root, &["fix", "--diff", "main.py"], 0);
-    assert_eq!(diff,"--- a/main.py\n+++ b/main.py\n@@ -1 +1 @@\n-report(1)\n\\ No newline at end of file\n+done(1)\n");
+    assert_eq!(
+        diff,
+        "--- a/main.py\n+++ b/main.py\n@@ -1 +1 @@\n-report(1)\n+done(1)\n"
+    );
     assert_eq!(
         diff,
         run(root, &["fix", "--dry-run", "--diff", "main.py"], 0)
@@ -99,6 +159,7 @@ fn oscillation_and_syntax_errors_never_reach_disk() {
             &[
                 "fix",
                 "--dry-run",
+                "--unsafe-fixes",
                 "--format",
                 "agent",
                 "main.py",
@@ -130,7 +191,8 @@ fn dry_run_skips_telemetry_and_reports_staged_errors() {
     )
     .unwrap();
     fs::write(root.join("sample.py"), "x = 1").unwrap();
-    assert!(run(root, &["fix", "--diff", "sample.py"], 0).contains("+x = 1"));
+    let diff = run(root, &["fix", "--diff", "--unsafe-fixes", "sample.py"], 0);
+    assert!(diff.contains("\\ No newline at end of file\n+x = 1"));
     assert!(!root.join("metrics.jsonl").exists());
     let error: Value = serde_json::from_str(&run(
         root,

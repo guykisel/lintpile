@@ -17,7 +17,7 @@ The audit runs locally in memory and leaves source, definitions and golden files
 
 The JSON report uses `vetkit.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
 
-Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well. A passing companion with a proposed safe edit on a positive counts as golden evidence. It cannot establish which edit won a conflict. Test unsafe edits separately.
+Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well. A passing `.fixed` companion with a proposed safe edit on a positive counts as golden evidence. It cannot establish which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
 
 ### Reading branch warnings
 

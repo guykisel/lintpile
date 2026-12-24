@@ -795,6 +795,7 @@ vetkit:
                 &vcs,
                 &RunOptions {
                     apply_fixes: true,
+                    unsafe_fixes: true,
                     ..RunOptions::default()
                 },
             )
