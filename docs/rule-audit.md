@@ -21,6 +21,16 @@ Positive counts require an observed match on the annotated line. Negative counts
 
 ### Reading branch warnings
 
+For each valid deletion, check whether a passing `ruleid` assertion would lose its last match for that rule on the target line in that fixture. One such assertion protects the alternative. Otherwise the audit gives one of these advisories.
+
+| Code under `rule-audit/` | What changed after deletion | Next step |
+| --- | --- | --- |
+| `branch-unasserted` | A matching line went quiet without breaking a positive assertion. | Review the reported example and label it if the match is intended. |
+| `branch-detail` | Diagnostics changed but every matching line still has a hit. | Put calls on separate lines or check the exact diagnostics in a regression test. |
+| `branch-witness` | Diagnostics stayed identical. | Try a distinguishing example and check for overlapping alternatives. |
+
+For example, if `first(); second()` matches two alternatives of one rule, a single `ruleid` above the line still passes after either call loses its match. Splitting the calls and labeling each one makes both losses observable. These warnings leave the exit status unchanged.
+
 The audit checks direct duplicate predicates and exact predicate/negation pairs inside `all` and `any`. A complement can indicate a contradiction or universal condition. Review captures and enclosing constraints before changing the rule.
 
 For a top-level `any` with two to sixteen alternatives, the audit recompiles the rule without each alternative and compares full diagnostics across eligible fixtures with triggers bypassed. Branch numbers start at one. A surviving removal means the current inputs did not distinguish the branch. An unannotated match can also distinguish a branch, so retain explicit assertions. Larger groups and variants that fail compilation receive separate warnings.
