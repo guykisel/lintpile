@@ -283,7 +283,7 @@ struct GateArgs {
     #[arg(long)]
     fail_on: Option<FailLevel>,
 
-    /// Block if selected source files exceed `workspace.max_text_read_bytes`.
+    /// Block if selected source exceeds the read limit, is binary or is not valid UTF-8.
     #[arg(long)]
     require_source: bool,
 
@@ -732,7 +732,7 @@ where
 
     if let Some(write_path) = args.write_baseline {
         if result.metrics.source_coverage.incomplete() {
-            bail!("refusing to write baseline with incomplete source coverage. Review workspace.max_text_read_bytes and rerun");
+            bail!("refusing to write baseline with incomplete source coverage. Check the text read limit, binary classification and UTF-8 encoding before retrying");
         }
         let base = Baseline::from_diagnostics(&result.diagnostics);
         base.save(&write_path)?;

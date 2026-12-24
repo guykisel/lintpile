@@ -28,7 +28,7 @@ After configuration changes, run `mise run schema` and `mise run schema-check`. 
 
 ## Diagnostics and performance
 
-- **Structured diagnostics**: `vetkit check --no-cache --format agent` emits structured JSON (`vetkit.agent.v2`) with optional spans, source snippets, `fix.safety`, structured `hint.steps`, and `recommended_next_command`. Read findings, source coverage and enforcement separately. Use `--require-source` to block skipped oversized source.
+- **Structured diagnostics**: `vetkit check --no-cache --format agent` emits structured JSON (`vetkit.agent.v2`) with optional spans, source snippets, `fix.safety`, structured `hint.steps`, and `recommended_next_command`. Read findings, source coverage and enforcement separately. Use `--require-source` to block oversized, binary or invalid UTF-8 inputs at expected source paths.
 - **Inspect any rule**: `vetkit explain <rule_id> --format json`
 - **List all rules**: `vetkit rules --format json`
 - **Performance profiling**:

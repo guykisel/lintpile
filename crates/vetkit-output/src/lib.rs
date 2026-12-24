@@ -197,11 +197,27 @@ fn render_source_snippet<W: Write>(
 }
 
 fn coverage_message(metrics: &RunMetrics) -> String {
-    format!(
-        "{} source file(s) exceeded workspace.max_text_read_bytes ({} bytes). Review the limit and rerun.",
-        metrics.source_coverage.over_limit,
-        metrics.source_coverage.max_text_read_bytes
-    )
+    let coverage = metrics.source_coverage;
+    let mut reasons = Vec::new();
+    if coverage.over_limit != 0 {
+        reasons.push(format!(
+            "{} source file(s) exceeded workspace.max_text_read_bytes ({} bytes). Review the limit and rerun.",
+            coverage.over_limit, coverage.max_text_read_bytes
+        ));
+    }
+    if coverage.binary != 0 {
+        reasons.push(format!(
+            "{} source file(s) classified as binary.",
+            coverage.binary
+        ));
+    }
+    if coverage.invalid_utf8 != 0 {
+        reasons.push(format!(
+            "{} source file(s) contain invalid UTF-8.",
+            coverage.invalid_utf8
+        ));
+    }
+    reasons.join(" ")
 }
 
 fn render_human_summary<W: Write>(
