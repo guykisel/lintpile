@@ -28,11 +28,12 @@ mise exec -- python -B scripts/setup_corpus.py --include-lyra
 mise run corpus-samples
 ```
 
-The second command requires access to Epic's Unreal Engine repository and is optional. The Git sample includes Lyra source, descriptors and configuration. For the [full Lyra sample](https://dev.epicgames.com/documentation/unreal-engine/lyra-sample-game-in-unreal-engine), create the matching project through Fab and point `VETKIT_LYRA_DIR` at its project directory. The runner labels these inputs separately. A skipped target or an empty scan provides no coverage.
+The optional second command requires access to Epic's Unreal Engine repository. It installs two sparse Lyra checkouts with source, descriptors and configuration. Verify the engine version in each checkout's `Engine/Build/Build.version` when updating the pins. For the [full Lyra sample](https://dev.epicgames.com/documentation/unreal-engine/lyra-sample-game-in-unreal-engine), create the matching project through Fab and point `VETKIT_LYRA_DIR` at its project directory. A skipped target or an empty scan provides no coverage.
 
 | Target | Source selection | Evidence |
 | --- | --- | --- |
-| unreal-lyra-source | Epic Unreal Engine, Samples/Games/Lyra | Source engine version, C++, module graph, INI. Asset Registry comparison requires content and an export. |
+| unreal-lyra-source | Epic Lyra, UE 5.9 | C++, module graph and INI. Asset Registry comparison requires content and an export. |
+| unreal-lyra-ue6 | [Epic Lyra, ue6-main](https://github.com/EpicGames/UnrealEngine/tree/86bc26025a81900c4492223b5ddb0d51cb4a2a79/Samples/Games/Lyra) | 6.0.0 development snapshot, 825 files. Source checks only. No UE6 package coverage. |
 | unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) | Editor version, C# and assembly definitions. GUID-only edges need a separate resolver. |
 | godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/master/2d/platformer) | Project metadata and text hygiene for scripts and scenes. No GDScript semantic pass. |
 | python-flask | [Flask tutorial](https://github.com/pallets/flask/tree/main/examples/tutorial) | Python, templates and project files |
@@ -59,12 +60,27 @@ mise exec -- python -B scripts/setup_corpus.py --games-only
 mise run corpus-games
 ```
 
-The [game manifest](../corpus/games.toml) requires all eight [pinned selections](../corpus/sources.toml). Setup only checks out data. Keep the samples outside Vetkit and consult each project's asset licenses before redistribution.
+The [game manifest](../corpus/games.toml) requires all 20 public [pinned selections](../corpus/game-sources.toml). Setup only checks out data. Keep the samples outside Vetkit and consult each project's asset licenses before redistribution. These sparse selections omit dependencies and are intended for static scans only.
 
-For Unreal package checks without an Epic installation, use the two GitHub samples below. Both include source and configuration. Their sparse selections omit dependencies and are intended for static scans only. The manifest expects zero invalid headers and one redirector finding in Bomber's main map to verify that the reader reached its imports. A parsed header does not establish that an asset will load or cook. The optional full Lyra target remains separate.
+### Unreal package versions
+
+Each UE5 minor below has a matching `.uproject` EngineAssociation and at least one map with the corresponding `++UE5+Release-5.x` branch in its package summary. Check both when refreshing pins. Upgrading a project can leave assets unchanged. For example, the ActionRoguelike material still records UE 4.25.
+
+| Project | UE minor → map object version | Targets |
+| --- | --- | --- |
+| [TouchEngine](https://github.com/TouchDesigner/TouchEngine-UE-Samples) | 5.0 → 1004, 5.1 → 1008, 5.2 → 1009, 5.4 → 1012, 5.9 → 1018 | `unreal-5-0`, `unreal-5-1`, `unreal-5-2`, `unreal-5-4`, `unreal-5-9` |
+| [ActionRoguelike](https://github.com/tomlooman/ActionRoguelike) | 5.3 → 1009, 5.5 → 1013, 5.6 → 1017, 5.8 → 1018 | `unreal-5-3`, `unreal-5-5-roguelike`, `unreal-5-6-roguelike`, `unreal-5-8-roguelike` |
+| Bomber | 5.7 → 1018 | `unreal-bomber` |
+
+For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and checks selected import findings, including a redirector in Bomber's main map. A parsed header does not establish that an asset will load or cook.
+
+### Game and content checks
 
 | Sample | Files | What to check |
 | --- | ---: | --- |
+| [Unity Open Project 1](https://github.com/UnityTechnologies/open-project-1) | 32 | Unity 2020.3.17f1 inventory scene, prefabs, C# and paired metadata. Three BOM findings. |
+| [Godot 3D kinematic character](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/3d/kinematic_character) | 10 | Player and level scenes, materials, GDScript and UID sidecars |
+| [GameMaker Breakout starter](https://github.com/Mizzen-Tech/breakout-clone-starter) | 21 | Project, object, room and sprite metadata plus nine GML events. Generic file checks only. |
 | [Bomber](https://github.com/JanSeliv/Bomber/tree/0894f21af0767c2de582aba887aebe5f86add9b6) | 266 | UE 5.7, two maps and 35 assets including external actors. Package version 1018 stores a saved hash before the header size. |
 | [Building Escape](https://github.com/UnrealCourse/03_BuildingEscape/tree/c346e42ed2ef62cb46d9f6c5dc374ae93c13a50b/BuildingEscape) | 23 | UE 4.18, one map and four assets using the older summary layout. Starter content excluded. |
 | [Tiled examples](https://github.com/mapeditor/tiled/tree/16425af0e532cfdc64b067a6e05ffbcbe035cd45/examples) | 122 | Maps, tilesets, image references and XML in five `.tsx` files |
