@@ -2,6 +2,8 @@
 
 **Prioritize work by where it runs.** A call reachable from an update method deserves inspection. Its presence alone cannot establish how often it executes. The best first experiment is a repeated warning inside a per-frame loop, with explicit controls for guards, deferred execution and build configuration.
 
+See also [Microsoft's Unity analyzers and media pipelines](media-pipelines.md) for compiler-assisted checks and ways to apply them outside games.
+
 ## Evidence and scope
 
 I inspected [Unity Project Auditor 3.2.0](https://docs.unity3d.com/Packages/com.unity.project-auditor@3.2/manual/index.html) from Unity's package registry, verified the archive against its published checksum and compared the seven linked implementation and manual files with the [3.2.0 mirror](https://github.com/needle-mirror/com.unity.project-auditor/blob/18c188444efdbfc16a75e10c6e6440b8c08d2913/package.json). The mirror links below pin the source. The [legacy repository](https://github.com/Unity-Technologies/ProjectAuditor) is unsupported. Unity 6.4 and later include an integrated version. This review covers the package. It uses original examples and a Vetkit experiment, with no Unity code, rule database or assets redistributed.

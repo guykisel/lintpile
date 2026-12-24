@@ -69,6 +69,7 @@ def main() -> None:
     mode.add_argument("--include-lyra", action="store_true", help="Add licensed Unreal sources")
     mode.add_argument("--problems-only", action="store_true", help="Install known-problem inputs")
     mode.add_argument("--games-only", action="store_true", help="Install game and asset samples")
+    mode.add_argument("--media-only", action="store_true", help="Install editorial and VFX fixtures")
     mode.add_argument("--text-only", action="store_true", help="Install Unicode and string data")
     args = parser.parse_args()
     groups = {"samples"}
@@ -76,6 +77,8 @@ def main() -> None:
         groups = {"problems"}
     elif args.games_only:
         groups = {"games"}
+    elif args.media_only:
+        groups = {"media"}
     elif args.text_only:
         groups = {"text"}
     elif args.include_lyra:

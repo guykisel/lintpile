@@ -1,5 +1,21 @@
 # Sparse source selections for scripts/setup_corpus.py. Keep revisions immutable.
 
+[otio]
+repo = "AcademySoftwareFoundation/OpenTimelineIO"
+rev = "8d601ce3c8591942306ffb65d46acddec9c6fb7b"
+group = "media"
+patterns = ["/tests/sample_data/*.otio"]
+
+[usdchecker]
+repo = "PixarAnimationStudios/OpenUSD"
+rev = "3d49ffee96f05243d9958512fc414b4f28c81cd2"
+group = "media"
+patterns = [
+    "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/bad/*.usda",
+    "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/bad/broken*.usd",
+    "/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker/clean/clean.usd",
+]
+
 [tiled]
 repo = "mapeditor/tiled"
 rev = "16425af0e532cfdc64b067a6e05ffbcbe035cd45"

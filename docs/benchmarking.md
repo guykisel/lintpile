@@ -43,6 +43,15 @@ The second command requires access to Epic's Unreal Engine repository and is opt
 
 The [source manifest](../corpus/sources.toml) records full commit IDs and sparse patterns. Review both when upgrading. Keep licensed files outside this repository and retain only aggregate metrics here.
 
+## Editorial and VFX fixtures
+
+```sh
+mise exec -- python -B scripts/setup_corpus.py --media-only
+mise run corpus-media
+```
+
+The [media manifest](../corpus/media.toml) checks file counts and selected generic diagnostics on timeline and scene metadata. See [media pipelines](media-pipelines.md) for the semantic comparison and limits of these sparse fixtures.
+
 ## Games and content libraries
 
 ```sh
