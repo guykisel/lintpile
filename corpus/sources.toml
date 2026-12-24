@@ -1,5 +1,35 @@
 # Sparse source selections for scripts/setup_corpus.py. Keep revisions immutable.
 
+[unreal-bomber]
+repo = "JanSeliv/Bomber"
+rev = "0894f21af0767c2de582aba887aebe5f86add9b6"
+group = "games"
+patterns = [
+    "/LICENSE",
+    "/Bomber.uproject",
+    "/Config/",
+    "/Source/",
+    "/Content/Bomber/Maps/",
+    "/Content/Bomber/Blueprints/",
+    "/Content/Bomber/EnhancedInput/",
+    "/Content/Bomber/Materials/",
+    "/Content/__ExternalActors__/",
+    "/Content/__ExternalObjects__/",
+]
+
+[unreal-building-escape]
+repo = "UnrealCourse/03_BuildingEscape"
+rev = "c346e42ed2ef62cb46d9f6c5dc374ae93c13a50b"
+group = "games"
+patterns = [
+    "/LICENSE.md",
+    "/BuildingEscape/BuildingEscape.uproject",
+    "/BuildingEscape/Config/",
+    "/BuildingEscape/Source/",
+    "/BuildingEscape/Content/*.umap",
+    "/BuildingEscape/Content/*.uasset",
+]
+
 [otio]
 repo = "AcademySoftwareFoundation/OpenTimelineIO"
 rev = "8d601ce3c8591942306ffb65d46acddec9c6fb7b"
