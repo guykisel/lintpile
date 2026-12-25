@@ -391,6 +391,10 @@ fn selecting_a_dependency_target_includes_its_boundary_violation() {
 mod cycle_reports;
 
 #[cfg(feature = "arch")]
+#[path = "regression/unity_assemblies.rs"]
+mod unity_assemblies;
+
+#[cfg(feature = "arch")]
 #[test]
 fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
     let dir = project();
@@ -821,6 +825,10 @@ fn baseline_follows_a_line_shift_but_rejects_the_same_count_in_another_file() {
     fs::write(root.join("other.py"), "breakpoint()\n").unwrap();
     run(root, &["check", "--baseline", "base.json"], 1);
 }
+
+#[cfg(feature = "arch")]
+#[path = "regression/quick_start.rs"]
+mod quick_start;
 
 #[path = "regression/rule_audit.rs"]
 mod rule_audit;
