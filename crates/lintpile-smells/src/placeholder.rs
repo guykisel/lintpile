@@ -100,7 +100,7 @@ mod tests {
             ("f.rs", "const S:&str=r#\"\n// ... existing code ...\n\"#;\n/* é ... OMITTED ... */\n"),
             ("f.lua", "local s=[=[\n-- ... existing code ...\n]=]\n-- é ... OMITTED ...\n"),
             ("f.cpp", "#define X \"... existing code ...\"\n/* ok */ const char* s=\"... existing code ...\";\n/*\n * é ... OMITTED ...\n */\n"),
-            ("f.ps1", "# é ... OMITTED ...\n"),
+            ("f.ps1", "# résumé\r\n  # é ... OMITTED ...\n"),
         ];
         for (file, source) in cases {
             let ctx = FileContext::from_bytes(file.into(), file.into(), source.as_bytes().to_vec());
