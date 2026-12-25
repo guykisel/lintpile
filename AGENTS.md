@@ -33,6 +33,17 @@ Find the [stack and coverage gaps](docs/tech-stack-coverage.md), choose a
 claim](docs/rule-validation.md) and [select a corpus](docs/benchmarking.md#finding-a-corpus).
 Check whether an existing analyzer already solves it before adding a rule.
 
+## Reviewing placement
+
+When reorganizing a feature or reviewing a release, compare the files on disk
+with what their consumers actually load. Check nearby files for the same drift.
+
+- Compare `git ls-files '*SKILL.md'` with `.agents/skills/` and the links below.
+- Check [rule packs and fixtures](docs/rule-authoring.md) against their owning
+  registries. Example packs loaded by local configuration are not built-ins.
+- Trace Rust modules from the crate that uses them. Check [layer boundaries](docs/architecture.md)
+  and standalone builds before moving code across crates.
+
 ## Task checklists
 
 - [Discover rules](.agents/skills/lintpile-rule-discovery/SKILL.md),
@@ -44,5 +55,5 @@ Check whether an existing analyzer already solves it before adding a rule.
   [compare corpus runs](.agents/skills/lintpile-corpus/SKILL.md).
 - [Review dependencies and tooling](.agents/skills/lintpile-supply-chain/SKILL.md)
   or [check release readiness](.agents/skills/lintpile-release/SKILL.md).
-- [Extend a downstream installation](skills/extend-lintpile/SKILL.md) using
+- [Extend a downstream installation](.agents/skills/extend-lintpile/SKILL.md) using
   [the customization walkthrough](docs/customizing-lintpile.md).
