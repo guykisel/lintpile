@@ -28,17 +28,17 @@ const UNREAL_MARKERS: &[&str] = &[
     "StaticLoadObject",
     "LoadObject<",
     "UE_LOG",
-    "checkf(",
+    "checkf",
 ];
 
 const STL_CONTAINERS: &[&str] = &[
-    "std::vector<",
-    "std::unordered_map<",
-    "std::map<",
-    "std::set<",
-    "std::unordered_set<",
-    "std::list<",
-    "std::deque<",
+    "vector",
+    "unordered_map",
+    "map",
+    "set",
+    "unordered_set",
+    "list",
+    "deque",
 ];
 
 const HARDCODED_LOADER_CALLS: &[&str] = &[
@@ -64,7 +64,7 @@ pub fn is_unreal_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> bool {
         .targets
         .keys()
         .any(|k| k.eq_ignore_ascii_case("unreal"))
-        && (text.contains("check(") || text.contains("/Game/"))
+        && (text.contains("check") || text.contains("std") || text.contains("/Game/"))
 }
 
 pub fn check_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
@@ -84,8 +84,7 @@ pub fn check_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnos
 
     let mut diagnostics = Vec::new();
     scan_reflected_members(ctx, text, cfg, recommend_tobjectptr, &mut diagnostics);
-    scan_line_patterns(ctx, text, &mut diagnostics);
-    check_loader_paths(ctx, text, &mut diagnostics);
+    check_syntax(ctx, text, &mut diagnostics);
     diagnostics
 }
 
@@ -282,102 +281,115 @@ fn emit_transient_gc_note(
     );
 }
 
-fn scan_line_patterns(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagnostic>) {
-    let mut in_block_comment = false;
-    let mut offset = 0usize;
-
-    for raw_line in text.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
-        let stripped = strip_line_comments(line, &mut in_block_comment);
-        let trimmed = stripped.trim();
-
-        if !trimmed.is_empty() {
-            let span = Span::new(offset, offset + line.len());
-            check_stl_uobject_container(ctx, trimmed, span, diagnostics);
-            check_shipping_assertion_side_effect(ctx, trimmed, span, diagnostics);
-        }
-
-        offset += raw_line.len();
-    }
+fn location(ctx: &FileContext, node: tree_sitter::Node<'_>) -> Location {
+    let span = Span::new(node.start_byte(), node.end_byte());
+    Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start))
 }
 
-fn check_stl_uobject_container(
-    ctx: &FileContext,
-    trimmed: &str,
-    span: Span,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    for &container in STL_CONTAINERS {
-        let Some(pos) = trimmed.find(container) else {
-            continue;
-        };
-        let rest = &trimmed[pos + container.len()..];
-        let Some(close) = rest.find('>') else {
-            continue;
-        };
-        let inner = &rest[..close];
-        if contains_uobject_pointer_token(inner) {
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-            diagnostics.push(
-                Diagnostic::new(
-                    RULE_CPP_STL_UOBJECT,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!(
-                        "STL container `{container}...>` stores raw `UObject*` pointers invisible to Unreal GC"
-                    ),
-                    loc,
-                )
-                .with_category(RuleCategory::Correctness)
-                .with_confidence(Confidence::High)
-                .with_hint(
-                    Hint::new("Use Unreal containers (`TArray`, `TMap`, `TSet`) annotated with `UPROPERTY()` or store `TWeakObjectPtr<T>`.").with_steps([
-                        "Replace the STL container with `TArray<TObjectPtr<T>>` / `TMap<..., TObjectPtr<T>>` and annotate with `UPROPERTY()`.".to_string(),
-                        "If outside a UCLASS/USTRUCT, store `TWeakObjectPtr<T>` or implement `FGCObject::AddReferencedObjects`.".to_string(),
-                    ]),
-                ),
-            );
-            return;
-        }
-    }
-}
-
-fn check_loader_paths(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagnostic>) {
-    if !text.contains("/Game/") || !HARDCODED_LOADER_CALLS.iter().any(|s| text.contains(s)) {
-        return;
-    }
-    let mut parser = tree_sitter::Parser::new();
-    if parser
-        .set_language(&tree_sitter_cpp::LANGUAGE.into())
-        .is_err()
+fn container(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
+    let ty = node.child_by_field_name("type")?;
+    if ty.kind() != "qualified_identifier"
+        || ty.has_error()
+        || node.child_by_field_name("declarator")?.kind() == "function_declarator"
     {
+        return None;
+    }
+    let scope = ty.child_by_field_name("scope")?;
+    let template = ty.child_by_field_name("name")?;
+    let name = &text[template.child_by_field_name("name")?.byte_range()];
+    if &text[scope.byte_range()] != "std" || !STL_CONTAINERS.contains(&name) {
+        return None;
+    }
+    let args = template.child_by_field_name("arguments")?;
+    let mut cursor = args.walk();
+    let has_pointer = args.named_children(&mut cursor).any(|arg| {
+        arg.child_by_field_name("declarator")
+            .is_some_and(|decl| decl.kind() == "abstract_pointer_declarator")
+            && arg
+                .child_by_field_name("type")
+                .is_some_and(|t| is_unreal_uobject_type_name(&text[t.byte_range()]))
+    });
+    has_pointer.then(|| Diagnostic::new(RULE_CPP_STL_UOBJECT, LINTER_NAME, Severity::Error,
+        format!("Check GC tracking of raw object pointers in `std::{name}`"), location(ctx, ty))
+        .with_category(RuleCategory::Correctness)
+        .with_confidence(Confidence::Medium)
+        .with_hint(Hint::new("If these pointers must survive GC, use reflected storage or report references to the collector. For non-owning references consider TWeakObjectPtr.")))
+}
+
+// Stay inside the condition, not checkf's diagnostic-only formatting arguments.
+// Walk iteratively: deeply nested expressions must not consume the Rust stack.
+fn mutation<'a>(condition: tree_sitter::Node<'a>, text: &str) -> Option<tree_sitter::Node<'a>> {
+    let mut cursor = condition.walk();
+    loop {
+        match cursor.node().kind() {
+            "assignment_expression" | "update_expression" => return Some(cursor.node()),
+            // The C++ grammar represents noexcept(expr) as a call.
+            "call_expression"
+                if cursor
+                    .node()
+                    .child_by_field_name("function")
+                    .is_some_and(|f| &text[f.byte_range()] == "noexcept") => {}
+            "sizeof_expression"
+            | "alignof_expression"
+            | "noexcept_expression"
+            | "requires_expression"
+            | "lambda_expression"
+            | "decltype" => (),
+            _ if cursor.goto_first_child() => continue,
+            _ => (),
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return None;
+            }
+        }
+    }
+}
+
+fn assertion(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
+    let function = node.child_by_field_name("function")?;
+    if function.kind() != "identifier" {
+        return None;
+    }
+    let name = &text[function.byte_range()];
+    let guard = match name {
+        "check" | "checkf" => "DO_CHECK",
+        "checkSlow" => "DO_GUARD_SLOW",
+        _ => return None,
+    };
+    let args = node.child_by_field_name("arguments")?;
+    if args.has_error() {
+        return None;
+    }
+    let site = mutation(argument(args, 0)?, text)?;
+    Some(Diagnostic::new(RULE_CPP_CHECK_SIDE_EFFECT, LINTER_NAME, Severity::Error,
+        format!("Mutation in `{name}` may not execute when {guard} is disabled"), location(ctx,site))
+        .with_category(RuleCategory::Correctness).with_confidence(Confidence::High)
+        .with_hint(Hint::new("Move required mutations outside the assertion so they run in all build configurations.")))
+}
+
+fn check_syntax(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagnostic>) {
+    let loaders =
+        text.contains("/Game/") && HARDCODED_LOADER_CALLS.iter().any(|s| text.contains(s));
+    let assertions = text.contains("check");
+    let containers = text.contains("std") && STL_CONTAINERS.iter().any(|s| text.contains(s));
+    if !loaders && !assertions && !containers {
         return;
     }
-    let Some(tree) = parser.parse(text, None) else {
+    let Some(tree) = parse_cpp(text) else {
         return;
     };
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
-        if matches!(node.kind(), "call_expression" | "init_declarator")
-            && loader_argument(node, text).is_some_and(|arg| is_game_literal(arg, text))
-        {
-            let span = Span::new(node.start_byte(), node.end_byte());
-            let location =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-            diagnostics.push(
-                Diagnostic::new(
-                    RULE_CPP_HARDCODED_GAME_PATH,
-                    LINTER_NAME,
-                    Severity::Warning,
-                    "Hardcoded /Game/ asset path in a loader call requires cook coverage review",
-                    location,
-                )
-                .with_category(RuleCategory::Correctness)
-                .with_confidence(Confidence::High)
-                .with_hint(Hint::new("Verify the package is included for the intended target or use a configured soft asset reference.")),
-            );
+        if assertions && node.kind() == "call_expression" {
+            diagnostics.extend(assertion(ctx, text, node));
+        }
+        if containers && matches!(node.kind(), "declaration" | "field_declaration") {
+            diagnostics.extend(container(ctx, text, node));
+        }
+        if loaders && matches!(node.kind(), "call_expression" | "init_declarator") {
+            diagnostics.extend(loader(ctx, text, node));
         }
         if !cursor.goto_first_child() {
             while !cursor.goto_next_sibling() {
@@ -387,6 +399,25 @@ fn check_loader_paths(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagn
             }
         }
     }
+}
+
+fn parse_cpp(text: &str) -> Option<tree_sitter::Tree> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_cpp::LANGUAGE.into())
+        .ok()?;
+    parser.parse(text, None)
+}
+
+fn loader(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
+    let arg = loader_argument(node, text)?;
+    is_game_literal(arg,text).then(|| Diagnostic::new(
+        RULE_CPP_HARDCODED_GAME_PATH,LINTER_NAME,Severity::Warning,
+        "Hardcoded /Game/ asset path in a loader call requires cook coverage review",
+        location(ctx,node),
+    ).with_category(RuleCategory::Correctness)
+    .with_confidence(Confidence::High)
+    .with_hint(Hint::new("Verify the package is included for the intended target or use a configured soft asset reference.")))
 }
 
 fn argument(list: tree_sitter::Node<'_>, index: usize) -> Option<tree_sitter::Node<'_>> {
@@ -467,51 +498,6 @@ fn is_game_literal(node: tree_sitter::Node<'_>, text: &str) -> bool {
             .is_some_and(|(_, s)| s.starts_with("/Game/"))
 }
 
-fn check_shipping_assertion_side_effect(
-    ctx: &FileContext,
-    trimmed: &str,
-    span: Span,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    const CHECK_MACROS: &[&str] = &["check(", "checkf(", "checkSlow("];
-    for &macro_pat in CHECK_MACROS {
-        let Some(pos) = trimmed.find(macro_pat) else {
-            continue;
-        };
-        if pos > 0 {
-            let prev = trimmed.as_bytes()[pos - 1];
-            if prev.is_ascii_alphanumeric() || prev == b'_' {
-                continue;
-            }
-        }
-        let args_start = pos + macro_pat.len();
-        let Some(expr) = extract_balanced_parens(&trimmed[args_start..]) else {
-            continue;
-        };
-        if has_mutating_operator(expr) {
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-            diagnostics.push(
-                Diagnostic::new(
-                    RULE_CPP_CHECK_SIDE_EFFECT,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!(
-                        "Mutating side effect inside `{macro_pat}...)` will be stripped in Shipping builds"
-                    ),
-                    loc,
-                )
-                .with_category(RuleCategory::Correctness)
-                .with_confidence(Confidence::High)
-                .with_hint(
-                    Hint::new("Move the mutation out of `check(...)` or use `verify(...)` if the expression must execute in Shipping builds."),
-                ),
-            );
-            return;
-        }
-    }
-}
-
 fn extract_balanced_parens(rest: &str) -> Option<&str> {
     let mut depth = 1usize;
     let mut in_string = false;
@@ -537,39 +523,6 @@ fn extract_balanced_parens(rest: &str) -> Option<&str> {
         }
     }
     None
-}
-
-fn has_mutating_operator(expr: &str) -> bool {
-    let bytes = expr.as_bytes();
-    let mut in_string = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' {
-            in_string = !in_string;
-            i += 1;
-            continue;
-        }
-        if in_string {
-            i += 1;
-            continue;
-        }
-        if i + 1 < bytes.len() {
-            let pair = (b, bytes[i + 1]);
-            if matches!(pair, (b'+', b'+') | (b'-', b'-')) {
-                return true;
-            }
-            if matches!(pair, (b'=' | b'!' | b'<' | b'>', b'=')) {
-                i += 2;
-                continue;
-            }
-        }
-        if b == b'=' {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 fn is_reflected_type_macro(trimmed: &str, macros: &[String]) -> bool {
@@ -599,6 +552,8 @@ fn extract_uobject_pointer_member(trimmed: &str) -> Option<&str> {
     // in field initializers. The helper starts with one implicit open paren.
     if before_eq.contains('(')
         || extract_balanced_parens(trimmed).is_some()
+        // A template argument continued from the preceding line is not a field.
+        || before_eq.contains('>')
         || before_eq.starts_with("static ")
         || before_eq.starts_with("typedef ")
         || before_eq.starts_with("using ")
@@ -619,20 +574,6 @@ fn extract_uobject_pointer_member(trimmed: &str) -> Option<&str> {
     } else {
         None
     }
-}
-
-fn contains_uobject_pointer_token(inner: &str) -> bool {
-    for part in inner.split(',') {
-        let trimmed = part.trim();
-        let Some(before_star) = trimmed.strip_suffix('*') else {
-            continue;
-        };
-        let token = before_star.split_whitespace().last().unwrap_or("");
-        if is_unreal_uobject_type_name(token) {
-            return true;
-        }
-    }
-    false
 }
 
 fn is_unreal_uobject_type_name(token: &str) -> bool {
@@ -699,6 +640,74 @@ mod tests {
 
     use super::*;
 
+    fn syntax_hits(source: &str) -> Vec<(String, String)> {
+        let ctx = FileContext::from_bytes(
+            "Case.cpp".into(),
+            "Case.cpp".into(),
+            source.as_bytes().to_vec(),
+        );
+        let mut config = LintpileConfig::default();
+        config.targets.insert("unreal".into(), "5.5".into());
+        check_cpp_file(&ctx, &config)
+            .into_iter()
+            .map(|d| {
+                assert!(d.fix.is_none());
+                (
+                    d.rule_id,
+                    ctx.snippet(d.location.span.unwrap()).unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn assertions_ignore_text_and_unevaluated_operations() {
+        let text = r#"void f() {
+            check(a == b); check(Count++); check(++Other);
+            checkf((Count += 2) > 0, TEXT("count++"));
+            checkf(true, TEXT("%d"), ++Count);
+            check(sizeof(++Count)); check(noexcept(Count++));
+            check([] { return ++Count; });
+            verify(++Count); obj.check(++Count); ns::check(++Count);
+            check(/* ++Count */ true); Log("check(++Count)");
+            // check(++Count);
+        }"#;
+        assert_eq!(
+            syntax_hits(text),
+            ["Count++", "++Other", "Count += 2"]
+                .map(|s| (RULE_CPP_CHECK_SIDE_EFFECT.into(), s.into()))
+        );
+    }
+
+    #[test]
+    fn containers_need_a_declaration_not_a_substring() {
+        let text = r#"struct FData {
+            std::map<int, AActor*> Actors;
+            std::vector<TWeakObjectPtr<UObject>> Weak;
+            other::vector<UObject*> Other;
+            const char* Example = "std::vector<UObject*>";
+            void Visit(std::vector<UObject*> Args);
+        };"#;
+        assert_eq!(
+            syntax_hits(text),
+            [(RULE_CPP_STL_UOBJECT.into(), "std::map<int, AActor*>".into())]
+        );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn layout_preserves_syntax_and_identity(gap in "( |\t|\r?\n|/\\*gap\\*/){0,5}") {
+            for name in ["check", "checkSlow", "checkf"] {
+                let extra = if name == "checkf" { ", TEXT(\"x\")" } else { "" };
+                let code = format!("void f() {{ {name}{gap}({gap}++Count > 0{extra}); }}");
+                proptest::prop_assert_eq!(syntax_hits(&code), [(RULE_CPP_CHECK_SIDE_EFFECT.into(), "++Count".into())]);
+            }
+            let ty = format!("std{gap}::{gap}vector{gap}<{gap}UObject{gap}*>");
+            let code = format!("UCLASS()\nclass UDemo : public UObject {{\n GENERATED_BODY()\n {ty} Items;\n}};");
+            proptest::prop_assert_eq!(syntax_hits(&code), [(RULE_CPP_STL_UOBJECT.into(), ty)]);
+        }
+    }
+
     fn loader_matches(text: &str) -> Vec<String> {
         let ctx = FileContext::from_bytes(
             "test.cpp".into(),
@@ -706,7 +715,7 @@ mod tests {
             text.as_bytes().to_vec(),
         );
         let mut diagnostics = Vec::new();
-        check_loader_paths(&ctx, text, &mut diagnostics);
+        check_syntax(&ctx, text, &mut diagnostics);
         diagnostics
             .iter()
             .map(|d| ctx.snippet(d.location.span.unwrap()).unwrap().to_owned())
