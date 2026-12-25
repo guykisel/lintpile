@@ -396,14 +396,28 @@ fn verify_golden(
         false,
         DEFAULT_MAX_FIX_PASSES,
     );
-    let actual_fixed = String::from_utf8_lossy(&result.final_bytes).into_owned();
     anyhow::ensure!(result.converged, "autofix failed to converge on {rel_path}");
-    if result.final_bytes != expected_fixed.as_bytes() {
+    let expected = expected_fixed.as_bytes();
+    let actual = result.final_bytes.as_slice();
+    if actual != expected {
+        let offset = expected
+            .iter()
+            .zip(actual)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let describe = |bytes: &[u8]| {
+            let value = bytes.get(offset).map_or_else(
+                || "EOF".to_owned(),
+                |byte| format!("'{}'", byte.escape_ascii()),
+            );
+            format!("{value} ({} bytes)", bytes.len())
+        };
         report.failures.push(RuleTestFailure {
             fixture: rel_path.to_path_buf(),
             line: None,
             message: format!(
-                "autofix output did not match `{fixed_golden}`:\n--- expected ---\n{expected_fixed}\n--- actual ---\n{actual_fixed}"
+                "autofix output did not match `{fixed_golden}` at byte offset {offset}: expected {}, actual {}",
+                describe(expected), describe(actual)
             ),
         });
     }
