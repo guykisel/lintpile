@@ -62,15 +62,28 @@ lintpile:
 id: smells/csharp-tautological-assert
 language: CSharp
 severity: warning
-message: Tautological unit test assertion always passes or compares a value to itself
+message: Assertion uses literal true or repeats the same name or literal
 rule:
   any:
     - pattern: Assert.True(true)
     - pattern: Assert.Equal($X, $X)
     - pattern: Assert.AreEqual($X, $X)
+constraints:
+  X:
+    kind: argument
+    has:
+      any:
+        - kind: 'identifier'
+        - kind: 'integer_literal'
+        - kind: 'real_literal'
+        - kind: 'character_literal'
+        - kind: 'string_literal'
+        - kind: 'verbatim_string_literal'
+        - kind: 'boolean_literal'
+        - kind: 'null_literal'
 lintpile:
   category: smell
-  confidence: high
+  confidence: medium
   triggers: ["Assert"]
   tags: [ai-smells, csharp, testing, tautology]
   hint:

@@ -20,15 +20,25 @@ lintpile:
 id: smells/cpp-tautological-assert
 language: Cpp
 severity: warning
-message: Tautological test assertion compares an expression to itself
+message: Assertion repeats the same name or literal
 rule:
   any:
     - pattern: EXPECT_EQ($X, $X)
     - pattern: ASSERT_EQ($X, $X)
     - pattern: CHECK($X == $X)
+constraints:
+  X:
+    any:
+      - kind: 'identifier'
+      - kind: 'number_literal'
+      - kind: 'char_literal'
+      - kind: 'string_literal'
+      - kind: 'true'
+      - kind: 'false'
+      - kind: 'null'
 lintpile:
   category: smell
-  confidence: high
+  confidence: medium
   triggers: ["EXPECT_EQ", "ASSERT_EQ", "CHECK"]
   tags: [ai-smells, cpp, testing, tautology]
   hint:

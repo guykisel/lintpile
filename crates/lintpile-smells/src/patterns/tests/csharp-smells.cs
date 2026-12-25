@@ -76,5 +76,13 @@ public class BuildToolExample {
         Assert.True(true);
         // ruleid: smells/csharp-tautological-assert
         Assert.AreEqual(actual, actual);
+        // ruleid: smells/csharp-tautological-assert
+        Assert.Equal(42, 42);
+        // ok: smells/csharp-tautological-assert
+        Assert.Equal(Next(), Next());
+        // ok: smells/csharp-tautological-assert
+        Assert.AreEqual(obj.Value, obj.Value);
+        // ok: smells/csharp-tautological-assert
+        Assert.AreEqual(a, b);
     }
 }
