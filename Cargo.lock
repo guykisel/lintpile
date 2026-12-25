@@ -819,6 +819,8 @@ dependencies = [
  "petgraph",
  "proptest",
  "roxmltree",
+ "serde",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-cpp",
 ]

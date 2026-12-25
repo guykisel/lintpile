@@ -18,6 +18,8 @@ required-features = ["standalone"]
 
 [dependencies]
 binrw.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 camino.workspace = true
 petgraph.workspace = true
 roxmltree.workspace = true

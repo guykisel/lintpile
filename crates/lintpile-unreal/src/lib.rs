@@ -1,14 +1,16 @@
 //! Native Unreal Engine static analysis linter (`lintpile-unreal`).
 //!
-//! Combines four zero-editor-boot static analyzers:
+//! Combines offline analyzers:
 //! - Unreal-dialect `.ini` config parser (`+`/`-`/`.`/`!` operators, duplicate keys, dev `CVars`, `CoreRedirects`)
 //! - `BuildGraph` XML semantic DAG & `#Tag` validator (`roxmltree` + `petgraph`)
 //! - Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, Incremental Cook & Shipping `check()` checks
 //! - Pure-Rust header-only `.uasset` / `.umap` static package & reference-cycle analyzer
+//! - Optional Enhanced Input contracts from versioned Unreal editor snapshots
 
 pub mod buildgraph;
 pub mod cpp;
 pub mod ini;
+mod input;
 pub mod uasset;
 
 use std::collections::BTreeMap;
@@ -40,6 +42,7 @@ pub(crate) fn span_diag(
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum SourceKind {
     Ini,
+    Input,
     Xml,
     Cpp,
 }
@@ -47,7 +50,9 @@ enum SourceKind {
 impl SourceKind {
     fn from_path(path: &camino::Utf8Path) -> Option<Self> {
         let ext = path.extension()?;
-        if ext.eq_ignore_ascii_case("ini") {
+        if path.as_str().ends_with(".unreal-input.json") {
+            Some(Self::Input)
+        } else if ext.eq_ignore_ascii_case("ini") {
             Some(Self::Ini)
         } else if ext.eq_ignore_ascii_case("xml") {
             Some(Self::Xml)
@@ -61,6 +66,7 @@ impl SourceKind {
     fn enabled(self, cfg: &lintpile_core::UnrealLinterConfig) -> bool {
         match self {
             Self::Ini => cfg.check_ini,
+            Self::Input => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
         }
@@ -191,6 +197,24 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "ini", "redirects"],
+            ),
+            rule_meta(
+                input::INVALID,
+                "Valid Unreal input snapshot",
+                "Rejects invalid or unsupported *.unreal-input.json evidence.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "input"],
+            ),
+            rule_meta(
+                input::MISSING,
+                "Map required input actions",
+                "Checks a declared device and complete active context set for missing default mappings.",
+                Severity::Warning,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "input"],
             ),
             rule_meta(
                 RULE_BG_XML_ERROR,
@@ -325,6 +349,9 @@ impl Linter for UnrealLinter {
         let cfg = &config.linters.unreal;
         if !cfg.enabled {
             return Vec::new();
+        }
+        if let Some(text) = SourceKind::Input.text(ctx, cfg) {
+            return input::check(ctx, text);
         }
         let mut out = Vec::new();
         let explicit = config
