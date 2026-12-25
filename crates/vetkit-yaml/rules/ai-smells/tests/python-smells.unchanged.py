@@ -169,3 +169,47 @@ def plain(breakpoint):
 def other(callback=breakpoint):
     # ruleid: smells/python-breakpoint
     breakpoint()
+
+
+def local_alias():
+    breakpoint = print
+    # ok: smells/python-breakpoint
+    breakpoint()
+
+    def captured():
+        # ok: smells/python-breakpoint
+        breakpoint()
+
+    return captured
+
+
+def outer(breakpoint):
+    def use_global():
+        global breakpoint
+        # ruleid: smells/python-breakpoint
+        breakpoint()
+
+    def use_closure():
+        global other
+        # ok: smells/python-breakpoint
+        breakpoint()
+
+    # ok: smells/python-breakpoint
+    breakpoint()
+    return use_global, use_closure
+
+
+def unrelated():
+    def nested():
+        breakpoint = print
+        # ok: smells/python-breakpoint
+        breakpoint()
+
+    other = print
+    # ruleid: smells/python-breakpoint
+    breakpoint()
+    return other, nested
+
+
+# ok: smells/python-breakpoint
+callback = lambda breakpoint: breakpoint()

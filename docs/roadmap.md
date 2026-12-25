@@ -15,7 +15,8 @@ The [autofix evaluation](research/autofix-validation.md) records the embedded-da
 - [ ] Record effective source, policy, pack and target identity before trusting incremental results or automatically pruning baselines.
 
 - [ ] [Select pending Perforce changes](vcs-inputs.md#perforce) in a read-only check. Validate client mappings, moves and deletes. Treat shelved and submitted content separately.
-- [ ] [Check name binding](rule-validation.md#worked-example) before reporting Python debugger calls through shadowed parameters.
+- [x] [Distinguish parameters, direct local assignments and nested global declarations](rule-validation.md#worked-example) in the Python debugger rule.
+- [ ] [Evaluate binding analysis](https://github.com/guykisel/vetkit/issues/76) for conditional assignments and module-level shadowing.
 
 The CLI regression suite now covers debugger expressions, string whitespace, syntax regressions, oscillation, staged Git blobs, cache invalidation, duplicate baselines and configuration errors. Keep hooks check-only.
 

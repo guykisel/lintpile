@@ -33,7 +33,7 @@ Compare related failure modes before adding a rule. In an isolated check, global
 
 ## Worked example
 
-Using the debug CLI on Windows in a temporary Git project, write each case to `case.py` with LF. Run `vetkit check case.py --format agent --no-cache`. Compare only `smells/python-breakpoint` and verify the check preserved the input bytes.
+Using the release CLI on Windows in a temporary project without VCS, write each case to `case.py` with LF. Run `vetkit check case.py --format agent --no-cache`. Compare only `smells/python-breakpoint` and verify the check preserved the input bytes.
 
 | Case | Expected | Observed |
 | --- | ---: | ---: |
@@ -42,13 +42,18 @@ Using the debug CLI on Windows in a temporary Git project, write each case to `c
 | `# breakpoint()` | 0 | 0 |
 | `s = 'breakpoint()'` | 0 | 0 |
 | `obj.breakpoint()` | 0 | 0 |
-| Function parameter named `breakpoint`, called on line 2 | 0 | 1 |
-
-The counterexample is a local callable with an unrelated name binding.
+| Function parameter named `breakpoint`, called on line 2 | 0 | 0 |
+| Direct `breakpoint = print` inside a function, called on line 3 | 0 | 0 |
+| Inner function calls the outer parameter | 0 | 0 |
+| Same inner function with `global breakpoint`, no module binding | 1 | 1 |
 
 ```python
 def f(breakpoint):
-    breakpoint()
+    def inner():
+        global breakpoint
+        breakpoint()
 ```
 
-The current [structural pattern](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) sees a call with the expected spelling. It cannot establish that Python resolves it to the builtin. A follow-up should preserve true positives outside the function and check nested scopes before relaxing the rule. This is a targeted experiment, with no population accuracy estimate.
+Remove the `global` line and the call closes over the parameter. Python 3.12 [symtable](https://docs.python.org/3.12/library/symtable.html) classifies the inner reference as free without the declaration and explicitly global with it. It classifies a direct assignment in the function as local, including assignments after a call. The parameter alone was already quiet before [#189](https://github.com/guykisel/vetkit/issues/189); the direct assignment and nested global cases were not handled correctly.
+
+The [structural rule](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) checks parameters and direct function-body assignments and stops looking outward at a direct global declaration. It does not resolve module bindings or prove the callee is the builtin. A conditional assignment inside `if` still produces a finding despite its local classification. Track broader binding evidence in [#76](https://github.com/guykisel/vetkit/issues/76). These targeted probes do not estimate population accuracy.
