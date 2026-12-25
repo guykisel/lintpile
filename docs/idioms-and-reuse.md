@@ -19,13 +19,13 @@ Expect 11 passing assertions and three intentional findings. For another project
 | [Python indexed copy](../examples/idioms/idiom-rules/python.yaml) | For ordinary distinct lists, [extend](https://docs.python.org/3/tutorial/datastructures.html) expresses the operation directly | The source and destination may alias. Iteration, indexing, side effects and the final loop variable can differ. The sample skips extra body statements and offset indexing |
 | [Unity sidecar path](../examples/idioms/asset_paths.py) | The local helper keeps the original extension, so rock.png becomes rock.png.meta | Matches one spelling of a Python path construction. The helper recommendation is manually curated. The sample assumes a local asset file |
 
-The existing [C#](../crates/vetkit-yaml/rules/ai-smells/csharp-smells.yaml) and [Python](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) packs also cover repeated lookups. Review edge cases such as a present dictionary key with a null value. A successful lookup and a non-null value are distinct conditions.
+The existing [C#](../crates/vetkit-smells/src/patterns/csharp-smells.yaml) and [Python](../crates/vetkit-smells/src/patterns/python-smells.yaml) packs also cover repeated lookups. Review edge cases such as a present dictionary key with a null value. A successful lookup and a non-null value are distinct conditions.
 
 ## What the current clone check finds
 
 With default settings and caching off, I compared two synthetic Python files containing the same seven conditional loops in differently named functions. The full workspace reported one `smells/duplicate-code-clone` hint. Selecting just the new file returned none. The first match was in the file named new.py. Scan order cannot establish which code came first.
 
-The [detector](../crates/vetkit-yaml/src/clones.rs) normalizes identifiers and numbers. It indexes selected UTF-8 sources up to 512 KiB, uses 75-token shingles by default and requires three control-flow keywords per eligible shingle. It reports at most one candidate per file pair. Small helpers, straight-line transformations and independently implemented algorithms can all escape it. A fingerprint match alone cannot establish interchangeable behavior.
+The [detector](../crates/vetkit-smells/src/clones.rs) normalizes identifiers and numbers. It indexes selected UTF-8 sources up to 512 KiB, uses 75-token shingles by default and requires three control-flow keywords per eligible shingle. It reports at most one candidate per file pair. Small helpers, straight-line transformations and independently implemented algorithms can all escape it. A fingerprint match alone cannot establish interchangeable behavior.
 
 ## Proposed discovery before editing
 

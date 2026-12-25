@@ -4,17 +4,17 @@ language: Bash
 severity: warning
 message: Shell command requests execution tracing (`xtrace`)
 rule:
-  any:
-    # Match the named option before the generic capture can bind -o to FLAGS.
-    - pattern: set -o xtrace
-    - pattern: set -o xtrace $$$REST
-    - pattern: set $FLAGS
-    - pattern: set $FLAGS $$$REST
+  pattern: set $FLAGS
 constraints:
   FLAGS:
     kind: word
-    # Bash set short options; a trailing -o option letter consumes a name.
-    regex: '^-[abefhkmnptuvxBCEHPT]*x[abefhkmnptuvxBCEHPT]*o?$'
+    any:
+      # Bash short options, optionally followed by o and an option name.
+      - regex: '^-[abefhkmnptuvxBCEHPT]*x[abefhkmnptuvxBCEHPT]*o?$'
+      - regex: '^-o$'
+        precedes:
+          kind: word
+          regex: '^xtrace$'
 vetkit:
   tags: [ai-smells, bash, debug]
   hint:

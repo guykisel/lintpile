@@ -1,5 +1,5 @@
 [package]
-name = "vetkit-unreal-rules"
+name = "vetkit-unreal-patterns"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

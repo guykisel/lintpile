@@ -6,7 +6,7 @@ Evidence and proposals, 2026-12-23. Companion to the [game CI research](game-ci-
 
 An uncached debug self-check in this worktree scanned 84 files with eight suppressed findings, zero baselined findings and no emitted issues. It took 177 ms elapsed and recorded 1,134 ms of accumulated YAML work across workers. A separate uncached trace took 169 ms. These observations demonstrate instrumentation behavior. They do not establish release performance.
 
-The [YAML evaluator](../crates/vetkit-yaml/src/lib.rs) records a rule ID on each debug span and records shared AST parsing separately. The [tracing setup](../crates/vetkit-telemetry/src/lib.rs) defaults to info for traces. The [summary](../crates/vetkit-app/src/trace_summary.rs) groups by span name. Enabling YAML debug spans produced one summary row for 87 calls. Pairing the raw begin and end events by thread and retaining the opening rule field gave the following breakdown.
+The [YAML evaluator](../crates/vetkit-smells/src/lib.rs) records a rule ID on each debug span and records shared AST parsing separately. The [tracing setup](../crates/vetkit-telemetry/src/lib.rs) defaults to info for traces. The [summary](../crates/vetkit-app/src/trace_summary.rs) groups by span name. Enabling YAML debug spans produced one summary row for 87 calls. Pairing the raw begin and end events by thread and retaining the opening rule field gave the following breakdown.
 
 | Rule | Calls | Cumulative ms |
 |---|---:|---:|
@@ -17,9 +17,9 @@ The [YAML evaluator](../crates/vetkit-yaml/src/lib.rs) records a rule ID on each
 Reproduce locally in a fresh PowerShell session. The filter limits this capture to YAML detail and warnings. Treat traces as local data because they can include paths.
 
 ```powershell
-$trace = Join-Path ([IO.Path]::GetTempPath()) "vetkit-yaml-$([guid]::NewGuid()).json"
+$trace = Join-Path ([IO.Path]::GetTempPath()) "vetkit-smells-$([guid]::NewGuid()).json"
 mise exec -- cargo run --quiet -p vetkit-cli -- check --no-cache --stats
-$env:VETKIT_LOG = "warn,vetkit_yaml=debug"
+$env:VETKIT_LOG = "warn,vetkit_smells=debug"
 mise exec -- cargo run --quiet -p vetkit-cli -- --trace-perf $trace check --no-cache
 mise exec -- cargo run --quiet -p vetkit-cli -- trace-summary $trace --format json
 ```

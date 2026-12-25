@@ -1896,8 +1896,8 @@ dependencies = [
  "vetkit-arch",
  "vetkit-core",
  "vetkit-files",
+ "vetkit-smells",
  "vetkit-unreal",
- "vetkit-yaml",
 ]
 
 [[package]]
@@ -1932,9 +1932,9 @@ dependencies = [
  "tracing",
  "vetkit-core",
  "vetkit-files",
+ "vetkit-smells",
  "vetkit-telemetry",
  "vetkit-vcs",
- "vetkit-yaml",
 ]
 
 [[package]]
@@ -1960,6 +1960,27 @@ dependencies = [
  "serde_json",
  "vetkit-core",
  "vetkit-telemetry",
+]
+
+[[package]]
+name = "vetkit-smells"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "ast-grep-config",
+ "ast-grep-core",
+ "ast-grep-language",
+ "blake3",
+ "camino",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "toml",
+ "tracing",
+ "vetkit-app",
+ "vetkit-core",
+ "vetkit-unreal-patterns",
 ]
 
 [[package]]
@@ -1991,7 +2012,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vetkit-unreal-rules"
+name = "vetkit-unreal-patterns"
 version = "0.1.0"
 
 [[package]]
@@ -2004,27 +2025,6 @@ dependencies = [
  "tempfile",
  "tracing",
  "vetkit-core",
-]
-
-[[package]]
-name = "vetkit-yaml"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "anyhow",
- "ast-grep-config",
- "ast-grep-core",
- "ast-grep-language",
- "blake3",
- "camino",
- "serde",
- "serde_json",
- "serde_yaml",
- "toml",
- "tracing",
- "vetkit-app",
- "vetkit-core",
- "vetkit-unreal-rules",
 ]
 
 [[package]]

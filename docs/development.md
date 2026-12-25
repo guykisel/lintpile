@@ -15,7 +15,7 @@ Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_
 - **Unit + Property (`proptest`) + Snapshot (`insta`) Tests**: `mise run test` (`cargo nextest run --workspace`)
 - **Inline Rule Fixture Tests (`ruleid:` / `ok:` / `.fixed`)**: `mise run test-rules`
 - **Format + Clippy + Dependency Audit**: `mise run lint` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny check`)
-- **Self-Check (Dogfooding)**: `mise run vet` (runs `vetkit-files`, `vetkit-yaml`, `vetkit-arch` and `vetkit-unreal` without the cache against this repository)
+- **Self-Check (Dogfooding)**: `mise run vet` (runs `vetkit-files`, `vetkit-smells`, `vetkit-arch` and `vetkit-unreal` without the cache against this repository)
 - **Structured self-check**: `mise exec -- cargo run --quiet -p vetkit-cli -- check --no-cache --format agent`
 - **Corpus Regression Check**: `mise run corpus` (or `--only ripgrep` / set `VETKIT_LYRA_DIR` for Unreal Lyra)
 - **Regenerate Config JSON Schema** (after any `VetkitConfig` change): `mise run schema`
@@ -63,9 +63,9 @@ Review [layer boundaries](architecture.md) manually for optional, renamed and ta
 ## Adding rules and standalone linters
 
 ### Adding a Tier 1 Declarative YAML Rule (Preferred for Structural Multi-Language Patterns)
-1. Follow the [rule authoring guide](rule-authoring.md). Add or edit a rule file under `crates/<owner>/rules/<pack>/<lang>.yaml`.
-2. If adding a new built-in YAML file, register it in the [smells](../crates/vetkit-yaml/src/lib.rs) or [Unreal](../crates/vetkit-unreal/rules/lib.rs) registry so single-binary vendored builds include it automatically.
-3. Add inline `ruleid: <id>` and `ok: <id>` fixtures (and optional `.fixed.<ext>` golden file) under `crates/<owner>/rules/<pack>/tests/`.
+1. Follow the [rule authoring guide](rule-authoring.md). Add or edit a rule file under the owning topic’s `patterns/` directory (or `crates/vetkit-cli/rules/project/` for repository policy).
+2. If adding a new built-in YAML file, register it in the [smells](../crates/vetkit-smells/src/patterns/mod.rs) or [Unreal](../crates/vetkit-unreal/src/cpp/patterns/lib.rs) registry so single-binary vendored builds include it automatically.
+3. Add inline `ruleid: <id>` and `ok: <id>` fixtures (and optional `.fixed.<ext>` golden file) under the adjacent `tests/` directory.
 4. Run `mise run test-rules` and `mise run vet`.
 
 ### Adding a Tier 2 Native Rust Linter Pack (Publishable Standalone + Bundled in `vetkit`)

@@ -1,5 +1,8 @@
+//! Cross-language code smells: structural patterns, native checks and clones.
+
 mod audit;
 pub mod clones;
+mod patterns;
 pub mod structural;
 
 use std::collections::BTreeMap;
@@ -21,43 +24,6 @@ use vetkit_core::{
 
 pub const LINTER_NAME: &str = "yaml";
 pub const RULE_AI_PLACEHOLDER_COMMENT: &str = "smells/ai-placeholder-comment";
-
-/// Built-in YAML rule packs embedded directly into the binary so a single vendored executable
-/// works in Perforce/CI with zero external rule files on disk.
-const BUILTIN_RULE_FILES: &[(&str, &str)] = &[
-    (
-        "ai-smells/rust-smells.yaml",
-        include_str!("../rules/ai-smells/rust-smells.yaml"),
-    ),
-    (
-        "ai-smells/cpp-smells.yaml",
-        include_str!("../rules/ai-smells/cpp-smells.yaml"),
-    ),
-    (
-        "ai-smells/csharp-smells.yaml",
-        include_str!("../rules/ai-smells/csharp-smells.yaml"),
-    ),
-    (
-        "ai-smells/python-smells.yaml",
-        include_str!("../rules/ai-smells/python-smells.yaml"),
-    ),
-    (
-        "ai-smells/js-smells.yaml",
-        include_str!("../rules/ai-smells/js-smells.yaml"),
-    ),
-    (
-        "ai-smells/ts-smells.yaml",
-        include_str!("../rules/ai-smells/ts-smells.yaml"),
-    ),
-    (
-        "ai-smells/bash-smells.yaml",
-        include_str!("../rules/ai-smells/bash-smells.yaml"),
-    ),
-    (
-        "ai-smells/lua-smells.yaml",
-        include_str!("../rules/ai-smells/lua-smells.yaml"),
-    ),
-];
 
 /// Common AI-generated code omission/truncation markers that accidentally get pasted into commits.
 const AI_PLACEHOLDER_PHRASES: &[&str] = &[
@@ -204,7 +170,7 @@ fn node_has_error(
 /// Declarative structural rule engine powered by `ast-grep-core` + `ast-grep-config` + `tree-sitter`,
 /// plus polyglot structural smells (Cognitive Complexity, God Class, Complex Config, Stringly-Typed
 /// Branching, and Winnowing clone detection).
-pub struct YamlRuleLinter {
+pub struct SmellsLinter {
     rules: Vec<CompiledYamlRule>,
     source_hash: String,
 }
@@ -240,7 +206,7 @@ fn check_overrides(rules: &BTreeMap<String, CompiledYamlRule>, allowed: &[String
     Ok(())
 }
 
-impl YamlRuleLinter {
+impl SmellsLinter {
     /// Loads embedded built-in YAML rules (when `use_builtins` is true) plus any on-disk `.yaml`/`.yml`
     /// rules from directories or individual files. Later sources override earlier IDs.
     pub fn load_with_builtins(
@@ -271,9 +237,9 @@ impl YamlRuleLinter {
 
         let mut inputs = blake3::Hasher::new();
         if config.use_builtins {
-            for (name, content) in BUILTIN_RULE_FILES
+            for (name, content) in patterns::RULE_FILES
                 .iter()
-                .chain(vetkit_unreal_rules::RULE_FILES)
+                .chain(vetkit_unreal_patterns::RULE_FILES)
             {
                 inputs.update(blake3::hash(content.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(content, &globals)
@@ -521,7 +487,7 @@ fn check_ai_placeholder_comments(ctx: &FileContext, diags: &mut Vec<Diagnostic>)
     }
 }
 
-impl Linter for YamlRuleLinter {
+impl Linter for SmellsLinter {
     fn audit_rules(&self, fixtures: &[(FileContext, VetkitConfig)]) -> Vec<vetkit_core::RuleAudit> {
         self.rules
             .iter()
@@ -641,7 +607,7 @@ impl Linter for YamlRuleLinter {
     }
 }
 
-impl YamlRuleLinter {
+impl SmellsLinter {
     fn evaluate(
         &self,
         ctx: &FileContext,
@@ -831,7 +797,7 @@ vetkit:
   hint:
     message: Use structured `tracing::debug!` instead of `dbg!`.
 ";
-        let linter = YamlRuleLinter::from_yaml_str(yaml).expect("parse yaml rule");
+        let linter = SmellsLinter::from_yaml_str(yaml).expect("parse yaml rule");
         let ctx = FileContext::from_bytes(
             Utf8PathBuf::from("src/demo.rs"),
             Utf8PathBuf::from("src/demo.rs"),
@@ -848,17 +814,23 @@ vetkit:
 
     #[test]
     fn standalone_builtins_include_unreal_but_exclude_repository_policy() {
-        let linter = YamlRuleLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
+        let linter = SmellsLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
         let rules = linter.rules();
         assert!(rules
             .iter()
             .any(|r| r.id == "unreal/cpp-tick-synchronous-load"));
+        let placeholder = rules
+            .iter()
+            .find(|r| r.id == "smells/unreal-unimplemented-macro")
+            .unwrap();
+        assert_eq!(placeholder.category, RuleCategory::Smell);
+        assert!(placeholder.tags.iter().any(|tag| tag == "unreal"));
         assert!(!rules.iter().any(|r| r.id.starts_with("project/")));
     }
 
     #[test]
     fn debugger_prefilters_preserve_matches_on_isolated_inputs() {
-        let load = || YamlRuleLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
+        let load = || SmellsLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
         let filtered = load();
         let mut reference = load();
         for rule in &mut reference.rules {
@@ -896,7 +868,7 @@ vetkit:
     #[test]
     fn empty_prefilter_literal_is_rejected() {
         let yaml = "id: demo/test\nlanguage: Python\nmessage: demo\nseverity: hint\nrule:\n  pattern: f()\nvetkit:\n  triggers: ['']\n";
-        let error = YamlRuleLinter::from_yaml_str(yaml)
+        let error = SmellsLinter::from_yaml_str(yaml)
             .err()
             .expect("empty trigger must fail");
         assert!(
@@ -907,7 +879,7 @@ vetkit:
 
     #[test]
     fn embedded_builtin_rules_load_without_disk_files() {
-        let linter = YamlRuleLinter::load_with_builtins(Utf8Path::new("."), true, &[])
+        let linter = SmellsLinter::load_with_builtins(Utf8Path::new("."), true, &[])
             .expect("embedded builtins load cleanly");
         assert!(linter.rules().len() >= 15);
     }
@@ -934,7 +906,7 @@ function dispatch(state: string, a: boolean, b: boolean, c: boolean) {
   return 0;
 }
 "#;
-        let linter = YamlRuleLinter::from_yaml_str("").unwrap();
+        let linter = SmellsLinter::from_yaml_str("").unwrap();
         let mut cfg = VetkitConfig::default();
         cfg.linters.yaml.smells.max_cognitive_complexity = 5;
         cfg.linters.yaml.smells.min_stringly_branches = 4;

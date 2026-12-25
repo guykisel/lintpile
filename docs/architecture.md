@@ -16,9 +16,13 @@ flowchart TD
     Engine --> VCS["vetkit-vcs"]
     Engine --> Telemetry["vetkit-telemetry"]
     Engine --> Contract["vetkit-core contracts"]
-    Packs["files · yaml · arch · unreal"] -->|implement Linter| Contract
+    Packs["files · smells · arch · unreal"] -->|implement Linter| Contract
     CLI -->|register packs| Packs
 ```
+
+Group checks by subject, not implementation language. [Smells](../crates/vetkit-smells/src) owns cross-language patterns, clone detection and structural checks. [Unreal C++](../crates/vetkit-unreal/src/cpp) owns its Rust checks and its adjacent patterns and fixtures. The patterns form a dependency-free Cargo package so the standalone smells binary can embed them without linking native Unreal analysis. Repository-only policy stays in the CLI.
+
+The Cargo package is now `vetkit-smells`. The `yaml` CLI feature, linter key and `[linters.yaml]` settings still select the same checks and project overrides. Built-in origin names are logical pack paths, not checkout paths. `smells/unreal-unimplemented-macro` now originates in `unreal/unimplemented.yaml` and requires an Unreal target. Its category is `smell` and its tags include `unreal`: a single finding can belong to both groups. The category and tags describe the check; `requires` determines where it runs.
 
 ## Execution
 
@@ -53,6 +57,6 @@ The configuration directory is the project root. Without configuration use the c
 
 See [architecture checks for game projects](architecture-checks.md) for measured limitations, proposed policies and release evidence.
 
-[Core](../crates/vetkit-core/src/lib.rs) has no Vetkit dependencies. Native pack code reads only the supplied contexts. [YAML loading](../crates/vetkit-yaml/src/lib.rs) reads rule definitions at construction. The [engine](../crates/vetkit-engine/src/lib.rs) owns file writes. An optional standalone binary may depend on the app. Check new edges in [workspace policy](../vetkit.toml) and inspect optional, renamed and target-specific dependencies manually.
+[Core](../crates/vetkit-core/src/lib.rs) has no Vetkit dependencies. Native pack code reads only the supplied contexts. [YAML loading](../crates/vetkit-smells/src/lib.rs) reads rule definitions at construction. The [engine](../crates/vetkit-engine/src/lib.rs) owns file writes. An optional standalone binary may depend on the app. Check new edges in [workspace policy](../vetkit.toml) and inspect optional, renamed and target-specific dependencies manually.
 
 Fixes are validated per file. See [quality standards](quality-standards.md) for the write contract and [decisions](decisions.md) for design rationale.

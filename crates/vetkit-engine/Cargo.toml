@@ -25,4 +25,4 @@ vetkit-vcs.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 vetkit-files.workspace = true
-vetkit-yaml.workspace = true
+vetkit-smells.workspace = true

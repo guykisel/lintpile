@@ -19,7 +19,7 @@ EXE = "vetkit.exe" if os.name == "nt" else "vetkit"
 def invoke(root, *args, trace=False):
     env = dict(os.environ)
     if trace:
-        env["VETKIT_LOG"] = "warn,vetkit_yaml=debug"
+        env["VETKIT_LOG"] = "warn,vetkit_smells=debug"
     run = subprocess.run(
         [CLI, *args],
         cwd=root,
@@ -231,8 +231,12 @@ if __name__ == "__main__":
     CLI = TARGET / ("release" if release else "debug") / EXE
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         project = Path(tmp)
-        for pack in sorted((ROOT / "crates").glob("*/rules/*/")):
-            shutil.copytree(pack, project / "rules" / pack.name)
+        for name, source in [
+            ("ai-smells", "crates/vetkit-smells/src/patterns"),
+            ("unreal", "crates/vetkit-unreal/src/cpp/patterns"),
+            ("project", "crates/vetkit-cli/rules/project"),
+        ]:
+            shutil.copytree(ROOT / source, project / "rules" / name)
         write(
             project / "vetkit.toml",
             '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'

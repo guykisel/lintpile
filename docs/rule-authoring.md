@@ -6,7 +6,7 @@ Use YAML for local syntax and Rust for binary formats, metadata, workspace graph
 
 Run `mise run lint-rules` or `vetkit lint-rules tests --format json` for a private project whose fixtures live under tests. Review the [rule audit examples](rule-audit.md) before trusting a passing fixture. Test a positive case without its annotation and isolate it from unrelated triggers.
 
-Keep each pack and its adjacent `tests/` fixtures with its owner. The [cross-language smells](../crates/vetkit-yaml/rules/ai-smells) ship with the standalone smells linter. The [Unreal patterns](../crates/vetkit-unreal/rules/unreal) live beside the native Unreal analyzer in a dependency-free data crate so YAML-only builds still embed them. The workspace loads [repository policy](../crates/vetkit-cli/rules/project) from disk. Consumer projects still default to `rules/`.
+Keep each pack and its adjacent `tests/` fixtures with its owner. The [cross-language smells](../crates/vetkit-smells/src/patterns) ship with the standalone smells linter. The [Unreal patterns](../crates/vetkit-unreal/src/cpp/patterns) live beside the native Unreal analyzer in a dependency-free data crate so YAML-only builds still embed them. The workspace loads [repository policy](../crates/vetkit-cli/rules/project) from disk. Consumer projects still default to `rules/`.
 
 Both `test-rules` and `lint-rules` accept multiple fixture directories. Each root preserves its own relative paths for rule filters. Give fixtures unique pack-relative paths so the audit can distinguish them. Run the mise tasks to test all packs together and compute coverage once.
 
@@ -89,7 +89,7 @@ console.info(value);
 ```
 
 - Prefer structural constraints such as `kind`, `inside`, `has` and `not`. Reserve regular expressions for names and string contents. A prefilter must be necessary for every match. Check spaces, comments and line endings.
-- Register new built-in files in the [smells registry](../crates/vetkit-yaml/src/lib.rs) or [Unreal registry](../crates/vetkit-unreal/rules/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Vetkit metadata must fail loading.
+- Register new built-in files in the [smells registry](../crates/vetkit-smells/src/patterns/mod.rs) or [Unreal registry](../crates/vetkit-unreal/src/cpp/patterns/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Vetkit metadata must fail loading.
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p vetkit-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
 

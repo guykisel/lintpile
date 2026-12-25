@@ -8,7 +8,7 @@ Start with the failure mode, the transferable idea, its limitations and a test t
 
 Keep the current matcher. Test how Vetkit uses it before evaluating replacements. Prioritize correctness of trigger filtering and bounded text handling over raw substring throughput. Optional report processing and document extraction can evolve independently of the shipped linter.
 
-The [workspace](../Cargo.toml) already depends on [aho-corasick](https://github.com/BurntSushi/aho-corasick) 1.1.5 through [vetkit-yaml](../crates/vetkit-yaml/src/lib.rs). The loader builds one matcher per rule with triggers. The file check filters by language, severity, targets and path, then queries each eligible matcher. Rules without triggers always pass the literal filter. Shared structural checks may still require an AST. Of 26 rule IDs in the eight YAML files under rules at review time, 13 declare triggers. At that scale there may be little benefit from changing the matcher.
+The [workspace](../Cargo.toml) already depends on [aho-corasick](https://github.com/BurntSushi/aho-corasick) 1.1.5 through [vetkit-smells](../crates/vetkit-smells/src/lib.rs). The loader builds one matcher per rule with triggers. The file check filters by language, severity, targets and path, then queries each eligible matcher. Rules without triggers always pass the literal filter. Shared structural checks may still require an AST. Of 26 rule IDs in the eight YAML files under rules at review time, 13 declare triggers. At that scale there may be little benefit from changing the matcher.
 
 | Project | Fit | Decision |
 |---|---|---|
