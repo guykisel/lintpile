@@ -1,4 +1,5 @@
-// lintpile-ignore-file[files/no-absolute-paths]: this file implements and unit-tests absolute path detection
+mod absolute_paths;
+use absolute_paths::check_absolute_paths;
 mod file_kind;
 
 use file_kind::FileKind;
@@ -131,7 +132,7 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_NO_ABSOLUTE_PATHS,
                 "Forbid hardcoded absolute paths",
-                "Detects machine-specific Windows/macOS/Linux user directory paths in text files.",
+                "Detects machine-specific Windows/macOS/Linux user directory paths. Documentation, tests and fixtures receive hints by default.",
                 Severity::Error,
                 RuleCategory::Hygiene,
                 false,
@@ -682,87 +683,6 @@ fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_absolute_paths(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
-    let Some(text) = ctx.text() else { return };
-    let mut offset = 0usize;
-    for raw_line in text.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
-        if let Some((start_in_line, end_in_line)) = find_machine_absolute_path(line) {
-            let span = Span::new(offset + start_in_line, offset + end_in_line);
-            let matched = &line[start_in_line..end_in_line];
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-            diags.push(
-                Diagnostic::new(
-                    RULE_NO_ABSOLUTE_PATHS,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!("hardcoded machine-specific absolute path `{matched}`"),
-                    loc,
-                )
-                .with_category(RuleCategory::Hygiene)
-                .with_context_fingerprint(line)
-                .with_hint(
-                    Hint::new("Replace hardcoded local paths with repository-relative paths or environment variables.")
-                        .with_steps([
-                            "Use a path relative to the workspace/project root.",
-                            "Or read the base directory from a config/environment variable.",
-                        ]),
-                ),
-            );
-        }
-        offset += raw_line.len();
-    }
-}
-
-/// Scans a line for machine-specific absolute paths (`C:\Users\...`, `D:/Users/...`, `/Users/<name>/...`, `/home/<name>/...`)
-/// without brittle backtracking regexes.
-fn find_machine_absolute_path(line: &str) -> Option<(usize, usize)> {
-    let bytes = line.as_bytes();
-    for i in 0..bytes.len() {
-        // Windows drive letter path targeting user/program dirs: e.g. `C:\Users\` or `C:/Users/`
-        if i + 3 < bytes.len()
-            && bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-        {
-            let rest = &line[i + 3..];
-            let rest_lower = rest.to_ascii_lowercase();
-            if rest_lower.starts_with("users\\")
-                || rest_lower.starts_with("users/")
-                || rest_lower.starts_with("program files")
-            {
-                let end = scan_path_end(line, i);
-                return Some((i, end));
-            }
-        }
-
-        // POSIX home directory paths: `/Users/<user>/` or `/home/<user>/`
-        if bytes[i] == b'/' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            let rest = &line[i..];
-            if (rest.starts_with("/Users/") || rest.starts_with("/home/"))
-                && !line[..i].ends_with(":/")
-            {
-                let end = scan_path_end(line, i);
-                return Some((i, end));
-            }
-        }
-    }
-    None
-}
-
-fn scan_path_end(line: &str, start: usize) -> usize {
-    let mut end = start;
-    for (idx, ch) in line[start..].char_indices() {
-        if ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '>' | ',' | ';') {
-            break;
-        }
-        end = start + idx + ch.len_utf8();
-    }
-    end
-}
-
 fn check_path_portability(ctx: &FileContext, max_path_length: usize, diags: &mut Vec<Diagnostic>) {
     let rel = ctx.rel_path.as_str();
     if rel.len() > max_path_length {
@@ -859,7 +779,7 @@ mod tests {
         assert!(!FilesLinter::new().expects_source(camino::Utf8Path::new("a.uasset"), &config));
     }
 
-    fn ctx_from(rel: &str, bytes: &[u8]) -> FileContext {
+    pub(super) fn ctx_from(rel: &str, bytes: &[u8]) -> FileContext {
         FileContext::from_bytes(
             Utf8PathBuf::from(rel),
             Utf8PathBuf::from(rel),
@@ -891,13 +811,6 @@ mod tests {
         assert!(ids.contains(&RULE_LINE_ENDINGS));
         assert!(ids.contains(&RULE_NO_TRAILING_WHITESPACE));
         assert!(ids.contains(&RULE_FINAL_NEWLINE));
-    }
-
-    #[test]
-    fn detects_hardcoded_absolute_paths() {
-        let ctx = ctx_from("config.toml", b"sdk = \"C:\\Users\\alice\\sdk\"\n");
-        let diags = FilesLinter::new().check_file(&ctx, &LintpileConfig::default());
-        assert!(diags.iter().any(|d| d.rule_id == RULE_NO_ABSOLUTE_PATHS));
     }
 
     #[test]

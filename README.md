@@ -49,6 +49,17 @@ All four packs are enabled in the default build. See [architecture](docs/archite
 
 Run `lintpile context` in the project root to see the host OS and architecture, selected VCS, engine evidence and effective targets as JSON. Explicit targets win. Set `workspace.detect_targets = false` to disable engine discovery, or set `workspace.vcs` independently. See [project discovery](docs/architecture.md#project-discovery) and the [source samples](docs/benchmarking.md#source-samples).
 
+For source-only checks of a built package, select the source roots (`lintpile check src plugins`) or add the known output directory to `workspace.exclude` in `lintpile.toml`. An explicit list replaces the defaults, so keep the other exclusions you need:
+
+```toml
+[workspace]
+exclude = [".git/**", "target/**", "node_modules/**", "dist/**"]
+```
+
+Omit `dist/**` when auditing shipped artifacts. The directory name alone does not prove its contents are generated.
+
+`files/no-absolute-paths` reports hints instead of errors in Markdown, `*.test.*` and `*.spec.*` files (one final extension), and directories matching `docs`, `test`, `tests`, `*.Tests`, `fixtures`, `__tests__` or `__fixtures__` (case insensitive). Tests can still depend on local paths. To enforce the rule everywhere, set `"files/no-absolute-paths" = "error"` under `[rules]`.
+
 Load [extra YAML rules](docs/rule-authoring.md#loading-extra-rules) with `lintpile check --rule-dir team-rules --rule custom.yaml`. Set `LINTPILE_RULE_DIRS` for shared directories or `LINTPILE_CONFIG` to select a project configuration.
 
 From a checkout run `mise exec -- cargo run --locked -q -p lintpile-cli -- check --no-cache --format agent`. With the built executable on PATH use the shorter form.
