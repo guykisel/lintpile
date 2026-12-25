@@ -24,6 +24,9 @@ skill loader is required to read them.
 
 ## Investigating a failure
 
+Prioritize [game development failures](docs/game-analysis.md) and distinguish
+[verified properties](docs/analysis-assurance.md) from untested assumptions.
+
 Start from the [failure catalog](docs/failure-catalog.md) for symptoms and counterexamples.
 Find the [stack and coverage gaps](docs/tech-stack-coverage.md), choose a
 [check and technique](docs/analysis-techniques.md), then [challenge the
