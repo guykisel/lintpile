@@ -3,6 +3,9 @@
 mod audit;
 mod fix;
 mod godot;
+mod identifiers;
+mod literal_ids;
+pub use identifiers::IdentifierLinter;
 mod schema_paths;
 mod state_keys;
 pub use godot::GodotLinter;
