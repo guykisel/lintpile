@@ -146,3 +146,119 @@ fn condition_keys_do_not_guess_from_prose_or_substitutions() {
         assert!(findings(root, &[]).is_empty(), "{other}");
     }
 }
+
+const CHOICES: &str = r#"conversation supplies
+    choice
+        `Find a map`
+            goto map
+            to display
+                not map
+        `Read the map`
+            goto read
+            to display
+                has map
+                not read
+        `Find a compass`
+            goto compass
+            to display
+                "stock" <= 1
+                not map
+        `Use the compass`
+            goto use
+            to display
+                has compass
+                not use
+    label map
+    action
+        set map
+    label compass
+    action
+        set compass
+    label read
+    `You read the map.`
+    label use
+    `You use the compass.`
+"#;
+
+#[test]
+fn dialogue_gates_require_independent_sibling_evidence() {
+    let dir = project();
+    let root = dir.path();
+    let cfg = "[targets]\nendless-sky='0.11.5'\n[linters.endless_sky]\nsources=['story.txt']\n";
+    fs::write(root.join("lintpile.toml"), cfg).unwrap();
+    let check = |text: &str| {
+        fs::write(root.join("story.txt"), text).expect("story");
+        let report: Value = serde_json::from_str(&run(
+            root,
+            &["check", "--shadow", "--format", "json", "story.txt"],
+            0,
+        ))
+        .expect("report");
+        report["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .filter(|d| d["rule_id"] == "endless-sky/sibling-choice-gate")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let hits = check(CHOICES);
+    assert_eq!(hits.len(), 1);
+    let hit = &hits[0];
+    assert_eq!(
+        hit["location"]["span"]["start"],
+        CHOICES.rfind("not map").unwrap() + 4
+    );
+    assert_eq!(
+        hit["related"][0]["location"]["span"]["start"],
+        CHOICES.find("set compass").unwrap() + 4
+    );
+    assert_eq!(hit["confidence"], "medium");
+    assert!(hit["fix"].is_null());
+    assert_eq!(check(CHOICES), hits);
+    let display_first=CHOICES.replace(
+        "goto compass\n            to display\n                \"stock\" <= 1\n                not map",
+        "to display\n                \"stock\" <= 1\n                not map\n            goto compass",
+    );
+    assert_ne!(display_first, CHOICES);
+    assert_eq!(check(&display_first).len(), 1);
+    let cleanup=format!("{CHOICES}    label done\n    action\n        clear map\n        clear compass\n    `Bye.`\n        decline\n");
+    assert_eq!(check(&cleanup), hits);
+    for other in [
+        cleanup.replace("decline", "goto map"),
+        CHOICES.replace(
+            "<= 1\n                not map",
+            "<= 1\n                not compass",
+        ),
+        CHOICES.replace("has compass", "has map"),
+        CHOICES.replace("set compass", "set map"),
+        CHOICES.replace("set compass", "set compass\n        clear map"),
+        CHOICES.replace("label compass", "label compass\n    label compass"),
+        CHOICES.replace("    label compass", "conversation next\n    label compass"),
+        CHOICES.replace(
+            "has compass",
+            "has compass\n                or\n                    has other",
+        ),
+        CHOICES.replace(
+            "set compass",
+            "set compass\n    action\n        clear compass",
+        ),
+        CHOICES.replace("goto map", "goto elsewhere"),
+        CHOICES
+            .replace("goto use", "goto read")
+            .replace("not use", "not read"),
+        CHOICES.replace(
+            "set compass",
+            "set compass\n    action\n        compass <?= 0",
+        ),
+        CHOICES.replace("label map", "label map\n    `not an action`"),
+    ] {
+        assert!(check(&other).is_empty(), "{other}");
+    }
+    fs::write(
+        root.join("lintpile.toml"),
+        format!("{cfg}external_conditions=['map']\n"),
+    )
+    .unwrap();
+    assert_eq!(check(CHOICES), Vec::<Value>::new());
+}

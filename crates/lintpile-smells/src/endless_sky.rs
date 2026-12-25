@@ -1,4 +1,5 @@
-//! Cross-file checks for one explicitly enumerated Endless Sky content set.
+//! Dialogue checks for one explicitly enumerated Endless Sky content set.
+mod choices;
 mod data;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -14,6 +15,8 @@ const ID: &str = "endless-sky/condition-key-mismatch";
 
 pub struct EndlessSkyLinter {
     sources: BTreeSet<Utf8PathBuf>,
+    keys: bool,
+    choices: bool,
 }
 
 impl EndlessSkyLinter {
@@ -23,17 +26,31 @@ impl EndlessSkyLinter {
                 matches!(v.as_str(), "0.11")
                     || v.strip_prefix("0.11.")
                         .is_some_and(|p| p.parse::<u32>().is_ok())
-            })
-            && cfg.effective_severity(ID, Severity::Warning).is_some();
+            });
+        let keys = enabled
+            && cfg.effective_severity(ID, Severity::Warning).is_some()
+            && cfg
+                .linters
+                .endless_sky
+                .as_ref()
+                .is_some_and(|c| c.condition_prefixes.iter().any(|p| !p.is_empty()));
+        let choices = enabled
+            && cfg
+                .effective_severity(choices::ID, Severity::Warning)
+                .is_some();
         let sources = cfg
             .linters
             .endless_sky
             .iter()
-            .filter(|c| enabled && c.condition_prefixes.iter().any(|p| !p.is_empty()))
+            .filter(|_| keys || choices)
             .flat_map(|c| c.sources.iter())
             .map(Utf8PathBuf::from)
             .collect();
-        Self { sources }
+        Self {
+            sources,
+            keys,
+            choices,
+        }
     }
 }
 
@@ -43,7 +60,7 @@ impl Linter for EndlessSkyLinter {
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
-        vec![RuleMetadata {
+        let keys=RuleMetadata {
             id: ID.into(),
             linter: NAME.into(),
             name: "Possible dialogue condition typo".into(),
@@ -55,26 +72,36 @@ impl Linter for EndlessSkyLinter {
             tags: vec![NAME.into(), "dialogue".into()],
             requires: BTreeMap::from([(NAME.into(), ">=0.11, <0.12".into())]),
             docs_url: None,
-        }]
+        };
+        vec![keys, choices::metadata()]
     }
 
     fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
-        self.sources.contains(path)
+        self.keys && self.sources.contains(path)
     }
 
     fn expects_source(&self, path: &Utf8Path, _: &LintpileConfig) -> bool {
-        self.is_workspace_manifest(path)
+        self.sources.contains(path)
     }
 
-    fn check_file(&self, _: &FileContext, _: &LintpileConfig) -> Vec<Diagnostic> {
-        Vec::new()
+    fn check_file(&self, ctx: &FileContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
+        if !self.choices || !self.sources.contains(&ctx.rel_path) || ctx.metadata.is_symlink {
+            return vec![];
+        }
+        let (Some(text), Some(policy)) = (ctx.text(), cfg.linters.endless_sky.as_ref()) else {
+            return vec![];
+        };
+        let Some(data) = Data::parse(&ctx.rel_path, text) else {
+            return vec![];
+        };
+        choices::check(&data, policy)
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
         let Some(policy) = &cfg.linters.endless_sky else {
             return vec![];
         };
-        if self.sources.is_empty() {
+        if !self.keys || self.sources.is_empty() {
             return vec![];
         }
         let mut facts = Facts::default();
@@ -130,7 +157,11 @@ fn in_conversation(data: &Data<'_>, row: &Row<'_>, kind: &str) -> bool {
     let Some(dialogue) = data.parent(parent) else {
         return false;
     };
-    if parent.tokens.first() != Some(&kind) || dialogue.tokens.first() != Some(&"conversation") {
+    parent.tokens.first() == Some(&kind) && is_conversation(data, dialogue)
+}
+
+fn is_conversation(data: &Data<'_>, dialogue: &Row<'_>) -> bool {
+    if dialogue.tokens.first() != Some(&"conversation") {
         return false;
     }
     match data.parent(dialogue) {
