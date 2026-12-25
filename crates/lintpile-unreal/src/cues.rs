@@ -88,7 +88,18 @@ fn validate(s: &Snapshot) -> Result<(), String> {
     Ok(())
 }
 
+fn under_root(path: &str, root: &str) -> bool {
+    let root = root.trim_end_matches('/');
+    path.get(..root.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(root))
+        && path.as_bytes().get(root.len()) == Some(&b'/')
+}
+
 fn mismatch(s: &Snapshot, req: &Requirement) -> Option<String> {
+    let actual = s.routes.get(&req.tag)?.as_deref();
+    if actual.is_some_and(|p| p.eq_ignore_ascii_case(&req.notify)) {
+        return None;
+    }
     let activation = match &req.feature {
         None => "project".to_owned(),
         Some(name) => {
@@ -100,18 +111,8 @@ fn mismatch(s: &Snapshot, req: &Requirement) -> Option<String> {
             format!("{name} {state}")
         }
     };
-    let actual = s.routes.get(&req.tag)?.as_deref();
-    if actual.is_some_and(|p| p.eq_ignore_ascii_case(&req.notify)) {
-        return None;
-    }
     // Roots explain mismatches, never override an observed manager route.
-    let path = req.notify.to_ascii_lowercase();
-    let inside = s.roots.iter().any(|root| {
-        path.starts_with(&format!(
-            "{}/",
-            root.trim_end_matches('/').to_ascii_lowercase()
-        ))
-    });
+    let inside = s.roots.iter().any(|root| under_root(&req.notify, root));
     let scope = if inside { "inside" } else { "outside" };
     Some(format!(
         "{} ({activation}): {} expected {} ({scope} runtime scan roots); {} reports {}. \
@@ -187,6 +188,14 @@ mod tests {
         assert_eq!(run(&d).len(), 0);
         d["features"] = json!({});
         assert_eq!(run(&d).len(), 0);
+    }
+
+    #[test]
+    fn root_requires_a_segment_boundary() {
+        assert!(super::under_root("/Pack/Extra/F.F_C", "/pack/EXTRA/"));
+        assert!(!super::under_root("/Pack/Extras/F.F_C", "/Pack/Extra"));
+        assert!(!super::under_root("/Else/Extra/F.F_C", "/Pack/Extra"));
+        assert!(!super::under_root("/Pack/É/F.F_C", "/Pack/E"));
     }
 
     #[test]
