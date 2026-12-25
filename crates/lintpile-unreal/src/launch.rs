@@ -149,8 +149,19 @@ fn analyze(ctx: &FileContext, text: &str) -> Result<Vec<Diagnostic>, String> {
     let s: Snapshot = serde_json::from_str(text).map_err(|e| e.to_string())?;
     validate(&s)?;
     let mut out = Vec::new();
-    let mut report = |label: &str, requested: &str, reason: Option<String>| {
-        if let Some(reason) = reason.filter(|_| s.plan.complete) {
+    let mut report = |label: &str,
+                      requested: &str,
+                      resolved: Option<&str>,
+                      compatible: bool,
+                      expected: &str,
+                      primary: Option<(&str, &[String])>|
+     -> Result<(), String> {
+        // Always validate the evidence, but never infer defects for partial plans.
+        let reason = inspect(requested, resolved, compatible, expected, primary)?;
+        if !s.plan.complete {
+            return Ok(());
+        }
+        if let Some(reason) = reason {
             out.push(diagnostic(
                 ctx,
                 REFERENCE,
@@ -161,44 +172,36 @@ fn analyze(ctx: &FileContext, text: &str) -> Result<Vec<Diagnostic>, String> {
                 ),
             ));
         }
+        Ok(())
     };
     let map = &s.default_map;
     report(
         "GameDefaultMap",
         &map.requested,
-        inspect(
-            &map.requested,
-            map.resolved.as_deref(),
-            map.world,
-            "World",
-            None,
-        )?,
-    );
+        map.resolved.as_deref(),
+        map.world,
+        "World",
+        None,
+    )?;
     for menu in &s.menus {
         let map = &menu.map;
         report(
             &format!("{} MapID", menu.path),
             &map.requested,
-            inspect(
-                &map.requested,
-                map.resolved.as_deref(),
-                map.world,
-                "World",
-                Some(("Map", &s.maps)),
-            )?,
-        );
+            map.resolved.as_deref(),
+            map.world,
+            "World",
+            Some(("Map", &s.maps)),
+        )?;
         let exp = &menu.experience;
         report(
             &format!("{} ExperienceID", menu.path),
             &exp.requested,
-            inspect(
-                &exp.requested,
-                exp.resolved.as_deref(),
-                exp.subclass,
-                &s.plan.base,
-                Some((&s.plan.experience_type, &s.experiences)),
-            )?,
-        );
+            exp.resolved.as_deref(),
+            exp.subclass,
+            &s.plan.base,
+            Some((&s.plan.experience_type, &s.experiences)),
+        )?;
     }
     Ok(out)
 }
@@ -295,5 +298,17 @@ mod tests {
             .unwrap()
             .remove("resolved");
         assert!(run(&d)[0].contains("missing field"));
+    }
+
+    #[test]
+    fn partial_scope_still_requires_consistent_class_evidence() {
+        let mut d = snapshot();
+        d["default_map"]["world"] = json!(false);
+        d["menus"][0]["experience"]["subclass"] = json!(false);
+        assert_eq!(run(&d).len(), 2);
+        d["plan"]["complete"] = json!(false);
+        assert_eq!(run(&d).len(), 0);
+        d["menus"][0]["experience"]["resolved"] = json!("Fight_C");
+        assert!(run(&d)[0].starts_with("unreal/launch-snapshot-invalid:"));
     }
 }
