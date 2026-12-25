@@ -207,6 +207,17 @@ fn oscillation_and_syntax_errors_never_reach_disk() {
         .unwrap();
         assert_eq!(report["notices"][0]["action"], "refused");
         assert_eq!(report["notices"][0]["reason"], reason);
+        if reason == "oscillation" {
+            assert_eq!(
+                report["notices"][0]["message"],
+                "Rewrite returns to initial state; selected rules by pass: 1: test/a; 2: test/b"
+            );
+        } else {
+            assert!(!report["notices"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("selected rules"));
+        }
         assert_eq!(report["notices"][0]["file"], "main.py");
         assert_eq!(report["summary"]["refused"], 1);
         assert_eq!(report["summary"]["files"], 1);
@@ -216,6 +227,34 @@ fn oscillation_and_syntax_errors_never_reach_disk() {
         run(root, &["fix", "main.py"], 2);
         assert_eq!(fs::read_to_string(&src).unwrap(), original);
     }
+}
+
+#[test]
+fn oscillation_trace_excludes_setup_and_skipped_rules() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let yaml = [
+        rule("setup", "start($A)", "report($A)"),
+        rule("a", "report($A)", "other($A)"),
+        rule("b", "other($A)", "report($A)"),
+        rule("skip", "report($A)", "pass").replace("safety: safe", "safety: unsafe"),
+    ]
+    .join("---\n");
+    fs::write(root.join("rules/test.yaml"), yaml).unwrap();
+    let src = root.join("main.py");
+    fs::write(&src, "start(42)\n").unwrap();
+    let report: Value =
+        serde_json::from_str(&run(root, &["fix", "--format", "agent", "main.py"], 2)).unwrap();
+    let notices = report["notices"].as_array().unwrap();
+    assert_eq!(notices[0]["action"], "skipped");
+    let refusal = notices.last().unwrap();
+    assert_eq!(
+        refusal["message"],
+        "Rewrite returns to state after pass 1; selected rules by pass: 2: test/a; 3: test/b"
+    );
+    assert_eq!(refusal["rule_ids"], serde_json::json!(["test/b"]));
+    assert_eq!(fs::read(&src).unwrap(), b"start(42)\n");
 }
 
 #[test]
