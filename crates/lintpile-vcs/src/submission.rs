@@ -186,6 +186,8 @@ impl Submission {
         let mut args = vec![
             "diff",
             "--cached",
+            // A diff display preference must not hide staged gitlink changes.
+            "--ignore-submodules=none",
             "--raw",
             "--no-abbrev",
             "--no-renames",
