@@ -69,21 +69,22 @@ pub(super) fn modules(ctx: &WorkspaceContext) -> BTreeMap<String, ModuleDepInfo>
             if value.get("optional").and_then(toml::Value::as_bool) == Some(true) {
                 continue;
             }
-            let inherited = value.get("workspace").and_then(toml::Value::as_bool) == Some(true);
-            let spec = if inherited {
-                // An unresolved alias is not evidence of an edge to a namesake crate.
-                let Some(entry) = root.and_then(|p| roots[p].dependencies.get(&key)) else {
-                    continue;
+            let (spec, source) =
+                if value.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                    // An unresolved alias is not evidence of an edge to a namesake crate.
+                    let Some(owner) = root else { continue };
+                    let Some(entry) = roots[owner].dependencies.get(&key) else {
+                        continue;
+                    };
+                    (entry, Some(owner))
+                } else {
+                    (&value, None)
                 };
-                entry
-            } else {
-                &value
-            };
             let name = spec
                 .get("package")
                 .and_then(toml::Value::as_str)
                 .map_or(key, str::to_owned);
-            if let Some(owner) = root.filter(|p| inherited && *p != path) {
+            if let Some(owner) = source.filter(|p| *p != path) {
                 info.inherited.insert(name.clone(), owner.clone());
             }
             info.deps.insert(name);
@@ -140,7 +141,10 @@ mod tests {
             .into();
         let member = Utf8Path::new("sdk/game/Cargo.toml");
         assert_eq!(workspace_path(member, None, &roots), Some(&inner));
-        assert_eq!(workspace_path(member, Some("../.."), &roots), Some(&outer));
+        assert_eq!(
+            workspace_path(member, Some("./../.."), &roots),
+            Some(&outer)
+        );
         assert_eq!(
             workspace_path(member, Some("../../sdk"), &roots),
             Some(&inner)
