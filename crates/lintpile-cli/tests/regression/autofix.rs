@@ -349,3 +349,53 @@ lintpile:
         assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
     }
 }
+
+#[test]
+fn golden_mismatch_reports_the_first_byte_without_dumping_files() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("rules/test.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    let source = root.join("tests/example.py");
+    let fixed = root.join("tests/example.fixed.py");
+    let input = "# é\r\n# ruleid: test/demo\r\ntrace()\r\n";
+    fs::write(&source, input).unwrap();
+    let actual = input.replace("trace()", "pass");
+    let args = ["test-rules", "tests"];
+    for (golden, detail) in [
+        (
+            actual.replace("\r\n", "\n"),
+            r"byte offset 4: expected '\n' (30 bytes), actual '\r' (33 bytes)",
+        ),
+        (
+            actual.trim_end().to_owned(),
+            r"byte offset 31: expected EOF (31 bytes), actual '\r' (33 bytes)",
+        ),
+        (
+            format!("{actual}\n"),
+            r"byte offset 33: expected '\n' (34 bytes), actual EOF (33 bytes)",
+        ),
+        (
+            actual.replace("pass", "print()"),
+            "byte offset 28: expected 'r' (36 bytes), actual 'a' (33 bytes)",
+        ),
+    ] {
+        fs::write(&fixed, &golden).unwrap();
+        let output = super::command(root).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(detail), "{error}");
+        assert!(!error.contains("ruleid:"), "{error}");
+        assert_eq!(fs::read_to_string(&source).unwrap(), input);
+        assert_eq!(fs::read_to_string(&fixed).unwrap(), golden);
+    }
+    fs::write(&fixed, &actual).unwrap();
+    run(root, &args, 0);
+    assert_eq!(fs::read_to_string(source).unwrap(), input);
+    assert_eq!(fs::read_to_string(fixed).unwrap(), actual);
+}

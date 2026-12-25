@@ -176,6 +176,15 @@ pub trait Linter: Send + Sync {
         None
     }
 
+    /// The staged regular file has exactly the former Git symlink's target bytes.
+    fn check_replaced_symlink(
+        &self,
+        _path: &camino::Utf8Path,
+        _config: &LintpileConfig,
+    ) -> Option<Diagnostic> {
+        None
+    }
+
     /// Opt in to versioned text-conversion evidence for selected asset types.
     fn git_text_rule(&self, _config: &LintpileConfig) -> Option<GitTextRule> {
         None

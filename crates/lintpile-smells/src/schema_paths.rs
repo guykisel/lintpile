@@ -8,7 +8,7 @@ type Json<'a> = Node<'a, StrDoc<SupportLang>>;
 
 // Decode keys for escaped spellings and reject ambiguous objects. Keep values
 // as syntax nodes: searching decoded text would lose offsets and mix duplicates.
-fn object<'a>(node: &Json<'a>) -> Option<BTreeMap<String, Json<'a>>> {
+pub(super) fn object<'a>(node: &Json<'a>) -> Option<BTreeMap<String, Json<'a>>> {
     if node.kind() != "object" {
         return None;
     }

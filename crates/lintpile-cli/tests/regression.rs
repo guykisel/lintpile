@@ -983,3 +983,11 @@ mod path_comments;
 
 #[path = "regression/state_keys.rs"]
 mod state_keys;
+
+#[cfg(feature = "arch")]
+#[path = "regression/cargo_alias.rs"]
+mod cargo_alias;
+
+#[cfg(feature = "yaml")]
+#[path = "regression/identifiers.rs"]
+mod identifiers;
