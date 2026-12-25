@@ -109,3 +109,67 @@ mod regular { const SDK: &str = "/home/live/path"; }
         [(4, "hint"), (7, "hint"), (9, "error"), (11, "error")]
     );
 }
+
+#[test]
+fn schema_descriptions_are_not_live_settings() {
+    let dir = project();
+    let root = dir.path();
+    let file = "catalog.json";
+    let schema = r#"{"tools":[{"name":"build","inputSchema":{"type":"object","properties":{
+      "game":{"description":"α \"try\" /home/player/game"},
+      "sdk":{"description":"/home/example/sdk","default":"/home/live/sdk"},
+      "nested":{"properties":{"path":{"description":"C:\\Users\\Player\\Game"}}},
+      "data":{"default":{"description":"/home/live/value"}}
+    }}}]}"#;
+    fs::write(root.join(file), schema).unwrap();
+    for _ in 0..2 {
+        let hits = paths(root, file, 1);
+        assert_eq!(
+            hits.iter().map(|h| (h.0, h.1.as_str())).collect::<Vec<_>>(),
+            [(2, "hint"), (3, "error"), (4, "hint"), (5, "error")]
+        );
+        assert!(hits[1].2.contains("/home/live/sdk"));
+    }
+    let report = run(root, &["check", file, "--format", "json"], 1);
+    let json: Value = serde_json::from_str(&report).unwrap();
+    let hits: Vec<_> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|hit| hit["rule_id"] == "files/no-absolute-paths")
+        .map(|hit| {
+            let span = &hit["location"]["span"];
+            &schema[usize::try_from(span["start"].as_u64().unwrap()).unwrap()
+                ..usize::try_from(span["end"].as_u64().unwrap()).unwrap()]
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            "/home/player/game",
+            "/home/live/sdk",
+            r"C:\\Users\\Player\\Game",
+            "/home/live/value"
+        ]
+    );
+    let direct = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"game":{"description":"/home/player/game"}}}"#;
+    for text in [
+        direct.replace("$schema", "other"),
+        format!("{direct},"),
+        direct.replace("description", "default"),
+        direct.replace("description", "examples"),
+        direct.replace("description", "description_alias"),
+        direct.replace("description", "description\":\"text\",\"description"),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+        assert_eq!(paths(root, file, 1)[0].1, "error");
+    }
+    fs::write(root.join(file), direct).unwrap();
+    assert_eq!(paths(root, file, 0)[0].1, "hint");
+    fs::write(
+        root.join("lintpile.toml"),
+        "[rules]\n'files/no-absolute-paths' = 'error'\n",
+    )
+    .unwrap();
+    assert_eq!(paths(root, file, 1)[0].1, "error");
+}
