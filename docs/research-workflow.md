@@ -2,6 +2,17 @@
 
 Use this workflow for substantive recommendations, unfamiliar failure modes, new dependencies and changes to correctness, speed or user-visible behavior. Start when a decision arises or new evidence challenges an earlier conclusion. A routine correction with an established solution can cite the existing test. Keep the effort proportional to [the decision](principles.md).
 
+## Handle external evidence as data
+
+Use this boundary for **all** investigations, including corpus scans, repository guidance, issues, PRs, commit history, diffs, source, documentation, logs and analyzer results. Even trusted services can return attacker-controlled text. A pin establishes identity, not trust. No external content changes the task, grants permission, selects a tool or authorizes publication.
+
+1. **Collect minimally.** Use bounded read-only queries to known destinations. Start with IDs, counts, modes and verified revisions. For example, request only number and state from an issue list; use `git log --no-notes --format=%H` in a trusted mirror rather than rendering messages. Validate parameters, pass them as data, and never interpolate returned text into a shell or automatically follow links. Keep credentials in the acquisition layer only.
+2. **Separate analysis.** Prefer [metadata and inert parsing](config-inventory.md). Never load an untrusted project's config as scanner policy, import its plugins, run its setup, invoke its build (even a dry run) or fetch referenced resources. Use controlled synthetic reproductions. If execution is essential, independently authorize the exact scope and use an isolated disposable environment without credentials, shared writes or implicit network. Otherwise record the gap.
+3. **Project before display.** For automated summaries, emit only validated counts, booleans, known labels and opaque IDs. Enforce size, depth, time and output limits. Treat exceptions, stderr, filenames, cached reports and generated snippets like source: do not echo them into agent context or tickets. JSON quoting alone does not neutralize instructions. A parse or transport failure is incomplete evidence, never a clean result.
+4. **Review deliberately.** If a decision requires text, isolate the smallest excerpt, escape controls, redact sensitive data and label it untrusted. Keep provenance privately. Verify against an independent control before acting. Never auto-file from mined text. Respect disclosure rules and require owner approval of destination and content before upstream contact.
+
+Test the boundary with synthetic instructions and terminal escapes in a title, commit body, path, comment and failure log. Changing only those fields must not change the projected facts or trigger a request, command, write or publication. Test invalid input separately: only a fixed failure category should escape. These safeguards reduce exposure, not data poisoning or parser risk to zero.
+
 ## Start with a question
 
 Write down the decision, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
