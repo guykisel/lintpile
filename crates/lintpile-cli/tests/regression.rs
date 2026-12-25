@@ -966,3 +966,6 @@ fn deep_header_syntax_keeps_checks_active_at_the_bottom_of_the_tree() {
         }
     }
 }
+
+#[path = "regression/godot.rs"]
+mod godot;

@@ -26,6 +26,7 @@ fn main() -> ExitCode {
                 let smells =
                     lintpile_smells::SmellsLinter::load_configured(root, &cfg.linters.yaml)?;
                 linters.push(Box::new(smells));
+                linters.push(Box::new(lintpile_smells::GodotLinter::new(cfg)));
             }
 
             let _ = (root, cfg);

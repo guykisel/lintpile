@@ -1,6 +1,8 @@
 //! Cross-language code smells: structural patterns, native checks and clones.
 
 mod audit;
+mod godot;
+pub use godot::GodotLinter;
 pub mod clones;
 mod patterns;
 pub mod structural;

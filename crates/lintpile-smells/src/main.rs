@@ -12,7 +12,10 @@ fn main() -> ExitCode {
         },
         |root, cfg| {
             let linter = SmellsLinter::load_configured(root, &cfg.linters.yaml)?;
-            Ok(vec![Box::new(linter)])
+            Ok(vec![
+                Box::new(linter),
+                Box::new(lintpile_smells::GodotLinter::new(cfg)),
+            ])
         },
     )
 }
