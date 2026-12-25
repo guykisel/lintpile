@@ -316,7 +316,7 @@ fn check_node(
     }
 
     let mut names = BTreeMap::new();
-    for function in node.children().filter_map(direct_function) {
+    for function in direct_functions(node) {
         if let Some((name, span)) = function_name(&function) {
             names.entry(name).or_insert(span);
         }
@@ -328,15 +328,17 @@ fn check_node(
 
 // Python wraps a decorated declaration once, even for stacked decorators.
 // Follow only its definition field: descendants can belong to another scope.
-fn direct_function<'a>(
-    node: Node<'a, StrDoc<SupportLang>>,
-) -> Option<Node<'a, StrDoc<SupportLang>>> {
-    let kind = node.kind();
-    if kind == "decorated_definition" && matches!(node.lang(), SupportLang::Python) {
-        let definition = node.field("definition")?;
-        return is_function_node(&definition.kind()).then_some(definition);
-    }
-    is_function_node(&kind).then_some(node)
+fn direct_functions<'a, 'tree>(
+    node: &'a Node<'tree, StrDoc<SupportLang>>,
+) -> impl Iterator<Item = Node<'tree, StrDoc<SupportLang>>> + 'a {
+    node.children().filter_map(|child| {
+        let kind = child.kind();
+        if kind == "decorated_definition" && matches!(child.lang(), SupportLang::Python) {
+            let definition = child.field("definition")?;
+            return is_function_node(&definition.kind()).then_some(definition);
+        }
+        is_function_node(&kind).then_some(child)
+    })
 }
 
 fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
@@ -481,13 +483,14 @@ fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
 fn count_direct_methods(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     let mut count = 0usize;
     for child in node.children() {
-        if matches!(
-            child.kind().as_ref(),
+        let k = child.kind();
+        if is_function_node(&k) {
+            count += 1;
+        } else if matches!(
+            k.as_ref(),
             "declaration_list" | "class_body" | "field_declaration_list" | "block"
         ) {
-            count += child.children().filter_map(direct_function).count();
-        } else if direct_function(child).is_some() {
-            count += 1;
+            count += direct_functions(&child).count();
         }
     }
     count
