@@ -38,6 +38,12 @@ See [scoped input identity](vcs-inputs.md) for Git index semantics and proposed 
 4. Apply per-file suppression and severity rules. Checks and fix passes share the same comment parser. Workspace linters receive summaries and a read-only filesystem. When the selection includes a module manifest, the architecture pack also reads unchanged manifests allowed by workspace filters. Keep findings with a selected primary or related path and workspace-wide coupling findings. Context files stay outside file counts, cache updates and fixes. Other workspace checks use only the selection.
 5. Filter baseline occurrences, order diagnostics, then render human, agent, JSON, GitHub or SARIF output. Severity, confidence, category and shadow mode determine the check exit status.
 
+## Source paths are not host paths
+
+`files/no-absolute-paths` checks text, not the host filesystem. Its [scanner](../crates/lintpile-files/src/absolute_paths/scan.rs) keeps byte offsets in the original UTF-8 source. Use [typed-path](https://github.com/chipsenkbeil/typed-path/tree/93554f5a6a79a5d98c446fff724967f83cd72b91) for Windows components on every host. Do not canonicalize, rewrite separators globally or discard verbatim prefixes. `camino` still represents the workspace files containing those strings.
+
+The Windows policy requires a disk or verbatim disk prefix, a root, and either a user directory or a Program Files component. UNC shares, device namespaces, drive-relative paths and URI tokens are not evidence of that dependency. Quoted paths can include spaces. This is a text heuristic, not a language-specific string decoder or shell parser: doubled separators and escaped verbatim prefixes are supported, but concatenation, arbitrary escapes and argument boundaries can be ambiguous. Keep the source spelling in diagnostics and check nearby non-path examples when changing the scanner.
+
 ## Autofix previews and writes
 
 Both modes run the same suppression, baseline, edit selection and syntax checks on every pass. A malformed group fails the file. If two valid groups overlap, the later group waits for reanalysis. Only a fixed point qualifies for a patch or a write. The engine compares the original bytes with the final bytes for previews. Intermediate versions stay out of the report.

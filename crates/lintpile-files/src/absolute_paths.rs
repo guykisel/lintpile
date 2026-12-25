@@ -1,7 +1,9 @@
 // lintpile-ignore-file[files/no-absolute-paths]: this file implements and unit-tests absolute path detection
 mod provider;
+mod scan;
 use super::{LINTER_NAME, RULE_NO_ABSOLUTE_PATHS};
 use lintpile_core::{Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span};
+use scan::find_machine_absolute_path;
 
 // A test may still depend on a developer machine. Lower severity rather than
 // skipping these findings, so projects can enforce the rule everywhere.
@@ -108,92 +110,91 @@ pub(super) fn check_absolute_paths(
     }
 }
 
-/// Scans a line for machine-specific absolute paths (`C:\Users\...`, `D:/Users/...`, `/Users/<name>/...`, `/home/<name>/...`)
-/// without brittle backtracking regexes.
-fn find_machine_absolute_path(line: &str) -> Option<(usize, usize)> {
-    let bytes = line.as_bytes();
-    for i in 0..bytes.len() {
-        if let Some(end) = windows_path_end(line, i) {
-            return Some((i, end));
-        }
-        // A bare home prefix (e.g. in a path formatter) names no user.
-        if bytes[i] == b'/'
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-            && !line[..i].ends_with(":/")
-        {
-            let Some(root) = ["/Users/", "/home/"]
-                .into_iter()
-                .find(|root| line[i..].starts_with(root))
-            else {
-                continue;
-            };
-            let end = scan_path_end(line, i);
-            if end > i + root.len() {
-                return Some((i, end));
-            }
-        }
-    }
-    None
-}
-
-fn windows_path_end(line: &str, i: usize) -> Option<usize> {
-    let bytes = line.as_bytes();
-    // Windows drive letter path targeting user/program dirs: e.g. `C:\Users\` or `C:/Users/`
-    if i + 3 < bytes.len()
-        && bytes[i].is_ascii_alphabetic()
-        && bytes[i + 1] == b':'
-        && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
-        && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-    {
-        let rest = &line[i + 3..];
-        // Consume the longest known root before scanning the rest of the path:
-        // spaces and ')' are normally terminators, including in the (x86) suffix.
-        for root in ["Program Files (x86)", "Program Files"] {
-            if rest
-                .get(..root.len())
-                .is_some_and(|s| s.eq_ignore_ascii_case(root))
-            {
-                let end = i + 3 + root.len();
-                return match line[end..].chars().next() {
-                    Some('/' | '\\') => Some(scan_path_end(line, end)),
-                    Some(ch) if !is_path_end(ch) => None,
-                    _ => Some(end),
-                };
-            }
-        }
-        if rest.get(.."Users/".len()).is_some_and(|prefix| {
-            prefix.eq_ignore_ascii_case("Users/") || prefix.eq_ignore_ascii_case("Users\\")
-        }) {
-            let end = scan_path_end(line, i);
-            if end > i + "C:/Users/".len() {
-                return Some(end);
-            }
-        }
-    }
-
-    None
-}
-
-fn is_path_end(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '>' | ',' | ';')
-}
-
-fn scan_path_end(line: &str, start: usize) -> usize {
-    let mut end = start;
-    for (idx, ch) in line[start..].char_indices() {
-        if is_path_end(ch) {
-            break;
-        }
-        end = start + idx + ch.len_utf8();
-    }
-    end
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{tests::ctx_from, FilesLinter};
     use lintpile_core::{Confidence, Linter, LintpileConfig};
+
+    #[test]
+    fn windows_prefixes_and_escaped_separators_preserve_source_bytes() {
+        for path in [
+            r"\\?\C:\Users\dev\My Game",
+            r"C:\\Users\\dev\\My Game",
+            r"\\\\?\\D:\\Users\\dev",
+            r"c:/uSeRs\dev/game",
+        ] {
+            let line = format!("工具 = \"{path}\";");
+            let (start, end) = find_machine_absolute_path(&line).unwrap();
+            assert_eq!(&line[start..end], path);
+        }
+    }
+
+    #[test]
+    fn other_namespaces_do_not_turn_into_local_drive_paths() {
+        for other in [
+            r"C:Users\dev",
+            r"\\server\share\Users\dev",
+            r"\\?\UNC\server\share\Users\dev",
+            r"\\.\PIPE\Users\dev",
+            r"\\?\C:/Users/dev",
+            r"\\?\C:\Users/dev",
+            "file:///C:/Users/dev",
+            "https://host/C:/Users/dev",
+            "file:///home/user/game",
+            "https://host/docs//home/player",
+            "C:/Game/Content",
+        ] {
+            assert_eq!(find_machine_absolute_path(other), None, "{other}");
+            let line = format!("'{other}', sdk='C:/Users/dev/live'");
+            let (start, end) = find_machine_absolute_path(&line).unwrap();
+            assert_eq!(&line[start..end], "C:/Users/dev/live");
+        }
+    }
+
+    #[test]
+    fn rejected_escape_sequence_does_not_consume_later_arguments() {
+        let text = r#"{"command":"grep 'from \"\\./' /Users/dev/game"}"#;
+        let (start, end) = find_machine_absolute_path(text).unwrap();
+        assert_eq!(&text[start..end], "/Users/dev/game");
+    }
+
+    #[test]
+    fn arguments_are_not_part_of_the_path() {
+        let list = r#"paths="C:/Game;C:/Users/dev/sdk""#;
+        let (start, end) = find_machine_absolute_path(list).unwrap();
+        assert_eq!(&list[start..end], "C:/Users/dev/sdk");
+        let text = r#"cmd="C:/Program Files/Game/app.exe --player=test""#;
+        let (start, end) = find_machine_absolute_path(text).unwrap();
+        assert_eq!(&text[start..end], "C:/Program Files/Game/app.exe");
+    }
+
+    #[test]
+    fn quoted_path_boundaries_are_independent_of_the_root() {
+        for path in [
+            "C:/Program Files/My Game/Editor.exe",
+            r"D:\Program Files (x86)\My SDK (Beta)\tool.exe",
+            "C:/Users/First Last/My Game",
+            "/home/player/My Game (Debug)/save",
+        ] {
+            for quote in ['\'', '"', '`'] {
+                let line = format!("sdk={quote}{path}{quote}; next");
+                let (start, end) = find_machine_absolute_path(&line).unwrap();
+                assert_eq!(&line[start..end], path);
+            }
+        }
+        assert_eq!(
+            find_machine_absolute_path(r#""C:/Program Files Backup/sdk""#),
+            None
+        );
+        for line in [
+            "C:/Program Files (x86)/Tool next",
+            "\"C:/Program Files (x86)/Tool next",
+        ] {
+            let (start, end) = find_machine_absolute_path(line).unwrap();
+            assert_eq!(&line[start..end], "C:/Program Files (x86)/Tool");
+        }
+    }
 
     #[test]
     fn parse_only_when_a_match_could_change_severity() {

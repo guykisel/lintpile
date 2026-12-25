@@ -756,6 +756,7 @@ dependencies = [
  "lintpile-app",
  "lintpile-core",
  "serde_json",
+ "typed-path",
 ]
 
 [[package]]
@@ -1981,6 +1982,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "unarray"
