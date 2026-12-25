@@ -2,9 +2,10 @@
 //! and Shipping assertion safety checks.
 //!
 //! Designed to avoid classic Unreal false positives:
-//! - Tracks `UCLASS`/`USTRUCT` member scope depth and skips function bodies so local stack
-//!   variables are never flagged as missing `UPROPERTY()`.
+//! - Uses direct fields of reflected class bodies, not method parameters or stack locals.
 //! - Supports studio-fork macro aliases via `UnrealAliasesConfig`.
+
+mod reflection;
 
 use lintpile_core::{
     version_satisfies, Confidence, Diagnostic, FileContext, Hint, LintpileConfig, Location,
@@ -57,7 +58,9 @@ pub fn is_unreal_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> bool {
     let Some(text) = ctx.text() else {
         return false;
     };
-    if UNREAL_MARKERS.iter().any(|m| text.contains(m)) {
+    if UNREAL_MARKERS.iter().any(|m| text.contains(m))
+        || has_reflection(text, &config.linters.unreal)
+    {
         return true;
     }
     config
@@ -76,153 +79,16 @@ pub fn check_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnos
         return Vec::new();
     };
 
-    let recommend_tobjectptr = config
-        .targets
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("unreal"))
-        .is_none_or(|(_, v)| version_satisfies(v, ">=5.0"));
-
     let mut diagnostics = Vec::new();
-    scan_reflected_members(ctx, text, cfg, recommend_tobjectptr, &mut diagnostics);
-    check_syntax(ctx, text, &mut diagnostics);
+    check_syntax(ctx, text, config, &mut diagnostics);
     diagnostics
 }
 
-#[derive(Debug, Default)]
-#[allow(clippy::struct_excessive_bools)]
-struct ScopeTracker {
-    pending_reflected_type: bool,
-    reflected_brace_depth: Option<usize>,
-    brace_depth: usize,
-    saw_property_macro: bool,
-    saw_transient_property: bool,
-    in_block_comment: bool,
-}
-
-fn scan_reflected_members(
-    ctx: &FileContext,
-    text: &str,
-    cfg: &UnrealLinterConfig,
-    recommend_tobjectptr: bool,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let mut tracker = ScopeTracker::default();
-    let mut offset = 0usize;
-
-    // lintpile-ignore-next-line[project/physical-line-syntax]: Legacy reflection tracker; replace with declaration ranges in #323.
-    for raw_line in text.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
-        let stripped = strip_line_comments(line, &mut tracker.in_block_comment);
-        let trimmed = stripped.trim();
-
-        process_member_line(
-            ctx,
-            trimmed,
-            offset,
-            line.len(),
-            cfg,
-            recommend_tobjectptr,
-            &mut tracker,
-            diagnostics,
-        );
-
-        offset += raw_line.len();
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn process_member_line(
-    ctx: &FileContext,
-    trimmed: &str,
-    line_start: usize,
-    line_len: usize,
-    cfg: &UnrealLinterConfig,
-    recommend_tobjectptr: bool,
-    tracker: &mut ScopeTracker,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    if trimmed.is_empty() {
-        return;
-    }
-
-    if is_reflected_type_macro(trimmed, &cfg.aliases.reflected_type_macros) {
-        tracker.pending_reflected_type = true;
-    }
-
-    let opens = trimmed.bytes().filter(|&b| b == b'{').count();
-    let closes = trimmed.bytes().filter(|&b| b == b'}').count();
-
-    if tracker.pending_reflected_type && opens > 0 {
-        tracker.reflected_brace_depth = Some(tracker.brace_depth + 1);
-        tracker.pending_reflected_type = false;
-    }
-
-    let in_class_body = tracker
-        .reflected_brace_depth
-        .is_some_and(|d| tracker.brace_depth == d && opens == 0 && closes == 0);
-
-    if in_class_body {
-        inspect_class_body_line(
-            ctx,
-            trimmed,
-            Span::new(line_start, line_start + line_len),
-            cfg,
-            recommend_tobjectptr,
-            tracker,
-            diagnostics,
-        );
-    }
-
-    tracker.brace_depth = tracker
-        .brace_depth
-        .saturating_add(opens)
-        .saturating_sub(closes);
-    if let Some(target_depth) = tracker.reflected_brace_depth {
-        if tracker.brace_depth < target_depth {
-            tracker.reflected_brace_depth = None;
-            tracker.saw_property_macro = false;
-            tracker.saw_transient_property = false;
-        }
-    }
-}
-
-fn inspect_class_body_line(
-    ctx: &FileContext,
-    trimmed: &str,
-    span: Span,
-    cfg: &UnrealLinterConfig,
-    recommend_tobjectptr: bool,
-    tracker: &mut ScopeTracker,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    if is_property_macro(trimmed, &cfg.aliases.property_macros) {
-        tracker.saw_property_macro = true;
-        tracker.saw_transient_property = trimmed.contains("Transient");
-        return;
-    }
-
-    if trimmed.starts_with('#')
-        || trimmed.starts_with("GENERATED_")
-        || trimmed.ends_with(':')
-        || trimmed.starts_with("UFUNCTION")
-    {
-        return;
-    }
-
-    if let Some(type_name) = extract_uobject_pointer_member(trimmed) {
-        if !tracker.saw_property_macro {
-            emit_raw_uobject_member(ctx, span, type_name, recommend_tobjectptr, diagnostics);
-        } else if tracker.saw_transient_property {
-            emit_transient_gc_note(ctx, span, type_name, diagnostics);
-        }
-    } else if tracker.saw_transient_property && trimmed.contains("TObjectPtr<") {
-        emit_transient_gc_note(ctx, span, "TObjectPtr", diagnostics);
-    }
-
-    if trimmed.contains(';') {
-        tracker.saw_property_macro = false;
-        tracker.saw_transient_property = false;
-    }
+fn has_reflection(text: &str, cfg: &UnrealLinterConfig) -> bool {
+    cfg.aliases
+        .reflected_type_macros
+        .iter()
+        .any(|m| !m.is_empty() && text.contains(m))
 }
 
 fn emit_raw_uobject_member(
@@ -369,20 +235,42 @@ fn assertion(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Opti
         .with_hint(Hint::new("Move required mutations outside the assertion so they run in all build configurations.")))
 }
 
-fn check_syntax(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagnostic>) {
+fn check_syntax(
+    ctx: &FileContext,
+    text: &str,
+    config: &LintpileConfig,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let loaders =
         text.contains("/Game/") && HARDCODED_LOADER_CALLS.iter().any(|s| text.contains(s));
     let assertions = text.contains("check");
     let containers = text.contains("std") && STL_CONTAINERS.iter().any(|s| text.contains(s));
-    if !loaders && !assertions && !containers {
+    let reflected = has_reflection(text, &config.linters.unreal);
+    if !reflected && !loaders && !assertions && !containers {
         return;
     }
     let Some(tree) = parse_cpp(text) else {
         return;
     };
-    let mut cursor = tree.walk();
-    loop {
-        let node = cursor.node();
+    if reflected {
+        let recommend = config
+            .targets
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("unreal"))
+            .is_none_or(|(_, v)| version_satisfies(v, ">=5.0"));
+        reflection::check(
+            ctx,
+            text,
+            tree.root_node(),
+            &config.linters.unreal.aliases,
+            recommend,
+            diagnostics,
+        );
+    }
+    if !loaders && !assertions && !containers {
+        return;
+    }
+    for node in nodes(tree.root_node()) {
         if assertions && node.kind() == "call_expression" {
             diagnostics.extend(assertion(ctx, text, node));
         }
@@ -392,14 +280,27 @@ fn check_syntax(ctx: &FileContext, text: &str, diagnostics: &mut Vec<Diagnostic>
         if loaders && matches!(node.kind(), "call_expression" | "init_declarator") {
             diagnostics.extend(loader(ctx, text, node));
         }
+    }
+}
+
+fn nodes(root: tree_sitter::Node<'_>) -> impl Iterator<Item = tree_sitter::Node<'_>> {
+    let mut cursor = root.walk();
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let node = cursor.node();
         if !cursor.goto_first_child() {
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
-                    return;
+                    done = true;
+                    break;
                 }
             }
         }
-    }
+        Some(node)
+    })
 }
 
 fn parse_cpp(text: &str) -> Option<tree_sitter::Tree> {
@@ -499,84 +400,6 @@ fn is_game_literal(node: tree_sitter::Node<'_>, text: &str) -> bool {
             .is_some_and(|(_, s)| s.starts_with("/Game/"))
 }
 
-fn extract_balanced_parens(rest: &str) -> Option<&str> {
-    let mut depth = 1usize;
-    let mut in_string = false;
-    let mut prev_escape = false;
-    for (idx, ch) in rest.char_indices() {
-        if in_string {
-            if ch == '"' && !prev_escape {
-                in_string = false;
-            }
-            prev_escape = ch == '\\' && !prev_escape;
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(&rest[..idx]);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn is_reflected_type_macro(trimmed: &str, macros: &[String]) -> bool {
-    macros.iter().any(|m| {
-        trimmed
-            .strip_prefix(m.as_str())
-            .is_some_and(|rest| rest.trim_start().starts_with('('))
-    })
-}
-
-fn is_property_macro(trimmed: &str, macros: &[String]) -> bool {
-    macros.iter().any(|m| {
-        trimmed
-            .strip_prefix(m.as_str())
-            .is_some_and(|rest| rest.trim_start().starts_with('('))
-    })
-}
-
-fn extract_uobject_pointer_member(trimmed: &str) -> Option<&str> {
-    if !trimmed.ends_with(';') || !trimmed.contains('*') {
-        return None;
-    }
-    // Skip function prototypes, static/type aliases, and smart pointers (`TObjectPtr<...>`).
-    let before_eq = trimmed.split('=').next().unwrap_or(trimmed);
-    // A closing parenthesis without a local opener ends a declaration begun
-    // on a previous line. Include default arguments, but allow balanced calls
-    // in field initializers. The helper starts with one implicit open paren.
-    if before_eq.contains('(')
-        || extract_balanced_parens(trimmed).is_some()
-        // A template argument continued from the preceding line is not a field.
-        || before_eq.contains('>')
-        || before_eq.starts_with("static ")
-        || before_eq.starts_with("typedef ")
-        || before_eq.starts_with("using ")
-        || before_eq.starts_with("friend ")
-        || before_eq.contains("TObjectPtr<")
-        || before_eq.contains("TWeakObjectPtr<")
-        || before_eq.contains("TSoftObjectPtr<")
-    {
-        return None;
-    }
-    let before_star = before_eq.split('*').next()?.trim();
-    let type_token = before_star.split_whitespace().last()?;
-    let clean = type_token
-        .trim_start_matches("class ")
-        .trim_start_matches("struct ");
-    if is_unreal_uobject_type_name(clean) {
-        Some(clean)
-    } else {
-        None
-    }
-}
-
 fn is_unreal_uobject_type_name(token: &str) -> bool {
     const EXCLUDED: &[&str] = &["UINT", "UINT8", "UINT16", "UINT32", "UINT64", "ANSICHAR"];
     if token.len() < 3 || EXCLUDED.contains(&token) {
@@ -595,43 +418,6 @@ fn is_unreal_uobject_type_name(token: &str) -> bool {
     // Require at least one lowercase letter so ALL_CAPS macros like `API_EXPORT` aren't misread.
     token.chars().any(|c| c.is_ascii_lowercase())
         && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn strip_line_comments(line: &str, in_block_comment: &mut bool) -> String {
-    let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0usize;
-    let mut in_string = false;
-
-    while i < bytes.len() {
-        if *in_block_comment {
-            if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
-                *in_block_comment = false;
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if !in_string && i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            break;
-        }
-        if !in_string && i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            *in_block_comment = true;
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'"' {
-            in_string = !in_string;
-        }
-        if let Some(ch) = line[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -716,7 +502,7 @@ mod tests {
             text.as_bytes().to_vec(),
         );
         let mut diagnostics = Vec::new();
-        check_syntax(&ctx, text, &mut diagnostics);
+        check_syntax(&ctx, text, &LintpileConfig::default(), &mut diagnostics);
         diagnostics
             .iter()
             .map(|d| ctx.snippet(d.location.span.unwrap()).unwrap().to_owned())
@@ -772,6 +558,78 @@ mod tests {
     }
 
     #[test]
+    fn reflection_belongs_to_exactly_one_declaration() {
+        for gap in [" ", "\t", "\r\n", " /*gap*/\n"] {
+            let field = format!("UActor*{gap}Other;");
+            let code = format!(
+                r#"UCLASS(BlueprintType)
+class GAME_API UExample : public UObject {{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, meta=(DisplayName="Transient)")){gap}UActor* Managed; {field}
+    void Take(UActor* Param); void Run() {{ UActor* Local; }}
+    static UActor* Shared;
+    UPROPERTY({gap}Transient{gap}) TObjectPtr<UActor> Cached;
+    UActor* Get() const; // UPROPERTY()
+    UActor* Last;
+}};
+class Other {{ UActor* Outside; }};"#
+            );
+            assert_eq!(
+                syntax_hits(&code),
+                [
+                    (RULE_CPP_RAW_UOBJECT_MEMBER.into(), field),
+                    (
+                        RULE_CPP_TRANSIENT_GC_NOTE.into(),
+                        "TObjectPtr<UActor> Cached;".into()
+                    ),
+                    (RULE_CPP_RAW_UOBJECT_MEMBER.into(), "UActor* Last;".into()),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn reflection_keeps_conditional_fields_and_transient_containers() {
+        let text = "USTRUCT() struct FData {\n#if WITH_EDITOR\n UActor* Preview = nullptr;\n#endif\n UPROPERTY(Transient) TMap<int, TObjectPtr<UActor>> Cache;\n UPROPERTY(DuplicateTransient) TObjectPtr<UActor> Quiet;\n};";
+        assert_eq!(
+            syntax_hits(text),
+            [
+                (
+                    RULE_CPP_RAW_UOBJECT_MEMBER.into(),
+                    "UActor* Preview = nullptr;".into()
+                ),
+                (
+                    RULE_CPP_TRANSIENT_GC_NOTE.into(),
+                    "TMap<int, TObjectPtr<UActor>> Cache;".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reflected_fields_respect_aliases_and_ignore_lookalikes() {
+        let code = r#"// MYSTRUCT()
+struct FQuiet { UActor* Other; };
+MYSTRUCT() struct FData {
+    MYPROP() UActor* Managed;
+    const char* Note = "MYPROP()";
+    class UActor* Raw;
+    struct Nested { UActor* Other; };
+};"#;
+        let mut cfg = LintpileConfig::default();
+        cfg.linters.unreal.aliases.reflected_type_macros = vec!["MYSTRUCT".into()];
+        cfg.linters.unreal.aliases.property_macros = vec!["MYPROP".into()];
+        let ctx =
+            FileContext::from_bytes("Test.h".into(), "Test.h".into(), code.as_bytes().to_vec());
+        let hits = check_cpp_file(&ctx, &cfg);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(
+            ctx.snippet(hits[0].location.span.unwrap()).unwrap(),
+            "class UActor* Raw;"
+        );
+    }
+
+    #[test]
     fn wrapped_parameters_are_not_reflected_fields() {
         for signature in [
             "void Get(int A, UWidget*& OutWidget);",
@@ -790,7 +648,7 @@ mod tests {
             let span = fields[0].location.span.unwrap();
             assert_eq!(
                 &ctx.text().unwrap()[span.start..span.end],
-                " UWidget* Cached = FindWidget();"
+                "UWidget* Cached = FindWidget();"
             );
         }
     }
