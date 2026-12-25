@@ -506,6 +506,7 @@ fn check_ai_placeholder_comments(ctx: &FileContext, diags: &mut Vec<Diagnostic>)
         return;
     };
     let mut offset = 0usize;
+    // lintpile-ignore-next-line[project/physical-line-syntax]: Legacy comment prefix matcher; review token context in #325.
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
         let trimmed = line.trim_start();

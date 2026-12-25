@@ -242,6 +242,7 @@ fn tokenize_normalized(text: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut in_import_block = false;
 
+    // lintpile-ignore-next-line[project/physical-line-syntax]: Clone windows are defined in physical lines.
     for (idx, raw_line) in text.lines().enumerate() {
         let trimmed = raw_line.trim();
         if in_import_block {

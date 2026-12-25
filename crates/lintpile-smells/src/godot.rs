@@ -297,6 +297,7 @@ fn parse(scene: &str) -> Option<Vec<Binding<'_>>> {
     let mut handlers = Vec::new();
     let mut offset = 0;
     let mut quoted = false;
+    // lintpile-ignore-next-line[project/physical-line-syntax]: Godot scene resource records, not script syntax.
     for raw in scene.split_inclusive('\n') {
         let start = offset;
         offset += raw.len();

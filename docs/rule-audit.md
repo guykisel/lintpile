@@ -111,3 +111,25 @@ The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_E
 | Review | Side effects, behavior changes, edition differences and real-world usefulness | Require a reasoned counterexample or labeled corpus. A structural lint cannot prove semantics |
 
 Use the [testing strategy](rule-testing-strategy.md) for native Rust checks, performance measurements and independent behavioral tests. Utility, maintenance cost and the choice of implementation remain review decisions.
+
+### Does formatting change what a native rule sees?
+
+`project/physical-line-syntax` is repository policy, not a bundled rule.
+It flags Rust `for` loops over `.lines()` and common newline splits in the
+Unreal, smells and architecture packs. Run `mise run vet` locally; the same
+policy runs during repository verification. Treat this as a review prompt:
+line-based formats, clone windows and mapping parser positions to byte offsets
+are different from recognizing C++ declarations one line at a time. Explain
+intentional exceptions at the call site, not with a directory-wide exemption.
+The check cannot see arbitrary wrappers or every iterator pipeline.
+
+For syntax, reuse a parsed file and inspect the relevant nodes and operators.
+Searching a whole subtree as text can still count comments or quoted operators.
+Test the public entry point with otherwise unmarked files, not just a helper:
+
+- Split tokens at legal boundaries with spaces, tabs, LF, CRLF and comments.
+  Include repeated matches on one line. Avoid changing preprocessing or literals.
+- Compare rule IDs, multiplicity and the source selected by each span, not just
+  totals. Changing a raw-member error into an STL error is not parity.
+- Pair each positive with a string, comment or similar construct that must be
+  quiet. Confirm that the prefilter and target let the positive through.
