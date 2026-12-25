@@ -174,7 +174,10 @@ pub fn is_unreal_ini_file(ctx: &FileContext) -> bool {
         || ctx.text().is_some_and(|t| {
             t.strip_prefix('\u{feff}').unwrap_or(t).lines().any(|line| {
                 let line = line.trim_start();
-                line.starts_with("[/Script/") || line.starts_with("[CoreRedirects]")
+                ["[/Script/", "[CoreRedirects]"].iter().any(|marker| {
+                    line.get(..marker.len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(marker))
+                })
             })
         })
 }
@@ -613,6 +616,46 @@ net.AllowCheats=0
                 .count()
                 >= 2
         );
+    }
+
+    #[test]
+    fn standalone_ini_discovery_preserves_redirects_across_header_case() {
+        let cfg = UnrealLinterConfig::default();
+        for (header, entry) in [
+            ("[coreredirects]", "+ClassRedirects=(OldName=Old)"),
+            (
+                "[/sCrIpT/Engine.Engine]",
+                "+ActiveGameNameRedirects=(OldGameName=Old)",
+            ),
+        ] {
+            let source = format!("\u{feff}  {header}\r\n{entry}\r\n");
+            let ctx = FileContext::from_bytes(
+                "Plugin.ini".into(),
+                "Plugin.ini".into(),
+                source.into_bytes(),
+            );
+            let hits = check_ini_file(&ctx, &cfg);
+            assert_eq!(hits.len(), 1, "{header}");
+            assert_eq!(hits[0].rule_id, RULE_INI_INVALID_REDIRECTOR);
+            assert_eq!(ctx.snippet(hits[0].location.span.unwrap()), Some(entry));
+        }
+        // A malformed line makes accidental activation observable even when
+        // the section itself would never select a redirect schema.
+        for header in [
+            "[CoreRedirectsExtra]",
+            "[/Scripts/Game]",
+            ";[coreredirects]",
+            "[Tool]",
+            "[CoreRedirectsé]",
+        ] {
+            let source = format!("{header}\nFollowRedirects=true\ninvalid\n");
+            let ctx =
+                FileContext::from_bytes("tool.ini".into(), "tool.ini".into(), source.into_bytes());
+            assert!(check_ini_file(&ctx, &cfg).is_empty(), "{header}");
+            assert!(check_ini_for_target(&ctx, &cfg, true)
+                .iter()
+                .any(|d| d.rule_id == RULE_INI_SYNTAX_ERROR));
+        }
     }
 
     #[test]
