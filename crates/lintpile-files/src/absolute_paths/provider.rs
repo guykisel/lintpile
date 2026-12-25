@@ -29,6 +29,9 @@ impl Linter for WithPathExamples {
     fn rules(&self) -> Vec<RuleMetadata> {
         FilesLinter.rules()
     }
+    fn git_text_rule(&self, config: &LintpileConfig) -> Option<lintpile_core::rule::GitTextRule> {
+        FilesLinter.git_text_rule(config)
+    }
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         FilesLinter.expects_source(path, config)
     }

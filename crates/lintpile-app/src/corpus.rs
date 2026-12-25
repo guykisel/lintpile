@@ -132,7 +132,11 @@ pub fn run_corpus(
         .with_context(|| format!("failed to parse corpus manifest `{manifest_path}`"))?;
     for requested in only {
         if !manifest.targets.iter().any(|t| t.name == *requested) {
-            bail!("unknown corpus target {requested}");
+            let hint = crate::suggestion::hint(
+                requested,
+                manifest.targets.iter().map(|t| t.name.as_str()),
+            );
+            bail!("unknown corpus target {requested}{hint}");
         }
     }
 

@@ -1,4 +1,6 @@
 //! Immutable proposed inputs. A local path listing alone cannot construct this type.
+mod attributes;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::Arc;
@@ -64,6 +66,7 @@ pub struct Submission {
     pub proposed_id: String,
     changes: BTreeMap<Utf8PathBuf, Change>,
     files: Inventory,
+    base_attributes: Inventory,
 }
 
 pub(super) fn validate(path: &Utf8Path) -> Result<()> {
@@ -125,6 +128,7 @@ impl Submission {
             proposed_id: identity(&files),
             changes,
             files,
+            base_attributes: Inventory::new(),
         })
     }
 
@@ -210,6 +214,11 @@ impl Submission {
             run_vcs_cmd("git", root, &["symbolic-ref", "HEAD"])?;
         }
         let base_id = identity(&files);
+        let base_attributes = files
+            .iter()
+            .filter(|(p, _)| p.file_name() == Some(".gitattributes"))
+            .map(|(p, b)| (p.clone(), b.clone()))
+            .collect();
         args.push("--");
         let raw = run_vcs_cmd("git", root, &args)?;
         let mut records = raw.split_terminator('\0');
@@ -239,6 +248,7 @@ impl Submission {
             proposed_id: identity(&files),
             changes,
             files,
+            base_attributes,
         })
     }
 

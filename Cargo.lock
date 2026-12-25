@@ -677,6 +677,7 @@ dependencies = [
  "lintpile-vcs",
  "serde",
  "serde_json",
+ "strsim",
  "toml",
 ]
 
