@@ -60,6 +60,7 @@ pub fn parse_unreal_ini(text: &str) -> ParsedIni {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut offset = text.len() - body.len();
 
+    // lintpile-ignore-next-line[project/physical-line-syntax]: Each INI record is line-oriented.
     for raw_line in body.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
         let line_len = line.len();

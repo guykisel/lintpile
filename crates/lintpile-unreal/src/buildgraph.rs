@@ -386,6 +386,7 @@ fn normalize_tag(raw: &str) -> String {
 
 fn xml_error_span(text: &str, pos: roxmltree::TextPos) -> Span {
     let mut offset = 0usize;
+    // lintpile-ignore-next-line[project/physical-line-syntax]: Translate an XML parser row and column into a byte span.
     for (current_line, raw_line) in (1u32..).zip(text.split_inclusive('\n')) {
         if current_line == pos.row {
             let col_bytes = raw_line

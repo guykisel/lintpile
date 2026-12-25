@@ -109,6 +109,7 @@ fn scan_reflected_members(
     let mut tracker = ScopeTracker::default();
     let mut offset = 0usize;
 
+    // lintpile-ignore-next-line[project/physical-line-syntax]: Legacy reflection tracker; replace with declaration ranges in #323.
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
         let stripped = strip_line_comments(line, &mut tracker.in_block_comment);

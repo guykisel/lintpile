@@ -148,6 +148,7 @@ impl Linter for ArchLinter {
 
         let mut diags = Vec::new();
         let mut offset = 0usize;
+        // lintpile-ignore-next-line[project/physical-line-syntax]: Legacy literal import policy; syntax migration tracked in #324.
         for raw_line in text.split_inclusive('\n') {
             let line = raw_line.trim_end_matches(['\r', '\n']);
             if !is_comment_line(line) {

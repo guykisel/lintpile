@@ -1,0 +1,50 @@
+id: project/physical-line-syntax
+language: Rust
+severity: warning
+message: Can this rule still see syntax that spans multiple lines?
+files:
+  - crates/lintpile-unreal/src/**/*.rs
+  - crates/lintpile-smells/src/**/*.rs
+  - crates/lintpile-arch/src/**/*.rs
+  - '**/physical-line.rs'
+rule:
+  kind: call_expression
+  any:
+    - matches: lines
+    - matches: newline-split
+  inside:
+    kind: for_expression
+    field: value
+    stopBy: end
+utils:
+  lines:
+    has:
+      field: function
+      kind: field_expression
+      has:
+        field: field
+        regex: '^lines$'
+  newline-split:
+    matches: split-method
+    has:
+      field: arguments
+      has:
+        matches: newline
+  split-method:
+    has:
+      field: function
+      kind: field_expression
+      has:
+        field: field
+        regex: '^split(_inclusive|_terminator)?$'
+  newline:
+    any:
+      - pattern: "'\\n'"
+      - pattern: '"\n"'
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [lines, split]
+  tags: [rust, maintainability]
+  hint:
+    message: Match syntax on a parsed file. Test line wraps, comments and lookalike strings. For line-oriented contracts document the reason locally.
