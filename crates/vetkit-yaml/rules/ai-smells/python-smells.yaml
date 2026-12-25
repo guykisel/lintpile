@@ -1,5 +1,5 @@
 # Declarative YAML rules for Python (build pipelines, Unreal Editor Python, tooling).
-# Pure structural AST matching — no brittle regexes.
+# Pure structural AST matching â€” no brittle regexes.
 id: smells/python-empty-except
 language: Python
 severity: warning
@@ -31,26 +31,48 @@ rule:
   not:
     inside:
       field: body
-      stopBy: end
-      any:
-        - kind: function_definition
-        - kind: lambda
-      has:
-        field: parameters
+      # A global declaration cuts off lookup in enclosing function scopes.
+      stopBy:
+        kind: function_definition
         has:
-          any:
-            - kind: identifier
+          field: body
+          has:
+            kind: global_statement
+            has:
+              kind: identifier
               regex: "^breakpoint$"
-            - any:
-                - kind: default_parameter
-                - kind: typed_default_parameter
+      any:
+        # Only direct statements: a nested function's assignment is not ours.
+        - kind: function_definition
+          has:
+            field: body
+            has:
+              kind: expression_statement
               has:
-                field: name
-                pattern: breakpoint
-            - kind: typed_parameter
-              has:
-                kind: identifier
-                regex: "^breakpoint$"
+                kind: assignment
+                has:
+                  field: left
+                  kind: identifier
+                  regex: "^breakpoint$"
+        - any:
+            - kind: function_definition
+            - kind: lambda
+          has:
+            field: parameters
+            has:
+              any:
+                - kind: identifier
+                  regex: "^breakpoint$"
+                - any:
+                    - kind: default_parameter
+                    - kind: typed_default_parameter
+                  has:
+                    field: name
+                    pattern: breakpoint
+                - kind: typed_parameter
+                  has:
+                    kind: identifier
+                    regex: "^breakpoint$"
 vetkit:
   tags: [ai-smells, python, debug]
   hint:
