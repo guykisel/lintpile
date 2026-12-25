@@ -44,6 +44,28 @@ rule_dirs = ["rules", "dialogue-rules"]
 
 This loads patterns for supported languages. It does not install a parser or join facts across files.
 
+### Closed identifier catalogs
+
+Use `[linters.identifiers.NAME]` when your project can enumerate **every** valid ID for a namespace. For example, `actions.json` contains `{"actions":[{"name":"jump_heavy"}]}`, `bindings.toml` sets `action = "jump_haevy"` and `player.py` calls `input.press("jump_heavy")` at module level. Add this to `lintpile.toml`:
+
+```toml
+[linters.identifiers.actions]
+catalog = { path = "actions.json", records = "actions", field = "name" }
+references = [{ path = "bindings.toml", field = "action" }]
+calls = [{ path = "player.py", function = "input.press" }]
+external_ids = ["mod_jump"]
+```
+
+Run `lintpile check --shadow --format json`. Expect one `identifiers/unknown` warning on the binding, with the similar declaration in `actions.json` as a related location. Correct the binding and rerun: both references now resolve. Rename the declaration to `dash` and run `lintpile check actions.json`: both unchanged consumers should warn, even without a similar spelling. The check never rewrites a reference.
+
+- **Inventory:** One authoritative catalog per namespace, plus exact `external_ids` for known aliases or extensions. Use a separate configuration for each active profile. A generated catalog must already be present, current and complete. Do not opt in for open or runtime-defined inventories: Lintpile cannot detect a stale but well-formed catalog. A valid empty JSON array declares no IDs.
+- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). Each record must contain the string field. Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
+- **Calls:** Only direct `.py` or `.js` expression statements at module level with a plain single- or double-quoted first argument. Use ASCII identifiers for the namespace and exact function path. Nested calls, runtime expressions and strings with escapes or embedded quotes are skipped. This matches syntax, not bindings: use only where the configured name always denotes the same API. No scripts run.
+- **Evidence:** The same bounded letter edits as [state keys](#cross-file-state-keys) can suggest a unique nearby catalog entry. Ties omit the hint. Without a hint the related path identifies the catalog. Missing, excluded, malformed, oversized or ambiguous catalog inputs (including duplicate or empty IDs) yield `identifiers/incomplete` instead of unknowns when a dependent is selected. Invalid consumer data prevents checking that selector, not other sources. A quiet run does not guarantee full coverage.
+- **Scope:** Use the default CLI or `lintpile-smells` with YAML enabled. At least one reference or call selector is required. Scoped checks load allowed context, including unchanged staged inputs, and keep findings touching the selection. As with other workspace rules, configure severity in `[rules]` rather than inline comments.
+
+For a different domain, use a second namespace. See the [localization test](../crates/lintpile-cli/tests/regression/identifiers.rs) for TOML definitions, JSON references and JavaScript calls.
+
 ### Cross-file state keys
 
 If your project reads and writes the same state through named functions, configure those calls directly in `lintpile.toml`. For example, `quest.py` calls `set_flag("harbor_repaired", True)` but `dialogue.js` tests `has_flag("harbour_repaired")`.

@@ -19,6 +19,8 @@ The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# synta
 
 Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/lintpile-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 
+With a valid [Unity target](architecture.md#project-discovery), the module graph skips `.asmdef` files below folders ending in `~` under the project root's `Assets/` and `Packages/`. [Unity ignores these folders during import](https://docs.unity3d.com/6000.0/Documentation/Manual/SpecialFolders.html#hidden-assets). `Source~/` is ignored, but `Source~Copy/` and `Editor/` are not. Without a Unity target, architecture checks treat assembly definitions as ordinary manifests. This filter does not exclude files from text rules or resolve player-specific assembly constraints.
+
 Coverage still depends on the checkout, filters and parser. Unreal public, private and dynamically loaded names collapse into one set. Unity assembly references are read verbatim without resolving GUIDs. Cargo skips optional dependencies and merges build dependencies with ordinary dependencies. Renames and target tables need resolution. Treat unresolved references and missing inputs as unknowns.
 
 For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
