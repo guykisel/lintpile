@@ -22,7 +22,14 @@ language: TypeScript
 severity: info
 message: Leftover `console.log(...)` call
 rule:
-  pattern: console.log($$$ARGS)
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        pattern: console.log
+    - has:
+        field: arguments
+        kind: arguments
   not:
     inside:
       stopBy: end
@@ -75,9 +82,31 @@ language: TypeScript
 severity: warning
 message: Assertion repeats the same name or literal
 rule:
-  any:
-    - pattern: expect($X).toBe($X)
-    - pattern: expect($X).toEqual($X)
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        all:
+          - has:
+              field: property
+              regex: '^(toBe|toEqual)$'
+          - has:
+              field: object
+              kind: call_expression
+              all:
+                - has:
+                    field: function
+                    pattern: expect
+                - matches: operand
+    - matches: operand
+utils:
+  operand:
+    has:
+      field: arguments
+      pattern:
+        context: 'f($X)'
+        selector: arguments
 constraints:
   X:
     any:

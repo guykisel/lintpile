@@ -32,7 +32,14 @@ language: JavaScript
 severity: hint
 message: Review a possible debugging call to console.log
 rule:
-  pattern: console.log($$$ARGS)
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        pattern: console.log
+    - has:
+        field: arguments
+        kind: arguments
   not:
     inside:
       stopBy: end

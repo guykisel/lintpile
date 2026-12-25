@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,8 +111,8 @@ def mutations(root):
         ),
         (
             "ts",
-            "pattern: console.log($$$ARGS)",
-            "pattern: $OBJ.log($$$ARGS)",
+            "pattern: console.log",
+            "pattern: $OBJ.log",
             "ts",
             "logger.log(value);\n",
             "smells/ts-console-log",
@@ -174,6 +175,85 @@ constraints:
         wanted = [("probe/game-path", 1), ("unreal/cpp-hardcoded-game-path", 1)]
         if sorted(seen) != (wanted if expected else []):
             raise ValueError(f"Loader mismatch in case {index}")
+
+
+def layout(root):
+    """Vary only known token gaps. Check original byte spans, not just counts."""
+    cases = [
+        (
+            "cpp",
+            "unreal/cpp-tick-synchronous-load",
+            "StaticLoadObject@(C,nullptr,path)",
+            "obj.StaticLoadObject@(C,nullptr,path)",
+        ),
+        (
+            "cpp",
+            "unreal/cpp-tick-synchronous-load",
+            "LoadObject@<UObject>@(nullptr,path)",
+            "Other@<UObject>@(nullptr,path)",
+        ),
+        ("cpp", "smells/cpp-tautological-assert", "EXPECT_EQ@(n,n)", "EXPECT_EQ@(n,m)"),
+        (
+            "cs",
+            "smells/csharp-tautological-assert",
+            "Assert.AreEqual@(n,n)",
+            "Assert.AreEqual@(n,m)",
+        ),
+        ("ts", "smells/ts-tautological-assert", "expect@(v).toBe@(v)", "expect@(v).toBe@(w)"),
+        ("js", "smells/js-console-log", "console.log@(v)", "logger.log@(v)"),
+        ("ts", "smells/ts-console-log", "console.log@(v)", "logger.log@(v)"),
+        ("rs", "smells/rust-dbg-macro", "dbg!@(v)", "other!@(v)"),
+        ("rs", "smells/rust-todo-macro", "todo!@()", "other!@()"),
+        ("rs", "smells/rust-unimplemented-macro", "unimplemented!@()", "other!@()"),
+    ]
+    wrappers = {
+        "cpp": ("void AFoo::Tick(float t) { ", " }"),
+        "cs": ("class C { void F(){ ", " } }"),
+        "rs": ("fn f(){ ", " }"),
+    }
+    folder = root / "layout"
+    folder.mkdir()
+    expected = []
+    for i, (ext, rule, hit, quiet) in enumerate(cases):
+        prefix, suffix = wrappers.get(ext, ("", ""))
+        for j, gap in enumerate(["", " ", "\t", "\n", "\r\n", "/*gap*/", " /*é*/\n"]):
+            call = hit.replace("@", gap)
+            code = prefix + quiet.replace("@", gap) + "; "
+            name = f"case{i}_{j}.{ext}"
+            for _ in range(2):
+                start = len(code.encode())
+                expected.append((name, rule, start, start + len(call.encode())))
+                code += call + "; "
+            write(folder / name, code + suffix + "\n")
+    write(
+        folder / "controls.cpp",
+        "void Actor::Tick(float dt) {\n"
+        "  auto later = [] { StaticLoadObject /*gap*/ (c, nullptr, path); };\n"
+        '  Log("StaticLoadObject(x)");\n'
+        "  StaticLoadObject /*gap*/ (x); // lintpile-ignore[unreal/cpp-tick-synchronous-load]\n"
+        "}\n",
+    )
+    write(
+        folder / "controls.js",
+        "console.log`tag`; function f(console) { console.log /*gap*/ (v); }\n",
+    )
+    report = json.loads(invoke(root, "check", "layout", "--no-cache", "--format", "json").stdout)
+    if report["metrics"]["files_scanned"] != len(list(folder.iterdir())):
+        raise ValueError("Incomplete layout probe")
+    ids = {row[1] for row in cases}
+    observed = []
+    for d in report["diagnostics"]:
+        if d["rule_id"] in ids:
+            loc = d["location"]
+            span = loc["span"]
+            observed.append((Path(loc["path"]).name, d["rule_id"], span["start"], span["end"]))
+    if sorted(observed) != sorted(expected):
+        raise ValueError(
+            "Layout changed a finding",
+            (Counter(expected) - Counter(observed)).most_common(4),
+            (Counter(observed) - Counter(expected)).most_common(4),
+        )
+    print("Layout:", len(expected), "matched spans and", len(expected) // 2, "quiet controls")
 
 
 def trigger_variants(root):
@@ -280,6 +360,7 @@ if __name__ == "__main__":
             release_comparison(project)
         else:
             expression_layout(project)
+            layout(project)
             mutations(project)
             loader(project)
             trigger_cost(project)

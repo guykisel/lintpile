@@ -2,7 +2,7 @@
 
 Use the simplest implementation that can express the evidence needed for a correct decision. A test should show where a rule applies, how it can be wrong and what the developer should do about it.
 
-## Three experiments on existing rules
+## Experiments on existing rules
 
 Reproduce from the project root with Python 3.10 or later. The [experiment](../experiments/rule_quality.py) runs the debug CLI on a temporary copy of the rules with embedded rules disabled, VCS disabled and Unreal 5.5 selected. It makes no changes to project rules. The probes are specific to the current rule definitions. Update the probes when those definitions change.
 
@@ -11,6 +11,31 @@ mise run test-rule-quality
 ```
 
 The tables record the original Windows experiment on the cd985d9 worktree with 62 assertions. The first expansion reached 70 assertions. The [rule audit](rule-audit.md) prompted nine more across the same ten fixtures. CI runs the probes on Windows and Linux. These selected examples cannot estimate overall rule accuracy or release speed.
+
+### Does a comment hide the call?
+
+`mise run test-rule-quality` also varies selected gaps in C++, C#, Rust,
+TypeScript and JavaScript. Each generated variant contains a lookalike and two real calls.
+The expected report is a multiset of file, rule and original byte range for
+those rules, not just a count. Comment text includes a multibyte control;
+the C++ examples include deferred and suppressed calls. The source is inert.
+
+With ast-grep 0.51.4, even `relaxed` matching missed a comment between
+`EXPECT_EQ` and the opening parenthesis. Bind the function and arguments by
+field and keep operand equality constraints on the argument list. Avoid
+stripping comments before parsing: that can change tokens, offsets and
+suppression semantics. Only vary gaps known to preserve the construct.
+
+[Android Lint's whitespace mode](https://android.googlesource.com/platform/tools/base/+/f0073e3e9c3013e2d5163ed0ca24ef2c3b006b9a/lint/libs/lint-tests/src/main/java/com/android/tools/lint/checks/infrastructure/WhitespaceTestMode.kt#42)
+inserts whitespace to expose layout assumptions. Its transformations use
+language-specific syntax. Lintpile varies author-selected boundaries instead
+of inserting gaps into arbitrary source, where a newline could end a statement.
+
+Other analyzers check different failure modes. [Clippy's internal pass](https://github.com/rust-lang/rust-clippy/blob/06a469e543ad2797eddf561ca0cc09ba5f3899bf/clippy_lints_internal/src/lint_without_lint_pass.rs#L171-L194)
+checks lint registration. [ESLint's plugin linter](https://github.com/eslint-community/eslint-plugin-eslint-plugin/blob/0fdba97a6b6134b9bf58e8fbdee16f45df1be9b5/lib/rules/no-identical-tests.ts#L40-L66)
+checks for repeated tests. [Go's analysistest](https://github.com/golang/tools/blob/505531a880e04a94d70ff66774a4ddb40834e8db/go/analysis/analysistest/analysistest.go#L651-L681)
+checks unexpected diagnostics too. That last distinction matters here: a
+miss and an extra finding could otherwise cancel out.
 
 ### Can the fixtures tell a broken matcher from the original?
 
