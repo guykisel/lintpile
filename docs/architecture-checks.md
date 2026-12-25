@@ -6,14 +6,16 @@ The most useful report explains what a change made harder. For example, a UI edi
 
 The [architecture pack](../crates/vetkit-arch/src/lib.rs) checks direct forbidden dependencies, scoped forbidden imports, cycles, normalized cumulative component dependency and dependency stability. The last two are structural indicators. They cannot tell whether a particular feature is easy to change. See the [workspace policy](../vetkit.toml) for working examples.
 
-I ran the CLI with caching disabled against two synthetic Build.cs files. Shared always declares a private dependency on UnrealEd. The policy forbids Game from depending on UnrealEd. Each row replaces the entire Game file. These are extraction probes, not compilable modules. Only architecture results are shown.
+The following cases use uncached checks against synthetic Build.cs files. Shared always declares a private dependency on UnrealEd. The policy forbids Game from depending on UnrealEd. Each row replaces the entire Game file. These are extraction probes, not compilable modules. Only architecture results are shown.
 
 | Game declaration | Observed exit and result | Interpretation |
 |---|---|---|
 | `PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | Direct policy works |
 | `PrivateDependencyModuleNames.Add("Shared");` | 0, no architecture finding | Indirect reachability needs a separate policy |
-| `// PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | False positive from scanning quoted strings in comments |
+| `// PrivateDependencyModuleNames.Add("UnrealEd");` | 0, no architecture finding | Comments do not create edges |
 | `if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | An unconditional ban catches this. A shipping-only ban needs target evaluation |
+
+The [Build.cs reader](../crates/vetkit-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
 
 Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/vetkit-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 

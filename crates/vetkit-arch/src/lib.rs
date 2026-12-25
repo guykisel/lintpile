@@ -1,3 +1,5 @@
+mod build_cs;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use camino::Utf8PathBuf;
@@ -263,7 +265,10 @@ fn check_dependency_boundaries(
                     LINTER_NAME,
                     Severity::Error,
                     format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
-                    Location::file(info.manifest_path.clone()),
+                    info.locations
+                        .get(dep)
+                        .cloned()
+                        .unwrap_or_else(|| Location::file(info.manifest_path.clone())),
                 )
                 .with_category(RuleCategory::Architecture)
                 .with_confidence(Confidence::High)
@@ -497,6 +502,7 @@ pub fn compute_martin_instability(graph: &DiGraph<String, ()>) -> BTreeMap<NodeI
 struct ModuleDepInfo {
     manifest_path: Utf8PathBuf,
     deps: BTreeSet<String>,
+    locations: BTreeMap<String, Location>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -543,14 +549,8 @@ fn default_true() -> bool {
 fn load_workspace_module_deps(ctx: &WorkspaceContext) -> BTreeMap<String, ModuleDepInfo> {
     let mut out = BTreeMap::new();
     for file in &ctx.files {
-        if let Some((name, deps)) = parse_module_manifest(ctx, &file.rel_path) {
-            out.insert(
-                name,
-                ModuleDepInfo {
-                    manifest_path: file.rel_path.clone(),
-                    deps,
-                },
-            );
+        if let Some((name, info)) = parse_module_manifest(ctx, &file.rel_path) {
+            out.insert(name, info);
         }
     }
     out
@@ -559,19 +559,30 @@ fn load_workspace_module_deps(ctx: &WorkspaceContext) -> BTreeMap<String, Module
 fn parse_module_manifest(
     ctx: &WorkspaceContext,
     rel_path: &camino::Utf8Path,
-) -> Option<(String, BTreeSet<String>)> {
+) -> Option<(String, ModuleDepInfo)> {
     let fname = rel_path.file_name()?;
-    if fname == "Cargo.toml" {
-        parse_cargo_deps(ctx, rel_path)
+    let mut locations = BTreeMap::new();
+    let (name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
+        let text = String::from_utf8(ctx.fs.read_bytes(rel_path).ok()?).ok()?;
+        locations = build_cs::dependencies(&text, rel_path)?;
+        (module.to_owned(), locations.keys().cloned().collect())
+    } else if fname == "Cargo.toml" {
+        parse_cargo_deps(ctx, rel_path)?
     } else if fname.ends_with(".asmdef") {
-        parse_unity_asmdef(ctx, rel_path)
-    } else if fname.ends_with(".Build.cs") {
-        parse_unreal_build_cs(ctx, rel_path, fname)
+        parse_unity_asmdef(ctx, rel_path)?
     } else if fname.ends_with(".uplugin") {
-        parse_unreal_uplugin(ctx, rel_path, fname)
+        parse_unreal_uplugin(ctx, rel_path, fname)?
     } else {
-        None
-    }
+        return None;
+    };
+    Some((
+        name,
+        ModuleDepInfo {
+            manifest_path: rel_path.to_owned(),
+            deps,
+            locations,
+        },
+    ))
 }
 
 fn parse_cargo_deps(
@@ -630,55 +641,6 @@ fn parse_unreal_uplugin(
         .map(|p| p.name)
         .collect();
     Some((plugin_name, deps))
-}
-
-/// Extracts `PublicDependencyModuleNames` & `PrivateDependencyModuleNames` from Unreal `.Build.cs`.
-fn parse_unreal_build_cs(
-    ctx: &WorkspaceContext,
-    rel_path: &camino::Utf8Path,
-    fname: &str,
-) -> Option<(String, BTreeSet<String>)> {
-    let bytes = ctx.fs.read_bytes(rel_path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let mod_name = fname.strip_suffix(".Build.cs")?.to_string();
-    let mut deps = BTreeSet::new();
-
-    for key in [
-        "PublicDependencyModuleNames",
-        "PrivateDependencyModuleNames",
-        "DynamicallyLoadedModuleNames",
-    ] {
-        let mut search_from = 0usize;
-        while let Some(pos) = text[search_from..].find(key) {
-            let abs = search_from + pos + key.len();
-            if let Some(semi) = text[abs..].find(';') {
-                let stmt = &text[abs..abs + semi];
-                extract_quoted_strings(stmt, &mut deps);
-                search_from = abs + semi + 1;
-            } else {
-                break;
-            }
-        }
-    }
-    Some((mod_name, deps))
-}
-
-fn extract_quoted_strings(snippet: &str, out: &mut BTreeSet<String>) {
-    let bytes = snippet.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'"' {
-            let start = i + 1;
-            i += 1;
-            while i < bytes.len() && bytes[i] != b'"' {
-                i += 1;
-            }
-            if i < bytes.len() && i > start {
-                out.insert(snippet[start..i].to_string());
-            }
-        }
-        i += 1;
-    }
 }
 
 fn build_set(patterns: &[String]) -> Option<GlobSet> {

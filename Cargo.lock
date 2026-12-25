@@ -1880,6 +1880,8 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
  "vetkit-app",
  "vetkit-core",
 ]
