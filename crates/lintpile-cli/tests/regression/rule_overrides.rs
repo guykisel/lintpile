@@ -111,12 +111,18 @@ fn override_warnings_bound_details_and_escape_keys() {
     let dir = project();
     let root = dir.path();
     let mut config = String::from("[rules]\n\"a\\nline\"='off'\n");
-    for i in 1..=9 {
+    for i in 1..=7 {
         writeln!(config, "'missing/{i}'='off'").unwrap();
     }
-    fs::write(root.join("lintpile.toml"), config).unwrap();
-    let (_, message) = invoke(root, &["rules"], 0);
-    assert!(message.contains(r"a\nline"), "{message}");
-    assert_eq!(message.matches("[rules] override").count(), 8);
-    assert!(message.contains("and 2 more unregistered rule overrides"));
+    for count in [8, 9] {
+        if count == 9 {
+            config.push_str("'missing/8'='off'\n");
+        }
+        fs::write(root.join("lintpile.toml"), &config).unwrap();
+        let (_, message) = invoke(root, &["rules"], 0);
+        assert!(message.contains(r"a\nline"), "{message}");
+        assert_eq!(message.matches("[rules] override").count(), 8);
+        assert_eq!(message.lines().count(), count);
+        assert_eq!(message.contains("more unregistered"), count == 9);
+    }
 }
