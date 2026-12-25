@@ -164,3 +164,42 @@ fn all_formats_report_source_gaps_on_warm_and_uncached_checks() {
         }
     }
 }
+
+#[test]
+fn long_dependency_paths_do_not_hide_included_python_sources() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nexclude = ['**/node_modules/**']\n",
+    )
+    .unwrap();
+    // Cross the traditional Windows MAX_PATH without a long individual component.
+    let deep = "nested_segment/".repeat(20);
+    let included = format!("app/src/{deep}probe.py");
+    let excluded = format!("app/node_modules/{deep}probe.py");
+    let source = b"breakpoint()\n";
+    for relative in ["near.py", &included, &excluded] {
+        let file = root.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
+    let report = run(
+        root,
+        &["check", "--shadow", "--no-cache", "--format", "json"],
+        0,
+    );
+    let json: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(json["metrics"]["files_scanned"], 3, "{report}"); // includes config
+    let mut calls: Vec<_> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["rule_id"] == "smells/python-breakpoint")
+        .map(|d| d["location"]["path"].as_str().unwrap().replace('\\', "/"))
+        .collect();
+    calls.sort();
+    assert_eq!(calls, [included, "near.py".to_owned()]);
+    assert_eq!(fs::read(root.join(excluded)).unwrap(), source);
+    dir.close().unwrap();
+}

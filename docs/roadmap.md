@@ -31,6 +31,8 @@ Exit when cached and uncached findings agree for identical inputs, scoped result
 
 ## 2. Engineering quality
 
+Use the [upstream fix replay pilot](upstream-replay.md) to distinguish missed checks from scanner failures.
+
 - [ ] [Compare analyzer revisions](rule-testing-strategy.md#compare-analyzer-revisions) on pinned projects. Explain disappearing findings and report changes in source coverage separately.
 - [ ] [Check execution modes](rule-testing-strategy.md#check-execution-modes) after edits and configuration changes. Extend the two-file control to mixed-language projects.
 - [ ] [Evaluate analyzer tools](rule-testing-strategy.md#evaluate-analyzer-tools) with a focused test of edit preservation, a measured performance hotspot and a sample external report.
