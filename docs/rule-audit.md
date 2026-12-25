@@ -133,3 +133,22 @@ Test the public entry point with otherwise unmarked files, not just a helper:
   totals. Changing a raw-member error into an STL error is not parity.
 - Pair each positive with a string, comment or similar construct that must be
   quiet. Confirm that the prefilter and target let the positive through.
+
+### Does the rule reparse an expression it already has?
+
+`project/expression-text-split` is a repository-only hint in the same three
+packs. It looks for `.text().split_once("==")` (also `"==="`) and the loop
+shape in `extract_eq_string`: a local initialized from `.text()` immediately
+before a `for` over an array containing an equality operator, with that local
+and loop variable used in `split_once`. This matches syntax, not Rust types
+or binding identity. Other `.text()` APIs and shadowed names can look alike;
+wrappers and nonadjacent declarations can escape review.
+
+For `"mode===attack" === kind`, splitting at the first `===` selects text
+inside the literal. Inspect the comparison's operator and operand nodes first.
+Reading a selected literal's spelling, parsing a key/value record and checking
+a cheap candidate filter are not by themselves reasons to change a rule.
+
+Run `mise run test-rule-quality` to vary spaces, tabs, newlines and comments
+in isolated Rust examples. The probe checks the byte span of each call after
+a multibyte prefix and rejects matches on an unrelated receiver or raw string.
