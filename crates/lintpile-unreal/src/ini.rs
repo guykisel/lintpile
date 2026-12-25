@@ -191,7 +191,11 @@ pub(crate) fn check_ini_for_target(
     let Some(text) = SourceKind::Ini.text(ctx, cfg) else {
         return Vec::new();
     };
-    if !explicit_target && !is_unreal_ini_file(ctx) {
+    let resolved = ctx
+        .rel_path
+        .file_name()
+        .is_some_and(|name| name.ends_with(".resolved-deviceprofiles.ini"));
+    if !resolved && !explicit_target && !is_unreal_ini_file(ctx) {
         return Vec::new();
     }
 
@@ -214,11 +218,64 @@ pub(crate) fn check_ini_for_target(
         );
     }
 
+    if resolved && parsed.errors.is_empty() {
+        check_profiles(ctx, &parsed.entries, &mut diagnostics);
+    }
     check_duplicate_keys(ctx, &parsed.entries, &mut diagnostics);
     check_shipping_cvars(ctx, cfg, &parsed.entries, &mut diagnostics);
     check_redirectors(ctx, &parsed.entries, &mut diagnostics);
 
     diagnostics
+}
+
+// A resolved profile has at most one parent. Remove visited edges so even a
+// long shared ancestry is walked once, without recursion or invented SCC edges.
+fn check_profiles(ctx: &FileContext, entries: &[IniEntry], out: &mut Vec<Diagnostic>) {
+    let mut edges = std::collections::BTreeMap::new();
+    for entry in entries {
+        let Some(name) = entry.section.strip_suffix(" DeviceProfile") else {
+            continue;
+        };
+        if !entry.key.eq_ignore_ascii_case("BaseProfileName") {
+            continue;
+        }
+        let value = entry.value.as_str();
+        let parent = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
+        if entry.op == IniOp::Set && !parent.is_empty() {
+            edges.insert(name, (parent, entry.span));
+        } else {
+            // No parent or an unresolved array operation: discard stale evidence.
+            edges.remove(name);
+        }
+    }
+    while let Some((&start, _)) = edges.first_key_value() {
+        let mut path = Vec::new();
+        let mut current = start;
+        while let Some((parent, span)) = edges.remove(current) {
+            path.push((current, span));
+            current = parent;
+        }
+        if let Some(index) = path.iter().position(|&(name, _)| name == current) {
+            let cycle = &path[index..];
+            let chain = cycle
+                .iter()
+                .map(|&(name, _)| name)
+                .chain([current])
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            let lines = cycle
+                .iter()
+                .filter_map(|(_, span)| ctx.line_col(span.start).map(|lc| lc.line.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push(span_diag(ctx, crate::RULE_PROFILE_CYCLE, Severity::Error, RuleCategory::Correctness,
+                format!("Device profile inheritance cycle: {chain} (BaseProfileName lines {lines})"), cycle[0].1)
+                .with_hint(Hint::new("Change a parent in the target hierarchy and regenerate the resolved profile snapshot.")));
+        }
+    }
 }
 
 // These schemas serialize lists as repeated plain assignments.
@@ -598,5 +655,44 @@ net.AllowCheats=0
                 prop_assert!(err.span.end <= input.len());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn cycles(path: &str, text: &str) -> Vec<Diagnostic> {
+        let ctx = FileContext::from_bytes(path.into(), path.into(), text.as_bytes().to_vec());
+        check_ini_file(&ctx, &UnrealLinterConfig::default())
+            .into_iter()
+            .filter(|d| d.rule_id == "unreal/device-profile-cycle")
+            .collect()
+    }
+
+    #[test]
+    fn effective_device_profile_cycles() {
+        let path = "Handheld.resolved-deviceprofiles.ini";
+        let text = "[Child DeviceProfile]\nBaseProfileName=Portable\n[Handheld DeviceProfile]\nBaseProfileName=Portable\n[Portable DeviceProfile]\nBaseProfileName=\"Handheld\"\n";
+        let found = cycles(path, text);
+        assert_eq!(found.len(), 1);
+        assert!(found[0]
+            .message
+            .contains("Portable -> Handheld -> Portable"));
+        let span = found[0].location.span.unwrap();
+        assert_eq!(&text[span.start..span.end], "BaseProfileName=\"Handheld\"");
+        for quiet in [
+            format!("{text}BaseProfileName=\n"),
+            format!("{text}BaseProfileName=EngineRoot\n"),
+            format!("{text}!BaseProfileName=ClearArray\n"),
+            text.replace("Portable DeviceProfile", "Portable Other"),
+        ] {
+            assert_eq!(cycles(path, &quiet).len(), 0);
+        }
+        assert_eq!(cycles("Config/DefaultDeviceProfiles.ini", text).len(), 0);
+        assert_eq!(
+            cycles(path, "[A DeviceProfile]\nBaseProfileName=A").len(),
+            1
+        );
     }
 }

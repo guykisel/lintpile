@@ -40,3 +40,18 @@ Generate artifacts in a trusted engine job. Include engine revision, plugin set,
 **Engine prerequisites.** [Epic's packaging guide](https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project) calls for a source build for console development. [Godot's console guide](https://docs.godotengine.org/en/4.5/tutorials/platform/consoles.html) describes SDK and export template requirements. Accept verified studio-provided builds and porting partners' toolchains as inputs. Do not require every workstation to have the SDK.
 
 **Example release decision.** A startup map references a localization bundle assigned only to optional content. If the profile requires that locale at first launch, show the map, dependency path and delivery rule. If the install order is unknown, report missing evidence. Passing inventory checks, an official validator passing, and device certification are separate outcomes. Keep hardware testing for runtime behavior such as suspend and resume, users, storage and controllers.
+
+## Preflight a device profile hierarchy
+
+UE 5.9's `DeviceProfileManager` treats circular ancestry as fatal when creating a profile. Before boot, give `lintpile check` a UTF-8 file named `<target>.resolved-deviceprofiles.ini` from your build's configuration resolution step. Include the effective parent assignments for **one target**. For example, `Handheld.resolved-deviceprofiles.ini`:
+
+```ini
+[Portable DeviceProfile]
+BaseProfileName=Mobile
+[Mobile DeviceProfile]
+BaseProfileName=Portable
+```
+
+`unreal/device-profile-cycle` reports the actual loop and assignment lines. Change the second parent to an independent root to break it. The check uses the Unreal INI pack, exact profile names and the last plain assignment; blank parents end a chain. Supply canonical section names and unescaped names, without trailing comments. Syntax errors prevent graph analysis; unresolved array operations and absent parents stop traversal. A clean result cannot prove that all profiles were supplied.
+
+Do not rename a raw `DefaultDeviceProfiles.ini` or combine unrelated platforms. An override can break a cycle. The check does not attempt to reproduce engine layering or determine which profile a device selects. On a known-good build, compare a parent with the non-shipping console command `GetIni "DeviceProfiles:Portable DeviceProfile" BaseProfileName`. Never boot a cyclic fixture to test this check.
