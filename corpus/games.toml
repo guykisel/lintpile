@@ -30,49 +30,49 @@ path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-1"
 
 [[targets]]
 name = "unreal-5-2"
-expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 1, "unreal/uasset-object-redirector" = 1 } }
+expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0, "unreal/uasset-object-redirector" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-2"
 
 [[targets]]
 name = "unreal-5-3"
-expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
+expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-3"
 
 [[targets]]
 name = "unreal-5-4"
-expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 1 } }
+expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-4"
 
 [[targets]]
 name = "unreal-5-5-roguelike"
-expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
+expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-5-roguelike"
 
 [[targets]]
 name = "unreal-5-6-roguelike"
-expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
+expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-6-roguelike"
 
 [[targets]]
 name = "unreal-5-8-roguelike"
-expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
+expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-8-roguelike"
 
 [[targets]]
 name = "unreal-5-9"
-expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 1 } }
+expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-9"
 
 [[targets]]
 name = "unreal-bomber"
-expect = { files = 266, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-object-redirector" = 1 } }
+expect = { files = 266, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-object-redirector" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unreal-bomber"
 

@@ -87,7 +87,16 @@ Each UE5 minor below has a matching `.uproject` EngineAssociation and at least o
 | [ActionRoguelike](https://github.com/tomlooman/ActionRoguelike) | 5.3 → 1009, 5.5 → 1013, 5.6 → 1017, 5.8 → 1018 | `unreal-5-3`, `unreal-5-5-roguelike`, `unreal-5-6-roguelike`, `unreal-5-8-roguelike` |
 | Bomber | 5.7 → 1018 | `unreal-bomber` |
 
-For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and checks selected import findings, including a redirector in Bomber's main map. A parsed header does not establish that an asset will load or cook.
+For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and no editor-import hints by default. The UE 5.2 and Bomber maps import the `ObjectRedirector` class, not an instance of that class. Both should stay quiet.
+
+To review editor-like names in package headers, opt in in `lintpile.toml`:
+
+```toml
+[linters.unreal]
+report_editor_imports = true
+```
+
+`unreal/uasset-editor-only-ref` now emits hints instead of errors. It still requires `check_uasset` (enabled by default). A `[rules]` severity override alone does not enable the check. A name such as `/Script/UnrealEd` can disappear during cooking, and a package under `/Engine/Editor…` can be cookable. Compare [target-specific evidence](unreal-cook-research.md) before changing an asset.
 
 ### Game and content checks
 

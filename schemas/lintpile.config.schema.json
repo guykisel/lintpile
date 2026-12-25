@@ -67,6 +67,7 @@
             "net.AllowCheats",
             "AllowCheats"
           ],
+          "report_editor_imports": false,
           "uasset_max_hard_imports": 150,
           "uasset_max_header_read_bytes": 524288
         },
@@ -458,6 +459,7 @@
               "net.AllowCheats",
               "AllowCheats"
             ],
+            "report_editor_imports": false,
             "uasset_max_hard_imports": 150,
             "uasset_max_header_read_bytes": 524288
           },
@@ -770,6 +772,11 @@
           "items": {
             "type": "string"
           }
+        },
+        "report_editor_imports": {
+          "description": "Report editor-like package names in asset imports as hints, not evidence of runtime use.",
+          "default": false,
+          "type": "boolean"
         },
         "uasset_max_hard_imports": {
           "description": "Warn when a single `.uasset`/`.umap` pulls in more than this many hard package imports.",
