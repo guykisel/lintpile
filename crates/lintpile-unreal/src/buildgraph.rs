@@ -354,8 +354,8 @@ fn detect_graph_cycles(
                 LINTER_NAME,
                 Severity::Error,
                 format!(
-                    "Circular dependency cycle in BuildGraph nodes: {}",
-                    names.join(" -> ")
+                    "BuildGraph dependency cycle; group members: {}",
+                    names.join(", ")
                 ),
                 loc,
             )
