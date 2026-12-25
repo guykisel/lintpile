@@ -1,4 +1,5 @@
 mod build_cs;
+mod cargo;
 mod rust_path;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -306,6 +307,10 @@ fn check_dependency_boundaries(
                         "dependency target",
                     );
                 }
+                // A root-only edit can change the edge without touching either package.
+                if let Some(root) = info.inherited.get(dep) {
+                    diag = diag.with_related(Location::file(root.clone()), "workspace dependency");
+                }
                 diags.push(diag);
             }
         }
@@ -530,20 +535,7 @@ struct ModuleDepInfo {
     manifest_path: Utf8PathBuf,
     deps: BTreeSet<String>,
     locations: BTreeMap<String, Location>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MinimalCargoManifest {
-    package: Option<MinimalPackage>,
-    #[serde(default)]
-    dependencies: BTreeMap<String, toml::Value>,
-    #[serde(default, rename = "build-dependencies")]
-    build_dependencies: BTreeMap<String, toml::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MinimalPackage {
-    name: String,
+    inherited: BTreeMap<String, Utf8PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -574,7 +566,7 @@ fn default_true() -> bool {
 /// Polyglot workspace module extractor supporting Rust `Cargo.toml`, Unity `*.asmdef`,
 /// and Unreal `*.Build.cs` & `*.uplugin`.
 fn load_workspace_module_deps(ctx: &WorkspaceContext) -> BTreeMap<String, ModuleDepInfo> {
-    let mut out = BTreeMap::new();
+    let mut out = cargo::modules(ctx);
     for file in &ctx.files {
         if let Some((name, info)) = parse_module_manifest(ctx, &file.rel_path) {
             out.insert(name, info);
@@ -593,8 +585,6 @@ fn parse_module_manifest(
         let text = String::from_utf8(ctx.fs.read_bytes(rel_path).ok()?).ok()?;
         locations = build_cs::dependencies(&text, rel_path)?;
         (module.to_owned(), locations.keys().cloned().collect())
-    } else if fname == "Cargo.toml" {
-        parse_cargo_deps(ctx, rel_path)?
     } else if fname.ends_with(".asmdef") {
         parse_unity_asmdef(ctx, rel_path)?
     } else if fname.ends_with(".uplugin") {
@@ -608,37 +598,9 @@ fn parse_module_manifest(
             manifest_path: rel_path.to_owned(),
             deps,
             locations,
+            inherited: BTreeMap::new(),
         },
     ))
-}
-
-fn parse_cargo_deps(
-    ctx: &WorkspaceContext,
-    rel_path: &camino::Utf8Path,
-) -> Option<(String, BTreeSet<String>)> {
-    let bytes = ctx.fs.read_bytes(rel_path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let parsed = toml::from_str::<MinimalCargoManifest>(&text).ok()?;
-    let pkg = parsed.package?;
-    let mut deps = BTreeSet::new();
-    for (name, val) in parsed
-        .dependencies
-        .into_iter()
-        .chain(parsed.build_dependencies)
-    {
-        let is_optional = val
-            .as_table()
-            .and_then(|t| t.get("optional"))
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false);
-        if !is_optional {
-            // Cargo uses the local alias as the dependency key and the actual
-            // package name for the workspace graph.
-            let package = val.get("package").and_then(toml::Value::as_str);
-            deps.insert(package.map_or(name, str::to_owned));
-        }
-    }
-    Some((pkg.name, deps))
 }
 
 fn parse_unity_asmdef(
