@@ -391,6 +391,10 @@ fn selecting_a_dependency_target_includes_its_boundary_violation() {
 mod cycle_reports;
 
 #[cfg(feature = "arch")]
+#[path = "regression/unity_assemblies.rs"]
+mod unity_assemblies;
+
+#[cfg(feature = "arch")]
 #[test]
 fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
     let dir = project();
