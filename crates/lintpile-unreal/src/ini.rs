@@ -424,40 +424,7 @@ fn is_truthy_cvar_value(val: &str) -> bool {
     cleaned.parse::<f64>().is_ok_and(|n| n != 0.0)
 }
 
-/// Check field names in common redirect tuples. This is a syntax hint, not
-/// validation of the referenced objects or a full Unreal property parser.
-fn redirect_error(key: &str, value: &str) -> Option<&'static str> {
-    let Some(fields) = value.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
-        return Some("wrap redirect fields in parentheses");
-    };
-    let field = |name: &str| {
-        fields.split(',').find_map(|member| {
-            let (key, value) = member.split_once('=')?;
-            (key.trim().eq_ignore_ascii_case(name) && !value.trim().is_empty())
-                .then(|| value.trim())
-        })
-    };
-    if key.eq_ignore_ascii_case("GameplayTagRedirects") {
-        return (field("OldTagName").is_none() || field("NewTagName").is_none())
-            .then_some("specify OldTagName and NewTagName");
-    }
-    if key.eq_ignore_ascii_case("ActiveGameNameRedirects") {
-        return (field("OldGameName").is_none() || field("NewGameName").is_none())
-            .then_some("specify OldGameName and NewGameName");
-    }
-    if field("OldName").is_none() {
-        return Some("specify OldName");
-    }
-    let renamed = field("NewName").is_some();
-    if key.eq_ignore_ascii_case("PackageRedirects") {
-        let removed = field("Removed").is_some_and(|v| v.eq_ignore_ascii_case("true"));
-        return (renamed == removed).then_some("specify either NewName or Removed=true");
-    }
-    if key.eq_ignore_ascii_case("EnumRedirects") && field("ValueChanges").is_some() {
-        return None;
-    }
-    (!renamed).then_some("specify NewName")
-}
+mod redirects;
 
 fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut Vec<Diagnostic>) {
     for entry in entries {
@@ -466,7 +433,7 @@ fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut 
         if !is_redirect || entry.op == IniOp::Clear {
             continue;
         }
-        if let Some(reason) = redirect_error(&entry.key, &entry.value) {
+        if let Some(reason) = redirects::redirect_error(&entry.key, &entry.value) {
             let loc = Location::file(ctx.rel_path.clone())
                 .with_span(entry.span, ctx.line_col(entry.span.start));
             diagnostics.push(
