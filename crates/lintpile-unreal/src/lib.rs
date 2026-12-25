@@ -230,10 +230,10 @@ impl Linter for UnrealLinter {
             rule_meta(
                 RULE_CPP_STL_UOBJECT,
                 "Forbid STL containers holding raw UObject pointers",
-                "Flags `std::vector`/`std::unordered_map`/etc. storing raw `UObject*` pointers invisible to Unreal's Garbage Collector.",
+                "Reviews STL declarations with raw U/A-named pointer arguments; ownership and GC coverage are not resolved.",
                 Severity::Error,
                 RuleCategory::Correctness,
-                Confidence::High,
+                Confidence::Medium,
                 &["unreal", "cpp", "gc"],
             ),
             rule_meta(
@@ -248,7 +248,7 @@ impl Linter for UnrealLinter {
             rule_meta(
                 RULE_CPP_CHECK_SIDE_EFFECT,
                 "Forbid mutating side effects inside check()",
-                "Flags assignments or `++`/`--` inside `check()`/`checkf()`/`checkSlow()`, which are compiled out in Shipping builds.",
+                "Flags assignments or `++`/`--` inside `check()`/`checkf()`/`checkSlow()`, which can skip evaluation depending on the build guards.",
                 Severity::Error,
                 RuleCategory::Correctness,
                 Confidence::High,

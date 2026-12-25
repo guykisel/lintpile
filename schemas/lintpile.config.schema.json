@@ -435,6 +435,13 @@
             }
           ]
         },
+        "state_keys": {
+          "description": "Independent, project-owned state key namespaces, keyed by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/StateKeysConfig"
+          }
+        },
         "unreal": {
           "default": {
             "aliases": {
@@ -598,6 +605,47 @@
         "warning",
         "error"
       ]
+    },
+    "StateKeysConfig": {
+      "description": "Bare function calls with a case-sensitive string key in the first argument.",
+      "type": "object",
+      "required": [
+        "readers",
+        "sources",
+        "writers"
+      ],
+      "properties": {
+        "external_keys": {
+          "description": "Keys supplied by other systems, e.g. migrated saves.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "readers": {
+          "description": "Functions that test or retrieve keys.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "description": "Complete set of project-relative .py and .js files, without globs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "writers": {
+          "description": "Functions that supply keys.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "StructuralSmellsConfig": {
       "description": "Configurable thresholds for structural polyglot code smells (advisory by default).",

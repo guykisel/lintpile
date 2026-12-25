@@ -976,3 +976,6 @@ mod godot;
 
 #[path = "regression/path_comments.rs"]
 mod path_comments;
+
+#[path = "regression/state_keys.rs"]
+mod state_keys;

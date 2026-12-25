@@ -138,8 +138,26 @@ impl Default for WorkspaceConfig {
 pub struct LintersConfig {
     pub files: FilesLinterConfig,
     pub yaml: YamlLinterConfig,
+    /// Independent, project-owned state key namespaces, keyed by name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub state_keys: BTreeMap<String, StateKeysConfig>,
     pub arch: ArchLinterConfig,
     pub unreal: UnrealLinterConfig,
+}
+
+/// Bare function calls with a case-sensitive string key in the first argument.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StateKeysConfig {
+    /// Complete set of project-relative .py and .js files, without globs.
+    pub sources: Vec<String>,
+    /// Functions that test or retrieve keys.
+    pub readers: Vec<String>,
+    /// Functions that supply keys.
+    pub writers: Vec<String>,
+    /// Keys supplied by other systems, e.g. migrated saves.
+    #[serde(default)]
+    pub external_keys: Vec<String>,
 }
 
 /// Configuration for the Unreal Engine linter pack (`lintpile-unreal`).
