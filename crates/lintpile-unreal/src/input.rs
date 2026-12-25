@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity};
 use serde::Deserialize;
 
+use super::object_path;
+
 const INPUT_CONTRACT_VERSION: u32 = 1;
 
 pub(super) const INVALID: &str = "unreal/input-snapshot-invalid";
@@ -46,14 +48,6 @@ struct Mapping {
     value_type: String,
     modifiers: Vec<String>,
     triggers: Vec<String>,
-}
-
-fn object_path(path: &str) -> bool {
-    path.starts_with('/')
-        && path.split_once('.').is_some_and(|(package, object)| {
-            !object.is_empty() && !object.contains(['/', '.']) && !package.ends_with('/')
-        })
-        && !path.chars().any(char::is_whitespace)
 }
 
 fn valid_row(row: &Mapping) -> bool {
