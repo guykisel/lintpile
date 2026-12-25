@@ -55,6 +55,8 @@ These are research leads, not claims of implemented coverage. In particular the 
 
 ## Use other linters as two different corpora
 
+Run the [pinned linter corpus](linter-corpus.md) for the source-mapped comparison. It preserves shared bindings across fences, unlike the initial isolated snippet experiment below.
+
 Scan the pinned checkout with the [evaluator](corpus-evaluation.md). Review its implementation as real production code. Separately review its tests as labeled challenges to comparable rules. Do not pool tests, embedded examples or generated snapshots into a production precision estimate. Do not run their build systems, plugins or test suites.
 
 On Windows at `df4063f`, uncached, fill and warm diagnostic multisets agreed on both samples. Pylint at `efec6cf5d6ee23019d941037dbb4badfe042cb96` selected 4,518 of 4,520 paths; 336 of 530 findings were under `tests/`. Ruff at `c43b2afd786a3169a2dae50238f41932bfa81474` selected 9,561 of 9,563; 2,098 of 3,478 findings had a `tests`, `fixtures` or `snapshots` path component. These path counts are descriptive, not labels. Both omitted two Git-ignored paths. Five and two expected sources respectively were unavailable as text.

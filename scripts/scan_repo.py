@@ -40,9 +40,13 @@ def fetch(root: Path, ref: str) -> str:
     return revision
 
 
+def checkout_path(cache: Path, url: str) -> Path:
+    return cache / sha256(url.encode()).hexdigest()[:20]
+
+
 def sync(cache: Path, url: str, ref: str) -> tuple[Path, str]:
     cache.mkdir(parents=True, exist_ok=True)
-    root = cache / sha256(url.encode()).hexdigest()[:20]
+    root = checkout_path(cache, url)
     if root.exists():
         if root.is_symlink() or not (root / ".git").is_dir():
             raise ValueError(f"Expected a standalone Git checkout at {root}")
