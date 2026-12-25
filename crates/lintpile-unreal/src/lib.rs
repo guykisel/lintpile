@@ -292,11 +292,11 @@ impl Linter for UnrealLinter {
             ),
             rule_meta(
                 RULE_UASSET_EDITOR_ONLY_REF,
-                "Forbid runtime assets referencing Editor-only packages",
-                "Flags cooked runtime assets under `Content/` that hard-reference `/Script/UnrealEd`, `/Engine/Editor*`, or `*Editor` packages.",
-                Severity::Error,
+                "Review editor-like Unreal package imports",
+                "Opt in with `linters.unreal.report_editor_imports` to review header imports with editor-like names. They do not establish a runtime dependency or a cook failure.",
+                Severity::Hint,
                 RuleCategory::Correctness,
-                Confidence::High,
+                Confidence::Low,
                 &["unreal", "uasset", "cook"],
             ),
             rule_meta(

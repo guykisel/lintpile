@@ -156,6 +156,8 @@ pub struct UnrealLinterConfig {
     pub check_cpp_cook: bool,
     /// Enable pure-Rust header-only `.uasset`/`.umap` static package analysis.
     pub check_uasset: bool,
+    /// Report editor-like package names in asset imports as hints, not evidence of runtime use.
+    pub report_editor_imports: bool,
     /// Forbid unfixed `ObjectRedirector` assets left in Content/.
     pub forbid_object_redirectors: bool,
     /// Maximum bounded prefix bytes read per `.uasset`/`.umap` header (never reads bulk data).
@@ -176,6 +178,7 @@ impl Default for UnrealLinterConfig {
             check_buildgraph: true,
             check_cpp_cook: true,
             check_uasset: true,
+            report_editor_imports: false,
             forbid_object_redirectors: true,
             uasset_max_header_read_bytes: 512 * 1024,
             uasset_max_hard_imports: 150,

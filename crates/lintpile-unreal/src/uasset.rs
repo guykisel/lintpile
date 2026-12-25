@@ -8,7 +8,7 @@
 //! to detect:
 //! - Corrupt or truncated `.uasset` / `.umap` package headers
 //! - Imports with an `ObjectRedirector` class
-//! - Runtime packages under `Content/` referencing Editor-only packages
+//! - Editor-like import names for optional review (not runtime dependencies)
 //! - Excessive hard package imports (CDO / Blueprint resident-memory bloat)
 //! - Circular hard-reference cycles across workspace `.uasset` / `.umap` packages (Tarjan SCC)
 
@@ -437,7 +437,7 @@ pub fn rel_path_to_game_package(rel_path: &Utf8Path) -> Option<String> {
     Some(format!("/Game/{without_ext}"))
 }
 
-fn is_editor_only_package(pkg: &str) -> bool {
+fn has_editor_package_name(pkg: &str) -> bool {
     pkg.starts_with("/Engine/Editor")
         || pkg.starts_with("/Script/UnrealEd")
         || pkg.starts_with("/Script/BlueprintGraph")
@@ -561,11 +561,11 @@ fn inspect_single_asset(
         );
     }
 
-    if !is_editor_content_path(rel_path) {
+    if cfg.report_editor_imports && !is_editor_content_path(rel_path) {
         let editor_deps: Vec<&str> = header
             .imported_packages
             .iter()
-            .filter(|p| is_editor_only_package(p))
+            .filter(|p| has_editor_package_name(p))
             .map(String::as_str)
             .collect();
         if !editor_deps.is_empty() {
@@ -573,17 +573,17 @@ fn inspect_single_asset(
                 Diagnostic::new(
                     RULE_UASSET_EDITOR_ONLY_REF,
                     LINTER_NAME,
-                    Severity::Error,
+                    Severity::Hint,
                     format!(
-                        "Runtime asset `{rel_path}` hard-references Editor-only package(s): {}",
+                        "Asset header `{rel_path}` imports editor-like package(s): {}",
                         editor_deps.join(", ")
                     ),
                     Location::file(rel_path.to_path_buf()),
                 )
                 .with_category(RuleCategory::Correctness)
-                .with_confidence(Confidence::High)
+                .with_confidence(Confidence::Low)
                 .with_hint(Hint::new(
-                    "Remove Editor-only references from cooked runtime assets or move this asset under an Editor/Developers directory.",
+                    "Check the target cook and package imports before changing the asset. Names alone do not establish runtime use or target availability.",
                 )),
             );
         }
@@ -944,9 +944,34 @@ mod tests {
         let diags = check_uasset_workspace(&ws, &UnrealLinterConfig::default());
         let ids: Vec<&str> = diags.iter().map(|d| d.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_UASSET_OBJECT_REDIRECTOR), "ids={ids:?}");
-        assert!(ids.contains(&RULE_UASSET_EDITOR_ONLY_REF), "ids={ids:?}");
+        assert!(!ids.contains(&RULE_UASSET_EDITOR_ONLY_REF), "ids={ids:?}");
         assert!(ids.contains(&RULE_UASSET_CIRCULAR_REF), "ids={ids:?}");
         assert!(ids.contains(&RULE_UASSET_INVALID_HEADER), "ids={ids:?}");
+
+        let config = UnrealLinterConfig {
+            report_editor_imports: true,
+            ..UnrealLinterConfig::default()
+        };
+        let opted_in = check_uasset_workspace(&ws, &config);
+        let mut candidates = opted_in
+            .iter()
+            .filter(|d| d.rule_id == RULE_UASSET_EDITOR_ONLY_REF);
+        let candidate = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
+        assert_eq!(candidate.severity, Severity::Hint);
+        assert_eq!(candidate.confidence, Confidence::Low);
+        assert!(candidate
+            .message
+            .ends_with("imports editor-like package(s): /Script/UnrealEd"));
+        assert_eq!(opted_in.len(), diags.len() + 1);
+    }
+
+    #[test]
+    fn importing_the_redirector_class_is_not_a_redirector_instance() {
+        let raw = build_synthetic_ue5_uasset("/Game/A", &["Class", "ObjectRedirector"], &[(0, 1)]);
+        let header = parse_uasset_header(&raw).unwrap();
+        assert!(header.import_table_complete);
+        assert!(!header.has_object_redirector);
     }
 
     proptest! {
