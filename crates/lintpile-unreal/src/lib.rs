@@ -5,7 +5,7 @@
 //! - `BuildGraph` XML semantic DAG & `#Tag` validator (`roxmltree` + `petgraph`)
 //! - Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, Incremental Cook & Shipping `check()` checks
 //! - Pure-Rust header-only `.uasset` / `.umap` static package & reference-cycle analyzer
-//! - Optional Actor and widget Tick paths and Enhanced Input contracts from versioned Unreal editor snapshots
+//! - Optional Blueprint Tick paths and Enhanced Input contracts from versioned Unreal editor snapshots
 
 pub mod buildgraph;
 pub mod cpp;
@@ -44,7 +44,7 @@ pub(crate) fn span_diag(
 enum SourceKind {
     Ini,
     Input,
-    Tick,
+    Tick(widget::Owner),
     Xml,
     Cpp,
 }
@@ -54,10 +54,8 @@ impl SourceKind {
         let ext = path.extension()?;
         if path.as_str().ends_with(".unreal-input.json") {
             Some(Self::Input)
-        } else if path.as_str().ends_with(".unreal-widget.json")
-            || path.as_str().ends_with(widget::ACTOR_SUFFIX)
-        {
-            Some(Self::Tick)
+        } else if let Some(owner) = widget::Owner::from_path(path.as_str()) {
+            Some(Self::Tick(owner))
         } else if ext.eq_ignore_ascii_case("ini") {
             Some(Self::Ini)
         } else if ext.eq_ignore_ascii_case("xml") {
@@ -72,7 +70,7 @@ impl SourceKind {
     fn enabled(self, cfg: &lintpile_core::UnrealLinterConfig) -> bool {
         match self {
             Self::Ini => cfg.check_ini,
-            Self::Input | Self::Tick => true,
+            Self::Input | Self::Tick(_) => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
         }
@@ -241,9 +239,18 @@ impl Linter for UnrealLinter {
                 &["unreal", "actor"],
             ),
             rule_meta(
+                widget::INVALID_COMPONENT,
+                "Valid Unreal ActorComponent snapshot",
+                "Rejects invalid or unsupported *.unreal-component.json evidence.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "component"],
+            ),
+            rule_meta(
                 widget::QUERY,
                 "Profile actor queries on Blueprint Tick",
-                "Finds GameplayStatics actor enumeration on direct Actor or widget Tick paths.",
+                "Finds GameplayStatics actor enumeration on direct Actor, ActorComponent or widget Tick paths.",
                 Severity::Hint,
                 RuleCategory::Performance,
                 Confidence::Low,
@@ -395,8 +402,10 @@ impl Linter for UnrealLinter {
         if let Some(text) = SourceKind::Input.text(ctx, cfg) {
             return input::check(ctx, text);
         }
-        if let Some(text) = SourceKind::Tick.text(ctx, cfg) {
-            return widget::check(ctx, text);
+        if let Some(SourceKind::Tick(owner)) = SourceKind::from_path(&ctx.rel_path) {
+            return ctx
+                .text()
+                .map_or_else(Vec::new, |text| widget::check(ctx, text, owner));
         }
         let mut out = Vec::new();
         let explicit = config

@@ -1,15 +1,36 @@
-//! A narrow Actor or Widget Blueprint execution projection, not a runtime cost model.
+//! A narrow Blueprint execution projection, not a runtime cost model.
 use std::collections::BTreeSet;
 
 use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity};
 use serde::Deserialize;
 
 const TICK_PATH_VERSION: u32 = 1;
-pub(super) const ACTOR_SUFFIX: &str = ".unreal-actor.json";
+pub(super) const INVALID_COMPONENT: &str = "unreal/component-snapshot-invalid";
 pub(super) const INVALID_ACTOR: &str = "unreal/actor-snapshot-invalid";
 pub(super) const QUERY: &str = "unreal/tick-actor-query";
 pub(super) const INVALID: &str = "unreal/widget-snapshot-invalid";
 pub(super) const WRITE: &str = "unreal/widget-tick-default-write";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Owner {
+    Widget,
+    Actor,
+    Component,
+}
+
+impl Owner {
+    pub(super) fn from_path(path: &str) -> Option<Self> {
+        if path.ends_with(".unreal-component.json") {
+            Some(Self::Component)
+        } else if path.ends_with(".unreal-actor.json") {
+            Some(Self::Actor)
+        } else if path.ends_with(".unreal-widget.json") {
+            Some(Self::Widget)
+        } else {
+            None
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +40,7 @@ struct Snapshot {
     revision: String,
     widgets: Option<Vec<String>>,
     actors: Option<Vec<String>>,
+    components: Option<Vec<String>>,
     graphs: Vec<TickPath>,
 }
 
@@ -27,6 +49,7 @@ struct Snapshot {
 struct TickPath {
     path: String,
     tick: String,
+    start_with_tick_enabled: Option<bool>,
     then: Option<String>,
     calls: Vec<Call>,
 }
@@ -54,9 +77,15 @@ impl TickPath {
     }
 }
 
-fn valid(snapshot: &Snapshot, actor: bool) -> bool {
-    let ((Some(paths), None, true) | (None, Some(paths), false)) =
-        (&snapshot.actors, &snapshot.widgets, actor)
+fn valid(snapshot: &Snapshot, kind: Owner) -> bool {
+    let ((Owner::Actor, Some(paths), None, None)
+    | (Owner::Widget, None, Some(paths), None)
+    | (Owner::Component, None, None, Some(paths))) = (
+        kind,
+        &snapshot.actors,
+        &snapshot.widgets,
+        &snapshot.components,
+    )
     else {
         return false;
     };
@@ -94,9 +123,13 @@ fn query_cost(reference: &str) -> Option<&'static str> {
     }
 }
 
-fn inspect(ctx: &FileContext, graph: &TickPath, actor: bool, out: &mut Vec<Diagnostic>) {
+fn inspect(ctx: &FileContext, graph: &TickPath, kind: Owner, out: &mut Vec<Diagnostic>) {
     use std::fmt::Write;
-    let event = if actor { "ReceiveTick" } else { "Tick" };
+    let event = match kind {
+        Owner::Actor => "ReceiveTick",
+        Owner::Widget => "Tick",
+        Owner::Component => "ActorComponent.ReceiveTick",
+    };
     let mut witness = format!("{}: {event} ({})", graph.path, graph.tick);
     for call in &graph.calls {
         let _ = write!(
@@ -130,7 +163,7 @@ fn inspect(ctx: &FileContext, graph: &TickPath, actor: bool, out: &mut Vec<Diagn
             _ => break,
         };
         let Some(pin) = value else { continue };
-        if actor {
+        if kind != Owner::Widget {
             continue;
         }
         if !call.defaults.iter().any(|name| name == pin) {
@@ -156,25 +189,36 @@ fn inspect(ctx: &FileContext, graph: &TickPath, actor: bool, out: &mut Vec<Diagn
     }
 }
 
-fn analyze(ctx: &FileContext, text: &str, actor: bool) -> Result<Vec<Diagnostic>, String> {
+fn analyze(ctx: &FileContext, text: &str, kind: Owner) -> Result<Vec<Diagnostic>, String> {
     let snapshot: Snapshot = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    if !valid(&snapshot, actor) {
+    if !valid(&snapshot, kind) {
         return Err(
             "Expected a version 1 snapshot matching the filename with scoped, contiguous Tick paths".into(),
         );
     }
     let mut out = Vec::new();
     for graph in &snapshot.graphs {
-        inspect(ctx, graph, actor, &mut out);
+        // A component may be enabled later. Never borrow its owner's default,
+        // or let a component-only flag silence an Actor or widget finding.
+        match (kind, graph.start_with_tick_enabled) {
+            (Owner::Component, Some(false)) => (),
+            (Owner::Component, Some(true)) | (Owner::Widget | Owner::Actor, None) => {
+                inspect(ctx, graph, kind, &mut out);
+            }
+            _ => return Err("Only component Tick records require start_with_tick_enabled".into()),
+        }
     }
     Ok(out)
 }
 
-pub(super) fn check(ctx: &FileContext, text: &str) -> Vec<Diagnostic> {
-    let actor = ctx.rel_path.as_str().ends_with(ACTOR_SUFFIX);
-    analyze(ctx, text, actor).unwrap_or_else(|reason| {
+pub(super) fn check(ctx: &FileContext, text: &str, kind: Owner) -> Vec<Diagnostic> {
+    analyze(ctx, text, kind).unwrap_or_else(|reason| {
         vec![Diagnostic::new(
-            if actor { INVALID_ACTOR } else { INVALID },
+            match kind {
+                Owner::Actor => INVALID_ACTOR,
+                Owner::Widget => INVALID,
+                Owner::Component => INVALID_COMPONENT,
+            },
             super::LINTER_NAME,
             Severity::Error,
             reason,
@@ -250,6 +294,45 @@ mod tests {
         data["graphs"][0]["calls"].as_array_mut().unwrap().insert(0,
             json!({"node":"Delay", "reference":"KismetSystemLibrary.Delay", "then":"Setter", "defaults":[]}));
         assert_eq!(run_named(name, &data).len(), 0);
+    }
+
+    #[test]
+    fn component_tick_requires_its_own_enabled_default() {
+        let name = "Sensor.unreal-component.json";
+        let invalid = "unreal/component-snapshot-invalid";
+        let mut data = snapshot();
+        data["graphs"][0]["calls"][0]["reference"] = json!("GameplayStatics.GetAllActorsWithTag");
+        data["components"] = data.as_object_mut().unwrap().remove("widgets").unwrap();
+        data["graphs"][0]["start_with_tick_enabled"] = json!(true);
+        let found = run_named(name, &data);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].rule_id, QUERY);
+        assert!(found[0].message.contains("ActorComponent.ReceiveTick"));
+        assert_eq!(
+            run_named("Wrong.unreal-actor.json", &data)[0].rule_id,
+            INVALID_ACTOR
+        );
+        assert_eq!(run(&data)[0].rule_id, INVALID);
+        data["graphs"][0]["start_with_tick_enabled"] = json!(false);
+        assert_eq!(run_named(name, &data).len(), 0);
+        data["graphs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("start_with_tick_enabled");
+        assert_eq!(run_named(name, &data)[0].rule_id, invalid);
+        assert_eq!(run_named(name, &snapshot())[0].rule_id, invalid);
+    }
+
+    #[test]
+    fn component_flags_cannot_suppress_other_tick_kinds() {
+        let mut data = snapshot();
+        data["graphs"][0]["start_with_tick_enabled"] = json!(false);
+        assert_eq!(run(&data)[0].rule_id, INVALID);
+        data["actors"] = data.as_object_mut().unwrap().remove("widgets").unwrap();
+        assert_eq!(
+            run_named("World.unreal-actor.json", &data)[0].rule_id,
+            INVALID_ACTOR
+        );
     }
 
     #[test]
