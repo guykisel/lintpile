@@ -2,6 +2,7 @@
 
 mod audit;
 mod godot;
+mod schema_paths;
 mod state_keys;
 pub use godot::GodotLinter;
 pub use state_keys::StateKeysLinter;
@@ -194,6 +195,12 @@ fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) ->
     let text = ctx.text()?;
     let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
     let tree = lang.ast_grep(text);
+    if matches!(scope, SpanScope::PathExamples)
+        && lang == SupportLang::Json
+        && ctx.rel_path.extension() == Some("json")
+    {
+        return Some(schema_paths::descriptions(&tree.root(), text));
+    }
     let rust_examples = matches!(scope, SpanScope::PathExamples) && lang == SupportLang::Rust;
     let mut spans = Vec::new();
     let mut pending = vec![tree.root()];

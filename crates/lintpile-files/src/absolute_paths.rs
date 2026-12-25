@@ -62,6 +62,18 @@ fn select_path<'a>(
     first_example
 }
 
+fn path_message(ctx: &FileContext, matched: &str, in_example: bool, example_file: bool) -> String {
+    if in_example && ctx.rel_path.extension() == Some("json") {
+        format!("machine-specific absolute path `{matched}` in a schema description")
+    } else if in_example {
+        format!("machine-specific absolute path `{matched}` in a comment or test scope")
+    } else if example_file {
+        format!("machine-specific absolute path `{matched}` in a test or documentation context")
+    } else {
+        format!("hardcoded machine-specific absolute path `{matched}`")
+    }
+}
+
 pub(super) fn check_absolute_paths(
     ctx: &FileContext,
     diags: &mut Vec<Diagnostic>,
@@ -86,13 +98,7 @@ pub(super) fn check_absolute_paths(
                     RULE_NO_ABSOLUTE_PATHS,
                     LINTER_NAME,
                     if example { Severity::Hint } else { Severity::Error },
-                    if in_example {
-                        format!("machine-specific absolute path `{matched}` in a comment or test scope")
-                    } else if example_file {
-                        format!("machine-specific absolute path `{matched}` in a test or documentation context")
-                    } else {
-                        format!("hardcoded machine-specific absolute path `{matched}`")
-                    },
+                    path_message(ctx, matched, in_example, example_file),
                     loc,
                 )
                 .with_category(RuleCategory::Hygiene)
