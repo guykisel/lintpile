@@ -594,7 +594,11 @@ fn extract_uobject_pointer_member(trimmed: &str) -> Option<&str> {
     }
     // Skip function prototypes, static/type aliases, and smart pointers (`TObjectPtr<...>`).
     let before_eq = trimmed.split('=').next().unwrap_or(trimmed);
+    // A closing parenthesis without a local opener ends a declaration begun
+    // on a previous line. Include default arguments, but allow balanced calls
+    // in field initializers. The helper starts with one implicit open paren.
     if before_eq.contains('(')
+        || extract_balanced_parens(trimmed).is_some()
         || before_eq.starts_with("static ")
         || before_eq.starts_with("typedef ")
         || before_eq.starts_with("using ")
@@ -754,6 +758,30 @@ mod tests {
             let call = format!(r#"LoadObject<T>(nullptr,{gap}TEXT("/{root}/A"))"#);
             let text = format!(r#"void Init() {{ {call}; Log("/Game/Other"); }}"#);
             proptest::prop_assert_eq!(loader_matches(&text), if game { vec![call] } else { vec![] });
+        }
+    }
+
+    #[test]
+    fn wrapped_parameters_are_not_reflected_fields() {
+        for signature in [
+            "void Get(int A, UWidget*& OutWidget);",
+            "void Get(int A,\n UWidget*& OutWidget) override;",
+            "void Get(TArray<TPair<int, int>> Values,\n UWidget* Optional = nullptr);",
+            "void Get(\n UWidget* Optional = MakeWidget());",
+        ] {
+            let code = format!("UCLASS()\nclass UView : public UObject\n{{\n{signature}\n UWidget* Cached = FindWidget();\n UPROPERTY()\n UWidget* Managed;\n}};\n");
+            let ctx = FileContext::from_bytes("View.h".into(), "View.h".into(), code.into_bytes());
+            let findings = check_cpp_file(&ctx, &LintpileConfig::default());
+            let fields: Vec<_> = findings
+                .iter()
+                .filter(|d| d.rule_id == RULE_CPP_RAW_UOBJECT_MEMBER)
+                .collect();
+            assert_eq!(fields.len(), 1, "{signature}: {fields:?}");
+            let span = fields[0].location.span.unwrap();
+            assert_eq!(
+                &ctx.text().unwrap()[span.start..span.end],
+                " UWidget* Cached = FindWidget();"
+            );
         }
     }
 
