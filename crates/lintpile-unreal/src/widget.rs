@@ -104,7 +104,6 @@ fn valid(snapshot: &Snapshot, kind: Owner) -> bool {
                 .path
                 .split_once(':')
                 .is_some_and(|(owner, graph)| owners.contains(owner) && !graph.is_empty())
-                && (graph.start_with_tick_enabled.is_some() == (kind == Owner::Component))
                 && !graph.tick.is_empty()
                 && events.insert((&graph.path, &graph.tick))
                 && graph.connected()
@@ -199,9 +198,14 @@ fn analyze(ctx: &FileContext, text: &str, kind: Owner) -> Result<Vec<Diagnostic>
     }
     let mut out = Vec::new();
     for graph in &snapshot.graphs {
-        // A component can be enabled later; restrict hints to default-on ticks.
-        if graph.start_with_tick_enabled != Some(false) {
-            inspect(ctx, graph, kind, &mut out);
+        // A component may be enabled later. Never borrow its owner's default,
+        // or let a component-only flag silence an Actor or widget finding.
+        match (kind, graph.start_with_tick_enabled) {
+            (Owner::Component, Some(false)) => continue,
+            (Owner::Component, Some(true)) | (Owner::Widget | Owner::Actor, None) => {
+                inspect(ctx, graph, kind, &mut out);
+            }
+            _ => return Err("Only component Tick records require start_with_tick_enabled".into()),
         }
     }
     Ok(out)
@@ -317,6 +321,18 @@ mod tests {
             .remove("start_with_tick_enabled");
         assert_eq!(run_named(name, &data)[0].rule_id, invalid);
         assert_eq!(run_named(name, &snapshot())[0].rule_id, invalid);
+    }
+
+    #[test]
+    fn component_flags_cannot_suppress_other_tick_kinds() {
+        let mut data = snapshot();
+        data["graphs"][0]["start_with_tick_enabled"] = json!(false);
+        assert_eq!(run(&data)[0].rule_id, INVALID);
+        data["actors"] = data.as_object_mut().unwrap().remove("widgets").unwrap();
+        assert_eq!(
+            run_named("World.unreal-actor.json", &data)[0].rule_id,
+            INVALID_ACTOR
+        );
     }
 
     #[test]
