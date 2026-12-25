@@ -210,6 +210,11 @@ def analyze(stream, role):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=["publisher", "consumer"])
-    result = analyze(sys.stdin.buffer, parser.parse_args().role)
+    role = parser.parse_args().role
+    try:
+        result = analyze(sys.stdin.buffer, role)
+    except Exception:
+        # Never send an unexpected reader or parser diagnostic to the caller.
+        result = {"status": "failed"}
     print(json.dumps(result, sort_keys=True))
     sys.exit(0 if result["status"] == "complete" else 1)

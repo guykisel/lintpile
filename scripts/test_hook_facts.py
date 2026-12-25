@@ -103,6 +103,44 @@ class HookFacts(unittest.TestCase):
         with patch.object(facts, "MAX_EVENTS", 3):
             self.assertEqual(facts.analyze(io.BytesIO(b"[]"), "publisher"), {"status": "limit"})
 
+    def test_side_effects(self):
+        # Run the audit hook in a child: it cannot be removed. This is a
+        # regression tripwire for Python APIs, not an OS sandbox.
+        probe = """
+import os, runpy, sys
+analyze = runpy.run_path(sys.argv[1])["analyze"]
+blocked = []
+def guard(event, args):
+    if event.startswith(("socket.", "subprocess.", "os.exec", "os.system", "os.spawn", "os.remove", "os.mkdir", "os.rename")) or (
+        event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
+    ):
+        blocked.append(event)
+        raise RuntimeError
+sys.addaudithook(guard)
+result = analyze(sys.stdin.buffer, "consumer")
+sys.exit(int(bool(blocked) or result["status"] != "complete"))
+"""
+        data = b"""repos:
+- repo: https://example.invalid
+  hooks: [{id: demo}]
+- repo: local
+  hooks:
+  - id: canary
+    language: system
+    entry: sh -c 'echo canary > unexpected'
+"""
+        with TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", probe, str(Path(facts.__file__).resolve())],
+                env={k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ},
+                cwd=tmp,
+                capture_output=True,
+                input=data,
+                timeout=10,
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+            self.assertFalse(list(Path(tmp).iterdir()))
+
     def test_untrusted_fields_are_inert(self):
         script = Path(facts.__file__).resolve()
         with TemporaryDirectory() as tmp:
