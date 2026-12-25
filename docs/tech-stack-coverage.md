@@ -52,7 +52,7 @@ Unreal is a multi-language, multi-format ecosystem. Covering C++ alone misses ma
 | --- | --- | --- | --- | --- |
 | **Project metadata & sidecars** | `project.godot`, `*.uid` | Detect target; compare script UID when resolving a signal receiver | Partial | Duplicate/missing UIDs, export settings hygiene |
 | **GDScript** | `*.gd` | Check direct script for missing handler names | Partial | CST/syntax support, `class_name` dependency graph, Godot 3→4 migration checks |
-| **Scenes & resources** | `*.tscn`, `*.tres` | [Root signal connections](../crates/lintpile-smells/src/godot.rs) in text scenes | Partial | Broken `ext_resource` paths/UIDs, circular scene instancing |
+| **Scenes & resources** | `*.tscn`, `*.tres` | [Signal connections](../crates/lintpile-smells/src/godot.rs) in text scenes | Partial | Broken `ext_resource` paths/UIDs, circular scene instancing |
 
 ### Missing signal handlers
 
@@ -64,12 +64,14 @@ both signals in the editor before reconnecting or removing anything. The rule
 never changes the scene.
 
 The warning is evidence of a missing **name**, not a simulation of dispatch.
-It checks simple editor-written connections to `.` with ASCII `_on_` names,
-a plain root and a `res://` external script starting with `extends Node`,
+It checks simple editor-written connections with ASCII `_on_` names. The
+receiver must be the root (`.`) or a local node identified by its full path
+from that root, without crossing scene instances. The attached external
+`res://` script must start with `extends Node`,
 `Node2D`, `Node3D` or `Control`. A script resource UID needs a matching
 `.gd.uid`. Even a comment mentioning the name can hide a stale connection.
 Script replacement elsewhere can invalidate the inference. Use editor and
-runtime checks for inherited scenes, other receivers, C#, binds, payloads,
+runtime checks for inherited scenes, instanced receivers, C#, binds, payloads,
 custom bases and dynamic behavior.
 
 Keep the descriptor, scene, script and sidecar in scope. The graph revisits

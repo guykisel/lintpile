@@ -37,7 +37,7 @@ impl Linter for GodotLinter {
             linter: self.name().into(),
             name: "Missing Godot signal handler".into(),
             description:
-                "A scene connection names an _on_ handler absent from its root GDScript receiver."
+                "A scene connection names an _on_ handler absent from its attached GDScript receiver."
                     .into(),
             default_severity: Severity::Warning,
             category: RuleCategory::Correctness,
@@ -110,29 +110,43 @@ impl Linter for GodotLinter {
             .filter(|f| f.rel_path.extension() == Some("tscn"))
         {
             let Some(scene) = read(file) else { continue };
-            let Some(binding) = parse(&scene) else {
+            let Some(bindings) = parse(&scene) else {
                 continue;
             };
-            let Some(script) = files.get(Utf8Path::new(binding.path)) else {
-                continue;
-            };
-            let sidecar = if let Some(uid) = binding.uid {
-                let sidecar = format!("{}.uid", binding.path);
-                let Some(file) = files.get(Utf8Path::new(&sidecar)) else {
-                    continue;
-                };
-                if read(file).as_deref().map(str::trim) != Some(uid) {
-                    continue;
-                }
-                Some(file.rel_path.as_path())
-            } else {
-                None
-            };
-            let Some(code) = read(script) else { continue };
-            if !direct_script(&code) {
+            if bindings.is_empty() {
                 continue;
             }
-            report(&mut out, &scene, file, binding, &code, script, sidecar);
+            let index = LineIndex::new(&scene);
+            for binding in bindings {
+                let Some(script) = files.get(Utf8Path::new(binding.path)) else {
+                    continue;
+                };
+                let sidecar = if let Some(uid) = binding.uid {
+                    let sidecar = format!("{}.uid", binding.path);
+                    let Some(file) = files.get(Utf8Path::new(&sidecar)) else {
+                        continue;
+                    };
+                    if read(file).as_deref().map(str::trim) != Some(uid) {
+                        continue;
+                    }
+                    Some(file.rel_path.as_path())
+                } else {
+                    None
+                };
+                let Some(code) = read(script) else { continue };
+                if !direct_script(&code) {
+                    continue;
+                }
+                report(
+                    &mut out,
+                    (&scene, &index),
+                    file,
+                    binding,
+                    &code,
+                    script,
+                    sidecar,
+                );
+            }
         }
         out
     }
@@ -140,7 +154,7 @@ impl Linter for GodotLinter {
 
 fn report(
     out: &mut Vec<Diagnostic>,
-    scene: &str,
+    (scene, index): (&str, &LineIndex),
     file: &WorkspaceFileSummary,
     binding: Binding<'_>,
     code: &str,
@@ -151,8 +165,12 @@ fn report(
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|word| word.starts_with("_on_"))
         .collect();
-    let index = LineIndex::new(scene);
-    for (method, offset) in binding.handlers {
+    for Handler {
+        target,
+        method,
+        offset,
+    } in binding.handlers
+    {
         // Even an ambiguous mention (e.g. an annotation or multiline
         // declaration) is reason to abstain, not to infer absence.
         if names.contains(method) {
@@ -162,12 +180,17 @@ fn report(
             Span::new(offset, offset + method.len()),
             Some(index.line_col(scene, offset)),
         );
+        let receiver = if target == "." {
+            "scene root".to_owned()
+        } else {
+            format!("node `{target}`")
+        };
         let mut diagnostic = Diagnostic::new(
             ID,
             "godot",
             Severity::Warning,
             format!(
-                "Signal handler `{method}` is absent from the scene root script `{}`",
+                "Signal handler `{method}` is absent from the {receiver} script `{}`",
                 binding.path
             ),
             loc,
@@ -202,7 +225,13 @@ fn direct_script(code: &str) -> bool {
 struct Binding<'a> {
     path: &'a str,
     uid: Option<&'a str>,
-    handlers: Vec<(&'a str, usize)>,
+    handlers: Vec<Handler<'a>>,
+}
+
+struct Handler<'a> {
+    target: &'a str,
+    method: &'a str,
+    offset: usize,
 }
 
 // Recognize only plain quoted attributes on editor-written, single-line tags.
@@ -228,12 +257,13 @@ fn inside_string(line: &str, mut quoted: bool) -> bool {
     quoted
 }
 
-fn root_handler(line: &str) -> Option<(&str, usize)> {
+fn handler(line: &str, start: usize) -> Option<Handler<'_>> {
     // Narrow to the editor's simple connection form. Avoid mistaking a
     // quoted argument, path or UID for a receiver or method attribute.
     let source = line.strip_prefix("[connection signal=\"")?;
     let (signal, source) = source.split_once("\" from=\"")?;
-    let (from, method) = source.split_once("\" to=\".\" method=\"")?;
+    let (from, rest) = source.split_once("\" to=\"")?;
+    let (target, method) = rest.split_once("\" method=\"")?;
     let method = method.strip_suffix("\"]")?;
     if signal.is_empty()
         || from.is_empty()
@@ -246,10 +276,14 @@ fn root_handler(line: &str) -> Option<(&str, usize)> {
     {
         return None;
     }
-    Some((method, line.len() - method.len() - 2))
+    Some(Handler {
+        target,
+        method,
+        offset: start + line.len() - method.len() - 2,
+    })
 }
 
-fn parse(scene: &str) -> Option<Binding<'_>> {
+fn parse(scene: &str) -> Option<Vec<Binding<'_>>> {
     let header = scene.lines().next()?;
     if !header.starts_with("[gd_scene ")
         || !header
@@ -273,15 +307,35 @@ fn parse(scene: &str) -> Option<Binding<'_>> {
         if inside || quoted {
             continue;
         }
-        if let Some((method, column)) = root_handler(line) {
-            handlers.push((method, start + column));
+        if let Some(connection) = handler(line, start) {
+            handlers.push(connection);
         }
         nodes.consume(line)?;
     }
     if quoted || handlers.is_empty() {
         return None;
     }
-    let resource = *nodes.scripts.get(nodes.receiver?)?;
+    // Group by script so several receivers using one script only read it once.
+    let mut grouped = BTreeMap::new();
+    for connection in handlers {
+        if let Some(Some(value)) = nodes.paths.get(connection.target) {
+            if let Some(id) = value
+                .strip_prefix("ExtResource(\"")
+                .and_then(|s| s.strip_suffix("\")"))
+            {
+                grouped.entry(id).or_insert_with(Vec::new).push(connection);
+            }
+        }
+    }
+    Some(
+        grouped
+            .into_iter()
+            .filter_map(|(id, handlers)| binding(nodes.scripts.get(id)?, handlers))
+            .collect(),
+    )
+}
+
+fn binding<'a>(resource: &'a str, handlers: Vec<Handler<'a>>) -> Option<Binding<'a>> {
     let path = field(resource, " path=\"")?.strip_prefix("res://")?;
     if Utf8Path::new(path).extension() != Some("gd")
         || path.contains(':')
@@ -299,38 +353,63 @@ fn parse(scene: &str) -> Option<Binding<'_>> {
 #[derive(Default)]
 struct Nodes<'a> {
     scripts: BTreeMap<&'a str, &'a str>,
-    root_seen: bool,
-    root: bool,
-    receiver: Option<&'a str>,
+    // Only paths reached through a chain of ordinary, locally declared nodes.
+    paths: BTreeMap<String, Option<&'a str>>,
+    current: Option<String>,
 }
 
 impl<'a> Nodes<'a> {
     fn consume(&mut self, line: &'a str) -> Option<()> {
         if line.starts_with('[') {
-            self.root = false;
+            self.current = None;
         }
         if line.starts_with("[ext_resource type=\"Script\" ") {
             let id = field(line, " id=\"")?;
             if self.scripts.insert(id, line).is_some() {
                 return None;
             }
-        } else if line.starts_with("[node ") && !self.root_seen {
-            if line.contains(" instance=")
-                || line.contains(" parent=")
-                || !line.contains(" type=\"")
-            {
-                return None;
-            }
-            self.root_seen = true;
-            self.root = true;
-        } else if self.root && line.starts_with("script = ") {
-            let id = line
-                .strip_prefix("script = ExtResource(\"")?
-                .strip_suffix("\")")?;
-            if self.receiver.replace(id).is_some() {
-                return None;
+        } else if line.starts_with("[node ") {
+            self.node(line)?;
+        } else if let Some(value) = line.strip_prefix("script = ") {
+            if let Some(path) = &self.current {
+                let slot = self.paths.get_mut(path)?;
+                if slot.is_some() {
+                    return None;
+                }
+                // Retain an unsupported attachment as an occupied slot, not
+                // an invitation to infer a script from a second assignment.
+                *slot = Some(value);
             }
         }
+        Some(())
+    }
+
+    fn node(&mut self, line: &str) -> Option<()> {
+        let plain = !line.contains(" instance=") && field(line, " type=\"").is_some();
+        let path = if self.paths.is_empty() {
+            if !plain || line.contains(" parent=") {
+                return None;
+            }
+            ".".to_owned()
+        } else {
+            let parent = field(line, " parent=\"")?;
+            if !plain || !self.paths.contains_key(parent) {
+                return Some(());
+            }
+            let name = field(line, " name=\"")?;
+            if name.is_empty() || name.contains(['/', ':', '%', '.', '@']) {
+                return Some(());
+            }
+            if parent == "." {
+                name.to_owned()
+            } else {
+                format!("{parent}/{name}")
+            }
+        };
+        if self.paths.insert(path.clone(), None).is_some() {
+            return None;
+        }
+        self.current = Some(path);
         Some(())
     }
 }
