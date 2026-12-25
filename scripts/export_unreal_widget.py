@@ -1,4 +1,4 @@
-"""Export a read-only projection of Widget Blueprint Tick paths in Unreal Editor."""
+"""Export a read-only projection of Actor or Widget Blueprint Tick paths in Unreal Editor."""
 
 import importlib
 import json
@@ -65,40 +65,62 @@ def tick_path(event: Any, library: Any) -> dict:
     return result
 
 
+def load_blueprint(ue: Any, path: str, actor: bool) -> Any:
+    asset = ue.load_asset(path)
+    if not asset or asset.get_path_name() != path:
+        raise ValueError(f"Expected canonical Blueprint object path: {path}")
+    if actor:
+        cls = (
+            ue.BlueprintEditorLibrary.generated_class(asset)
+            if isinstance(asset, ue.Blueprint)
+            else None
+        )
+        if not cls or not isinstance(ue.get_default_object(cls), ue.Actor):
+            raise ValueError(f"Expected Actor Blueprint: {path}")
+    elif not isinstance(asset, ue.WidgetBlueprint):
+        raise ValueError(f"Expected canonical WidgetBlueprint: {path}")
+    return asset
+
+
 def snapshot(ue: Any, plan: dict) -> dict:
     library = ue.BlueprintEditorLibrary
-    widgets = sorted(plan["widgets"])
+    actor = "actors" in plan
+    if actor == ("widgets" in plan):
+        raise ValueError("Specify exactly one of actors or widgets")
+    kind = "actors" if actor else "widgets"
+    tick = "entry self.ReceiveTick" if actor else "entry self.Tick"
+    paths = sorted(plan[kind])
     graphs = []
     # Keep strong references until the iterator finishes. Transient compiler
-    # copies are not part of the widget's listed graphs.
+    # copies are not part of the asset's listed graphs.
     owners = {}
-    for path in widgets:
-        widget = ue.load_asset(path)
-        if not isinstance(widget, ue.WidgetBlueprint) or widget.get_path_name() != path:
-            raise ValueError(f"Expected canonical WidgetBlueprint: {path}")
-        for graph in library.list_graphs(widget):
-            owners[graph.get_path_name()] = widget
+    for path in paths:
+        asset = load_blueprint(ue, path, actor)
+        for graph in library.list_graphs(asset):
+            owners[graph.get_path_name()] = asset
     for event in ue.ObjectIterator(ue.K2Node):
         if event.get_class().get_name() != "K2Node_Event":
             continue
         if event.get_outer().get_path_name() not in owners:
             continue
-        if library.get_node_reference(event) == "entry self.Tick":
+        if library.get_node_reference(event) == tick:
             graphs.append(tick_path(event, library))
     return {
         "version": 1,
         "engine": ue.SystemLibrary.get_engine_version(),
         "revision": plan["revision"],
-        "widgets": widgets,
+        kind: paths,
         "graphs": sorted(graphs, key=lambda g: (g["path"], g["tick"])),
     }
 
 
 def main() -> None:
-    plan = json.loads(Path(os.environ["LINTPILE_WIDGET_PLAN"]).read_text(encoding="utf-8"))
-    dest = Path(os.environ["LINTPILE_WIDGET_OUTPUT"])
-    if not dest.name.endswith(".unreal-widget.json"):
-        raise ValueError("Use a new *.unreal-widget.json file")
+    prefix = "LINTPILE_TICK" if "LINTPILE_TICK_PLAN" in os.environ else "LINTPILE_WIDGET"
+    plan = json.loads(Path(os.environ[f"{prefix}_PLAN"]).read_text(encoding="utf-8"))
+    dest = Path(os.environ[f"{prefix}_OUTPUT"])
+    suffix = ".unreal-actor.json" if "actors" in plan else ".unreal-widget.json"
+    if not dest.name.endswith(suffix):
+        raise ValueError(f"Use a new *{suffix} file")
     result = snapshot(importlib.import_module("unreal"), plan)
     data = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     with dest.open("x", encoding="utf-8", newline="\n") as stream:
