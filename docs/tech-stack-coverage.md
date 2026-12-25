@@ -122,7 +122,11 @@ A marker is a reason to inspect the change, not proof of authorship or deletion.
 For `.ps1`, `.psm1` and `.psd1`, this check uses
 [tree-sitter-powershell 0.26.6](https://github.com/airbus-cert/tree-sitter-powershell/tree/65ea6919e816a7ac142acec7ee72757f89db8439)
 without launching PowerShell. Both `#` and `<# ... #>` comments count.
-Here-string data and ordinary multiline strings do not. A syntax error can
+Here-string data and ordinary multiline strings do not. The parser treats
+[PowerShell quote characters](https://learn.microsoft.com/en-us/powershell/scripting/lang-spec/chapter-02#2352-string-literals)
+within each single or double quote class as equivalent, including mixed
+straight and curly delimiters. Diagnostics use original byte offsets.
+A syntax error can
 prevent a finding. When the grammar requires a statement in a comment-only
 file, the rule accepts the recovered comments only if they account for all
 non-whitespace bytes. A tab before the opening newline of an expandable

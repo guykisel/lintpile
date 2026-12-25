@@ -35,13 +35,54 @@ pub(super) fn check_comments(
     }
 }
 
+// PowerShell's single-quote-character and double-quote-character classes
+// (language specification §2.3.5.2). Feed the grammar the equivalent terminal
+// with its original UTF-8 width. Only the parser decides whether it delimits
+// a string; comment contents and diagnostic slices still use the source.
+struct PowerShellInput;
+
+impl tree_sitter::Decode for PowerShellInput {
+    fn decode(bytes: &[u8]) -> (i32, u32) {
+        // The callback can receive the entire remaining file for each scalar.
+        let prefix = &bytes[..bytes.len().min(4)];
+        let Some(ch) = prefix
+            .utf8_chunks()
+            .next()
+            .and_then(|chunk| chunk.valid().chars().next())
+        else {
+            return (-1, 1);
+        };
+        let terminal = match ch {
+            '‘'..='‛' => '\'',
+            '“'..='„' => '"',
+            _ => ch,
+        };
+        (terminal as i32, u32::try_from(ch.len_utf8()).unwrap_or(1))
+    }
+}
+
+fn parse_powershell(parser: &mut tree_sitter::Parser, bytes: &[u8]) -> Option<tree_sitter::Tree> {
+    // All seven additional quote characters start with 0xE2 in UTF-8.
+    if !bytes.contains(&0xe2) {
+        return parser.parse(bytes, None);
+    }
+    parser.parse_custom_encoding::<PowerShellInput, _, _>(
+        &mut |offset, _| bytes.get(offset..).unwrap_or_default(),
+        None,
+        None,
+    )
+}
+
 // PowerShell accepts horizontal tabs before the opening newline. The 0.26.6
 // expandable here-string production only accepts spaces. Retry a failed parse
 // with just these gaps normalized, preserving all original byte coordinates.
 fn retry_headers(text: &str) -> Option<Vec<u8>> {
     let mut scratch = None;
-    for (index, _) in text.match_indices("@\"") {
-        let start = index + 2;
+    for (index, quote) in text.match_indices(['"', '“', '”', '„']) {
+        if !text[..index].ends_with('@') {
+            continue;
+        }
+        let start = index + quote.len();
         let tail = &text[start..];
         let rest = tail.trim_start_matches([' ', '\t']);
         let gap = &tail[..tail.len() - rest.len()];
@@ -60,10 +101,10 @@ fn powershell_comments(text: &str) -> Option<Vec<Span>> {
     parser
         .set_language(&tree_sitter_powershell::LANGUAGE.into())
         .ok()?;
-    let mut tree = parser.parse(text, None)?;
+    let mut tree = parse_powershell(&mut parser, text.as_bytes())?;
     if tree.root_node().has_error() {
         if let Some(bytes) = retry_headers(text) {
-            tree = parser.parse(bytes, None)?;
+            tree = parse_powershell(&mut parser, &bytes)?;
         }
     }
     let spans = comment_ranges(&tree);
@@ -180,6 +221,44 @@ mod tests {
                 span.start
             })
             .collect()
+    }
+
+    #[test]
+    fn powershell_quote_classes_preserve_original_offsets() {
+        for quotes in ["'‘’‚‛", "\"“”„"] {
+            for open in quotes.chars() {
+                for close in quotes.chars() {
+                    for (prefix, suffix) in [
+                        (format!("{open}雪🌲"), format!("é{close}")),
+                        (format!("@{open}\t"), format!("{close}@")),
+                    ] {
+                        let text = format!("$s = {prefix}\r\n# ... existing code ...\r\n{suffix}\r\n# ... existing code ...\r\n");
+                        assert_eq!(
+                            marker_offsets("a.ps1", &text),
+                            [text.rfind("... existing").unwrap()],
+                            "{text:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn powershell_punctuation_is_not_always_a_delimiter() {
+        for prefix in [
+            "# it’s “fine”",
+            "$s = \"it’s\n# ... existing code ...\nOK\"",
+            "$s = \"`“a\n# ... existing code ...\nb`”\"",
+        ] {
+            let text = format!("{prefix}\n# ... existing code ...\n");
+            assert_eq!(
+                marker_offsets("a.ps1", &text),
+                [text.rfind("... existing").unwrap()]
+            );
+        }
+        let text = "$s = ‟a\n# ... existing code ...\nb‟\n# ... existing code ...\n";
+        assert_eq!(marker_offsets("a.ps1", text).len(), 2);
     }
 
     #[test]
