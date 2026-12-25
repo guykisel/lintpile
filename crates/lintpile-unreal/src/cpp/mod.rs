@@ -5,6 +5,7 @@
 //! - Uses direct fields of reflected class bodies, not method parameters or stack locals.
 //! - Supports studio-fork macro aliases via `UnrealAliasesConfig`.
 
+mod generated;
 mod reflection;
 
 use lintpile_core::{

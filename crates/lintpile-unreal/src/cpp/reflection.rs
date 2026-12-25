@@ -169,7 +169,19 @@ pub(super) fn check(
     let Some(tree) = parse_cpp(&source) else {
         return;
     };
-    for field in nodes(tree.root_node()).filter(|node| node.kind() == "field_declaration") {
+    let root = tree.root_node();
+    if ctx
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("h"))
+        && root.named_children(&mut root.walk()).any(|node| {
+            matches!(node.kind(), "class_specifier" | "struct_specifier")
+                && matches!(markers.get(&node.start_byte()), Some(Annotation::Type))
+                && node.child_by_field_name("body").is_some()
+        })
+    {
+        super::generated::check(ctx, text, root, out);
+    }
+    for field in nodes(root).filter(|node| node.kind() == "field_declaration") {
         let Some(class) = owner(field) else {
             continue;
         };
