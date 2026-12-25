@@ -43,3 +43,29 @@ This check is deliberately conservative. An ignored file and a legitimate deleti
 **Limits.** Use trusted snapshots. Matching evidence does not authenticate files or prove that both checkouts were complete, every input parsed or a native implementation stayed identical across builds. Confirm those conditions before passing `--complete`. Fingerprints ignore line numbers but incorporate paths and matched context or message. Moves between files may look new. Equal replacements with the same fingerprint and multiplicity are indistinguishable. This workflow gates new occurrences, independent of whether they fall on edited lines.
 
 [ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions) are a useful precedent for adopting stricter rules and retiring unused allowances.
+
+## Review inline exceptions separately
+
+A change from `lintpile-ignore-next-line[files/final-newline]` to `lintpile-ignore-file[*]` can leave both scans with zero visible findings. To review the permission change, use a pinned, trusted full CLI and supply two regular files containing the accepted and proposed bytes of **one source path**:
+
+```sh
+lintpile suppression-diff --path game.py accepted.snapshot proposed.snapshot
+```
+
+For example, compare these two Python files (both ending immediately after `1`, without a newline):
+
+```python
+# lintpile-ignore-next-line[files/final-newline]
+x=1
+```
+
+```python
+# lintpile-ignore-file[*]
+x=1
+```
+
+The JSON result reports `new_file_grants: 1`, `new_line_grants: 0` and `new_hidden_findings: 0`. Exit 1 means at least one new grant or newly hidden finding needs review. Exit 0 means no additions under this comparison, not that the source is clean. Exit 2 means the comparison failed, including unavailable comment parsers, missing files, symlinks, binary or invalid UTF-8 data and snapshots over the default text limit. Don't treat 2 as approval.
+
+- Have trusted CI choose the path, collect both snapshots outside the candidate checkout and check every relevant pair. This command does not discover changes or authenticate inputs. For a new file use an empty accepted snapshot if the path alone selects a parser. Handle renames explicitly.
+- Both sides use the same compiled-in packs and default targets. Local config and rule directories are not discovered. Remove explicit overrides, including `LINTPILE_CONFIG` and `LINTPILE_RULE_DIRS`. Use the ordinary project scan as well: this review excludes custom rules, workspace diagnostics and baseline allowances. The review itself cannot be suppressed. A justification or issue number is not proof of approval.
+- File grants compare distinct IDs, including wildcards. Line grants follow the effective target text, not the line number. Shifting an unchanged block is quiet. Repeated identical targets with grants pair in source order. Editing the target (including an inline comment) or reordering duplicates may require review. Newly hidden per-file findings compare fingerprint and target text with multiplicity. Identical replacements are indistinguishable. As in `check`, comment recognition depends on the language parser and may be incomplete on malformed syntax.

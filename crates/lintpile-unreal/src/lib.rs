@@ -5,10 +5,11 @@
 //! - `BuildGraph` XML semantic DAG & `#Tag` validator (`roxmltree` + `petgraph`)
 //! - Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, Incremental Cook & Shipping `check()` checks
 //! - Pure-Rust header-only `.uasset` / `.umap` static package & reference-cycle analyzer
-//! - Optional Blueprint Tick paths, launch references and Enhanced Input contracts from versioned Unreal editor snapshots
+//! - Optional Blueprint Tick paths, cue providers, launch references and Enhanced Input contracts from versioned Unreal editor snapshots
 
 pub mod buildgraph;
 pub mod cpp;
+mod cues;
 pub mod ini;
 mod input;
 mod launch;
@@ -54,6 +55,7 @@ enum SourceKind {
     Ini,
     Input,
     Launch,
+    Cues,
     Tick(widget::Owner),
     Xml,
     Cpp,
@@ -65,6 +67,8 @@ impl SourceKind {
             Some(Self::Input)
         } else if path.ends_with(".unreal-launch.json") {
             Some(Self::Launch)
+        } else if path.ends_with(".unreal-cues.json") {
+            Some(Self::Cues)
         } else {
             widget::Owner::from_path(path).map(Self::Tick)
         }
@@ -88,7 +92,7 @@ impl SourceKind {
     fn enabled(self, cfg: &lintpile_core::UnrealLinterConfig) -> bool {
         match self {
             Self::Ini => cfg.check_ini,
-            Self::Input | Self::Launch | Self::Tick(_) => true,
+            Self::Input | Self::Launch | Self::Cues | Self::Tick(_) => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
         }
@@ -220,6 +224,24 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "ini", "redirects"],
+            ),
+            rule_meta(
+                cues::INVALID,
+                "Valid Unreal Gameplay Cue snapshot",
+                "Rejects malformed or inconsistent *.unreal-cues.json evidence.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cues"],
+            ),
+            rule_meta(
+                cues::PROVIDER,
+                "Check required Gameplay Cue providers",
+                "Compares required notify paths with the initialized runtime set for registered features.",
+                Severity::Warning,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cues"],
             ),
             rule_meta(
                 launch::INVALID,
@@ -444,6 +466,9 @@ impl Linter for UnrealLinter {
         let cfg = &config.linters.unreal;
         if !cfg.enabled {
             return Vec::new();
+        }
+        if let Some(text) = SourceKind::Cues.text(ctx, cfg) {
+            return cues::check(ctx, text);
         }
         if let Some(text) = SourceKind::Launch.text(ctx, cfg) {
             return launch::check(ctx, text);

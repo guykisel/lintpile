@@ -3,6 +3,7 @@ mod context;
 mod rule_overrides;
 mod run_context;
 mod suggestion;
+mod suppression_diff;
 use run_context::{prepare_run_context, RunContext};
 pub mod corpus;
 pub mod trace_summary;
@@ -114,6 +115,8 @@ struct Cli {
 enum Commands {
     /// Compare diagnostic snapshots by occurrence and optionally propose a smaller baseline.
     BaselineDiff(baseline_diff::DiffArgs),
+    /// Review new suppression grants and hidden findings in two snapshots of one file (JSON, built-ins only).
+    SuppressionDiff(suppression_diff::Args),
     /// Print the host, selected VCS, project evidence and effective targets as JSON.
     Context,
     /// Run static analysis checks and report diagnostics.
@@ -403,6 +406,11 @@ where
 
     match cli.command {
         Commands::BaselineDiff(args) => baseline_diff::run(args),
+        Commands::SuppressionDiff(args) => {
+            let config = suppression_diff::fixed_policy(cfg_arg)?;
+            let linters = build_linters(&cwd, &config)?;
+            suppression_diff::run(&args, &config, &linters)
+        }
         Commands::Context => {
             let (mut cfg, root) = load_base_config(&cwd, cfg_arg)?;
             let project = context::apply(&root, &mut cfg);

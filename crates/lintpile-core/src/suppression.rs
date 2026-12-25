@@ -55,6 +55,18 @@ impl SuppressionIndex {
         }
     }
 
+    /// Distinct file-wide grants, including the literal wildcard when present.
+    pub fn file_rules(&self) -> impl Iterator<Item = &str> {
+        self.file_rules.iter().map(String::as_str)
+    }
+
+    /// Distinct line grants by effective one-based target, not comment position.
+    pub fn line_rules(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.line_rules
+            .iter()
+            .flat_map(|(&line, rules)| rules.iter().map(move |rule| (line, rule.as_str())))
+    }
+
     pub fn is_suppressed(&self, rule_id: &str, line: Option<usize>) -> bool {
         if self.file_rules.contains("*") || self.file_rules.contains(rule_id) {
             return true;

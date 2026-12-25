@@ -995,3 +995,6 @@ mod cargo_alias;
 #[cfg(feature = "yaml")]
 #[path = "regression/identifiers.rs"]
 mod identifiers;
+
+#[path = "regression/suppression_diff.rs"]
+mod suppression_diff;

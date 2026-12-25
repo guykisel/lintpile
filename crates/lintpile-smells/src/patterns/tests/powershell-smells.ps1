@@ -13,3 +13,10 @@ $sample = @'
 '@
 # ruleid: smells/ai-placeholder-comment
 <# ... existing code ... #>
+
+$dialogue = “Intro
+# ok: smells/ai-placeholder-comment
+# ... existing code ...
+End”
+# ruleid: smells/ai-placeholder-comment
+# ... existing code ...
