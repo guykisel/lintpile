@@ -93,9 +93,10 @@ fn lost_lines(
 ) -> Option<Vec<usize>> {
     let text = ctx.text()?;
     let grep = rule.config.language.ast_grep(text);
+    let comments = std::cell::OnceCell::new();
     let evaluate = |r| {
         let mut out = Vec::new();
-        run_single_yaml_rule(ctx, &grep.root(), r, &mut out);
+        run_single_yaml_rule(ctx, &grep.root(), r, &comments, &mut out);
         out
     };
     let before = evaluate(rule);

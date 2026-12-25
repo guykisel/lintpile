@@ -282,3 +282,70 @@ fn dry_run_skips_telemetry_and_reports_staged_errors() {
         .contains("staged files are read-only"));
     assert_eq!(fs::read_to_string(root.join("sample.py")).unwrap(), "x = 1");
 }
+
+#[test]
+fn yaml_fix_safety_depends_on_comments_in_each_edit() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("identity.yaml"),
+        "id: test/identity
+language: Rust
+severity: warning
+message: simplify
+rule:
+  pattern: std::convert::identity($A)
+fix: '($A)'
+lintpile:
+  safety: safe
+",
+    )
+    .unwrap();
+    let path = root.join("demo.rs");
+    let input = concat!(
+        "fn demo(x: i32) {\n",
+        "    let a = /* é */std::convert::identity(x)/* ok */;\n",
+        "    let b = std::convert::identity(/* keep */ x);\n",
+        "    let c = std::convert::identity(x /* keep */);\n",
+        "    let d = std::convert::identity(// keep\r\n        x);\n",
+        "    let e = std::convert::identity(\"/* literal */\");\n",
+        "    let f = std::convert::identity(x + /* nested */ 1);\n",
+        "}\n",
+    );
+    fs::write(&path, input).unwrap();
+    let report: Value = serde_json::from_str(&run(
+        root,
+        &[
+            "--rule",
+            "identity.yaml",
+            "check",
+            "--format",
+            "json",
+            "demo.rs",
+        ],
+        0,
+    ))
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
+    let fixes: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["rule_id"] == "test/identity")
+        .map(|d| d["fix"]["safety"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fixes,
+        ["safe", "unsafe", "unsafe", "unsafe", "safe", "unsafe"]
+    );
+    let expected = input
+        .replace("std::convert::identity(x)/* ok */", "(x)/* ok */")
+        .replace(
+            "std::convert::identity(\"/* literal */\")",
+            "(\"/* literal */\")",
+        );
+    for _ in 0..2 {
+        run(root, &["--rule", "identity.yaml", "fix", "demo.rs"], 0);
+        assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
+    }
+}

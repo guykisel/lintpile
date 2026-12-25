@@ -1,6 +1,7 @@
 //! Cross-language code smells: structural patterns, native checks and clones.
 
 mod audit;
+mod fix;
 mod godot;
 mod schema_paths;
 mod state_keys;
@@ -10,6 +11,7 @@ pub mod clones;
 mod patterns;
 pub mod structural;
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -20,12 +22,12 @@ use ast_grep_core::Language;
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    collect_files_recursive, targets_satisfy, Confidence, Diagnostic, FileContext, Fix, FixSafety,
-    Hint, Linter, LintpileConfig, Location, PathFilter, RuleCategory, RuleMetadata, Severity, Span,
-    TextEdit, WorkspaceContext, YamlLinterConfig,
+    collect_files_recursive, targets_satisfy, Confidence, Diagnostic, FileContext, FixSafety, Hint,
+    Linter, LintpileConfig, Location, PathFilter, RuleCategory, RuleMetadata, Severity, Span,
+    WorkspaceContext, YamlLinterConfig,
 };
 use serde::Deserialize;
-use tracing::{debug, warn};
+use tracing::debug;
 
 pub const LINTER_NAME: &str = "yaml";
 pub const RULE_AI_PLACEHOLDER_COMMENT: &str = "smells/ai-placeholder-comment";
@@ -202,8 +204,15 @@ fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) ->
         return Some(schema_paths::descriptions(&tree.root(), text));
     }
     let rust_examples = matches!(scope, SpanScope::PathExamples) && lang == SupportLang::Rust;
+    Some(collect_syntax_spans(tree.root(), rust_examples))
+}
+
+fn collect_syntax_spans(
+    root: ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
+    rust_examples: bool,
+) -> Vec<Span> {
     let mut spans = Vec::new();
-    let mut pending = vec![tree.root()];
+    let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         let kind = node.kind();
         if kind == "comment"
@@ -218,7 +227,7 @@ fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) ->
     }
     // The stack visits the last sibling first.
     spans.reverse();
-    Some(spans)
+    spans
 }
 
 /// Checks whether a `tree-sitter`-supported file contains any parse/syntax `ERROR` nodes.
@@ -730,8 +739,9 @@ impl SmellsLinter {
         }
 
         let root = grep.root();
+        let comments = OnceCell::new();
         for compiled in matching_rules {
-            run_single_yaml_rule(ctx, &root, compiled, &mut diagnostics);
+            run_single_yaml_rule(ctx, &root, compiled, &comments, &mut diagnostics);
         }
 
         diagnostics
@@ -742,6 +752,7 @@ fn run_single_yaml_rule(
     ctx: &FileContext,
     root: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
     compiled: &CompiledYamlRule,
+    comments: &OnceCell<Vec<Span>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let rule = &compiled.config;
@@ -768,7 +779,7 @@ fn run_single_yaml_rule(
         if let Some(snippet) = ctx.snippet(span) {
             diag = diag.with_context_fingerprint(snippet);
         }
-        if let Some(fix) = build_yaml_fix(rule, &matched, compiled.ext.safety) {
+        if let Some(fix) = fix::build_yaml_fix(compiled, &matched, comments) {
             diag = diag.with_fix(fix);
         }
         if let Some(hint) = &compiled.ext.hint {
@@ -778,40 +789,6 @@ fn run_single_yaml_rule(
         }
         diagnostics.push(diag);
     }
-}
-
-fn build_yaml_fix(
-    rule: &RuleConfig<SupportLang>,
-    matched: &ast_grep_core::NodeMatch<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
-    safety: Option<FixSafety>,
-) -> Option<Fix> {
-    if rule.fixer.is_empty() {
-        return None;
-    }
-    let edits: Vec<TextEdit> = rule
-        .fixer
-        .iter()
-        .map(|fixer| {
-            let edit = matched.make_edit(&rule.matcher, fixer);
-            let replacement = String::from_utf8(edit.inserted_text)
-                .inspect_err(|e| {
-                    warn!(rule = %rule.id, "non-utf8 fix replacement: {e}");
-                })
-                .ok()?;
-            Some(TextEdit {
-                span: Span::new(
-                    edit.position,
-                    edit.position.checked_add(edit.deleted_length)?,
-                ),
-                replacement,
-            })
-        })
-        .collect::<Option<_>>()?;
-    Some(Fix {
-        message: format!("Apply structural rewrite for `{}`", rule.id),
-        safety: safety.unwrap_or(FixSafety::Unsafe),
-        edits,
-    })
 }
 
 #[cfg(test)]
