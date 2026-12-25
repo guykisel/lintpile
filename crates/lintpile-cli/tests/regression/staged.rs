@@ -290,6 +290,7 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
     assert_eq!(png_findings(root).len(), 1);
     for config in [
         "[workspace]\nexclude = ['Art/*.png']\n",
+        "[linters.files]\nenabled = false\n",
         "[rules]\n'files/git-text-png' = 'off'\n",
     ] {
         fs::write(root.join("lintpile.toml"), config).unwrap();
