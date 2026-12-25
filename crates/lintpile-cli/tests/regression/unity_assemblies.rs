@@ -4,13 +4,18 @@ fn violations(root: &Path, paths: &[&str]) -> Vec<String> {
     let mut args = vec!["check", "--shadow", "--format", "agent"];
     args.extend(paths);
     let report = run(root, &args, 0);
-    let json: Value = serde_json::from_str(&report).unwrap();
+    let json: Value = serde_json::from_str(&report).expect("agent JSON");
     let mut files: Vec<_> = json["findings"]
         .as_array()
-        .unwrap()
+        .expect("findings array")
         .iter()
         .filter(|f| f["rule_id"] == "arch/forbidden-dependency")
-        .map(|f| f["file"].as_str().unwrap().replace('\\', "/"))
+        .map(|f| {
+            f["file"]
+                .as_str()
+                .expect("manifest path")
+                .replace('\\', "/")
+        })
         .collect();
     files.sort();
     files
@@ -54,7 +59,7 @@ fn unity_assemblies_respect_import_roots_in_full_and_selected_graphs() {
     let visible = [paths[1], paths[3]];
     assert_eq!(violations(root, &[]), visible);
     assert_eq!(violations(root, &[base]), visible);
-    assert!(violations(root, &[paths[0]]).is_empty());
+    assert_eq!(violations(root, &[paths[0]]), Vec::<String>::new());
 
     fs::rename(root.join("Assets/Source~"), root.join("Assets/Source")).unwrap();
     assert_eq!(
