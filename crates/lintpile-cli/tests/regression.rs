@@ -727,6 +727,24 @@ fn config_diamonds_are_valid_but_cycles_typos_and_invalid_metadata_fail() {
 }
 
 #[test]
+fn invalid_requirement_names_the_rule_target_and_clause_even_without_a_target() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let path = root.join("rules/version.yaml");
+    let valid = rule("version", "report($A)", "pass") + "  requires: { unreal: '>=5.4, <6' }\n";
+    fs::write(&path, &valid).unwrap();
+    run(root, &["rules"], 0);
+    fs::write(path, valid.replace("<6", "<<6")).unwrap();
+    let result = command(root).arg("rules").output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    let error = String::from_utf8(result.stderr).unwrap();
+    for part in ["test/version", "unreal", "<<6"] {
+        assert!(error.contains(part), "{error}");
+    }
+}
+
+#[test]
 fn fixture_annotations_cannot_supply_a_missing_literal_trigger() {
     let dir = project();
     let root = dir.path();

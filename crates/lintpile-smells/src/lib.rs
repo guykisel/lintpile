@@ -460,6 +460,11 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
         let (env, definition) = ext_by_id.remove(&cfg.id).unwrap_or_default();
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.lintpile.unwrap_or_default();
+        for (key, requirement) in &ext.requires {
+            if let Err(clause) = lintpile_core::version::validate_requirement(requirement) {
+                anyhow::bail!("rule {}: invalid requires.{key} clause {clause:?} in {requirement:?}; expected a version comparison such as >=5.4", cfg.id);
+            }
+        }
         anyhow::ensure!(
             ext.triggers.iter().all(|trigger| !trigger.is_empty()),
             "empty literal trigger for rule {} matches every file",

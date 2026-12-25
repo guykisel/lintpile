@@ -16,6 +16,12 @@ Run `mise run test-rule-quality` for the [seeded mutations and comparison probes
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
+## Version requirements
+
+Use `lintpile.requires` to limit a rule to a target, for example `requires: { unreal: ">=5.4, <6" }` under `lintpile`. Every comma-separated comparison must hold. Use `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. A bare version means equality, not a compatible release range.
+
+Write one to three decimal components with an optional `v` prefix. Missing components count as zero. A `-prerelease` or `+build` suffix may contain dot-separated names made of ASCII letters, digits and hyphens. Comparisons ignore these suffixes. Empty or malformed clauses fail rule loading even if the project has no matching target.
+
 ## Loading extra rules
 
 Use the default CLI or `lintpile-smells`. For a one-off check or a preview of the active rules, run:
