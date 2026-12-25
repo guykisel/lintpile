@@ -144,8 +144,43 @@ pub struct LintersConfig {
     /// Independent, project-owned state key namespaces, keyed by name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub state_keys: BTreeMap<String, StateKeysConfig>,
+    /// Closed, project-owned identifier catalogs and their literal consumers.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub identifiers: BTreeMap<String, IdentifierConfig>,
     pub arch: ArchLinterConfig,
     pub unreal: UnrealLinterConfig,
+}
+
+/// Each namespace promises a complete catalog, including any external IDs.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifierConfig {
+    pub catalog: IdentifierField,
+    #[serde(default)]
+    pub references: Vec<IdentifierField>,
+    #[serde(default)]
+    pub calls: Vec<IdentifierCall>,
+    /// Exact IDs supplied elsewhere, such as aliases or enabled extensions.
+    #[serde(default)]
+    pub external_ids: Vec<String>,
+}
+
+/// One string field at the root, or in each record of a named array.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifierField {
+    /// Project-relative JSON or TOML file, without globs.
+    pub path: String,
+    pub records: Option<String>,
+    pub field: String,
+}
+
+/// Direct module-level Python or JavaScript call with a literal first argument.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifierCall {
+    pub path: String,
+    pub function: String,
 }
 
 /// Bare or dotted function calls with a case-sensitive string key in the first argument.

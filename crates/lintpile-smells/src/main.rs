@@ -16,6 +16,7 @@ fn main() -> ExitCode {
                 Box::new(linter),
                 Box::new(lintpile_smells::GodotLinter::new(cfg)),
                 Box::new(lintpile_smells::StateKeysLinter::new(cfg)?),
+                Box::new(lintpile_smells::IdentifierLinter::new(cfg)?),
             ])
         },
     )

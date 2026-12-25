@@ -794,6 +794,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "toml",
+ "toml_edit 0.22.27",
  "tracing",
  "tree-sitter",
  "tree-sitter-powershell",

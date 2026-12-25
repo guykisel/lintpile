@@ -1,14 +1,13 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::literal_ids::{candidates, literal, matches_api, read, valid_name, valid_path};
 use anyhow::{ensure, Result};
-use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
     LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
-    WorkspaceFileSummary,
 };
 
 const NAME: &str = "state-keys";
@@ -40,9 +39,7 @@ impl StateKeysLinter {
                         seen.insert(Utf8Path::new(path)),
                         "linters.state_keys.{name}: duplicate source {path:?}"
                     );
-                    ensure!(!path.contains([':', '\\', '*', '?', '[', ']'])
-                        && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
-                        && matches!(Utf8Path::new(path).extension(), Some("py" | "js")),
+                    ensure!(valid_path(path, &["py", "js"]),
                         "linters.state_keys.{name}: expected a literal project-relative .py or .js source, got {path:?}");
                     sources.insert(Utf8PathBuf::from(path));
                 }
@@ -50,16 +47,6 @@ impl StateKeysLinter {
         }
         Ok(Self { sources })
     }
-}
-
-fn valid_name(s: &str, allow_dollar: bool) -> bool {
-    !s.is_empty()
-        && s.bytes().enumerate().all(|(i, b)| {
-            b.is_ascii_alphabetic()
-                || b == b'_'
-                || (allow_dollar && b == b'$')
-                || (i > 0 && b.is_ascii_digit())
-        })
 }
 
 impl Linter for StateKeysLinter {
@@ -123,57 +110,10 @@ impl Linter for StateKeysLinter {
     }
 }
 
-fn read(
-    ctx: &WorkspaceContext,
-    file: &WorkspaceFileSummary,
-    cfg: &LintpileConfig,
-) -> Option<String> {
-    if file.is_binary
-        || file.metadata.is_symlink
-        || file.metadata.size > cfg.workspace.max_text_read_bytes
-    {
-        return None;
-    }
-    let bytes = ctx
-        .fs
-        .read_prefix(&file.rel_path, file.size.checked_add(1)?)
-        .ok()?;
-    if bytes.len() != file.size || bytes.contains(&0) {
-        return None;
-    }
-    String::from_utf8(bytes).ok()
-}
-
 #[derive(Default)]
 struct Facts {
     reads: BTreeMap<String, Vec<Location>>,
     writes: BTreeMap<String, Location>,
-}
-
-// Walk the parsed chain, not the source spelling: whitespace and comments
-// are immaterial, but calls, subscripts and extra qualifiers are not.
-fn matches_api(function: &Node<'_, StrDoc<SupportLang>>, api: &str) -> bool {
-    let mut node = function.clone();
-    let mut path = api;
-    while let Some((prefix, name)) = path.rsplit_once('.') {
-        let field = match node.kind().as_ref() {
-            "member_expression" => "property",
-            "attribute" => "attribute",
-            _ => return false,
-        };
-        if node
-            .field(field)
-            .is_none_or(|property| property.text() != name)
-        {
-            return false;
-        }
-        let Some(object) = node.field("object") else {
-            return false;
-        };
-        node = object;
-        path = prefix;
-    }
-    matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
 }
 
 impl Facts {
@@ -235,22 +175,7 @@ impl Facts {
     }
 
     fn report(self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
-        let mut candidates = BTreeMap::<&str, BTreeSet<&str>>::new();
-        for read in self.reads.keys() {
-            variants(read, |variant| {
-                if let Some((write, _)) = self.writes.get_key_value(variant) {
-                    candidates.entry(read).or_default().insert(write);
-                }
-            });
-        }
-        // Probe both directions to find missing as well as extra letters.
-        for write in self.writes.keys() {
-            variants(write, |variant| {
-                if let Some((read, _)) = self.reads.get_key_value(variant) {
-                    candidates.entry(read).or_default().insert(write);
-                }
-            });
-        }
+        let candidates = candidates(&self.reads, &self.writes);
         for (read, matches) in candidates {
             if matches.len() != 1
                 || self.writes.contains_key(read)
@@ -280,38 +205,10 @@ impl Facts {
     }
 }
 
-fn literal(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() >= 2
-        && matches!(bytes[0], b'\'' | b'"')
-        && bytes.first() == bytes.last()
-        && !text[1..text.len() - 1].contains(['\\', '\'', '"'])
-}
-
-// Bound work per key; do not conflate numbered variants or word boundaries.
-fn variants(key: &str, mut visit: impl FnMut(&str)) {
-    debug_assert!(key.is_ascii() && key.len() >= 8);
-    let bytes = key.as_bytes();
-    for i in 0..bytes.len() - 1 {
-        if !bytes[i].is_ascii_alphabetic() || !bytes[i + 1].is_ascii_alphabetic() {
-            continue;
-        }
-        let mut candidate = key.to_owned();
-        let removed = candidate.remove(i);
-        if i > 0 && bytes[i - 1].is_ascii_alphabetic() {
-            visit(&candidate);
-        }
-        if bytes[i] != bytes[i + 1] {
-            candidate.insert(i + 1, removed);
-            visit(&candidate);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lintpile_core::{FileMetadata, MemoryReadOnlyFs};
+    use lintpile_core::{FileMetadata, MemoryReadOnlyFs, WorkspaceFileSummary};
     use std::sync::Arc;
 
     #[test]

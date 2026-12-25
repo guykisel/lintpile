@@ -395,6 +395,82 @@
       },
       "additionalProperties": false
     },
+    "IdentifierCall": {
+      "description": "Direct module-level Python or JavaScript call with a literal first argument.",
+      "type": "object",
+      "required": [
+        "function",
+        "path"
+      ],
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "IdentifierConfig": {
+      "description": "Each namespace promises a complete catalog, including any external IDs.",
+      "type": "object",
+      "required": [
+        "catalog"
+      ],
+      "properties": {
+        "calls": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierCall"
+          }
+        },
+        "catalog": {
+          "$ref": "#/definitions/IdentifierField"
+        },
+        "external_ids": {
+          "description": "Exact IDs supplied elsewhere, such as aliases or enabled extensions.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "references": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierField"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "IdentifierField": {
+      "description": "One string field at the root, or in each record of a named array.",
+      "type": "object",
+      "required": [
+        "field",
+        "path"
+      ],
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Project-relative JSON or TOML file, without globs.",
+          "type": "string"
+        },
+        "records": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ImportMode": {
       "oneOf": [
         {
@@ -460,6 +536,13 @@
               "$ref": "#/definitions/FilesLinterConfig"
             }
           ]
+        },
+        "identifiers": {
+          "description": "Closed, project-owned identifier catalogs and their literal consumers.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/IdentifierConfig"
+          }
         },
         "state_keys": {
           "description": "Independent, project-owned state key namespaces, keyed by name.",
