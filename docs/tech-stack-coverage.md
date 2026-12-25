@@ -1,0 +1,81 @@
+# Stack coverage and gaps
+
+Use this map to find the producer, consumer and missing inputs behind a failure. A language grammar, a target detector, a registered rule and a validated build are different kinds of coverage. The gaps below are questions to investigate, not roadmap commitments.
+
+## Check the actual installation
+
+1. Run `lintpile context` in the affected project. Record engine version, VCS and effective targets. Check the binary's [pack features](vendoring-and-distribution.md).
+2. Run `lintpile rules --format json` and `lintpile explain <id> --format json`. At `2b78ba8a74914bdc764b19298fb889f075ef43d4` the Windows release CLI listed 74 rules in a clean temporary project versus 75 here. The extra `project/rust-version-threshold` comes from repository policy, not a shipped Rust check.
+3. Check the path, grammar, filters and target requirements with an isolated positive. Inspect [source coverage](../README.md#source-coverage-and-ci) as well as findings. A registered rule need not run. A corpus sample need not exercise the rule.
+
+**Implemented** names a specific shipped check, not full language support. **Partial** means a subset or detection only. **Experimental** needs comparison with the consuming engine. **Corpus-only** means samples, not domain checks. **Not covered** means no dedicated check identified; generic checks may still apply.
+
+## Shared coverage
+
+| Owner | What to look for | Boundary |
+| --- | --- | --- |
+| [Files](../crates/lintpile-files/src/lib.rs) | Encoding, line endings, whitespace, merge markers, suspicious Unicode, absolute and nonportable paths, file size, executable bits and symlinks | Metadata is not content validation; hygiene edits require unsafe opt-in |
+| [Smells](../crates/lintpile-smells/src/lib.rs) | YAML patterns, placeholder comments, file and config size, complexity, large classes, string branching, similar names and clones | Applicability varies by grammar and settings. JSON, YAML, HTML and CSS skip generic CST smells. A Tiled XML `.tsx` is not a TypeScript component |
+| [Architecture](../crates/lintpile-arch/src/lib.rs) | Configured forbidden imports, dependency boundaries, cycles, coupling and instability | Import policy is separate from manifest edges. Include unchanged manifests when testing a selected module |
+| [Unreal](../crates/lintpile-unreal/src/lib.rs) | Native source, build, configuration and package checks plus separate [YAML patterns](../crates/lintpile-unreal/src/cpp/patterns) | The three `unreal/cpp-*` YAML rules require UE 5.0 or later; `smells/unreal-unimplemented-macro` requires an Unreal target. Do not assume native checks share these gates |
+
+## Unreal Engine
+
+Unreal is a multi-language, multi-format ecosystem. Covering C++ alone misses many of the failures that break cooks, builds, and runtime performance.
+
+| Sub-area | File / format | Current Lintpile coverage | Status | Key gaps / opportunities |
+| --- | --- | --- | --- | --- |
+| **Gameplay & core C++** | `.h`, `.hpp`, `.cpp` and [related extensions](../crates/lintpile-core/src/fs.rs) | `unreal/cpp-check-side-effect`, `unreal/cpp-hardcoded-game-path`, `unreal/cpp-include-engine-h`, `unreal/cpp-tick-synchronous-load`, `unreal/cpp-using-namespace-header`, `smells/unreal-unimplemented-macro`, plus C++ smells | Partial | Distinguish lexical nesting from runtime Tick execution (deferred lambdas, helper chains); preprocessor/macro awareness; UE version deprecation checks |
+| **Reflection & GC** | `UCLASS`, `USTRUCT`, `UPROPERTY`, `UObject` | `unreal/cpp-raw-uobject-member`, `unreal/cpp-stl-uobject-container`, `unreal/cpp-transient-gc-note` | Partial | `TObjectPtr` migration rules by UE version, container/map edge cases, `UHT` parity |
+| **Module & plugin build definitions (C#)** | `*.Build.cs`, `*.uplugin` | `arch/forbidden-dependency`, `arch/no-circular-dependencies`, `arch/high-coupling-nccd`, `arch/unstable-dependency` | Partial | `*.Target.cs`, conditional `if (Target.bBuildEditor)` evaluation, optional/private vs public dependency semantics |
+| **BuildGraph XML** | `*.xml` | `unreal/buildgraph-cycle`, `unreal/buildgraph-duplicate-node`, `unreal/buildgraph-undefined-ref`, `unreal/buildgraph-xml-error` | Experimental | Compare active nodes/edges with Unreal's preprocessed output; macro expansion; studio task schema validation (`C#` task registration vs XML attributes) |
+| **Configuration & redirects** | `*.ini` (`DefaultEngine.ini`, etc.) | `unreal/ini-dev-cvar-in-config`, `unreal/ini-duplicate-key`, `unreal/ini-invalid-redirector`, `unreal/ini-syntax-error` | Partial | Cross-file INI inheritance/override resolution, platform-specific config hierarchies, verifying redirector targets exist |
+| **Package assets & maps** | `*.uasset`, `*.umap` | `unreal/uasset-circular-reference`, `unreal/uasset-editor-only-ref`, `unreal/uasset-excessive-hard-refs`, `unreal/uasset-invalid-header`, `unreal/uasset-object-redirector` | Experimental | [Header samples](benchmarking.md#unreal-package-versions) include UE 4.18 and 5.0–5.9 samples; no UE6 package coverage yet; Asset Registry comparison and cook validation still open (see [Unreal cook research](unreal-cook-research.md)) |
+| **Project descriptor** | `*.uproject` | Target version detection (`lintpile context`) | Partial | Plugin enable/disable validation, engine association mismatches |
+| **Shaders & materials** | `.usf`, `.ush`, `.hlsl` | Generic `files` only | Not covered | Include cycles, platform-specific intrinsics, material/shader permutation checks |
+| **Automation & tooling** | UAT/UBT C# scripts, Python editor scripts | Generic C#/Python smells only | Not covered | Build-script conventions, editor-only API leaks |
+| **Blueprints / data / loc** | Exported BP text, DataTables, `.po`/`.locres` | Package headers, not Blueprint logic or localization semantics | Not covered | Soft/hard reference hygiene, localization formatting/player text checks (see [player text review](player-text-review.md)) |
+
+## Unity
+
+| Sub-area | File / format | Current Lintpile coverage | Status | Key gaps / opportunities |
+| --- | --- | --- | --- | --- |
+| **Assembly definitions** | `*.asmdef` | `arch/forbidden-dependency`, `arch/no-circular-dependencies`, `arch/high-coupling-nccd`, `arch/unstable-dependency` | Implemented | `*.asmref`, GUID-only references (see `unity-bossroom` corpus note), `defineConstraints` conditional compilation |
+| **Gameplay & editor C#** | `*.cs` | Generic C# YAML smells (`empty-catch`, `lbyl-contains-key`, `not-implemented`, `tautological-assert`) | Partial | Unity-specific API/lifecycle checks (`Update` allocations, `FindObjectOfType`, `Editor`-only leaks into runtime) |
+| **Asset metadata & GUIDs** | `*.meta` | Generic `files` only | Not covered | Duplicate GUIDs, orphaned `.meta` files, missing `.meta` for tracked assets |
+| **Scenes / prefabs / assets** | `*.unity`, `*.prefab`, `*.asset` | Generic `files` only | Not covered | Missing script GUIDs, broken prefab/asset references |
+| **Packages & shaders** | `Packages/manifest.json`, `.shader`, `.hlsl` | Generic `files` only | Not covered | Package version pin rules, shader portability |
+
+## Godot
+
+| Sub-area | File / format | Current Lintpile coverage | Status | Key gaps / opportunities |
+| --- | --- | --- | --- | --- |
+| **Project metadata & sidecars** | `project.godot`, `*.uid` | Generic `files` only (corpus: `godot-platformer`, 3D kinematic character) | Corpus-only | Duplicate/missing UIDs, export settings hygiene |
+| **GDScript** | `*.gd` | Generic `files` only | Not covered | CST/syntax support, `class_name` dependency graph, Godot 3→4 migration checks |
+| **Scenes & resources** | `*.tscn`, `*.tres` | Generic `files` only | Not covered | Broken `ext_resource` paths/UIDs, circular scene instancing |
+
+## Languages and toolchains
+
+The [embedded pattern registry](../crates/lintpile-smells/src/patterns/mod.rs) lists dedicated language packs. Other grammars can support custom rules without shipping language-specific patterns. Check [routing](../crates/lintpile-smells/src/lib.rs), including header heuristics and interpreter detection, before extending this list.
+
+| Language | Dedicated coverage | Boundary to challenge | Sample or control |
+| --- | --- | --- | --- |
+| Rust | Debug, TODO and unimplemented macros, manual membership, assertions; Cargo manifest graph | Optional, renamed and target-dependent edges; compare Clippy | `ripgrep`, `clippy-cases`, paired Rustlings exercises and solutions |
+| C++ | Empty catches and assertions outside engine-specific patterns | Overloaded operators, macros and accidental Unreal activation | `cpp-catch2`, `clang-catches` versus Lyra |
+| C# | Empty catches, dictionary lookup, unimplemented exceptions and assertions | Assignment versus read; no general solution graph or Roslyn binding | `csharp-exercises`, `unity-bossroom` |
+| Python | Breakpoints, empty handlers, identity comprehensions, dictionary and path guards, unimplemented errors and assertions | [Conditional bindings](rule-validation.md#worked-example), aliases and writes | `python-flask`, `ruff-cases` |
+| JavaScript | Console logging, debugger and empty catches | Intentional demo logs and locally bound console | `express-examples` |
+| TypeScript | Similar to JavaScript plus assertions | Test JS and TS shadowing separately; compare ESLint | `typescript-ky`, `biome-cases` |
+| Bash | Trace requests including leading `-ex` or `-o xtrace` | Later option groups, final state and intentional DEBUG guards | `bash-bats`, `docker-tracing` |
+| Lua | Placeholder error strings | Ordinary prose, translated text and engine-specific dialects | `lua-socket`, `lua-high-scores`, `pallene-lua` |
+
+## Other pipelines and opportunities
+
+| Area | Evidence available | Question to test next |
+| --- | --- | --- |
+| [Game and asset samples](benchmarking.md#game-and-content-checks) | GameMaker, Tiled, glTF, Defold and libGDX samples; LÖVE also exercises Lua | Can a complete sample distinguish a missing external image or buffer from a sparse checkout? |
+| [Media and VFX](media-pipelines.md) | Generic checks on pinned scene and timeline metadata | Which missing media references can a format-aware reader confirm? |
+| [Build DSLs](game-dsls.md) and [console preflight](engine-tools-and-consoles.md) | Research, not built-in validators | Can an exported build plan establish which paths and tasks are active? |
+| [Telemetry](telemetry-research.md) and [player text](player-text-review.md) | Research and examples, not general built-in semantic coverage | Can sink or localization context separate an actionable issue from ordinary text? |
+
+When a pack, target gate or parser changes, update the affected row and link a distinguishing fixture or [pinned sample](benchmarking.md). Leave exact inventories to the CLI. For a gap, use the [technique registry](analysis-techniques.md) before deciding whether to add a rule.

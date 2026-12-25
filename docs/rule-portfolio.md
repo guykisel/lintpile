@@ -42,3 +42,25 @@ On the dirty Windows worktree at cd985d9, I used the debug CLI with VCS disabled
 These are documented overlaps. Compare actual tool versions, enabled rules, paths, latency and diagnostics on the same revision before switching defaults. Avoid double reporting. Keep a useful standalone fallback opt-in when the native linter consistently provides the better answer.
 
 Track opportunities to fire, reviewed unique catches, false alarms, duplicate reports, elapsed cost, severity and time saved before a later gate. Count distinct regressions across changes, not repeated CI runs. Zero findings with zero eligible sites gives no evidence. Retain rare high-impact checks with a credible failure and a regression fixture. Consider retirement after representative exposure, failed attempts to demonstrate unique benefit and a cheaper replacement. Preserve migration guidance for rule IDs, overrides, suppressions and baselines. Use human review for these decisions.
+
+## Review a deployed rule
+
+Start with a decision that could change: keep, repair, narrow, delegate or retire. Review after a meaningful change in exposure, platform support, competing tooling or repeated user reports. A rare failure with high impact can justify keeping a cheap guard. A popular warning can still waste time.
+
+1. **Define the unit.** Choose a distinct defect, eligible call, asset or change. Record the tool version, enabled policy, project and target strata, comparison period and excluded inputs. Repeated builds of one commit are not independent catches.
+2. **Review a sample.** Include new, suppressed, unchanged and missing cases, not just edited findings. For consequential defaults have two reviewers independently label correctness (right, wrong, uncertain) and usefulness (actionable now, already covered, not useful, uncertain). Record disagreement before reconciliation. See [labeled review work](https://github.com/guykisel/lintpile/issues/78).
+3. **Compare alternatives.** Match reports from the same inputs by underlying defect, not just line. Track unique justified catches, earlier feedback, duplicates, mistakes, known misses, review effort and incremental runtime. Distinguish an installed analyzer from a rule actually enabled at the relevant stage.
+4. **Choose and document a reversal condition.** Treat unavailable evidence as unknown. A suppression may mean intentional policy, known debt or a bad match. Do not use suppression rate alone as a quality score.
+
+| Evidence | Decision to try | Check before changing policy |
+| --- | --- | --- |
+| Justified unique catches or a credible expensive regression | Retain with a named witness | Is the guard still reachable under current targets? |
+| Valuable claim, recurring errors concentrated in one syntax or binding | Repair or narrow | Hold out examples and compare lost findings as well as gains |
+| Correct but useful only for a particular team or deployment | Move to targeted or advisory policy | Preserve the relevant project's coverage and document activation |
+| Existing analyzer catches the same defects more accurately | Delegate in that environment | Compare timing and paths, including standalone and offline users |
+| Representative exposure, no demonstrated benefit and a cheaper alternative | Deprecate, then retire after review | Document replacement, exceptions and fallback; test consumer migration |
+| No eligible sites or missing inputs | Defer the decision | [Find a different corpus](benchmarking.md#finding-a-corpus) or restore coverage |
+
+For example, one analyzer can report both a debugger import and its call. Do not credit it with preventing two incidents. Conversely, a standalone preflight may find the same problem earlier than a required build. Record that timing benefit separately from unique coverage. See the [transfer probe](rule-transfer.md).
+
+Before removal, inventory policy overrides, suppressions, dashboards, fixtures, downstream rule packs and baseline entries using the old ID. Publish the replacement or explain the loss. Compare full scans under both policies, inspect additions and removals, and preserve the previous configuration for rollback. Never silently reuse an old ID for a different claim or treat removed diagnostics as [debt repaid](ratcheting.md).

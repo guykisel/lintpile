@@ -99,3 +99,21 @@ To reproduce a single run on a supported Linux installation, use `cargo kani --l
 In [the timed-out CI job](https://github.com/guykisel/lintpile/actions/runs/51469154296/job/159053622581), Kani 0.69.0 with CBMC 6.11.0 reached more than 6,900 symbolic unwinding steps in the first harness. The input string has seven bytes. A concrete offset is clamped to its length and can move back at most three bytes to a UTF-8 boundary. The log shows symbolic expansion, not a runtime hang or a failed assertion.
 
 The [line index harness](../crates/lintpile-core/src/diagnostic.rs) uses eight unwind steps for the seven-byte scan and final condition. It retains a symbolic `usize` and checks unwinding assertions. Verify with `cargo kani --lib -p lintpile-core --harness prove_line_index_never_panics_and_is_one_based --verbose` on Linux. If the bounded run stalls, reduce it to a standalone example and compare the last expanded loop with [Kani issue 5282](https://github.com/model-checking/kani/issues/5282) before filing a new report.
+
+## Autofix techniques
+
+Decide whether to edit independently of whether to report. These are design options, not promises of built-in fixes. Default to guidance when the required evidence is unavailable. A risky but well-defined edit may warrant explicit unsafe opt-in; a broken or ambiguous edit should not be offered at all.
+
+| Technique | Example and implementation | Evidence before offering | Withhold or redirect when |
+| --- | --- | --- | --- |
+| Byte normalization | Insert final LF or remove BOM by exact range | Review byte diff and downstream data consumers. Existing file hygiene fixes are unsafe | Input is unsupported, byte identity matters or unsafe edits were not requested |
+| Local token replacement | Correct a known spelling in a parsed field | Prove the intended field and replacement are unique; preserve quoting and trivia | Same spelling appears in user data or a different dialect |
+| Expression rewrite | Replace a redundant wrapper with its argument | Reparse in context; compare types, precedence, evaluation count and exceptions | Conversion, ownership, overload resolution or side effects could change |
+| Statement deletion | Remove temporary debugging output | Verify the enclosing block stays valid, arguments have no effects and comments survive | Single-statement branch, useful logging or side-effecting argument. Prefer a hint |
+| Paired edits | Change delimiters or update two associated tokens | Emit one group against the original bytes; test an overlap with just one member | Partial application would break the pair; defer a competing group intact |
+| Sorting and deduplication | Canonicalize an explicitly unordered set | Demonstrate permutation and duplicate invariance in the consumer; keep comments attached | Import effects, INI array operators or last-wins precedence matter |
+| Cross-file migration | Rename a task and its XML users or move an asset with its sidecar | Prefer an owning refactor or editor tool with project-wide validation and recovery | Snapshot incomplete or atomic multi-file replacement required. Lintpile writes are per file |
+
+**Verify the refusal path too.** Check original bytes, diagnostic and span; preview with `fix --diff`; compare exact post-edit bytes and consumer behavior; run again for a fixed point. Separately test a quiet control, a reported case with no edit, conflicting groups and an invalid proposal. Distinguish an unsafe edit skipped by policy from a refused plan. Neither should change the affected bytes in isolation. See [fixture companions](rule-authoring.md#structural-example) and [behavior controls](research/autofix-validation.md).
+
+**Rechecked control:** on Windows at `2b78ba8a74914bdc764b19298fb889f075ef43d4` with the debug CLI, start in a temporary workspace with VCS disabled and `token.txt` containing exactly `abc`. `check --no-cache --format agent` reported a final newline insertion at column 4. Default `fix` and `fix --diff --unsafe-fixes` preserved three bytes. `fix --unsafe-fixes` emitted `abc` plus LF and a repeat made no edit. All exited 0. This checks policy and convergence, not preservation of the unchanged consumer's behavior.

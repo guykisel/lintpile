@@ -6,6 +6,8 @@ This document captures key architectural lessons from modern static analysis too
 
 > **Design reference.** The [quality checklist](quality-standards.md) defines current gates. The [roadmap](roadmap.md) separates implemented checks from future work.
 
+For a comparison of ESLint and Ruff with local controls, see the [transfer probe](rule-transfer.md). Choose [independent evidence](rule-validation.md#independent-validation-sources) for the particular claim rather than using another analyzer as a universal reference.
+
 ## 1. Prior Art Synthesis
 
 | Tool | Standout Architectural Ideas | What `lintpile` Adopts |
