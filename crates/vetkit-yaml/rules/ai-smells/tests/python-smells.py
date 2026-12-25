@@ -97,7 +97,7 @@ def run(task, cfg, path):
     raise NotImplementedError("todo")
 
 
-def test_tautology(x):
+def test_tautology(x, it, obj):
     # ruleid: smells/python-tautological-assert
     assert True
     # ruleid: smells/python-tautological-assert
@@ -106,6 +106,26 @@ def test_tautology(x):
     assert x == 42
     # ruleid: smells/python-tautological-assert
     self.assertEqual(x, x)
+    # ruleid: smells/python-tautological-assert
+    assert 42 == 42
+    # ruleid: smells/python-tautological-assert
+    self.assertEqual("same", "same")
+    # ok: smells/python-tautological-assert
+    assert next(it) == next(it)
+    # ok: smells/python-tautological-assert
+    self.assertEqual(next(it), next(it))
+    # ok: smells/python-tautological-assert
+    assert obj.value == obj.value
+    # ok: smells/python-tautological-assert
+    self.assertEqual(obj[0], obj[0])
+    # ok: smells/python-tautological-assert
+    assert f"{next(it)}" == f"{next(it)}"
+    # ok: smells/python-tautological-assert
+    assert float("nan") == float("nan")
+    # ok: smells/python-tautological-assert
+    assert x != x
+    # ok: smells/python-tautological-assert
+    self.assertEqual(x, obj)
 
 
 def copy_items(items):
