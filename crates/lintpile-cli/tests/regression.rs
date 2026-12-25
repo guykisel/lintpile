@@ -828,6 +828,9 @@ mod rule_audit;
 #[path = "regression/pack_policy.rs"]
 mod pack_policy;
 
+#[path = "regression/rule_overrides.rs"]
+mod rule_overrides;
+
 #[cfg(feature = "arch")]
 #[test]
 fn build_cs_boundaries_only_report_live_dependency_literals() {
@@ -976,3 +979,7 @@ mod path_comments;
 
 #[path = "regression/state_keys.rs"]
 mod state_keys;
+
+#[cfg(feature = "arch")]
+#[path = "regression/cargo_alias.rs"]
+mod cargo_alias;
