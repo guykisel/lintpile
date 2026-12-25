@@ -2,10 +2,20 @@
 id: smells/bash-debug-trace
 language: Bash
 severity: warning
-message: Debug shell tracing (`set -x`) left enabled in script
+message: Shell command requests execution tracing (`xtrace`)
 rule:
-  pattern: set -x
+  any:
+    # Match the named option before the generic capture can bind -o to FLAGS.
+    - pattern: set -o xtrace
+    - pattern: set -o xtrace $$$REST
+    - pattern: set $FLAGS
+    - pattern: set $FLAGS $$$REST
+constraints:
+  FLAGS:
+    kind: word
+    # Bash set short options; a trailing -o option letter consumes a name.
+    regex: '^-[abefhkmnptuvxBCEHPT]*x[abefhkmnptuvxBCEHPT]*o?$'
 vetkit:
   tags: [ai-smells, bash, debug]
   hint:
-    message: Remove `set -x` or gate it behind an opt-in debug flag so CI logs do not leak secrets or flood output.
+    message: Remove tracing or gate it behind an opt-in debug flag so CI logs do not leak secrets or flood output.

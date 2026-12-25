@@ -2,12 +2,13 @@
 id: smells/lua-todo-error
 language: Lua
 severity: warning
-message: Unfinished `error("TODO...")` placeholder stub left in Lua code
+message: Lua error string contains a possible placeholder marker
 rule:
   pattern: error($MSG)
 constraints:
   MSG:
-    regex: '(?i)(todo|not implemented|unimplemented)'
+    kind: string
+    regex: '(?i)\b(todo|not implemented|unimplemented)\b'
 vetkit:
   tags: [ai-smells, lua, completeness]
   hint:
