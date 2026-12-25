@@ -919,3 +919,50 @@ fn unreal_placeholder_is_one_smell_only_in_unreal_projects() {
         }
     }
 }
+
+#[test]
+fn deep_header_syntax_keeps_checks_active_at_the_bottom_of_the_tree() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml.smells]\nmax_cognitive_complexity = 2\n",
+    )
+    .unwrap();
+    let path = root.join("table.h");
+    for depth in [1, 6000] {
+        for (expression, expected) in [("a ? b : c", 0), ("a ? b ? 1 : 2 : c", 1)] {
+            let source = format!(
+                "int choose(int a, int b, int c) {{ return {}{expression}{}; }}\n",
+                "(".repeat(depth),
+                ")".repeat(depth)
+            );
+            fs::write(&path, &source).unwrap();
+            let out = run(
+                root,
+                &[
+                    "check",
+                    "table.h",
+                    "--format",
+                    "agent",
+                    "--no-cache",
+                    "--shadow",
+                ],
+                0,
+            );
+            let report: Value = serde_json::from_str(&out).unwrap();
+            let findings = report["findings"].as_array().unwrap();
+            assert_eq!(findings.len(), expected);
+            if expected == 1 {
+                assert_eq!(findings[0]["rule_id"], "smells/cognitive-complexity");
+                assert_eq!(findings[0]["line"], 1);
+                assert_eq!(findings[0]["confidence"], "high");
+                assert!(findings[0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Complexity 3 "));
+            }
+            assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+        }
+    }
+}

@@ -165,10 +165,8 @@ pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
 fn node_has_error(
     node: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
 ) -> bool {
-    if node.is_error() || node.is_missing() {
-        return true;
-    }
-    node.children().any(|c| node_has_error(&c))
+    node.dfs()
+        .any(|child| child.is_error() || child.is_missing())
 }
 
 /// Declarative structural rule engine powered by `ast-grep-core` + `ast-grep-config` + `tree-sitter`,

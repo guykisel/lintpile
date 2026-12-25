@@ -196,11 +196,14 @@ pub fn check_cst_smells(
     if !cfg.enabled {
         return;
     }
-    let root = grep.root();
-    walk_cst(ctx, &root, cfg, diags);
+    // Generated headers can produce very deep trees even with flat-looking
+    // source. Use ast-grep's cursor, not one Rust call frame per syntax node.
+    for node in grep.root().dfs() {
+        check_node(ctx, &node, cfg, diags);
+    }
 }
 
-fn walk_cst(
+fn check_node(
     ctx: &FileContext,
     node: &Node<'_, StrDoc<SupportLang>>,
     cfg: &StructuralSmellsConfig,
@@ -211,7 +214,7 @@ fn walk_cst(
 
     // 1. Cognitive Complexity on functions / methods
     if is_function_node(kind_str) {
-        let score = compute_cognitive_complexity(node, 0);
+        let score = compute_cognitive_complexity(node);
         if score > cfg.max_cognitive_complexity {
             let range = node.range();
             let span = Span::new(range.start, range.end.min(range.start + 60));
@@ -314,7 +317,6 @@ fn walk_cst(
         if let Some((name, span)) = function_name(&child) {
             names.entry(name).or_insert(span);
         }
-        walk_cst(ctx, &child, cfg, diags);
     }
     if names.len() > 1 {
         check_similar_names(ctx, &names, diags);
@@ -408,54 +410,56 @@ fn is_chained_else_if(node: &Node<'_, StrDoc<SupportLang>>) -> bool {
 }
 
 /// Computes Sonar-style nesting-weighted Cognitive Complexity for a function AST subtree.
-fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>, nesting: usize) -> usize {
+fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     let mut score = 0usize;
-    for child in node.children() {
-        let kind = child.kind();
-        let k: &str = &kind;
-        // Skip nested inner function definitions (counted independently)
-        if is_function_node(k) {
-            continue;
-        }
-        match k {
-            "if_statement"
-            | "if_expression"
-            | "for_statement"
-            | "for_expression"
-            | "for_in_statement"
-            | "foreach_statement"
-            | "while_statement"
-            | "while_expression"
-            | "loop_expression"
-            | "do_statement"
-            | "switch_statement"
-            | "switch_expression"
-            | "match_expression"
-            | "catch_clause"
-            | "except_clause"
-            | "conditional_expression"
-            | "ternary_expression" => {
-                score += 1 + nesting;
-                score += compute_cognitive_complexity(&child, nesting + 1);
+    let mut pending = vec![(node.clone(), 0)];
+    while let Some((parent, nesting)) = pending.pop() {
+        for child in parent.children() {
+            let kind = child.kind();
+            let k: &str = &kind;
+            // Skip nested inner function definitions (counted independently)
+            if is_function_node(k) {
+                continue;
             }
-            "else_clause" | "elif_clause" => {
-                score += 1;
-                score += compute_cognitive_complexity(&child, nesting);
-            }
-            "binary_expression" | "boolean_operator" => {
-                let txt = child.text();
-                if txt.contains("&&")
-                    || txt.contains("||")
-                    || txt.contains(" and ")
-                    || txt.contains(" or ")
-                {
-                    score += 1;
+            let child_nesting = match k {
+                "if_statement"
+                | "if_expression"
+                | "for_statement"
+                | "for_expression"
+                | "for_in_statement"
+                | "foreach_statement"
+                | "while_statement"
+                | "while_expression"
+                | "loop_expression"
+                | "do_statement"
+                | "switch_statement"
+                | "switch_expression"
+                | "match_expression"
+                | "catch_clause"
+                | "except_clause"
+                | "conditional_expression"
+                | "ternary_expression" => {
+                    score += 1 + nesting;
+                    nesting + 1
                 }
-                score += compute_cognitive_complexity(&child, nesting);
-            }
-            _ => {
-                score += compute_cognitive_complexity(&child, nesting);
-            }
+                "else_clause" | "elif_clause" => {
+                    score += 1;
+                    nesting
+                }
+                "binary_expression" | "boolean_operator" => {
+                    let txt = child.text();
+                    if txt.contains("&&")
+                        || txt.contains("||")
+                        || txt.contains(" and ")
+                        || txt.contains(" or ")
+                    {
+                        score += 1;
+                    }
+                    nesting
+                }
+                _ => nesting,
+            };
+            pending.push((child, child_nesting));
         }
     }
     score
@@ -485,18 +489,17 @@ fn collect_string_comparisons_in_chain(
     node: &Node<'_, StrDoc<SupportLang>>,
     out: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
-    // Inspect condition expression if present
-    if let Some(cond) = node.field("condition") {
-        extract_eq_string(&cond, out);
-    }
-    for child in node.children() {
-        let k = child.kind();
-        match k.as_ref() {
-            "elif_clause" | "else_clause" | "if_statement" | "if_expression" => {
-                collect_string_comparisons_in_chain(&child, out);
-            }
-            _ => {}
+    let mut pending = vec![node.clone()];
+    while let Some(branch) = pending.pop() {
+        if let Some(cond) = branch.field("condition") {
+            extract_eq_string(&cond, out);
         }
+        pending.extend(branch.children().filter(|child| {
+            matches!(
+                child.kind().as_ref(),
+                "elif_clause" | "else_clause" | "if_statement" | "if_expression"
+            )
+        }));
     }
 }
 
