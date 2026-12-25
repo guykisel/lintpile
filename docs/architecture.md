@@ -56,7 +56,8 @@ The configuration directory is the project root. Without configuration use the c
 
 - VCS selection follows CLI override, workspace setting, then the closest marker walking upward. At equal depth Lore wins over Git, then Perforce. Git worktree files count. Perforce accepts a [P4CONFIG filename](https://help.perforce.com/helix-core/server-apps/cmdref/current/Content/CmdRef/P4CONFIG.html), `.p4config` or `p4config.txt`. A nonempty `P4CLIENT` is the last fallback before filesystem mode. Discovery works offline.
 - A single root [Unreal descriptor](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Projects/FProjectDescriptor) supplies a numeric engine association and top-level target platforms. An empty association permits the source engine's `Engine/Build/Build.version` up to a Git or conventional Perforce root. Plugin allowlists do not define the game's platform list. An empty list means no explicit project list. Multiple descriptors, custom associations and unreadable files produce context warnings.
-- Unity uses the numeric portion of `m_EditorVersion` in `ProjectSettings/ProjectVersion.txt`. Godot uses the first numeric feature in the standard `project.godot` feature array. This describes the project's compatibility declaration. Format version alone is insufficient.
+- Unity rule gates compare the numeric release for both `m_EditorVersion` in `ProjectSettings/ProjectVersion.txt` and explicit `[targets]` values. Use one to three decimal components or a full editor version such as `2022.3.5f1`. A channel (`a`, `b`, `f` or `p`) must follow the patch number and have a decimal revision. Unsupported versions do not activate Unity-gated rules. An explicit value still takes precedence over detection.
+- Godot uses the first numeric feature in the standard `project.godot` feature array. This describes the project's compatibility declaration. Format version alone is insufficient.
 - Descriptor reads are limited to 1 MiB each. Only missing targets are inferred. Explicit keys win case-insensitively. Set `detect_targets = false` under `[workspace]` to rely on configured targets. Corpus scans infer each target separately while retaining repository policy. Staged checks use working-tree project settings, like the rest of the policy.
 
 ## Boundaries
@@ -86,3 +87,20 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Rule and fixture review | [Audit](../crates/lintpile-smells/src/audit.rs), [fixture runner](../crates/lintpile-engine/src/rule_tests.rs) | Inline fixtures exercise file rules. Use workspace tests for joins and CLI tests for selection or writes |
 
 If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.
+
+## Source import boundaries
+
+`[[linters.arch.forbidden_imports]]` defaults to `mode = "literal"`: the
+first substring per pattern on each non-comment line, including strings and
+longer names. Use `mode = "rust-path"` for Rust API boundaries (see
+`lintpile.toml`). Use `::`-separated components such as `std::fs`, without
+spaces or wildcards. The mode only applies to `.rs` files under the configured
+`files` and `exclude` globs. It matches written prefixes of imports, types and
+qualified references, not `std::fsExtra` or `other::std::fs`. In
+`use std::{fs, io}` the span is `fs`; `use std::fs::{read, write}` has one
+shared forbidden prefix. Independent references on a line report separately.
+
+Unlike compiler-based Clippy disallowed method/type checks, this policy runs
+before compilation and can flag the import itself. It does not resolve renamed
+crates, local shadowing or aliases at use sites, expand macros or evaluate
+`cfg`. A match is evidence about spelling, not a resolved dependency edge.

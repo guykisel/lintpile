@@ -677,6 +677,7 @@ dependencies = [
  "lintpile-vcs",
  "serde",
  "serde_json",
+ "strsim",
  "toml",
 ]
 
@@ -694,6 +695,7 @@ dependencies = [
  "toml",
  "tree-sitter",
  "tree-sitter-c-sharp",
+ "tree-sitter-rust",
 ]
 
 [[package]]
