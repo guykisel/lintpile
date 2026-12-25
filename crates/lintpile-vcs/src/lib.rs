@@ -211,6 +211,7 @@ impl VcsProvider for GitProvider {
             ChangeScope::Staged => collect(&[
                 "diff",
                 "--cached",
+                "--ignore-submodules=none",
                 "--name-only",
                 "-z",
                 "--diff-filter=ACMR",
