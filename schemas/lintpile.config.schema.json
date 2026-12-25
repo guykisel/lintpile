@@ -371,6 +371,14 @@
         "message": {
           "type": "string"
         },
+        "mode": {
+          "default": "literal",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ImportMode"
+            }
+          ]
+        },
         "name": {
           "default": null,
           "type": [
@@ -386,6 +394,24 @@
         }
       },
       "additionalProperties": false
+    },
+    "ImportMode": {
+      "oneOf": [
+        {
+          "description": "Match literal substrings on non-comment lines (the compatibility default).",
+          "type": "string",
+          "enum": [
+            "literal"
+          ]
+        },
+        {
+          "description": "Match exact path components in Rust imports and qualified references.",
+          "type": "string",
+          "enum": [
+            "rust-path"
+          ]
+        }
+      ]
     },
     "LineEndingStyle": {
       "type": "string",

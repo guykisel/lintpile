@@ -1,12 +1,13 @@
 mod build_cs;
+mod rust_path;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Linter, LintpileConfig, Location, RuleCategory,
-    RuleMetadata, Severity, Span, WorkspaceContext,
+    Confidence, Diagnostic, FileContext, Hint, ImportMode, Linter, LintpileConfig, Location,
+    RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
 };
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -74,7 +75,7 @@ impl Linter for ArchLinter {
         let normalized = path.as_str().replace('\\', "/");
         cfg.forbidden_imports
             .iter()
-            .any(|rule| path_matches(&normalized, &rule.files, &rule.exclude))
+            .any(|rule| applies(&normalized, rule))
     }
 
     fn name(&self) -> &str {
@@ -102,7 +103,6 @@ impl Linter for ArchLinter {
             arch_meta(
                 RULE_FORBIDDEN_IMPORT,
                 "Forbid disallowed API or module imports in scoped paths",
-                // lintpile-ignore-next-line[arch/forbidden-import]: rule description string
                 "Enforces path-scoped API boundaries configured in `[[linters.arch.forbidden_imports]]` (e.g. keeping rule crates pure without direct `std::fs`).",
                 Severity::Error,
                 Confidence::High,
@@ -140,19 +140,28 @@ impl Linter for ArchLinter {
         let matching_rules: Vec<_> = cfg
             .forbidden_imports
             .iter()
-            .filter(|rule| path_matches(&norm_path, &rule.files, &rule.exclude))
+            .filter(|rule| applies(&norm_path, rule))
             .collect();
         if matching_rules.is_empty() {
             return Vec::new();
         }
 
         let mut diags = Vec::new();
+        let (literal, paths): (Vec<_>, Vec<_>) = matching_rules
+            .into_iter()
+            .partition(|r| r.mode == ImportMode::Literal);
+        if !paths.is_empty() {
+            rust_path::check(ctx, text, &paths, &mut diags);
+        }
+        if literal.is_empty() {
+            return diags;
+        }
         let mut offset = 0usize;
-        // lintpile-ignore-next-line[project/physical-line-syntax]: Legacy literal import policy; syntax migration tracked in #324.
+        // lintpile-ignore-next-line[project/physical-line-syntax]: Literal mode explicitly matches once per non-comment line.
         for raw_line in text.split_inclusive('\n') {
             let line = raw_line.trim_end_matches(['\r', '\n']);
             if !is_comment_line(line) {
-                scan_line_forbidden_imports(ctx, line, offset, &matching_rules, &mut diags);
+                scan_line_forbidden_imports(ctx, line, offset, &literal, &mut diags);
             }
             offset += raw_line.len();
         }
@@ -217,24 +226,41 @@ fn scan_line_forbidden_imports(
                 continue;
             };
             let span = Span::new(offset + pos, offset + pos + pat.len());
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-            let mut diag = Diagnostic::new(
-                RULE_FORBIDDEN_IMPORT,
-                LINTER_NAME,
-                Severity::Error,
-                format!("{} (matched `{pat}`)", rule.message),
-                loc,
-            )
-            .with_category(RuleCategory::Architecture)
-            .with_confidence(Confidence::High)
-            .with_context_fingerprint(line);
-            if let Some(hint_msg) = &rule.hint {
-                diag = diag.with_hint(Hint::new(hint_msg.clone()));
-            }
-            diags.push(diag);
+            diags.push(import_diagnostic(ctx, rule, pat, span, line));
         }
     }
+}
+
+fn applies(path: &str, rule: &lintpile_core::ForbiddenImportRule) -> bool {
+    (rule.mode == ImportMode::Literal
+        || camino::Utf8Path::new(path)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("rs")))
+        && path_matches(path, &rule.files, &rule.exclude)
+}
+
+fn import_diagnostic(
+    ctx: &FileContext,
+    rule: &lintpile_core::ForbiddenImportRule,
+    pat: &str,
+    span: Span,
+    context: &str,
+) -> Diagnostic {
+    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let mut diag = Diagnostic::new(
+        RULE_FORBIDDEN_IMPORT,
+        LINTER_NAME,
+        Severity::Error,
+        format!("{} (matched `{pat}`)", rule.message),
+        loc,
+    )
+    .with_category(RuleCategory::Architecture)
+    .with_confidence(Confidence::High)
+    .with_context_fingerprint(context);
+    if let Some(hint_msg) = &rule.hint {
+        diag = diag.with_hint(Hint::new(hint_msg.clone()));
+    }
+    diag
 }
 
 fn check_dependency_boundaries(
@@ -792,17 +818,15 @@ public class MyGameRuntime : ModuleRules {
             .arch
             .forbidden_imports
             .push(ForbiddenImportRule {
+                mode: ImportMode::Literal,
                 name: Some("no-direct-fs".into()),
                 files: vec!["crates/lintpile-files/src/**".into()],
                 exclude: vec![],
-                // lintpile-ignore-next-line[arch/forbidden-import]: unit test fixture
                 patterns: vec!["std::fs".into()],
-                // lintpile-ignore-next-line[arch/forbidden-import]: unit test fixture
                 message: "Rule crates must not call std::fs directly".into(),
                 hint: Some("Use FileContext or WorkspaceContext.fs instead.".into()),
             });
 
-        // lintpile-ignore-next-line[arch/forbidden-import]: unit test fixture
         let src = b"// docs mention std::fs\nfn bad() { let _ = std::fs::read(\"x\"); }\n";
         let ctx = FileContext::from_bytes(
             Utf8PathBuf::from("crates/lintpile-files/src/lib.rs"),
