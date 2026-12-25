@@ -7,8 +7,10 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import tomllib
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -120,6 +122,26 @@ def inventory(target, compiler):
     return bom, notices
 
 
+def publish(archive, sidecars, dist):
+    # Keep the archive at its previous name until the last replace. Roll back
+    # metadata on ordinary errors; this isn't a multi-file crash transaction.
+    with ExitStack() as rollback:
+        for source in sidecars:
+            dest = dist / source.name
+            if dest.is_symlink():
+                raise ValueError(f"Refusing to replace release metadata symlink: {dest}")
+            if dest.exists():
+                backup = source.with_suffix(".bak")
+                shutil.copy2(dest, backup)
+                source.replace(dest)
+                rollback.callback(backup.replace, dest)
+            else:
+                source.replace(dest)
+                rollback.callback(dest.unlink)
+        archive.replace(dist / archive.name)
+        rollback.pop_all()
+
+
 def package(tag, dist):
     version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"][
         "version"
@@ -131,7 +153,10 @@ def package(tag, dist):
     binary = "lintpile.exe" if "windows" in target else "lintpile"
     bom, notices = inventory(target, compiler)
     dist.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
+    # Keep the smoke workspace independent of the checkout, but prepare the
+    # deliverables on the destination filesystem for same-volume replacement.
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=dist) as pending:
+        out = Path(pending)
         stage = Path(tmp) / base
         stage.mkdir()
         shutil.copy2(Path("target/release") / binary, stage)
@@ -149,8 +174,20 @@ def package(tag, dist):
         (stage / "THIRD-PARTY-NOTICES.txt").write_text(
             notices + "\n", encoding="utf-8", newline="\n"
         )
+        windows = "windows" in target
+        if windows:
+            # ZIP stores local calendar fields, not the UTC year of the mtime.
+            for member in (stage, *stage.iterdir()):
+                try:
+                    year = time.localtime(member.stat().st_mtime).tm_year
+                except (ValueError, OverflowError, OSError) as exc:
+                    raise ValueError(f"{member.name}: cannot determine ZIP timestamp") from exc
+                if not 1980 <= year <= 2107:
+                    raise ValueError(
+                        f"{member.name}: local year {year} outside ZIP range 1980-2107"
+                    )
         archive = shutil.make_archive(
-            str(dist / base), "zip" if "windows" in target else "gztar", root_dir=tmp, base_dir=base
+            str(out / base), "zip" if windows else "gztar", root_dir=tmp, base_dir=base
         )
         test = Path(tmp) / "smoke"
         if archive.endswith(".zip"):
@@ -172,10 +209,17 @@ def package(tag, dist):
             raise ValueError("Dry run modified the fixture")
         fixture.write_bytes(b"hello\n")
         output(exe, "check", "--no-cache", "example.txt", cwd=work)
+        inventory_path = out / f"{base}.cdx.json"
+        write_json(inventory_path, bom)
+        sidecars = [inventory_path]
         if target == "x86_64-unknown-linux-gnu":
-            write_json(dist / f"lintpile-{tag}-rules.json", rules)
-        write_json(dist / f"{base}.cdx.json", bom)
-        print(f"{archive}: {len(rules)} rules, {len(bom['components'])} dependencies")
+            catalog = out / f"lintpile-{tag}-rules.json"
+            write_json(catalog, rules)
+            sidecars.append(catalog)
+        publish(Path(archive), sidecars, dist)
+        print(
+            f"{dist / Path(archive).name}: {len(rules)} rules, {len(bom['components'])} dependencies"
+        )
 
 
 def write_json(path, data):
