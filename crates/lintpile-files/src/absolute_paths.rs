@@ -109,11 +109,20 @@ fn windows_path_end(line: &str, i: usize) -> Option<usize> {
         && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
     {
         let rest = &line[i + 3..];
-        if rest
-            .get(.."Program Files".len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Program Files"))
-        {
-            return Some(scan_path_end(line, i));
+        // Consume the longest known root before scanning the rest of the path:
+        // spaces and ')' are normally terminators, including in the (x86) suffix.
+        for root in ["Program Files (x86)", "Program Files"] {
+            if rest
+                .get(..root.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(root))
+            {
+                let end = i + 3 + root.len();
+                return match line[end..].chars().next() {
+                    Some('/' | '\\') => Some(scan_path_end(line, end)),
+                    Some(ch) if !is_path_end(ch) => None,
+                    _ => Some(end),
+                };
+            }
         }
         if rest.get(.."Users/".len()).is_some_and(|prefix| {
             prefix.eq_ignore_ascii_case("Users/") || prefix.eq_ignore_ascii_case("Users\\")
@@ -128,10 +137,14 @@ fn windows_path_end(line: &str, i: usize) -> Option<usize> {
     None
 }
 
+fn is_path_end(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '>' | ',' | ';')
+}
+
 fn scan_path_end(line: &str, start: usize) -> usize {
     let mut end = start;
     for (idx, ch) in line[start..].char_indices() {
-        if ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '>' | ',' | ';') {
+        if is_path_end(ch) {
             break;
         }
         end = start + idx + ch.len_utf8();
@@ -144,6 +157,45 @@ mod tests {
     use super::*;
     use crate::{tests::ctx_from, FilesLinter};
     use lintpile_core::{Confidence, Linter, LintpileConfig};
+
+    #[test]
+    fn program_files_spans_include_the_root_and_suffix() {
+        for path in [
+            "C:/Program Files/Engine",
+            r"D:\Program Files (x86)\SDK\bin",
+            "e:/PROGRAM FILES (X86)/工具",
+            r"C:\Program Files",
+            "C:/Program Files (x86)",
+        ] {
+            let text = format!("[工具]\r\nsdk=\"{path}\"; next\r\n");
+            let ctx = ctx_from("config.ini", text.as_bytes());
+            let mut hits = Vec::new();
+            check_absolute_paths(&ctx, &mut hits);
+            assert_eq!(hits.len(), 1);
+            let hit = &hits[0];
+            let span = hit.location.span.unwrap();
+            assert_eq!(&text[span.start..span.end], path);
+            assert_eq!(
+                hit.message,
+                format!("hardcoded machine-specific absolute path `{path}`")
+            );
+            assert!(hit.fix.is_none());
+        }
+    }
+
+    #[test]
+    fn program_files_lookalikes_do_not_mask_later_paths() {
+        for path in [
+            "C:/Program FilesBackup",
+            r"D:\Program Files-old\sdk",
+            "C:/Program Files工具",
+        ] {
+            assert_eq!(find_machine_absolute_path(path), None);
+            let line = format!("{path}, C:/Users/player/game");
+            let (start, end) = find_machine_absolute_path(&line).unwrap();
+            assert_eq!(&line[start..end], "C:/Users/player/game");
+        }
+    }
 
     #[test]
     fn home_prefixes_are_not_user_paths() {
