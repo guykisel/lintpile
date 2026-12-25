@@ -22,10 +22,26 @@ language: Cpp
 severity: warning
 message: Assertion repeats the same name or literal
 rule:
+  kind: call_expression
   any:
-    - pattern: EXPECT_EQ($X, $X)
-    - pattern: ASSERT_EQ($X, $X)
-    - pattern: CHECK($X == $X)
+    - all:
+        - has:
+            field: function
+            regex: '^(EXPECT_EQ|ASSERT_EQ)$'
+        - has:
+            field: arguments
+            pattern:
+              context: 'F($X, $X)'
+              selector: argument_list
+    - all:
+        - has:
+            field: function
+            regex: '^CHECK$'
+        - has:
+            field: arguments
+            pattern:
+              context: 'F($X == $X)'
+              selector: argument_list
 constraints:
   X:
     any:

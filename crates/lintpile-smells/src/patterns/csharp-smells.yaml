@@ -64,10 +64,36 @@ language: CSharp
 severity: warning
 message: Assertion uses literal true or repeats the same name or literal
 rule:
+  kind: invocation_expression
   any:
-    - pattern: Assert.True(true)
-    - pattern: Assert.Equal($X, $X)
-    - pattern: Assert.AreEqual($X, $X)
+    - all:
+        - has:
+            field: function
+            pattern: Assert.True
+        - has:
+            field: arguments
+            pattern:
+              context: 'F(true);'
+              selector: argument_list
+    - matches: equal
+    - matches: are-equal
+utils:
+  equal:
+    has:
+      field: function
+      pattern: Assert.Equal
+    matches: same-arguments
+  are-equal:
+    has:
+      field: function
+      pattern: Assert.AreEqual
+    matches: same-arguments
+  same-arguments:
+    has:
+      field: arguments
+      pattern:
+        context: 'F($X, $X);'
+        selector: argument_list
 constraints:
   X:
     kind: argument

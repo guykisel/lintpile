@@ -301,6 +301,27 @@ fn valid_edit_range(span: lintpile_core::Span, len: usize, text: Option<&str>) -
         && text.is_none_or(|s| s.get(span.start..span.end).is_some())
 }
 
+/// Compare the spliced bytes of a validated, sorted group without copying the file.
+fn preserves_bytes(original: &[u8], group: &[TextEdit]) -> bool {
+    let Some(first) = group.first() else {
+        return true;
+    };
+    let mut remaining = &original[first.span.start..];
+    let mut cursor = first.span.start;
+    for edit in group {
+        let gap = &original[cursor..edit.span.start];
+        let Some(rest) = remaining
+            .strip_prefix(gap)
+            .and_then(|bytes| bytes.strip_prefix(edit.replacement.as_bytes()))
+        else {
+            return false;
+        };
+        remaining = rest;
+        cursor = edit.span.end;
+    }
+    remaining.len() == original.len() - cursor
+}
+
 /// Reject malformed groups. Defer a whole competing fix to the next pass.
 fn select_groups(
     ctx: &FileContext,
@@ -332,6 +353,10 @@ fn select_groups(
                 "Edits within a single fix overlap",
             );
             return None;
+        }
+        // A no-op must not defer a real fix and then end the pass as converged.
+        if preserves_bytes(&ctx.bytes, &group) {
+            continue;
         }
         if group.iter().any(|e| {
             let span = e.span;
@@ -389,6 +414,22 @@ mod proptests {
             span: Span::new(a.min(b), a.max(b)),
             replacement: repl,
         })
+    }
+
+    #[test]
+    fn only_byte_changing_groups_reserve_spans() {
+        let ctx = FileContext::from_bytes("x".into(), "x".into(), b"abcd".to_vec());
+        let edit = |a, b, text: &str| TextEdit {
+            span: Span::new(a, b),
+            replacement: text.into(),
+        };
+        let real = vec![edit(0, 1, "X")];
+        // Even a deletion and reinsertion can leave the whole group unchanged.
+        let same = vec![edit(0, 1, ""), edit(1, 1, "a")];
+        assert_eq!(select_groups(&ctx, [same, real.clone()]).unwrap(), real);
+        let mixed = vec![edit(0, 1, "a"), edit(3, 4, "Y")];
+        assert_eq!(select_groups(&ctx, [mixed.clone(), real]).unwrap(), mixed);
+        assert!(select_groups(&ctx, [vec![edit(0, 2, "ab"), edit(1, 2, "b")]]).is_none());
     }
 
     #[test]
@@ -489,6 +530,7 @@ mod proptests {
                 DEFAULT_MAX_FIX_PASSES,
             );
             prop_assert!(second.converged);
+            prop_assert_eq!(second.passes, 0);
             prop_assert_eq!(second.edits_applied, 0);
             prop_assert_eq!(second.final_bytes, first.final_bytes);
         }

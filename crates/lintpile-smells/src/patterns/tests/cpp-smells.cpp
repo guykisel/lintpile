@@ -35,3 +35,10 @@ void test_tautology(int x) {
     // ok: smells/cpp-tautological-assert
     CHECK(x == y);
 }
+
+void TestLayouts() {
+    // ruleid: smells/cpp-tautological-assert
+    EXPECT_EQ /*gap*/ (n, n);
+    // ok: smells/cpp-tautological-assert
+    EXPECT_NE /*gap*/ (n, n);
+}

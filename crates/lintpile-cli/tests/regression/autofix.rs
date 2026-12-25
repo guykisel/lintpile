@@ -134,6 +134,43 @@ fn unsafe_preview_needs_explicit_opt_in() {
 }
 
 #[test]
+fn satisfied_normalization_does_not_block_a_competing_fix() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let src = root.join("main.py");
+    let args = ["fix", "--format", "agent", "main.py"];
+    // Same final bytes, but only actual normalization should cost an extra pass.
+    for (input, a, b, passes) in [
+        ("report(1)\n", "report", "other", 1),
+        ("report(1)\n", "other", "report", 1),
+        ("report( 1 )\n", "report", "other", 2),
+    ] {
+        let first = rule("a", "report($A)", &format!("{a}($A)"));
+        let second = rule("b", "report($A)", &format!("{b}($A)"));
+        fs::write(
+            root.join("rules/test.yaml"),
+            format!("{first}---\n{second}"),
+        )
+        .unwrap();
+        fs::write(&src, input).unwrap();
+        let check: Value =
+            serde_json::from_str(&run(root, &["check", "--format", "agent", "main.py"], 1))
+                .unwrap();
+        assert_eq!(check["findings"].as_array().unwrap().len(), 2);
+        assert_eq!(fs::read(&src).unwrap(), input.as_bytes());
+        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        assert_eq!(fs::read(&src).unwrap(), b"other(1)\n");
+        assert_eq!(report["files"][0]["passes"], passes);
+        assert_eq!(report["notices"].as_array().unwrap().len(), passes - 1);
+        let again: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        assert_eq!(again["summary"]["edits"], 0);
+        assert_eq!(again["files"], serde_json::json!([]));
+        assert_eq!(fs::read(&src).unwrap(), b"other(1)\n");
+    }
+}
+
+#[test]
 fn oscillation_and_syntax_errors_never_reach_disk() {
     let dir = project();
     let root = dir.path();
