@@ -1,5 +1,7 @@
 # Lintpile
 
+**Help people discover in seconds what they would otherwise discover in minutes, hours or days.**
+
 [Documentation](https://guykisel.github.io/lintpile/) · [Rule catalog](https://guykisel.github.io/lintpile/#rules) · [Releases](https://github.com/guykisel/lintpile/releases)
 
 Lintpile focuses on checks that existing tools miss, including problems that span languages, assets and build systems. See the [project principles](docs/principles.md) for how we choose and design checks.
