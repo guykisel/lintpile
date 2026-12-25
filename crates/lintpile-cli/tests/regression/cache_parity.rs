@@ -131,3 +131,70 @@ fn unreal_assertion_layout_survives_discovery_and_cache() {
     assert_eq!(hits, check());
     assert_eq!(fs::read(file).unwrap(), source.as_bytes());
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn text_spans_select_complete_characters_across_packs() {
+    let dir = super::project();
+    let root = dir.path();
+    fs::write(root.join("lintpile.toml"), "[targets]\nunreal='5.5'\n[linters.yaml.smells]\nmax_class_methods=1\nmax_cognitive_complexity=1\n").unwrap();
+    for ch in ['x', 'é', '界', '🎮'] {
+        let cases = [
+            (
+                "class.py",
+                "class C: #",
+                "    def a(self): pass\n    def b(self): pass",
+                "smells/god-class",
+            ),
+            (
+                "function.py",
+                "def f(): #",
+                "    if a:\n        if b: pass",
+                "smells/cognitive-complexity",
+            ),
+            (
+                "branch.py",
+                "if k == 'a': #",
+                "    pass\nelif k == 'b': pass\nelif k == 'c': pass\nelif k == 'd': pass",
+                "smells/stringly-typed-branching",
+            ),
+        ];
+        for (file, header, body, _) in cases {
+            fs::write(root.join(file), format!("{header:.<59}{ch}\n{body}\n")).unwrap();
+        }
+        fs::write(
+            root.join("broken.xml"),
+            format!("<BuildGraph Name={ch} />\n"),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let report = super::run(root, &["check", "--format", "json", "--shadow"], 0);
+            let parsed: Value = serde_json::from_str(&report).unwrap();
+            let hits = parsed["diagnostics"].as_array().unwrap();
+            let mut expected = std::collections::BTreeSet::from([
+                "class.py",
+                "function.py",
+                "branch.py",
+                "broken.xml",
+            ]);
+            for hit in hits {
+                let loc = &hit["location"];
+                let file = loc["path"].as_str().unwrap();
+                assert!(expected.remove(file), "unexpected or duplicate: {hit}");
+                let text = fs::read_to_string(root.join(file)).unwrap();
+                let span: lintpile_core::Span =
+                    serde_json::from_value(loc["span"].clone()).unwrap();
+                let snippet = text.get(span.start..span.end).expect("valid UTF-8 range");
+                if file == "broken.xml" {
+                    assert_eq!(hit["rule_id"], "unreal/buildgraph-xml-error");
+                    assert_eq!(snippet, ch.to_string());
+                } else {
+                    let (_, _, _, rule) = cases.iter().find(|case| case.0 == file).unwrap();
+                    assert_eq!(hit["rule_id"], *rule);
+                    assert_eq!(snippet, &text[..if ch.is_ascii() { 60 } else { 59 }]);
+                }
+            }
+            assert!(expected.is_empty(), "missing: {expected:?}");
+        }
+    }
+}
