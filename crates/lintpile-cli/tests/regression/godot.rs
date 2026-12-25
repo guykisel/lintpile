@@ -178,3 +178,68 @@ fn godot_skips_incomplete_inputs() {
     .unwrap();
     assert_eq!(findings(root, &["menu.tscn"]), Vec::<Value>::new());
 }
+
+const CHILDREN: &str = r#"[gd_scene load_steps=3 format=3]
+[ext_resource type="Script" path="res://receiver.gd" id="1"]
+[ext_resource type="Script" path="res://child.gd" id="2"]
+[node name="Menu" type="Control"]
+script = ExtResource("1")
+[node name="Pause" type="Button" parent="."]
+[node name="Left" type="Control" parent="."]
+[node name="Panel" type="Control" parent="Left"]
+script = ExtResource("1")
+[node name="Right" type="Control" parent="."]
+[node name="Panel" type="Control" parent="Right"]
+script = ExtResource("2")
+[connection signal="pressed" from="Pause" to="Left/Panel" method="_on_pause_pressed"]
+[connection signal="pressed" from="Pause" to="Right/Panel" method="_on_pause_pressed"]
+[connection signal="toggled" from="Pause" to="Right/Panel" method="_on_pause_toggled"]
+"#;
+
+#[test]
+fn godot_uses_the_full_destination_not_the_leaf_or_scene_root() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let scene = root.join("menu.tscn");
+    fs::write(&scene, CHILDREN).unwrap();
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    fs::write(root.join("child.gd"), SCRIPT).unwrap();
+    let hits = findings(root, &["--no-cache"]);
+    assert_eq!(hits.len(), 1);
+    let hit = &hits[0];
+    assert_eq!(hit["related"][0]["location"]["path"], "child.gd");
+    assert_eq!(
+        hit["location"]["span"]["start"],
+        CHILDREN.rfind("_on_pause_pressed").unwrap()
+    );
+    assert!(hit["message"].as_str().unwrap().contains("Right/Panel"));
+    assert_eq!(findings(root, &["child.gd"]), hits);
+    assert_eq!(findings(root, &["receiver.gd"]), Vec::<Value>::new());
+    assert_eq!(findings(root, &[]), hits);
+    // Sharing the script must not collapse two distinct receivers. A root
+    // without a script is still a valid origin for local NodePaths.
+    let shared = CHILDREN
+        .replacen("script = ExtResource(\"1\")", "", 1)
+        .replace("script = ExtResource(\"1\")", "script = ExtResource(\"2\")");
+    fs::write(&scene, shared).unwrap();
+    let both = findings(root, &["child.gd"]);
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0]["fingerprint"], both[1]["fingerprint"]);
+    for other in [
+        CHILDREN.replace("to=\"Right/Panel\"", "to=\"Right\""),
+        CHILDREN.replace("to=\"Right/Panel\"", "to=\"Panel\""),
+        CHILDREN.replace(
+            "name=\"Right\" type=\"Control\"",
+            "name=\"Right\" instance=ExtResource(\"3\")",
+        ),
+        CHILDREN.replace("parent=\"Right\"", "parent=\"Left\""),
+        CHILDREN.replace("script = ExtResource(\"2\")", "script = SubResource(\"2\")"),
+    ] {
+        fs::write(&scene, &other).unwrap();
+        assert!(findings(root, &[]).is_empty(), "{other}");
+    }
+    fs::write(&scene, CHILDREN).unwrap();
+    fs::write(root.join("child.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+}

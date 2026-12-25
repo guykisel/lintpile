@@ -73,14 +73,23 @@ lintpile:
 id: smells/ts-tautological-assert
 language: TypeScript
 severity: warning
-message: Tautological test expectation compares an expression to itself
+message: Assertion repeats the same name or literal
 rule:
   any:
     - pattern: expect($X).toBe($X)
     - pattern: expect($X).toEqual($X)
+constraints:
+  X:
+    any:
+      - kind: 'identifier'
+      - kind: 'number'
+      - kind: 'string'
+      - kind: 'true'
+      - kind: 'false'
+      - kind: 'null'
 lintpile:
   category: smell
-  confidence: high
+  confidence: medium
   triggers: ["expect"]
   tags: [ai-smells, typescript, testing, tautology]
   hint:

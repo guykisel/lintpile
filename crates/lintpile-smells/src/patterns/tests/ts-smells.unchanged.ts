@@ -40,6 +40,18 @@ function run(fn: () => void) {
   expect(true).toBe(true);
   // ruleid: smells/ts-tautological-assert
   expect(res).toEqual(res);
+  // ruleid: smells/ts-tautological-assert
+  expect(42).toEqual(42);
+  // ok: smells/ts-tautological-assert
+  expect(cache.get()).toBe(cache.get());
+  // ok: smells/ts-tautological-assert
+  expect(next()).toEqual(next());
+  // ok: smells/ts-tautological-assert
+  expect(obj.value).toBe(obj.value);
+  // ok: smells/ts-tautological-assert
+  expect(items[0]).toBe(items[0]);
+  // ok: smells/ts-tautological-assert
+  expect(a).toBe(b);
 }
 
 function custom(console: Logger) {
