@@ -1,0 +1,180 @@
+use super::{fs, init_git, project, run, Path, Value};
+
+const RULE: &str = "godot/missing-signal-handler";
+const SCENE: &str = r#"[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="res://receiver.gd" id="1"]
+[node name="Menu" type="Control"]
+script = ExtResource("1")
+[node name="Pause" type="Button" parent="."]
+text = "Café
+[connection signal=\"pressed\" from=\"Pause\" to=\".\" method=\"_on_fake\"]"
+[connection signal="pressed" from="Pause" to="." method="_on_pause_pressed"]
+[connection signal="toggled" from="Pause" to="." method="_on_pause_toggled"]
+[connection signal="pressed" from="Pause" to="." method="hide"]
+"#;
+const SCRIPT: &str = "extends Control\nfunc _on_pause_toggled(on):\n    visible = on\n";
+const HANDLER: &str = "func _on_pause_pressed():\n    hide()\n";
+
+fn setup(root: &Path) {
+    fs::write(
+        root.join("project.godot"),
+        "config_version=5\nconfig/features=PackedStringArray(\"4.3\")\n",
+    )
+    .expect("write fixture");
+    fs::write(root.join("menu.tscn"), SCENE).expect("write fixture");
+    fs::write(root.join("receiver.gd"), SCRIPT).expect("write fixture");
+    fs::write(
+        root.join("unrelated.gd"),
+        format!("extends Control\n{HANDLER}"),
+    )
+    .expect("write fixture");
+}
+
+fn findings(root: &Path, args: &[&str]) -> Vec<Value> {
+    let mut cmd = vec!["check", "--shadow", "--format", "json"];
+    cmd.extend_from_slice(args);
+    let report: Value = serde_json::from_str(&run(root, &cmd, 0)).expect("diagnostic report");
+    report["diagnostics"]
+        .as_array()
+        .expect("diagnostic report")
+        .iter()
+        .filter(|d| d["rule_id"] == RULE)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn godot_stale_binding_tracks_the_receiver_across_scopes() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let hits = findings(root, &["--no-cache"]);
+    assert_eq!(hits.len(), 1);
+    let hit = &hits[0];
+    assert_eq!(hit["confidence"], "medium");
+    assert_eq!(hit["severity"], "warning");
+    assert_eq!(hit["location"]["path"], "menu.tscn");
+    let start = SCENE.find("_on_pause_pressed").unwrap();
+    assert_eq!(
+        hit["location"]["span"],
+        serde_json::json!({"start":start,"end":start+"_on_pause_pressed".len()})
+    );
+    assert_eq!(hit["related"][0]["location"]["path"], "receiver.gd");
+    assert!(hit["fix"].is_null());
+    for args in [&[][..], &[], &["receiver.gd"], &["menu.tscn"]] {
+        assert_eq!(findings(root, args), hits);
+    }
+    let receiver = root.join("receiver.gd");
+    fs::write(&receiver, format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    // A comment can hide a stale handler under this deliberately lexical check.
+    fs::write(
+        &receiver,
+        format!("{SCRIPT}# _on_pause_pressed was removed\n"),
+    )
+    .unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    fs::write(&receiver, format!("{SCRIPT}{HANDLER}")).unwrap();
+    let git = init_git(root);
+    git(&[
+        "add",
+        "lintpile.toml",
+        "project.godot",
+        "receiver.gd",
+        "menu.tscn",
+    ]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    fs::write(
+        &receiver,
+        format!("{SCRIPT}{HANDLER}").replace("pause_pressed", "pause_clicked"),
+    )
+    .unwrap();
+    git(&["add", "receiver.gd"]);
+    fs::write(&receiver, format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &["--staged"]).len(), 1);
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+}
+
+#[test]
+fn godot_requires_resolved_script_and_plain_root() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let scene = root.join("menu.tscn");
+    let script = root.join("receiver.gd");
+    for other in [
+        SCENE.replace("to=\".\"", "to=\"Pause\""),
+        SCENE.replace("type=\"Control\"", "instance=ExtResource(\"2\")"),
+        SCENE.replace("receiver.gd", "missing.gd"),
+        SCENE.replace("receiver.gd", "receiver.cs"),
+        SCENE.replace("receiver.gd", "../receiver.gd"),
+        SCENE.replace("method=\"_on_pause_pressed\"", "method=\"show\""),
+        SCENE.replace("format=3", "format=2"),
+    ] {
+        fs::write(&scene, &other).unwrap();
+        assert!(findings(root, &[]).is_empty(), "{other}");
+    }
+    fs::write(&scene, SCENE).unwrap();
+    for other in [
+        "extends UserMenu\n",
+        "extends \"res://base.gd\"\n",
+        "extends Control\nfunc _ready():\n    set_script(null)\n",
+    ] {
+        fs::write(&script, other).unwrap();
+        assert!(findings(root, &[]).is_empty(), "{other}");
+    }
+    fs::write(&script, SCRIPT).unwrap();
+    let with_uid = SCENE.replace("path=", "uid=\"uid://abc\" path=");
+    fs::write(&scene, &with_uid).unwrap();
+    let sidecar = root.join("receiver.gd.uid");
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    fs::write(&sidecar, "uid://other\n").unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    fs::write(&sidecar, "uid://abc\n").unwrap();
+    let full = findings(root, &[]);
+    assert_eq!(full.len(), 1);
+    assert_eq!(findings(root, &["receiver.gd.uid"]), full);
+    fs::write(
+        root.join("project.godot"),
+        "config/features=PackedStringArray(\"3.5\")\n",
+    )
+    .unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+}
+
+#[test]
+fn godot_skips_incomplete_inputs() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let script = root.join("receiver.gd");
+    for byte in [0, 255] {
+        let mut bytes = SCRIPT.as_bytes().to_vec();
+        bytes.push(byte);
+        fs::write(&script, bytes).unwrap();
+        assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    }
+    fs::write(&script, SCRIPT).unwrap();
+    fs::create_dir(root.join("nested")).unwrap();
+    let nested = root.join("nested/project.godot");
+    fs::write(&nested, "config_version=5\n").unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    fs::remove_file(&nested).unwrap();
+    assert_eq!(findings(root, &[]).len(), 1);
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nexclude=['receiver.gd']\n",
+    )
+    .unwrap();
+    assert_eq!(findings(root, &["menu.tscn"]), Vec::<Value>::new());
+}

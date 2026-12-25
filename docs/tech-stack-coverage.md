@@ -50,9 +50,33 @@ Unreal is a multi-language, multi-format ecosystem. Covering C++ alone misses ma
 
 | Sub-area | File / format | Current Lintpile coverage | Status | Key gaps / opportunities |
 | --- | --- | --- | --- | --- |
-| **Project metadata & sidecars** | `project.godot`, `*.uid` | Generic `files` only (corpus: `godot-platformer`, 3D kinematic character) | Corpus-only | Duplicate/missing UIDs, export settings hygiene |
-| **GDScript** | `*.gd` | Generic `files` only | Not covered | CST/syntax support, `class_name` dependency graph, Godot 3→4 migration checks |
-| **Scenes & resources** | `*.tscn`, `*.tres` | Generic `files` only | Not covered | Broken `ext_resource` paths/UIDs, circular scene instancing |
+| **Project metadata & sidecars** | `project.godot`, `*.uid` | Detect target; compare script UID when resolving a signal receiver | Partial | Duplicate/missing UIDs, export settings hygiene |
+| **GDScript** | `*.gd` | Check direct script for missing handler names | Partial | CST/syntax support, `class_name` dependency graph, Godot 3→4 migration checks |
+| **Scenes & resources** | `*.tscn`, `*.tres` | [Root signal connections](../crates/lintpile-smells/src/godot.rs) in text scenes | Partial | Broken `ext_resource` paths/UIDs, circular scene instancing |
+
+### Missing signal handlers
+
+Run `lintpile check` at the Godot 4 project root with the `yaml` feature or use
+`lintpile-smells`. `godot/missing-signal-handler` points to the method in a
+format-3 `.tscn` and links the receiver. For example, a button might still
+connect `pressed` to `_on_pause_pressed` after a switch to `toggled`. Check
+both signals in the editor before reconnecting or removing anything. The rule
+never changes the scene.
+
+The warning is evidence of a missing **name**, not a simulation of dispatch.
+It checks simple editor-written connections to `.` with ASCII `_on_` names,
+a plain root and a `res://` external script starting with `extends Node`,
+`Node2D`, `Node3D` or `Control`. A script resource UID needs a matching
+`.gd.uid`. Even a comment mentioning the name can hide a stale connection.
+Script replacement elsewhere can invalidate the inference. Use editor and
+runtime checks for inherited scenes, other receivers, C#, binds, payloads,
+custom bases and dynamic behavior.
+
+Keep the descriptor, scene, script and sidecar in scope. The graph revisits
+unchanged scenes on script edits, including in the Git index. Missing inputs,
+multiple visible project roots and unsupported forms can yield no warning;
+source coverage does not measure how many connections were resolved.
+See the [offline controls](../crates/lintpile-cli/tests/regression/godot.rs).
 
 ## Languages and toolchains
 
