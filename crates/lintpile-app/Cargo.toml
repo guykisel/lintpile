@@ -13,6 +13,7 @@ camino.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+strsim.workspace = true
 toml.workspace = true
 lintpile-core.workspace = true
 lintpile-engine.workspace = true

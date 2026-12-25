@@ -233,6 +233,40 @@ fn cargo_aliases_cannot_hide_boundary_edges() {
 }
 
 #[test]
+fn unknown_names_are_advisory_errors_not_redirects() {
+    let dir = project();
+    let root = dir.path();
+    let error = |args: &[&str]| {
+        let output = command(root).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.stdout, [] as [u8; 0]);
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let message = error(&["explain", "files/no-bmo", "--format", "json"]);
+    assert!(
+        message.contains("unknown rule `files/no-bmo`; related name: `files/no-bom`"),
+        "{message}"
+    );
+    assert!(!error(&["explain", "other/no-bom"]).contains("related name"));
+    let exact = run(root, &["explain", "files/no-bom", "--format", "json"], 0);
+    assert_eq!(
+        serde_json::from_str::<Value>(&exact).unwrap()["id"],
+        "files/no-bom"
+    );
+
+    fs::write(
+        root.join("cases.toml"),
+        "[[targets]]\nname='defold'\nkind='local'\npath='missing'\n",
+    )
+    .unwrap();
+    let message = error(&["corpus", "--manifest", "cases.toml", "--only", "deflod"]);
+    assert!(
+        message.contains("unknown corpus target deflod; related name: `defold`"),
+        "{message}"
+    );
+}
+
+#[test]
 fn corpus_controls_reject_missing_findings_unknown_rules_and_incomplete_inputs() {
     let dir = project();
     let root = dir.path();
