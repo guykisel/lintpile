@@ -103,6 +103,8 @@ Lintpile is available under the [MIT License](LICENSE-MIT) or [Apache License 2.
 - [Check C# and Python projects for personal data in telemetry](docs/telemetry-research.md#checking-game-telemetry-for-personal-data)
 - [Studio extension design](docs/studio-extensions.md) and [shared framework decisions](docs/decisions.md)
 - [Development checks](docs/development.md) and [rule authoring](docs/rule-authoring.md)
+- [Failure catalog and investigation workflow](docs/failure-catalog.md) and [transferring rules between stacks](docs/rule-transfer.md)
+- [Analysis techniques registry](docs/analysis-techniques.md) and [tech stacks and coverage matrix](docs/tech-stack-coverage.md)
 - [Quality standards](docs/quality-standards.md) and [benchmarking](docs/benchmarking.md)
 - [Dogfood rule research and counterexamples](docs/dogfood-research.md)
 - [Known-problem corpus](docs/benchmarking.md#known-problem-corpus) with upstream fixtures, paired exercises and solutions, and Unreal project source

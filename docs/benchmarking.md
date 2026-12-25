@@ -2,6 +2,21 @@
 
 `mise run corpus` scans Lintpile plus installed Lyra targets. The [manifest](../corpus/manifest.toml) pins ripgrep. Selecting it fetches source into the configured corpus cache. Keep snapshots and traces outside analyzed roots.
 
+## Finding a corpus
+
+Pick a unit of exposure before searching: calls in Tick, assembly edges or package headers of a particular version, not just repositories. Start with the [stack map](tech-stack-coverage.md). Match the evidence to the question:
+
+| Question | Where to look | Reject or supplement when... |
+| --- | --- | --- |
+| Can it catch a known defect? | Upstream analyzer regression fixtures, issue-linked bug/fix revisions, starter/solution pairs in the [problem corpus](#known-problem-corpus) | An upstream label tests a different contract. Read the example and record an independent expectation |
+| Will ordinary use be noisy? | [Source samples](#source-samples), downstream applications and libraries with the relevant API, including a non-engine sibling | All hits come from one copied tutorial, generated file or test suite |
+| Does the reader handle the format? | [Versioned game samples](#games-and-content-libraries), conformance suites, exporters and malformed fixtures | A project version substitutes for the asset's actual writer version, or files are LFS pointers |
+| Can it prove a cross-file fact? | A complete small project plus a trusted export from the same target and invocation | Missing dependencies, submodules or generated inputs could explain a missing edge |
+
+For a new source, search by API spelling, file path or failure message in upstream tests and fixes. Check a few actual sites before downloading a large tree. Add a contrasting project or version and reserve a separate project or later revision for evaluation before tuning. Avoid forks and near-duplicates across that split.
+
+Review license, access, storage cost and configuration first. Keep sample code inert and private inputs local. For repeat use, record URL, immutable revision, sparse paths, versions, exclusions and expected opportunities. Follow [source pins](../corpus/sources.toml) and [problem expectations](../corpus/problems.toml) for their different roles. Keep one-off exploration out of required suites. Recheck identities before refreshing any pin.
+
 ## Scan any Git repository
 
 From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
@@ -144,6 +159,20 @@ mise exec -- cargo run --release --locked -p lintpile-cli -- corpus --only ripgr
 ```
 
 The runner performs a dry-run fix pass. Snapshots include counts by rule and severity, elapsed time and convergence. Comparison prints the total diagnostic delta. Review individual findings separately. A flat total can conceal both additions and removals.
+
+## Evaluate a rule on a corpus
+
+For a clean, standalone pinned Git checkout, use [evaluate-corpus](corpus-evaluation.md) to compare full diagnostic records. Separate [linter code from labeled challenges](linter-corpus.md) and [replay upstream fixes](upstream-replay.md) when validating the labels.
+
+1. Use the matching setup and smoke commands above. For example, `mise run corpus-problems` checks the pinned expectations, not whether every hit is justified. Identify the exact sample root from its manifest.
+2. From that same trusted sample root run each separately built binary by absolute path with `check --no-cache --format agent`. Save stdout to separate files **outside** the root. Record exit codes, `context`, effective policy, rule origins, binary revisions and sample pin. Ensure both binaries load the intended rules rather than the same overriding directory. Run a [positive control](rule-validation.md) separately under equivalent settings.
+3. Check selected inputs, eligible sites per project/version, skipped files, source coverage and parser failures first. Mark missing or incomparable evidence separately. A zero-hit run with no eligible sites is not a clean control.
+4. Compare findings as a multiset by sample, rule, relative path and span. Inspect moves, duplicates, severity, messages and edits separately. Review additions **and removals**, then sample unchanged hits and eligible non-hits. See [revision comparison](rule-testing-strategy.md#compare-analyzer-revisions).
+5. Label each reviewed site justified, false alarm, missed defect, correct silence or uncertain. Report sample selection and unresolved counts by group. Precision is justified hits divided by classified hits. Recall needs independently known positives, including misses. Do not extrapolate from deliberately selected regressions to ordinary projects.
+
+**Example (illustrative):** two versions each flag ten sites. One real defect disappears and one demo log appears. The count delta is zero, but the change introduced both a miss and a false alarm. Keep both examples as fixtures before revising the matcher.
+
+Report: `pins and scope | eligible / skipped | added / removed / retained | reviewed labels and unknowns | cost | decision and next test`. Keep raw paths and snippets private. Update expected counts only after explaining the changes.
 
 ## Time a full scan
 

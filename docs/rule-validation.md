@@ -4,6 +4,21 @@ Follow the [rule priorities](principles.md#prioritize-gaps-in-coverage) when sel
 
 Start with an observable claim. For example, a Python debugger rule should identify calls to the builtin and leave comments, strings, methods and unrelated local bindings alone. Distinguish syntactic resemblance from resolved identity.
 
+## Match verification to the analysis
+
+Use the [technique registry](analysis-techniques.md) to identify the assumption most likely to fail. Write the expected result before running the rule. Separate a known negative from an input that cannot be evaluated.
+
+| Claim | Positive and near miss | Independent check or stress case |
+| --- | --- | --- |
+| Syntax or binding | Direct call versus a shadowed name | Compare language symbol tables. Remove each alternative or guard in a disposable copy; a specific assertion should fail |
+| Numeric or version boundary | Just over versus exactly at the threshold | Vary units, exponent and suffix. Test an unresolved variable separately |
+| Graph or join | Cycle versus chain with one edge removed | Hand-enumerate edges in a tiny workspace. Edit only an unchanged neighbor between scans and compare full, scoped and warm results |
+| Path or lifecycle | Leak on early return versus cleanup on every exit | Trace each branch, then add a loop, exception or ownership transfer |
+| Format reader | Corrupt offset versus valid alternate layout | Compare with the producer's export. Truncate at field boundaries; unsupported input must not count as a valid parse |
+| Heuristic | Accidental duplication versus intentional repetition | Blind-review a held-out project; record disagreements and usefulness separately from match correctness |
+
+For YAML use [inline fixtures](rule-authoring.md), `mise run lint-rules` and `mise run test-rules`. For workspace claims use native memory-filesystem tests. Replay routing and policy through the CLI. Check ID, multiplicity, span, confidence and proposed edit, not just exit status. Retain minimized regressions and [evaluate on a corpus](benchmarking.md#evaluate-a-rule-on-a-corpus) before making prevalence claims.
+
 ## Choose evidence by failure mode
 
 | Risk | Experiment | Acceptance evidence |
@@ -29,7 +44,7 @@ For a formal check, state a precise property and input domain. Examples include 
 
 ## Finding valuable sibling rules
 
-Compare related failure modes before adding a rule. In an isolated check, global console logging was flagged in both JavaScript and TypeScript. With a local constant named `console`, only TypeScript reported it. With a function parameter named `console`, both reported it. Each language received the same three source fragments. These examples justify reviewing scope handling before adding another logging rule. They give no estimate of prevalence.
+The earlier console example is superseded by the [JS and TS transfer probe](rule-transfer.md#javascript-and-typescript). Both now exclude a local constant and a simple parameter. Both still report a destructured parameter. Matching results across languages are not independent proof of correctness.
 
 ## Worked example
 
@@ -57,3 +72,40 @@ def f(breakpoint):
 Remove the `global` line and the call closes over the parameter. Python 3.12 [symtable](https://docs.python.org/3.12/library/symtable.html) classifies the inner reference as free without the declaration and explicitly global with it. It classifies a direct assignment in the function as local, including assignments after a call. The parameter alone was already quiet before [#189](https://github.com/guykisel/lintpile/issues/189); the direct assignment and nested global cases were not handled correctly.
 
 The [structural rule](../crates/lintpile-smells/src/patterns/python-smells.yaml) checks parameters and direct function-body assignments and stops looking outward at a direct global declaration. It does not resolve module bindings or prove the callee is the builtin. A conditional assignment inside `if` still produces a finding despite its local classification. Track broader binding evidence in [#76](https://github.com/guykisel/lintpile/issues/76). These targeted probes do not estimate population accuracy.
+
+## Independent validation sources
+
+Choose a reference that can contradict the implementation. A second script reading the same extracted edges only tests graph logic; it cannot find omitted edges. Record the version, options, target, input identities, observable property and known blind spots. Use synthetic projects when execution is needed. Keep untrusted corpora inert.
+
+| Claim | Independent evidence | Compare | What it cannot establish |
+| --- | --- | --- | --- |
+| Python binding | [Language rules](https://docs.python.org/3.12/reference/executionmodel.html#resolution-of-names) and CPython `symtable` | Local, free and global references at the failing scope | Runtime monkey-patching or actual call frequency |
+| Debug or logging call | [Ruff and ESLint comparison](rule-transfer.md) plus a controlled receiver | Statement, resolved reference and call separately | Another linter's policy is not ground truth |
+| Active Unreal task and dependencies | Matching UAT [graph listing, preprocessed XML and schema](https://dev.epicgames.com/documentation/en-us/unreal-engine/how-to-use-buildgraph-for-unreal-engine) | Same options and assemblies; compare selected nodes, required edges and task attributes separately | Successful execution or access to all studio tasks |
+| Package references and cook | [Asset Registry export and cook result](unreal-cook-research.md) for the exact content revision | Resolve mount points and distinguish reference kinds and target | A header import is not necessarily a runtime load or cook failure |
+| Unity asset identity | [Unity metadata contract](https://docs.unity3d.com/6000.0/Documentation/Manual/AssetMetadata.html) and editor inventory before/after a move | Asset and sidecar GUID pairs, including package roots | A missing local file alone cannot prove a broken project |
+| Module boundary | Build-system projection such as `cargo metadata --format-version 1 --locked --offline` on a trusted prepared workspace | Compare resolved package IDs, edge kinds, target and features, not manifest spelling | Offline dependency failure gives no negative evidence; build graphs differ from source imports |
+| Binary offset or format version | Independently encoded boundary bytes and a known-good producer or format reader | Field values, byte offsets, rejection class and version | An implementation and fixture generator sharing the same layout can both be wrong |
+| Safe transformation | [Trusted consumer tests](quality-standards.md#what-qualifies-as-safe) before and after | Exact bytes, parse, evaluation order, output, exceptions and second pass | A successful parse or compilation alone cannot prove equivalence |
+
+If references disagree, reduce to one differing fact. Check versions, effective policy and the unit being counted first. Keep the disagreement visible if the actual consumer cannot be consulted. Do not label it by majority vote.
+
+## Why a rule can be wrong
+
+Classify the first stage that diverged. A false positive makes an unwarranted claim; a false negative misses a known in-scope defect. Keep out-of-scope cases, incomplete inputs, duplicate reports, poor guidance and wrong locations separate from those two labels.
+
+| Failure mechanism | Overreport or apparent miss | Smallest discriminating test |
+| --- | --- | --- |
+| Discovery or activation | Tiled XML routed as TSX; engine rule silent without a target | Hold bytes fixed, change only path or target and inspect `context` and `explain` |
+| Missing evidence | Sparse sample suggests a missing asset; oversized source looks clean | Restore the omitted neighbor or change the read limit; inspect coverage |
+| Candidate filter | Annotation supplies the only trigger, hiding a real miss | Isolate the file, mask directives and bypass the prefilter |
+| Grammar or recovery | Comment or string mistaken for code; valid alternate syntax skipped | Inspect the parsed node and vary only delimiters, version or formatting |
+| Binding and dispatch | Local shadow mistaken for builtin; imported alias missed | Swap a direct use for a parameter, destructuring, alias or overload |
+| Value semantics | Rounded threshold, flags or units change a boundary decision | Test just below, at and above the threshold plus an unknown expression |
+| Execution path | Deferred callback reported as immediate; early return missed | Contrast an invoked lambda with a queued one and trace each exit |
+| Identity and joins | Same basename resolves to the wrong producer; renamed dependency vanishes | Use two targets with identical labels but distinct IDs, then rename only one |
+| Snapshot or cache | Warm scan retains a resolved issue or drops a new one | Compare uncached and warm on identical bytes, then mutate one dependency or override |
+| Reporting or policy | Correct match suppressed, duplicated, misplaced or not blocking | Inspect raw occurrences, spans, suppressions, baseline and enforcement separately |
+| Intent and usefulness | Real log in a tutorial treated as shipping code | Compare demo and release paths and ask who could act on the report |
+
+Retain the minimized pair under the owner's tests when fixing a rule. Record the failure stage, expected result, actual result, confidence and missing evidence with each [reviewed sample](benchmarking.md#evaluate-a-rule-on-a-corpus).

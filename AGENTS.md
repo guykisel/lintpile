@@ -22,6 +22,14 @@ skill loader is required to read them.
   test exact bytes, refusal without modification, and a stable second run.
   Follow the [quality standards](docs/quality-standards.md).
 
+## Investigating a failure
+
+Start from the [failure catalog](docs/failure-catalog.md) for symptoms and counterexamples.
+Find the [stack and coverage gaps](docs/tech-stack-coverage.md), choose a
+[check and technique](docs/analysis-techniques.md), then [challenge the
+claim](docs/rule-validation.md) and [select a corpus](docs/benchmarking.md#finding-a-corpus).
+Check whether an existing analyzer already solves it before adding a rule.
+
 ## Task checklists
 
 - [Discover rules](.agents/skills/lintpile-rule-discovery/SKILL.md),

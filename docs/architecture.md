@@ -60,3 +60,23 @@ See [architecture checks for game projects](architecture-checks.md) for measured
 [Core](../crates/lintpile-core/src/lib.rs) has no Lintpile dependencies. Native pack code reads only the supplied contexts. [YAML loading](../crates/lintpile-smells/src/lib.rs) reads rule definitions at construction. The [engine](../crates/lintpile-engine/src/lib.rs) owns file writes. An optional standalone binary may depend on the app. Check new edges in [workspace policy](../lintpile.toml) and inspect optional, renamed and target-specific dependencies manually.
 
 Fixes are validated per file. See [quality standards](quality-standards.md) for the write contract and [decisions](decisions.md) for design rationale.
+
+## Capability inventory
+
+Use this lookup before designing infrastructure for a [new failure mode](failure-catalog.md). An existing implementation can be an example without being a public API. Keep pack-specific code in its owner.
+
+| Need | Start here | Reuse boundary and check |
+| --- | --- | --- |
+| File bytes, metadata, text or diagnostic coordinates | [`FileContext`, `line_col`, `snippet`](../crates/lintpile-core/src/rule.rs) | Use file-relative byte spans. Test multibyte prefixes and unavailable text rather than assuming UTF-8 |
+| Scope and source eligibility | [`PathFilter` and `ReadOnlyFs`](../crates/lintpile-core/src/fs.rs), `Linter::expects_source` | Tell the engine when missing text matters. Test an oversized candidate and a metadata-only asset |
+| Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | Reuse language routing, target gates and triggers. The parsed tree in this pack is not a workspace symbol index |
+| Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
+| Cross-file lookup | `Linter::check_workspace`, `WorkspaceContext.files`, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
+| Dependency graphs | [`is_workspace_manifest` and architecture extraction](../crates/lintpile-arch/src/lib.rs), [C# module declarations](../crates/lintpile-arch/src/build_cs.rs) | Reuse the approach, not an assumed shared graph. Verify edge direction and unresolved names before cycle detection |
+| Engine formats | [INI](../crates/lintpile-unreal/src/ini.rs), [BuildGraph](../crates/lintpile-unreal/src/buildgraph.rs), [package reader](../crates/lintpile-unreal/src/uasset.rs) | Extend the owning reader. Keep version, activation and partial-read limits visible |
+| Rule identity, confidence and suggestions | [`RuleMetadata` and `Linter`](../crates/lintpile-core/src/rule.rs), [diagnostics](../crates/lintpile-core/src/diagnostic.rs) | Keep stable IDs. Distinguish a human hint from an executable edit. Verify report and suppression behavior |
+| Caching and comparable scans | `Linter::cache_key`, [cache](../crates/lintpile-engine/src/cache.rs), [provenance](../crates/lintpile-engine/src/provenance.rs) | Do not persist new analysis state in a pack. Change policy and dependency bytes independently and compare with an uncached scan |
+| Edits and file replacement | [`accepts_rewrite` contract](../crates/lintpile-core/src/rule.rs), [planning](../crates/lintpile-engine/src/autofix.rs), [writes](../crates/lintpile-engine/src/fix_files.rs) | Emit edits only. The engine handles grouping, convergence and replacement. Test [fix safety](quality-standards.md#autofix-techniques) |
+| Rule and fixture review | [Audit](../crates/lintpile-smells/src/audit.rs), [fixture runner](../crates/lintpile-engine/src/rule_tests.rs) | Inline fixtures exercise file rules. Use workspace tests for joins and CLI tests for selection or writes |
+
+If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.

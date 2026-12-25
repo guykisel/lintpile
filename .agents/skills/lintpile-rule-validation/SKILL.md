@@ -3,6 +3,8 @@ name: lintpile-rule-validation
 description: Challenge Lintpile rules with adversarial fixtures, lookalikes, false positives, missed findings and regression tests. Use for independent validation or a rule quality audit. Pair with lintpile-autofix-review for edits.
 ---
 
+Choose an [independent reference](../../../docs/rule-validation.md#independent-validation-sources) and isolate the [failure mechanism](../../../docs/rule-validation.md#why-a-rule-can-be-wrong) before labeling a mismatch.
+
 Read the [rule validation guide](../../../docs/rule-validation.md) and inspect the real rule, trigger prefilter, target gates and parser selection. Define the behavior and expected evidence before looking at observed results.
 
 - Pair each positive with a near miss that changes one semantic fact. Try both syntax-preserving variations and scope changes. Include expected absences. For a suspected miss, establish that the rule ran on that input.

@@ -3,6 +3,8 @@ name: lintpile-corpus
 description: Use for lintpile corpus regressions, performance measurements, snapshots and diagnostic comparisons.
 ---
 
+Use [corpus selection](../../../docs/benchmarking.md#finding-a-corpus) and the [evaluation checklist](../../../docs/benchmarking.md#evaluate-a-rule-on-a-corpus) for rule evidence. A performance sample may have no eligible sites.
+
 Choose a [dataset](../../../docs/benchmarking.md) that exercises the claim. Use `mise run corpus-problems` for known cases, `corpus-games` for asset types, `corpus-text` for diagnostic coordinates and `corpus-samples` for mixed projects. For quick exploration use `mise run scan-repo owner/repo` and record the resolved revision. Pin the same revision for comparisons.
 
 Check scan coverage against expected files. Compare rule IDs, relative paths and locations. Separate introduced and resolved findings and manually label representative examples. Include clean controls. Record ignored, binary, oversized and unavailable inputs when relevant. Avoid inferring precision from total counts.

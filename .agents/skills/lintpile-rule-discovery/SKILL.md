@@ -3,6 +3,10 @@ name: lintpile-rule-discovery
 description: Inspect existing Lintpile rules for valuable new checks, related language idioms and gaps. Use for rule ideation and prioritization. Use lintpile-rule-validation for a specific rule's correctness.
 ---
 
+Trace a [failure](../../../docs/failure-catalog.md) to its earliest observable cause. Compare [sibling rules](../../../docs/rule-transfer.md) and [review existing coverage](../../../docs/rule-portfolio.md#review-a-deployed-rule) before adding a variant.
+
+Map the [affected stack](../../../docs/tech-stack-coverage.md) and compare [check families and techniques](../../../docs/analysis-techniques.md). Include adjacent producers and consumers, not only the file where the failure appeared.
+
 Start from a rule's failure mode and the action a developer can take. Inspect its implementation, rule metadata, negative fixtures and relevant platform or language versions. Compare sibling rules and competing tools. A missing language variant alone is weak evidence.
 
 For each promising idea, describe the defect, likely frequency, cost, fix or guidance and the evidence needed to recognize it. Check whether an existing rule could cover it with a smaller correction. Reject duplicates, stylistic preferences without project demand and checks whose false positives cannot be distinguished with available evidence.
