@@ -35,18 +35,18 @@ jobs:
         run: cargo test --workspace --locked
       - name: Standalone binary builds
         run: |
-          cargo check --locked -p vetkit-files --features standalone --bin vetkit-files
-          cargo check --locked -p vetkit-arch --features standalone --bin vetkit-arch
-          cargo check --locked -p vetkit-smells --features standalone --bin vetkit-smells
-          cargo check --locked -p vetkit-unreal --features standalone --bin vetkit-unreal
+          cargo check --locked -p lintpile-files --features standalone --bin lintpile-files
+          cargo check --locked -p lintpile-arch --features standalone --bin lintpile-arch
+          cargo check --locked -p lintpile-smells --features standalone --bin lintpile-smells
+          cargo check --locked -p lintpile-unreal --features standalone --bin lintpile-unreal
       - name: Reduced CLI build
-        run: cargo check --locked -p vetkit-cli --no-default-features --features "files,arch"
+        run: cargo check --locked -p lintpile-cli --no-default-features --features "files,arch"
       - name: Inline rule fixture tests
-        run: cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules
+        run: cargo run --quiet --locked -p lintpile-cli -- test-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules
       - name: Rule quality probes
         run: python experiments/rule_quality.py
       - name: Audit rule definitions and fixtures
-        run: cargo run --quiet --locked -p vetkit-cli -- lint-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules
+        run: cargo run --quiet --locked -p lintpile-cli -- lint-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
@@ -63,8 +63,8 @@ jobs:
         run: python -B scripts/integration_release_tag.py
       - name: Check Unicode spans and snippets offline
         run: python -B scripts/check_text.py --smoke
-      - name: Dogfood vetkit on itself
-        run: cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats
+      - name: Dogfood lintpile on itself
+        run: cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats
 
   dependencies:
     runs-on: ubuntu-latest

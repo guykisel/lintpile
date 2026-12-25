@@ -4,7 +4,7 @@ Start with two questions. Can the validator tell whether a BuildGraph node runs?
 
 ## Evidence check
 
-**Reproduced on Windows.** The original revision `5b9bee1` is an ancestor of `0c5df64`. The intervening Perforce change left the YAML and Unreal packs, fixtures and dependency lock unchanged. On that target the four BuildGraph cases and seven C++ probes below produced the same exit codes and matching lines. The Git regression `scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings` also passed. Comparison with Unreal's own preprocessor remains unverified because the probes used only the Vetkit CLI.
+**Reproduced on Windows.** The original revision `5b9bee1` is an ancestor of `0c5df64`. The intervening Perforce change left the YAML and Unreal packs, fixtures and dependency lock unchanged. On that target the four BuildGraph cases and seven C++ probes below produced the same exit codes and matching lines. The Git regression `scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings` also passed. Comparison with Unreal's own preprocessor remains unverified because the probes used only the Lintpile CLI.
 
 ## Establish the active graph
 
@@ -12,7 +12,7 @@ The [inactive node probe](../game-ci-research.md#inactive-node-probe) originally
 
 ## Separate matching from numeric interpretation
 
-On Windows at `5b9bee1`, the debug CLI used ast-grep-config 0.51.4 and tree-sitter-cpp 0.23.4. Set workspace VCS to `none`, disable built-in YAML rules and set `rule_dirs = ["rules"]` under `[linters.yaml]`. Save this rule in that directory and run `vetkit check a.cpp --no-cache --format agent`.
+On Windows at `5b9bee1`, the debug CLI used ast-grep-config 0.51.4 and tree-sitter-cpp 0.23.4. Set workspace VCS to `none`, disable built-in YAML rules and set `rule_dirs = ["rules"]` under `[linters.yaml]`. Save this rule in that directory and run `lintpile check a.cpp --no-cache --format agent`.
 
 ```yaml
 id: demo/sleep
@@ -39,7 +39,7 @@ FPlatformProcess::Sleep(delay);
 
 The contextual pattern reported lines 2–4 and exited 0 under warning policy. Removing the constraint added line 5. A bare `pattern: FPlatformProcess::Sleep($SECONDS)` loaded but matched nothing. See [ast-grep's parsing context](https://ast-grep.github.io/guide/rule-config/atomic-rule.html). In separate trials, `float_literal`, a constraint key of `$SECONDS` and a `gt` predicate each failed to load with exit 2.
 
-The example matches calls in any function. Adding the [existing Tick rule's enclosing scope](../../crates/vetkit-unreal/src/cpp/patterns/unreal-cpp.yaml) excluded a different function and a deferred lambda while retaining an immediately invoked lambda.
+The example matches calls in any function. Adding the [existing Tick rule's enclosing scope](../../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml) excluded a different function and a deferred lambda while retaining an immediately invoked lambda.
 
 For a proposed advisory policy of more than 16 ms, compare a native check with a reusable literal predicate. Define whether the policy compares written decimal values or rounded runtime values. For written values, require findings on `0.020f` and `2e-2f`, keep `0.001f` and `0.016f` quiet and classify `delay` as unknown. Verify spans and leave the call unchanged. A numeric threshold alone cannot justify deleting a wait.
 
@@ -83,7 +83,7 @@ Adding Mythic to a closed enum exposed exactly one missing member in an unchange
 
 ### Reuse and impact
 
-The history probe pins `94d7af4`, before the nested Unreal rules crate. It reads 11 top-level crate manifests once, then measures extraction in memory. The graph contains 26 ordinary dependency edges with a Vetkit name. Replacing the architecture pack's core dependency with the YAML dependency changed exactly one edge pair. Every run checked edge equality against full extraction.
+The history probe pins `94d7af4`, before the nested Unreal rules crate. It reads 11 top-level crate manifests once, then measures extraction in memory. The graph contains 26 ordinary dependency edges with a Lintpile name. Replacing the architecture pack's core dependency with the YAML dependency changed exactly one edge pair. Every run checked edge equality against full extraction.
 
 | Input | Full parse | Empty cache | Primed cache |
 |---|---:|---:|---:|

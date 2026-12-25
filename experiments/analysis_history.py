@@ -21,7 +21,14 @@ def files(rev, *roots):
     return git("ls-tree", "-r", "--name-only", rev, *roots).decode().splitlines()
 
 
-def graph(inputs, cache=None):
+# Resolve package names from the revision being measured, not today's checkout.
+def package_prefix():
+    members = tomllib.loads(git("show", f"{TARGET}:Cargo.toml").decode())["workspace"]["members"]
+    (core,) = [path.split("/")[-1] for path in members if path.endswith("-core")]
+    return core.removesuffix("core")
+
+
+def graph(inputs, prefix, cache=None):
     edges = set()
     for path, raw in inputs.items():
         key = (path, hashlib.sha256(raw).digest()) if cache is not None else None
@@ -30,25 +37,25 @@ def graph(inputs, cache=None):
         else:
             obj = tomllib.loads(raw.decode())
             name = obj["package"]["name"]
-            deps = [d for d in obj.get("dependencies", {}) if d.startswith("vetkit-")]
+            deps = [d for d in obj.get("dependencies", {}) if d.startswith(prefix)]
             if cache is not None:
                 cache[key] = name, deps
         edges.update((name, dep) for dep in deps)
     return edges
 
 
-def compare(inputs, primed):
-    expected = graph(inputs)
+def compare(inputs, primed, prefix):
+    expected = graph(inputs, prefix)
     for label, seed in [("full", None), ("cold", {}), ("primed", primed)]:
         samples = []
         for _ in range(101):
             start = time.perf_counter_ns()
-            actual = graph(inputs, None if seed is None else seed.copy())
+            actual = graph(inputs, prefix, None if seed is None else seed.copy())
             samples.append((time.perf_counter_ns() - start) / 1000)
             if actual != expected:
                 raise ValueError(f"{label} changed dependency edges")
         tracemalloc.start()
-        graph(inputs, None if seed is None else seed.copy())
+        graph(inputs, prefix, None if seed is None else seed.copy())
         peak = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
         times = sorted(samples[1:])
@@ -62,16 +69,17 @@ def compare(inputs, primed):
         )
 
 
-def manifests():
+def manifests(prefix):
     inputs = {
         f: git("show", f"{TARGET}:{f}")
         for f in files(TARGET, "crates")
         if f.endswith("/Cargo.toml") and f.count("/") == 2
     }
     cache = {}
-    edges = graph(inputs, cache)
+    edges = graph(inputs, prefix, cache)
     print("manifests", len(inputs), "edges", len(edges))
-    for start in ("vetkit-core", "vetkit-unreal", "vetkit-arch"):
+    core, unreal, arch = (prefix + suffix for suffix in ("core", "unreal", "arch"))
+    for start in (core, unreal, arch):
         reached = {start}
         while True:
             new = {src for src, dst in edges if dst in reached} - reached
@@ -80,16 +88,15 @@ def manifests():
             reached.update(new)
         print(start, "reverse dependencies", sorted(reached - {start}))
     print("unchanged")
-    compare(inputs, cache)
-    path = "crates/vetkit-arch/Cargo.toml"
-    inputs[path] = inputs[path].replace(b"vetkit-core", b"vetkit-smells")
-    edited = graph(inputs)
-    if edges - edited != {("vetkit-arch", "vetkit-core")} or edited - edges != {
-        ("vetkit-arch", "vetkit-smells")
-    }:
+    compare(inputs, cache, prefix)
+    path = f"crates/{arch}/Cargo.toml"
+    replacement = prefix + "yaml"
+    inputs[path] = inputs[path].replace(core.encode(), replacement.encode())
+    edited = graph(inputs, prefix)
+    if edges - edited != {(arch, core)} or edited - edges != {(arch, replacement)}:
         raise ValueError("expected exactly one replaced edge")
     print("one edit")
-    compare(inputs, cache)
+    compare(inputs, cache, prefix)
 
 
 def functions(rev):
@@ -108,7 +115,7 @@ def functions(rev):
     return result
 
 
-def history():
+def history(prefix):
     if git("rev-parse", "--is-shallow-repository").strip() == b"true":
         raise ValueError("use full history to measure co-changes")
     changes = (
@@ -119,7 +126,11 @@ def history():
     groups = [s.splitlines()[2:] for s in changes]
     small = [g for g in groups if 0 < len(g) <= 20]
     print("first-parent commits", len(groups), "small", len(small))
-    for path in ("crates/vetkit-arch/src/lib.rs", "crates/vetkit-core/src/config.rs", "Cargo.toml"):
+    for path in (
+        f"crates/{prefix}arch/src/lib.rs",
+        f"crates/{prefix}core/src/config.rs",
+        "Cargo.toml",
+    ):
         hits = [g for g in small if path in g]
         print(path, len(hits), Counter(f for g in hits for f in g if f != path).most_common(3))
     before, after = functions(BASE), functions(TARGET)
@@ -144,5 +155,6 @@ def history():
 
 
 if __name__ == "__main__":
-    manifests()
-    history()
+    project_prefix = package_prefix()
+    manifests(project_prefix)
+    history(project_prefix)

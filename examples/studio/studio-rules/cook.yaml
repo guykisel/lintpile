@@ -4,7 +4,7 @@ severity: error
 message: Choose the cook target explicitly so the worker uses the intended platform.
 rule:
   pattern: cook_assets()
-vetkit:
+lintpile:
   category: correctness
   confidence: high
   triggers: ["cook_assets"]

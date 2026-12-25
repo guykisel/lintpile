@@ -1,4 +1,4 @@
-"""Check Vetkit's diagnostic coordinates on inert, JSON-quoted UTF-8 strings."""
+"""Check Lintpile's diagnostic coordinates on inert, JSON-quoted UTF-8 strings."""
 
 import argparse
 import json
@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Run the built-in cases offline")
     args = parser.parse_args()
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    exe = (target / "debug" / ("vetkit.exe" if os.name == "nt" else "vetkit")).resolve()
+    exe = (target / "debug" / ("lintpile.exe" if os.name == "nt" else "lintpile")).resolve()
     if args.smoke:
         groups = {"smoke": ["", "a\né\r\nz", "a🦀b", "e\u0301", "東京", "👩‍💻", "\0", "\t"]}
     else:
@@ -106,9 +106,9 @@ def main():
         pinned = {"blns": 515, "unicode-breaks": 766, "json-strings": 43, "toml-strings": 27}
         if counts != pinned:
             parser.exit(1, f"Unexpected text corpus sizes {counts}, expected {pinned}\n")
-    with TemporaryDirectory(prefix="vetkit text ") as temp:
+    with TemporaryDirectory(prefix="lintpile text ") as temp:
         root = Path(temp)
-        (root / "vetkit.toml").write_bytes(
+        (root / "lintpile.toml").write_bytes(
             b'[workspace]\nvcs = "none"\n[policy]\nshadow = true\n[linters.yaml]\nenabled = false\n'
         )
         for name, cases in groups.items():

@@ -1,4 +1,4 @@
-# Vetkit project principles
+# Lintpile project principles
 
 **Shorten the time between making a change and learning what needs fixing.** Prioritize problems people would otherwise discover late in a slow CI pipeline, during packaging or after delivery. Aim to give useful feedback while the author still has the change in mind.
 
@@ -10,13 +10,13 @@ Use these principles to choose work, design features and review changes. They de
 
 Before relying on a past result, [recheck it against the target revision](research-workflow.md#recheck-earlier-results). Changes to the inputs can invalidate a comparison even when the implementation is unchanged.
 
-For any meaningful change, including configuration, diagnostics and infrastructure, look for comparable tools, packages and standards when practical. Try the closest alternatives on the same representative task. Compare results, setup effort, failure behavior and cost. For example, [actionlint](https://github.com/rhysd/actionlint) integrates ShellCheck for shell scripts embedded in workflows. Consider whether Vetkit can supply the project context and reuse a specialist analyzer.
+For any meaningful change, including configuration, diagnostics and infrastructure, look for comparable tools, packages and standards when practical. Try the closest alternatives on the same representative task. Compare results, setup effort, failure behavior and cost. For example, [actionlint](https://github.com/rhysd/actionlint) integrates ShellCheck for shell scripts embedded in workflows. Consider whether Lintpile can supply the project context and reuse a specialist analyzer.
 
 Decide whether to reuse a package, integrate a tool, adapt an approach or build something specific. Consider maintenance, licensing, portability and offline use. Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
 
 ## Prioritize gaps in coverage
 
-Start with a failure someone can act on. Compare the closest existing tools against a failing example and a similar valid one. Describe what a Vetkit user would learn that they cannot readily learn today.
+Start with a failure someone can act on. Compare the closest existing tools against a failing example and a similar valid one. Describe what a Lintpile user would learn that they cannot readily learn today.
 
 Expand language, domain-specific language (DSL) and domain coverage gradually. Start with a real project and a task someone needs to complete. Reduce the case to a shareable fixture, then check representative projects for missed failures, false positives and the effort needed to act on a finding. Use that evidence to decide where broader support is worthwhile.
 
@@ -67,6 +67,6 @@ Measure time to the first actionable result and total time on representative pro
 
 ## Review a change
 
-When a recommendation establishes a reusable practice, update these principles or the relevant contributor guide in the same change without waiting for a separate documentation request. Explain when the practice applies and why. If Vetkit can detect violations reliably, add a focused rule with positive and negative examples.
+When a recommendation establishes a reusable practice, update these principles or the relevant contributor guide in the same change without waiting for a separate documentation request. Explain when the practice applies and why. If Lintpile can detect violations reliably, add a focused rule with positive and negative examples.
 
 Identify the user benefit, the assumptions the change depends on and a realistic case where those assumptions differ. Test the combinations that could change the result. Document unsupported cases and record lasting trade-offs in [engineering decisions](decisions.md).

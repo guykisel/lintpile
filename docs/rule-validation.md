@@ -21,9 +21,9 @@ For a YAML `any` branch, check whether losing the match breaks a specific assert
 
 ## Static checks and proof boundaries
 
-Rule loading rejects unknown Vetkit metadata fields, duplicate embedded IDs, duplicate IDs within a rule directory and empty literal triggers. Intentional overrides across configured directories remain valid. The fixture runner rejects `ok:` directives with unknown IDs or no following target line. A registered rule can still be inactive for a path or target. Pair each negative with an active positive.
+Rule loading rejects unknown Lintpile metadata fields, duplicate embedded IDs, duplicate IDs within a rule directory and empty literal triggers. Intentional overrides across configured directories remain valid. The fixture runner rejects `ok:` directives with unknown IDs or no following target line. A registered rule can still be inactive for a path or target. Pair each negative with an active positive.
 
-One useful property is that any source matched by a rule must pass its literal prefilter. A false positive in the prefilter costs time. A false negative hides a real finding. The [YAML tests](../crates/vetkit-smells/src/lib.rs) compare complete diagnostics with and without prefilters for 40 isolated debugger examples across JavaScript and TypeScript. They also assert the expected debugger decision independently. Isolation prevents other lines or fixture annotations from supplying the trigger. This finite comparison leaves other syntax and grammars open.
+One useful property is that any source matched by a rule must pass its literal prefilter. A false positive in the prefilter costs time. A false negative hides a real finding. The [YAML tests](../crates/lintpile-smells/src/lib.rs) compare complete diagnostics with and without prefilters for 40 isolated debugger examples across JavaScript and TypeScript. They also assert the expected debugger decision independently. Isolation prevents other lines or fixture annotations from supplying the trigger. This finite comparison leaves other syntax and grammars open.
 
 For a formal check, state a precise property and input domain. Examples include nonoverlapping accepted byte edits, valid UTF-8 splice boundaries and agreement between a simplified decision function and a reference over every allowed input. Use the actual implementation where possible. A proof over a model also needs evidence that the implementation follows that model. Keep [Kani unwinding checks](https://model-checking.github.io/kani/tutorial-loop-unwinding.html) enabled. Report timeouts and unverified assumptions. Matching a syntax tree alone cannot prove runtime name binding or side-effect freedom.
 
@@ -33,7 +33,7 @@ Compare related failure modes before adding a rule. In an isolated check, global
 
 ## Worked example
 
-Using the release CLI on Windows in a temporary project without VCS, write each case to `case.py` with LF. Run `vetkit check case.py --format agent --no-cache`. Compare only `smells/python-breakpoint` and verify the check preserved the input bytes.
+Using the release CLI on Windows in a temporary project without VCS, write each case to `case.py` with LF. Run `lintpile check case.py --format agent --no-cache`. Compare only `smells/python-breakpoint` and verify the check preserved the input bytes.
 
 | Case | Expected | Observed |
 | --- | ---: | ---: |
@@ -54,6 +54,6 @@ def f(breakpoint):
         breakpoint()
 ```
 
-Remove the `global` line and the call closes over the parameter. Python 3.12 [symtable](https://docs.python.org/3.12/library/symtable.html) classifies the inner reference as free without the declaration and explicitly global with it. It classifies a direct assignment in the function as local, including assignments after a call. The parameter alone was already quiet before [#189](https://github.com/guykisel/vetkit/issues/189); the direct assignment and nested global cases were not handled correctly.
+Remove the `global` line and the call closes over the parameter. Python 3.12 [symtable](https://docs.python.org/3.12/library/symtable.html) classifies the inner reference as free without the declaration and explicitly global with it. It classifies a direct assignment in the function as local, including assignments after a call. The parameter alone was already quiet before [#189](https://github.com/guykisel/lintpile/issues/189); the direct assignment and nested global cases were not handled correctly.
 
-The [structural rule](../crates/vetkit-smells/src/patterns/python-smells.yaml) checks parameters and direct function-body assignments and stops looking outward at a direct global declaration. It does not resolve module bindings or prove the callee is the builtin. A conditional assignment inside `if` still produces a finding despite its local classification. Track broader binding evidence in [#76](https://github.com/guykisel/vetkit/issues/76). These targeted probes do not estimate population accuracy.
+The [structural rule](../crates/lintpile-smells/src/patterns/python-smells.yaml) checks parameters and direct function-body assignments and stops looking outward at a direct global declaration. It does not resolve module bindings or prove the callee is the builtin. A conditional assignment inside `if` still produces a finding despite its local classification. Track broader binding evidence in [#76](https://github.com/guykisel/lintpile/issues/76). These targeted probes do not estimate population accuracy.

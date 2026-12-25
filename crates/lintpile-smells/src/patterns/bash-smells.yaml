@@ -1,0 +1,21 @@
+# Declarative YAML rules for Bash / shell build scripts.
+id: smells/bash-debug-trace
+language: Bash
+severity: warning
+message: Shell command requests execution tracing (`xtrace`)
+rule:
+  pattern: set $FLAGS
+constraints:
+  FLAGS:
+    kind: word
+    any:
+      # Bash short options, optionally followed by o and an option name.
+      - regex: '^-[abefhkmnptuvxBCEHPT]*x[abefhkmnptuvxBCEHPT]*o?$'
+      - regex: '^-o$'
+        precedes:
+          kind: word
+          regex: '^xtrace$'
+lintpile:
+  tags: [ai-smells, bash, debug]
+  hint:
+    message: Remove tracing or gate it behind an opt-in debug flag so CI logs do not leak secrets or flood output.

@@ -1,14 +1,14 @@
-# Contributing to Vetkit
+# Contributing to Lintpile
 
 Use the [project principles](docs/principles.md) when proposing, implementing or reviewing changes. Explain the gap you are addressing and which project contexts you tested.
 
-Vetkit is distributed under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at the recipient's option. Submit only material you can contribute under those terms.
+Lintpile is distributed under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at the recipient's option. Submit only material you can contribute under those terms.
 
-Want to try a studio rule first? The [customization walkthrough](docs/customizing-vetkit.md) uses a small Python build helper. You can run it without an engine, a game checkout or a vendor SDK. You can keep the result in your own repository.
+Want to try a studio rule first? The [customization walkthrough](docs/customizing-lintpile.md) uses a small Python build helper. You can run it without an engine, a game checkout or a vendor SDK. You can keep the result in your own repository.
 
 ## Report a problem
 
-For an issue or pull request, include the Vetkit version or revision, OS, invocation, expected result, actual diagnostic and exit code. Supply the smallest example you are free to share. For a game build, include the target, host, engine version and the earliest stage where the failure is observable. For source control, say whether the input is a working copy, staged snapshot or shelf.
+For an issue or pull request, include the Lintpile version or revision, OS, invocation, expected result, actual diagnostic and exit code. Supply the smallest example you are free to share. For a game build, include the target, host, engine version and the earliest stage where the failure is observable. For source control, say whether the input is a working copy, staged snapshot or shelf.
 
 Replace studio identifiers, asset paths, credentials and proprietary material with invented examples. A tiny dependency graph or fictional asset inventory is often enough. Keep private SDK documentation, production traces and complete build logs out of public reports.
 
@@ -21,14 +21,14 @@ Use the [research and evaluation workflow](docs/research-workflow.md) when recom
 3. Follow the [rule guide](docs/rule-authoring.md) and [architecture](docs/architecture.md). Keep default builds independent of studio services. Prefer a small adapter and synthetic fixture when a real engine integration requires licensed tools.
 4. Run the [quality checks](docs/quality-standards.md) and report results and any untested platform assumptions. Include a before-and-after diagnostic when changing the CLI.
 
-See [development checks and architecture](docs/development.md) for local verification and [extension options](docs/extending-vetkit.md) for downstream integrations.
+See [development checks and architecture](docs/development.md) for local verification and [extension options](docs/extending-lintpile.md) for downstream integrations.
 
 ## Choosing and testing tools
 
 Before adding automation, check whether a maintained tool already covers the job.
-Document any gaps in the pull request and keep custom code focused on Vetkit's requirements.
+Document any gaps in the pull request and keep custom code focused on Lintpile's requirements.
 
-- Implement functionality that ships to Vetkit users in Rust.
+- Implement functionality that ships to Lintpile users in Rust.
 - Use Python 3.11+ and the standard library for repository automation in `scripts/`.
   Keep platform-specific wrappers small and put disposable research in `experiments/`.
 - Require regression tests for automation that can merge, publish, overwrite or delete.

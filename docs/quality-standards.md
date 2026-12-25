@@ -34,13 +34,13 @@ Start with the question the rule must answer and the bytes it can afford to read
 | [Winnow](https://docs.rs/winnow/latest/winnow/) | A grammar benefits from composing parsers over a mutable input stream. | Parse a tagged sequence with contextual errors. Compare the same malformed fixture with nom before adopting either. |
 | [Capstone](https://docs.rs/capstone/latest/capstone/) | The rule specifically depends on decoded CPU instructions. | Supply the architecture, mode and code bytes separately. A container reader alone is sufficient for metadata checks. |
 
-These examples guide selection. They do not imply Vetkit ships every tool. Compare candidates on the same valid, truncated and oversized inputs. Check diagnostics, bytes read and allocations before claiming an advantage in speed or memory use.
+These examples guide selection. They do not imply Lintpile ships every tool. Compare candidates on the same valid, truncated and oversized inputs. Check diagnostics, bytes read and allocations before claiming an advantage in speed or memory use.
 
 ## Parsing versioned files
 
-The [Unreal reader](../crates/vetkit-unreal/src/uasset.rs) uses `binrw` for fixed-width imports while checking counts, offsets and string lengths itself. Validate lengths before allocating and preserve the field name in truncation errors.
+The [Unreal reader](../crates/lintpile-unreal/src/uasset.rs) uses `binrw` for fixed-width imports while checking counts, offsets and string lengths itself. Validate lengths before allocating and preserve the field name in truncation errors.
 
-Name each version threshold for the feature it introduces. Keep open-ended wire versions numeric and use enums for known layout choices. The [repository rule](../crates/vetkit-cli/rules/project/version-threshold.yaml) flags direct comparisons such as `file_version_ue5 >= 1016`. Use `file_version_ue5 >= UE5_PACKAGE_SAVED_HASH` so readers can see why the branch exists.
+Name each version threshold for the feature it introduces. Keep open-ended wire versions numeric and use enums for known layout choices. The [repository rule](../crates/lintpile-cli/rules/project/version-threshold.yaml) flags direct comparisons such as `file_version_ue5 >= 1016`. Use `file_version_ue5 >= UE5_PACKAGE_SAVED_HASH` so readers can see why the branch exists.
 
 Keep boundary cases independent of the parser. Pair literal versions with expected layouts on both sides of each change. A writer can simplify fixture construction, but retain independently encoded bytes to catch errors shared by a reader and writer.
 
@@ -48,7 +48,7 @@ Keep boundary cases independent of the parser. Pair literal versions with expect
 
 A safe rewrite preserves semantics, comments and literal data. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
 
-The [executable Rust fixtures](../crates/vetkit-cli/tests/regression/behavior.rs) compile and run controlled programs before and after a CLI fix during workspace tests. One fixture requires an actual transformation and compares output including evaluation count. Another checks unchanged consumers of embedded bytes. Its unsafe control must break a fixed-size array and change a string comparison even when compilation succeeds. Add similar controls for each new class of behavior-sensitive rewrite. Keep external fixtures and corpus code inert. Ordinary checks, fixes and rule fixture tests never invoke this harness.
+The [executable Rust fixtures](../crates/lintpile-cli/tests/regression/behavior.rs) compile and run controlled programs before and after a CLI fix during workspace tests. One fixture requires an actual transformation and compares output including evaluation count. Another checks unchanged consumers of embedded bytes. Its unsafe control must break a fixed-size array and change a string comparison even when compilation succeeds. Add similar controls for each new class of behavior-sensitive rewrite. Keep external fixtures and corpus code inert. Ordinary checks, fixes and rule fixture tests never invoke this harness.
 
 File-local checks cannot determine how other programs consume a path. All file hygiene edits require review, including BOM removal, line-ending normalization and final-newline insertion. The same policy applies to scoped fixes and source files.
 
@@ -72,7 +72,7 @@ Review provenance, licenses, build scripts and CI permissions when dependencies,
 
 ## Filesystem coverage
 
-The CI workspace tests run on Windows and Ubuntu. The Linux CLI regression creates two paths differing only by case, sets executable permissions and creates a dangling relative symlink. It checks the real workspace twice. Run `mise exec -- cargo test --locked -p vetkit-cli --test regression linux_workspace_checks_real_modes_links_and_case_collisions` on Linux and confirm one test ran.
+The CI workspace tests run on Windows and Ubuntu. The Linux CLI regression creates two paths differing only by case, sets executable permissions and creates a dangling relative symlink. It checks the real workspace twice. Run `mise exec -- cargo test --locked -p lintpile-cli --test regression linux_workspace_checks_real_modes_links_and_case_collisions` on Linux and confirm one test ran.
 
 For local reproduction use a [WSL Linux filesystem](https://learn.microsoft.com/en-us/windows/wsl/filesystems) or a Linux container with a [native volume](https://docs.docker.com/engine/storage/volumes/). Check where both the checkout and temporary directory live. A Windows bind mount can retain host behavior. The regression uses the temporary directory, so choose a case-sensitive Linux location for `TMPDIR`. Test host-mounted paths separately with capability-specific expectations. Keep build outputs and caches separate per OS. Record filesystem type, symlink support, case behavior and mode preservation before comparing results.
 
@@ -92,10 +92,10 @@ Use **Kani proofs → Run workflow** to select a single harness. The default `al
 2. Separate installation from verification using the job steps. The verification step reports wall time and peak resident memory for the whole invocation, including compilation. Single-harness runs enable verbose stage logs. Compare the last completed stage and the verifier's own timings before attributing a delay to SAT solving. A runner killed by the job timeout may lack final metrics.
 3. If the delay occurs before solving, inspect the loops and allocations reached by symbolic data. The two-edit harness already limits buffers to eight bytes and endpoint values to ten. The package header proof covers arbitrary 64-byte inputs. Shrinking either domain changes the claim. Preserve [unwinding assertions](https://model-checking.github.io/kani/tutorial-loop-unwinding.html) and treat timeouts as inconclusive.
 
-To reproduce a single run on a supported Linux installation, use `cargo kani --lib -p vetkit-engine --harness prove_edit_resolution_and_splice_never_panic --solver kissat --verbose`.
+To reproduce a single run on a supported Linux installation, use `cargo kani --lib -p lintpile-engine --harness prove_edit_resolution_and_splice_never_panic --solver kissat --verbose`.
 
 ### UTF-8 line index regression
 
-In [the timed-out CI job](https://github.com/guykisel/vetkit/actions/runs/51469154296/job/159053622581), Kani 0.69.0 with CBMC 6.11.0 reached more than 6,900 symbolic unwinding steps in the first harness. The input string has seven bytes. A concrete offset is clamped to its length and can move back at most three bytes to a UTF-8 boundary. The log shows symbolic expansion, not a runtime hang or a failed assertion.
+In [the timed-out CI job](https://github.com/guykisel/lintpile/actions/runs/51469154296/job/159053622581), Kani 0.69.0 with CBMC 6.11.0 reached more than 6,900 symbolic unwinding steps in the first harness. The input string has seven bytes. A concrete offset is clamped to its length and can move back at most three bytes to a UTF-8 boundary. The log shows symbolic expansion, not a runtime hang or a failed assertion.
 
-The [line index harness](../crates/vetkit-core/src/diagnostic.rs) uses eight unwind steps for the seven-byte scan and final condition. It retains a symbolic `usize` and checks unwinding assertions. Verify with `cargo kani --lib -p vetkit-core --harness prove_line_index_never_panics_and_is_one_based --verbose` on Linux. If the bounded run stalls, reduce it to a standalone example and compare the last expanded loop with [Kani issue 5282](https://github.com/model-checking/kani/issues/5282) before filing a new report.
+The [line index harness](../crates/lintpile-core/src/diagnostic.rs) uses eight unwind steps for the seven-byte scan and final condition. It retains a symbolic `usize` and checks unwinding assertions. Verify with `cargo kani --lib -p lintpile-core --harness prove_line_index_never_panics_and_is_one_based --verbose` on Linux. If the bounded run stalls, reduce it to a standalone example and compare the last expanded loop with [Kani issue 5282](https://github.com/model-checking/kani/issues/5282) before filing a new report.

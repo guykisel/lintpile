@@ -12,12 +12,12 @@ hooks {
         glob = "*.rs"
         check = "cargo fmt --all -- --check"
       }
-      ["vetkit-self-check"] {
-        check = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache -- {{files}}"
+      ["lintpile-self-check"] {
+        check = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache -- {{files}}"
       }
-      ["vetkit-test-rules"] {
+      ["lintpile-test-rules"] {
         glob = "crates/**/{patterns,rules}/**"
-        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules"
+        check = "cargo run --quiet --locked -p lintpile-cli -- test-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules"
       }
       ["detect-private-key"] = Builtins.detect_private_key
       ["gitleaks"] = Builtins.gitleaks
@@ -50,11 +50,11 @@ hooks {
       ["cargo-machete"] {
         check = "cargo machete"
       }
-      ["vetkit-test-rules"] {
-        check = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules"
+      ["lintpile-test-rules"] {
+        check = "cargo run --quiet --locked -p lintpile-cli -- test-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules"
       }
-      ["vetkit-self-check"] {
-        check = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"
+      ["lintpile-self-check"] {
+        check = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats"
       }
     }
   }

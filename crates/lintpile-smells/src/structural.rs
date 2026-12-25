@@ -1,0 +1,611 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_core::{AstGrep, Node};
+use ast_grep_language::SupportLang;
+use lintpile_core::{
+    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, RuleMetadata, Severity,
+    Span, StructuralSmellsConfig,
+};
+
+use crate::LINTER_NAME;
+
+pub const RULE_FILE_TOO_LARGE: &str = "smells/file-too-large";
+pub const RULE_COGNITIVE_COMPLEXITY: &str = "smells/cognitive-complexity";
+pub const RULE_GOD_CLASS: &str = "smells/god-class";
+pub const RULE_COMPLEX_CONFIG: &str = "smells/complex-config";
+pub const RULE_STRINGLY_TYPED_BRANCHING: &str = "smells/stringly-typed-branching";
+const RULE_SIMILAR_NAMES: &str = "smells/similar-function-names";
+
+pub fn structural_rule_metadata() -> Vec<RuleMetadata> {
+    vec![
+        smell_meta(
+            RULE_SIMILAR_NAMES,
+            "Possible typo in sibling function names",
+            "Reports long sibling names separated by one transposition or an extra interior letter.",
+            Severity::Hint,
+            Confidence::Low,
+            &["smells", "naming", "multi-language"],
+        ),
+        smell_meta(
+            RULE_FILE_TOO_LARGE,
+            "Oversized source file",
+            "Advisory warning when a source file exceeds the configured line-count threshold.",
+            Severity::Warning,
+            Confidence::Medium,
+            &["smells", "maintainability", "multi-language"],
+        ),
+        smell_meta(
+            RULE_COGNITIVE_COMPLEXITY,
+            "High cognitive complexity function",
+            "Measures Sonar-style nesting-weighted Cognitive Complexity on functions/methods across languages.",
+            Severity::Warning,
+            Confidence::High,
+            &["smells", "complexity", "multi-language"],
+        ),
+        smell_meta(
+            RULE_GOD_CLASS,
+            "God class / overly large type",
+            "Flags classes, structs, or impl blocks with an excessive number of methods indicating low cohesion.",
+            Severity::Warning,
+            Confidence::Medium,
+            &["smells", "architecture", "maintainability", "multi-language"],
+        ),
+        smell_meta(
+            RULE_COMPLEX_CONFIG,
+            "Overly complex configuration file",
+            "Flags JSON, YAML, or TOML settings files with excessive nesting depth or key count.",
+            Severity::Warning,
+            Confidence::Medium,
+            &["smells", "config", "maintainability"],
+        ),
+        smell_meta(
+            RULE_STRINGLY_TYPED_BRANCHING,
+            "Stringly-typed branching instead of enum/constants",
+            "Detects chained `if`/`else if`/`elif` branches comparing the same expression against multiple string literals.",
+            Severity::Hint,
+            Confidence::Medium,
+            &["smells", "types", "idiomatic", "multi-language"],
+        ),
+    ]
+}
+
+fn smell_meta(
+    id: &str,
+    name: &str,
+    description: &str,
+    default_severity: Severity,
+    confidence: Confidence,
+    tags: &[&str],
+) -> RuleMetadata {
+    RuleMetadata {
+        id: id.to_string(),
+        linter: LINTER_NAME.to_string(),
+        name: name.to_string(),
+        description: description.to_string(),
+        default_severity,
+        category: RuleCategory::Smell,
+        confidence,
+        fixable: false,
+        tags: tags.iter().map(|t| (*t).to_string()).collect(),
+        requires: BTreeMap::new(),
+        docs_url: None,
+    }
+}
+
+/// Runs file-size and structured config complexity checks (no tree-sitter required).
+pub fn check_file_and_config_smells(
+    ctx: &FileContext,
+    cfg: &StructuralSmellsConfig,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if !cfg.enabled {
+        return;
+    }
+    let Some(text) = ctx.text() else { return };
+
+    // 1. Oversized source/script file check (skip lockfiles and docs)
+    let is_lock_or_doc = ctx.rel_path.file_name().is_some_and(|n| {
+        n.eq_ignore_ascii_case("Cargo.lock")
+            || n.eq_ignore_ascii_case("package-lock.json")
+            || n.eq_ignore_ascii_case("yarn.lock")
+            || n.eq_ignore_ascii_case("pnpm-lock.yaml")
+    }) || ctx
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+
+    if !is_lock_or_doc {
+        let line_count = text.lines().count();
+        if line_count > cfg.max_file_lines {
+            diags.push(
+                Diagnostic::new(
+                    RULE_FILE_TOO_LARGE,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    format!(
+                        "file has {line_count} lines (exceeds advisory threshold of {})",
+                        cfg.max_file_lines
+                    ),
+                    Location::file(ctx.rel_path.clone()),
+                )
+                .with_category(RuleCategory::Smell)
+                .with_confidence(Confidence::Medium)
+                .with_hint(
+                    Hint::new("Consider splitting this file into cohesive, single-responsibility modules.")
+                        .with_steps([
+                            "Group related types/helpers into dedicated submodules.",
+                            "Keep public API re-exports concise at the module boundary.",
+                        ]),
+                ),
+            );
+        }
+    }
+
+    // 2. Overly complex JSON/YAML/TOML config files
+    if let Some(ext) = ctx.extension() {
+        let ext_lower = ext.to_ascii_lowercase();
+        let metrics = match ext_lower.as_str() {
+            "json" => serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .map(|v| json_complexity(&v)),
+            "toml" => toml::from_str::<toml::Value>(text)
+                .ok()
+                .map(|v| toml_complexity(&v)),
+            "yaml" | "yml" => serde_yaml::from_str::<serde_yaml::Value>(text)
+                .ok()
+                .map(|v| yaml_complexity(&v)),
+            _ => None,
+        };
+
+        if let Some((max_depth, total_keys)) = metrics {
+            if max_depth > cfg.max_config_depth || total_keys > cfg.max_config_keys {
+                diags.push(
+                    Diagnostic::new(
+                        RULE_COMPLEX_CONFIG,
+                        LINTER_NAME,
+                        Severity::Warning,
+                        format!(
+                            "configuration file is overly complex (nesting depth {max_depth}, {total_keys} keys; limits: depth {}, keys {})",
+                            cfg.max_config_depth, cfg.max_config_keys
+                        ),
+                        Location::file(ctx.rel_path.clone()),
+                    )
+                    .with_category(RuleCategory::Smell)
+                    .with_confidence(Confidence::Medium)
+                    .with_hint(
+                        Hint::new("Split monolithic or deeply nested configuration files by domain or environment and compose them via `extends`/includes.")
+                            .with_steps([
+                                "Flatten deeply nested tables where possible.",
+                                "Extract per-environment or per-subsystem sections into separate files.",
+                            ]),
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// Runs polyglot CST structural smell checks (Cognitive Complexity, God Class, Stringly-Typed Branching)
+/// using an already-parsed `AstGrep` tree.
+pub fn check_cst_smells(
+    ctx: &FileContext,
+    grep: &AstGrep<StrDoc<SupportLang>>,
+    cfg: &StructuralSmellsConfig,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if !cfg.enabled {
+        return;
+    }
+    let root = grep.root();
+    walk_cst(ctx, &root, cfg, diags);
+}
+
+fn walk_cst(
+    ctx: &FileContext,
+    node: &Node<'_, StrDoc<SupportLang>>,
+    cfg: &StructuralSmellsConfig,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let kind = node.kind();
+    let kind_str: &str = &kind;
+
+    // 1. Cognitive Complexity on functions / methods
+    if is_function_node(kind_str) {
+        let score = compute_cognitive_complexity(node, 0);
+        if score > cfg.max_cognitive_complexity {
+            let range = node.range();
+            let span = Span::new(range.start, range.end.min(range.start + 60));
+            let loc =
+                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            diags.push(
+                Diagnostic::new(
+                    RULE_COGNITIVE_COMPLEXITY,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    format!(
+                        "function has Cognitive Complexity {score} (exceeds threshold {})",
+                        cfg.max_cognitive_complexity
+                    ),
+                    loc,
+                )
+                .with_category(RuleCategory::Smell)
+                .with_confidence(Confidence::High)
+                .with_hint(
+                    Hint::new("Reduce nesting depth and branching by extracting cohesive helper functions or using early returns.")
+                        .with_steps([
+                            "Invert guard conditions to return early instead of nesting.",
+                            "Extract inner loop/branch bodies into well-named helper functions.",
+                        ]),
+                ),
+            );
+        }
+    }
+
+    // 2. God Class / God Struct / oversized `impl`
+    if is_class_like_node(kind_str) {
+        let methods = count_direct_methods(node);
+        if methods > cfg.max_class_methods {
+            let range = node.range();
+            let span = Span::new(range.start, range.end.min(range.start + 60));
+            let loc =
+                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            diags.push(
+                Diagnostic::new(
+                    RULE_GOD_CLASS,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    format!(
+                        "type/class declares {methods} methods (exceeds advisory God Class threshold {})",
+                        cfg.max_class_methods
+                    ),
+                    loc,
+                )
+                .with_category(RuleCategory::Smell)
+                .with_confidence(Confidence::Medium)
+                .with_hint(
+                    Hint::new("Decompose this type into smaller, cohesive collaborators with single responsibilities.")
+                        .with_steps([
+                            "Cluster methods that operate on the same subset of fields.",
+                            "Extract each cluster into its own component, service, or helper module.",
+                        ]),
+                ),
+            );
+        }
+    }
+
+    // 3. Stringly-typed branching (chained if / else if comparing same expression to string literals)
+    if is_if_node(kind_str) && !is_chained_else_if(node) {
+        let mut counts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        collect_string_comparisons_in_chain(node, &mut counts);
+        for (lhs, literals) in counts {
+            if literals.len() >= cfg.min_stringly_branches {
+                let range = node.range();
+                let span = Span::new(range.start, range.end.min(range.start + 60));
+                let loc =
+                    Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+                diags.push(
+                    Diagnostic::new(
+                        RULE_STRINGLY_TYPED_BRANCHING,
+                        LINTER_NAME,
+                        Severity::Hint,
+                        format!(
+                            "`{lhs}` is compared against {} distinct string literals in a branch chain (stringly-typed dispatch)",
+                            literals.len()
+                        ),
+                        loc,
+                    )
+                    .with_category(RuleCategory::Smell)
+                    .with_confidence(Confidence::Medium)
+                    .with_hint(
+                        Hint::new("Replace raw string comparisons with a typed enum, constant table, or polymorphic dispatch.")
+                            .with_steps([
+                                "Parse or map incoming strings into a strongly typed enum at the boundary.",
+                                "Use exhaustive `match`/`switch` on the enum so missing cases are caught at compile time.",
+                            ]),
+                    ),
+                );
+                break;
+            }
+        }
+    }
+
+    let mut names = BTreeMap::new();
+    for child in node.children() {
+        if let Some((name, span)) = function_name(&child) {
+            names.entry(name).or_insert(span);
+        }
+        walk_cst(ctx, &child, cfg, diags);
+    }
+    if names.len() > 1 {
+        check_similar_names(ctx, &names, diags);
+    }
+}
+
+fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
+    if !is_function_node(&node.kind()) {
+        return None;
+    }
+    let name = node.field("name")?;
+    let text = name.text();
+    if !(8..=64).contains(&text.len())
+        || !text.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
+    {
+        return None;
+    }
+    let range = name.range();
+    Some((text.into_owned(), Span::new(range.start, range.end)))
+}
+
+/// Probe a bounded set of edits per declaration instead of comparing all pairs.
+fn check_similar_names(
+    ctx: &FileContext,
+    names: &BTreeMap<String, Span>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let location =
+        |span: Span| Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    for (name, span) in names {
+        let bytes = name.as_bytes();
+        for i in 0..bytes.len() - 1 {
+            let (a, b) = (bytes[i], bytes[i + 1]);
+            if !a.is_ascii_lowercase() || !b.is_ascii_lowercase() {
+                continue;
+            }
+            let mut candidate = name.clone();
+            let removed = candidate.remove(i);
+            // A word prefix often signals a variant, e.g. test_glob and test_iglob.
+            if i == 0 || !bytes[i - 1].is_ascii_lowercase() || !names.contains_key(&candidate) {
+                // One ordering suffices for each transposed pair.
+                if a >= b {
+                    continue;
+                }
+                candidate.insert(i + 1, removed);
+            }
+            if let Some(other) = names.get(&candidate) {
+                diags.push(Diagnostic::new(
+                    RULE_SIMILAR_NAMES, LINTER_NAME, Severity::Hint,
+                    format!("Sibling functions `{name}` and `{candidate}` have nearly identical names. Check their spelling and callers."),
+                    location(*span),
+                ).with_category(RuleCategory::Smell).with_confidence(Confidence::Low)
+                 .with_related(location(*other), "Similar declaration"));
+                break;
+            }
+        }
+    }
+}
+
+fn is_function_node(kind: &str) -> bool {
+    matches!(
+        kind,
+        "function_item"
+            | "function_definition"
+            | "function_declaration"
+            | "method_declaration"
+            | "method_definition"
+            | "arrow_function"
+    )
+}
+
+fn is_class_like_node(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class_declaration" | "class_definition" | "class_specifier" | "impl_item"
+    )
+}
+
+fn is_if_node(kind: &str) -> bool {
+    matches!(kind, "if_statement" | "if_expression")
+}
+
+fn is_chained_else_if(node: &Node<'_, StrDoc<SupportLang>>) -> bool {
+    node.parent().is_some_and(|p| {
+        let pk = p.kind();
+        matches!(
+            pk.as_ref(),
+            "else_clause" | "elif_clause" | "if_statement" | "if_expression"
+        )
+    })
+}
+
+/// Computes Sonar-style nesting-weighted Cognitive Complexity for a function AST subtree.
+fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>, nesting: usize) -> usize {
+    let mut score = 0usize;
+    for child in node.children() {
+        let kind = child.kind();
+        let k: &str = &kind;
+        // Skip nested inner function definitions (counted independently)
+        if is_function_node(k) {
+            continue;
+        }
+        match k {
+            "if_statement"
+            | "if_expression"
+            | "for_statement"
+            | "for_expression"
+            | "for_in_statement"
+            | "foreach_statement"
+            | "while_statement"
+            | "while_expression"
+            | "loop_expression"
+            | "do_statement"
+            | "switch_statement"
+            | "switch_expression"
+            | "match_expression"
+            | "catch_clause"
+            | "except_clause"
+            | "conditional_expression"
+            | "ternary_expression" => {
+                score += 1 + nesting;
+                score += compute_cognitive_complexity(&child, nesting + 1);
+            }
+            "else_clause" | "elif_clause" => {
+                score += 1;
+                score += compute_cognitive_complexity(&child, nesting);
+            }
+            "binary_expression" | "boolean_operator" => {
+                let txt = child.text();
+                if txt.contains("&&")
+                    || txt.contains("||")
+                    || txt.contains(" and ")
+                    || txt.contains(" or ")
+                {
+                    score += 1;
+                }
+                score += compute_cognitive_complexity(&child, nesting);
+            }
+            _ => {
+                score += compute_cognitive_complexity(&child, nesting);
+            }
+        }
+    }
+    score
+}
+
+fn count_direct_methods(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
+    let mut count = 0usize;
+    for child in node.children() {
+        let k = child.kind();
+        if is_function_node(&k) {
+            count += 1;
+        } else if matches!(
+            k.as_ref(),
+            "declaration_list" | "class_body" | "field_declaration_list" | "block"
+        ) {
+            for member in child.children() {
+                if is_function_node(&member.kind()) {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
+fn collect_string_comparisons_in_chain(
+    node: &Node<'_, StrDoc<SupportLang>>,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    // Inspect condition expression if present
+    if let Some(cond) = node.field("condition") {
+        extract_eq_string(&cond, out);
+    }
+    for child in node.children() {
+        let k = child.kind();
+        match k.as_ref() {
+            "elif_clause" | "else_clause" | "if_statement" | "if_expression" => {
+                collect_string_comparisons_in_chain(&child, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn extract_eq_string(
+    expr: &Node<'_, StrDoc<SupportLang>>,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let k = expr.kind();
+    if matches!(
+        k.as_ref(),
+        "binary_expression" | "comparison_operator" | "parenthesized_expression"
+    ) {
+        let text = expr.text();
+        for op in ["===", "=="] {
+            if let Some((left, right)) = text.split_once(op) {
+                let l = left.trim().trim_start_matches('(').trim();
+                let r = right.trim().trim_end_matches(')').trim();
+                if is_quoted_string_literal(r) && !l.is_empty() && !is_quoted_string_literal(l) {
+                    out.entry(l.to_string()).or_default().insert(r.to_string());
+                    return;
+                }
+                if is_quoted_string_literal(l) && !r.is_empty() && !is_quoted_string_literal(r) {
+                    out.entry(r.to_string()).or_default().insert(l.to_string());
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn is_quoted_string_literal(s: &str) -> bool {
+    (s.len() >= 2 && s.starts_with('"') && s.ends_with('"'))
+        || (s.len() >= 2 && s.starts_with('\'') && s.ends_with('\''))
+}
+
+fn json_complexity(v: &serde_json::Value) -> (usize, usize) {
+    match v {
+        serde_json::Value::Object(map) => {
+            let mut max_d = 1;
+            let mut keys = map.len();
+            for val in map.values() {
+                let (d, k) = json_complexity(val);
+                max_d = max_d.max(1 + d);
+                keys += k;
+            }
+            (max_d, keys)
+        }
+        serde_json::Value::Array(arr) => {
+            let mut max_d = 1;
+            let mut keys = 0;
+            for val in arr {
+                let (d, k) = json_complexity(val);
+                max_d = max_d.max(1 + d);
+                keys += k;
+            }
+            (max_d, keys)
+        }
+        _ => (0, 0),
+    }
+}
+
+fn toml_complexity(v: &toml::Value) -> (usize, usize) {
+    match v {
+        toml::Value::Table(map) => {
+            let mut max_d = 1;
+            let mut keys = map.len();
+            for val in map.values() {
+                let (d, k) = toml_complexity(val);
+                max_d = max_d.max(1 + d);
+                keys += k;
+            }
+            (max_d, keys)
+        }
+        toml::Value::Array(arr) => {
+            let mut max_d = 1;
+            let mut keys = 0;
+            for val in arr {
+                let (d, k) = toml_complexity(val);
+                max_d = max_d.max(1 + d);
+                keys += k;
+            }
+            (max_d, keys)
+        }
+        _ => (0, 0),
+    }
+}
+
+fn yaml_complexity(v: &serde_yaml::Value) -> (usize, usize) {
+    match v {
+        serde_yaml::Value::Mapping(map) => {
+            let mut max_d = 1;
+            let mut keys = map.len();
+            for val in map.values() {
+                let (d, k) = yaml_complexity(val);
+                max_d = max_d.max(1 + d);
+                keys += k;
+            }
+            (max_d, keys)
+        }
+        serde_yaml::Value::Sequence(arr) => {
+            let mut max_d = 1;
+            let mut keys = 0;
+            for val in arr {
+                let (d, k) = yaml_complexity(val);
+                max_d = max_d.max(1 + d);
+                keys += k;
+            }
+            (max_d, keys)
+        }
+        _ => (0, 0),
+    }
+}

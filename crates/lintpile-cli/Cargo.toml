@@ -1,0 +1,31 @@
+[package]
+name = "lintpile-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lintpile"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[features]
+default = ["files", "yaml", "arch", "unreal"]
+files = ["dep:lintpile-files"]
+yaml = ["dep:lintpile-smells"]
+arch = ["dep:lintpile-arch"]
+unreal = ["dep:lintpile-unreal"]
+
+[dependencies]
+lintpile-app.workspace = true
+lintpile-arch = { workspace = true, optional = true }
+lintpile-core.workspace = true
+lintpile-files = { workspace = true, optional = true }
+lintpile-unreal = { workspace = true, optional = true }
+lintpile-smells = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true

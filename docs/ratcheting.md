@@ -7,8 +7,8 @@ Start with the whole project and the rules you want new code to meet. A baseline
 Run these commands from the project root. Keep the approved baseline in version control. Pass it explicitly in the enforcement job so snapshot creation stays unfiltered. Keep generated reports and snapshots outside the scanned tree, or exclude their paths in both scans. Otherwise adding a baseline file itself changes the inventory.
 
 ```sh
-vetkit check --shadow --write-baseline ../approved.json
-vetkit check --baseline ../approved.json --fail-on warning
+lintpile check --shadow --write-baseline ../approved.json
+lintpile check --baseline ../approved.json --fail-on warning
 ```
 
 Run the first command once on the agreed starting revision. Run the second on each proposed change with the approved snapshot from the trusted base revision. Avoid shadow mode in the enforcement job. New warnings must still satisfy configured policy. A full scan includes unchanged dependencies, which matters for graph checks. This workflow also works with a Perforce workspace or an exported file tree.
@@ -20,14 +20,14 @@ Snapshot creation exits 2 without replacing the destination when expected source
 After fixes, generate a fresh, **unfiltered** snapshot. Omit both the check flag `--baseline` and the configuration setting `workspace.baseline` for this scan. A filtered report omits existing allowances and would make them look resolved. With either filter active, `--write-baseline` exits 2 without creating or replacing the destination, even in shadow mode or when writing to a different file.
 
 ```sh
-vetkit check --shadow --write-baseline ../current.json
-vetkit baseline-diff ../approved.json ../current.json --format json
+lintpile check --shadow --write-baseline ../current.json
+lintpile baseline-diff ../approved.json ../current.json --format json
 ```
 
 The comparison is read-only by default. It reports introduced, persistent and unseen occurrence counts per fingerprint. An unseen entry may just be outside the scan. Only after confirming both scans covered the full relevant workspace, engine targets, rules and exclusions, use the following command.
 
 ```sh
-vetkit baseline-diff ../approved.json ../current.json --complete --write-ratchet ../candidate.json
+lintpile baseline-diff ../approved.json ../current.json --complete --write-ratchet ../candidate.json
 ```
 
 The candidate is a new file. Review it before replacing the approved snapshot. For each fingerprint it retains the smaller of the two counts, dropping zeroes. For example, if two old hits drop to one and another rule fires for the first time, the candidate keeps one old hit and grants no allowance for the new rule. Once adopted, reintroducing the second old hit is visible again.

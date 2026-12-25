@@ -4,76 +4,76 @@
 name = "clang-catches"
 expect = { files = 2, rules = { "smells/cpp-empty-catch" = 18 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/clang-catches/clang-tools-extra/test/clang-tidy/checkers"
+path = "${HOME}/.lintpile-corpus/source-v1/clang-catches/clang-tools-extra/test/clang-tidy/checkers"
 
 [[targets]]
 name = "csharp-exercises"
 expect = { files = 18, rules = { "smells/csharp-not-implemented" = 7 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/csharp-exercises/exercises/practice"
+path = "${HOME}/.lintpile-corpus/source-v1/csharp-exercises/exercises/practice"
 
 [[targets]]
 name = "docker-tracing"
 expect = { files = 3, rules = { "smells/bash-debug-trace" = 4 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/docker-tracing/test/tests"
+path = "${HOME}/.lintpile-corpus/source-v1/docker-tracing/test/tests"
 
 [[targets]]
 name = "express-examples"
 expect = { files = 25, rules = { "smells/js-console-log" = 32 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/express-examples/examples"
+path = "${HOME}/.lintpile-corpus/source-v1/express-examples/examples"
 
 [[targets]]
 name = "lua-high-scores"
 expect = { files = 3, rules = { "smells/lua-todo-error" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/lua-high-scores/exercises/practice/high-scores"
+path = "${HOME}/.lintpile-corpus/source-v1/lua-high-scores/exercises/practice/high-scores"
 
 [[targets]]
 name = "pallene-lua"
 expect = { files = 27, rules = { "smells/lua-todo-error" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/pallene-lua/src/pallene"
+path = "${HOME}/.lintpile-corpus/source-v1/pallene-lua/src/pallene"
 
 [[targets]]
 name = "ruff-cases"
 expect = { files = 5, rules = { "smells/python-breakpoint" = 2, "smells/python-identity-comprehension" = 2, "smells/python-empty-except" = 8 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/ruff-cases/crates/ruff_linter/resources/test/fixtures"
+path = "${HOME}/.lintpile-corpus/source-v1/ruff-cases/crates/ruff_linter/resources/test/fixtures"
 
 [[targets]]
 name = "clippy-cases"
 expect = { files = 11, rules = { "smells/rust-dbg-macro" = 17, "smells/rust-manual-contains" = 3, "smells/rust-tautological-assert" = 6 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/clippy-cases/tests/ui"
+path = "${HOME}/.lintpile-corpus/source-v1/clippy-cases/tests/ui"
 
 [[targets]]
 name = "rustlings-exercises"
 expect = { files = 95, rules = { "smells/rust-todo-macro" = 5 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/rustlings/exercises"
+path = "${HOME}/.lintpile-corpus/source-v1/rustlings/exercises"
 
 [[targets]]
 name = "rustlings-solutions"
 expect = { files = 95, rules = { "smells/rust-todo-macro" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/rustlings/solutions"
+path = "${HOME}/.lintpile-corpus/source-v1/rustlings/solutions"
 
 [[targets]]
 name = "editorconfig-cases"
 expect = { files = 12, rules = { "files/no-bom" = 1, "files/final-newline" = 2, "files/no-trailing-whitespace" = 4 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/editorconfig-cases/parser"
+path = "${HOME}/.lintpile-corpus/source-v1/editorconfig-cases/parser"
 
 [[targets]]
 name = "biome-cases"
 expect = { files = 10, rules = { "smells/js-debugger" = 3, "smells/js-console-log" = 5, "smells/js-empty-catch" = 2, "smells/ts-empty-catch" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/biome-cases/crates/biome_js_analyze/tests/specs/suspicious"
+path = "${HOME}/.lintpile-corpus/source-v1/biome-cases/crates/biome_js_analyze/tests/specs/suspicious"
 
 [[targets]]
 name = "unreal-orion"
 expect = { files = 180, rules = { "unreal/ini-invalid-redirector" = 0, "unreal/ini-syntax-error" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-orion"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-orion"

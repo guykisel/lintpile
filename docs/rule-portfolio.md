@@ -1,4 +1,4 @@
-# Which rules should Vetkit maintain?
+# Which rules should Lintpile maintain?
 
 Review the defect, the implementation and the deployment separately. A sound rule can be redundant for a team already running another analyzer. A valuable check can have a brittle implementation. Distinguish the decision to repair a matcher from the decision to remove it.
 
@@ -8,20 +8,20 @@ See [testing and choosing a rule implementation](rule-testing-strategy.md) for m
 
 On the dirty Windows worktree at cd985d9, I used the debug CLI with VCS disabled, Unreal target 5.5, embedded rules and `check --no-cache --format agent`. Inputs were isolated temporary files. No project rules were edited. These are selected syntax probes. They do not establish defect rates or runtime type identity.
 
-**Reachability.** I copied the ten non-golden fixtures under rules into a temporary project, retaining their relative paths. I blanked lines containing ruleid, ok and vetkit-target directives, then enabled the Unreal target in the project configuration. Every one of the 26 YAML IDs appeared in findings. The check exited 1. This establishes a reachable match for each rule in that configuration. It says nothing about individual alternatives, production activation or whether the warning is justified.
+**Reachability.** I copied the ten non-golden fixtures under rules into a temporary project, retaining their relative paths. I blanked lines containing ruleid, ok and lintpile-target directives, then enabled the Unreal target in the project configuration. Every one of the 26 YAML IDs appeared in findings. The check exited 1. This establishes a reachable match for each rule in that configuration. It says nothing about individual alternatives, production activation or whether the warning is justified.
 
 **Counterexamples.** A second run used 33 one-file examples plus the configuration. It exited 1 with two errors, sixteen warnings and two hints. All twenty findings were at line one with high confidence and no fix. Each row below includes the positive and control cases.
 
 | Rule family | Observed behavior | Decision |
 |---|---|---|
-| [Unreal tick loads](../crates/vetkit-unreal/src/cpp/patterns/unreal-cpp.yaml) | StaticLoadObject matched in Tick and stayed quiet in BeginPlay(float dt). Renaming just that parameter to Tick caused a match. A queued lambda inside Tick also matched | Repair. Bind the function name precisely. Distinguish lexical nesting from execution on the tick path |
+| [Unreal tick loads](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml) | StaticLoadObject matched in Tick and stayed quiet in BeginPlay(float dt). Renaming just that parameter to Tick caused a match. A queued lambda inside Tick also matched | Repair. Bind the function name precisely. Distinguish lexical nesting from execution on the tick path |
 | Unreal header namespaces | Both a global using namespace std and one inside an inline function in a .hpp were errors. A using declaration was quiet | Restrict the global pollution claim to escaping directives. Offer an explicit local ban separately if requested |
 | Self-comparison in tests | In Python, C++, C#, Rust and TypeScript the same variable matched and distinct names stayed quiet. Repeated iterator or function calls also matched in all except the Rust probe. Rust assert_ne with the same name matched too | Share adversarial cases across languages. Separate a constant success, a likely failure and two evaluations that may differ. Do not assume identical semantics or fixes |
-| [Python dictionary access](../crates/vetkit-smells/src/patterns/python-smells.yaml) | A membership guard followed by a read or an assignment to the same key matched. A different key stayed quiet | Exclude writes from lookup advice. Preserve a present None value |
-| [Bash tracing](../crates/vetkit-smells/src/patterns/bash-smells.yaml) | set -x matched. Combined -ex, -o xtrace and the disabling +x stayed quiet | Now recognizes [trace requests](https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html) in the first short-option cluster (`-ex`, `-xe`, `-euxo pipefail`) or leading `-o xtrace`. Does not infer final state, later option groups or [guard intent](https://github.com/guykisel/vetkit/issues/113) |
-| [Lua placeholder](../crates/vetkit-smells/src/patterns/lua-smells.yaml) | error("TODO") and error("Todos missing") matched. error("Bad file") stayed quiet | Now requires a whole marker in a string literal. `Todos missing`, `Todos los archivos` and a variable named `todo` stay quiet. A whole word can still be domain text |
+| [Python dictionary access](../crates/lintpile-smells/src/patterns/python-smells.yaml) | A membership guard followed by a read or an assignment to the same key matched. A different key stayed quiet | Exclude writes from lookup advice. Preserve a present None value |
+| [Bash tracing](../crates/lintpile-smells/src/patterns/bash-smells.yaml) | set -x matched. Combined -ex, -o xtrace and the disabling +x stayed quiet | Now recognizes [trace requests](https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html) in the first short-option cluster (`-ex`, `-xe`, `-euxo pipefail`) or leading `-o xtrace`. Does not infer final state, later option groups or [guard intent](https://github.com/guykisel/lintpile/issues/113) |
+| [Lua placeholder](../crates/lintpile-smells/src/patterns/lua-smells.yaml) | error("TODO") and error("Todos missing") matched. error("Bad file") stayed quiet | Now requires a whole marker in a string literal. `Todos missing`, `Todos los archivos` and a variable named `todo` stay quiet. A whole word can still be domain text |
 
-**Complexity experiment.** In a disposable override of [the TypeScript rules](../crates/vetkit-smells/src/patterns/ts-smells.yaml), deleting the specific expect(true).toBe(true) alternative preserved the entire findings array. Test pairs were true/true, x/x, x/y, next()/next() with toBe, and true/true with toEqual. Only x/y was quiet. The general repeated-expression pattern already matched the literal example. Both runs exited 0. A separate C# control set in those runs confirmed that a ContainsKey guard followed by an indexer assignment also receives the double-lookup hint. A same-key read matched and a different-key read stayed quiet.
+**Complexity experiment.** In a disposable override of [the TypeScript rules](../crates/lintpile-smells/src/patterns/ts-smells.yaml), deleting the specific expect(true).toBe(true) alternative preserved the entire findings array. Test pairs were true/true, x/x, x/y, next()/next() with toBe, and true/true with toEqual. Only x/y was quiet. The general repeated-expression pattern already matched the literal example. Both runs exited 0. A separate C# control set in those runs confirmed that a ContainsKey guard followed by an indexer assignment also receives the double-lookup hint. A same-key read matched and a different-key read stayed quiet.
 
 ## What to automate
 
@@ -32,7 +32,7 @@ On the dirty Windows worktree at cd985d9, I used the debug CLI with VCS disabled
 
 ## When to delegate or retire
 
-| Candidate | Existing check to compare | Evidence that could justify Vetkit coverage |
+| Candidate | Existing check to compare | Evidence that could justify Lintpile coverage |
 |---|---|---|
 | Python breakpoint | [Ruff T100](https://docs.astral.sh/ruff/rules/debugger/) | Vendored Python environments without Ruff or ship-only path policy |
 | TypeScript debugger | [ESLint no-debugger](https://eslint.org/docs/latest/rules/no-debugger) | A no-install preflight for teams without configured TypeScript parsing |

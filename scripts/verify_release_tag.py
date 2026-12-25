@@ -13,7 +13,7 @@ def verify_tag(tag, commit, public_key, repo="."):
         raise ValueError("Expected a version tag, optionally followed by -rc.N")
     key = public_key.strip().split()
     if len(key) < 2 or key[0] != "ssh-ed25519" or "\n" in public_key.strip():
-        raise ValueError("Set VETKIT_RELEASE_SSH_KEY to one trusted Ed25519 public key")
+        raise ValueError("Set LINTPILE_RELEASE_SSH_KEY to one trusted Ed25519 public key")
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=repo, encoding="utf-8").strip()
@@ -24,7 +24,7 @@ def verify_tag(tag, commit, public_key, repo="."):
         raise ValueError("Expected an annotated tag with the exact release name and commit")
     with tempfile.TemporaryDirectory() as tmp:
         allowed = Path(tmp) / "allowed_signers"
-        allowed.write_text(f'vetkit namespaces="git" {key[0]} {key[1]}\n', encoding="ascii")
+        allowed.write_text(f'lintpile namespaces="git" {key[0]} {key[1]}\n', encoding="ascii")
         signature = git(
             "-c",
             f"gpg.ssh.allowedSignersFile={allowed.as_posix()}",
@@ -45,6 +45,6 @@ if __name__ == "__main__":
     parser.add_argument("commit")
     args = parser.parse_args()
     try:
-        print(verify_tag(args.tag, args.commit, os.environ.get("VETKIT_RELEASE_SSH_KEY", "")))
+        print(verify_tag(args.tag, args.commit, os.environ.get("LINTPILE_RELEASE_SSH_KEY", "")))
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release verification failed: {error}\n")

@@ -5,7 +5,7 @@ message: Explicitly throwing the caught exception restarts its stack trace.
 rule:
   pattern: |
     try { $$$BODY } catch ($TYPE $ERR) { throw $ERR; }
-vetkit:
+lintpile:
   category: smell
   tags: [csharp, idiomatic]
   hint:

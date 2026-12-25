@@ -1,4 +1,4 @@
-# Working on Vetkit
+# Working on Lintpile
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for contribution expectations and
 [the development guide](docs/development.md) for build commands and architecture.
@@ -24,14 +24,14 @@ skill loader is required to read them.
 
 ## Task checklists
 
-- [Discover rules](.agents/skills/vetkit-rule-discovery/SKILL.md),
-  [author a rule](.agents/skills/vetkit-rule-author/SKILL.md),
-  [validate matches](.agents/skills/vetkit-rule-validation/SKILL.md) or
-  [review autofix safety](.agents/skills/vetkit-autofix-review/SKILL.md).
-- [Research approaches](.agents/skills/vetkit-research/SKILL.md),
-  [design an experiment](.agents/skills/vetkit-experiment/SKILL.md) or
-  [compare corpus runs](.agents/skills/vetkit-corpus/SKILL.md).
-- [Review dependencies and tooling](.agents/skills/vetkit-supply-chain/SKILL.md)
-  or [check release readiness](.agents/skills/vetkit-release/SKILL.md).
-- [Extend a downstream installation](skills/extend-vetkit/SKILL.md) using
-  [the customization walkthrough](docs/customizing-vetkit.md).
+- [Discover rules](.agents/skills/lintpile-rule-discovery/SKILL.md),
+  [author a rule](.agents/skills/lintpile-rule-author/SKILL.md),
+  [validate matches](.agents/skills/lintpile-rule-validation/SKILL.md) or
+  [review autofix safety](.agents/skills/lintpile-autofix-review/SKILL.md).
+- [Research approaches](.agents/skills/lintpile-research/SKILL.md),
+  [design an experiment](.agents/skills/lintpile-experiment/SKILL.md) or
+  [compare corpus runs](.agents/skills/lintpile-corpus/SKILL.md).
+- [Review dependencies and tooling](.agents/skills/lintpile-supply-chain/SKILL.md)
+  or [check release readiness](.agents/skills/lintpile-release/SKILL.md).
+- [Extend a downstream installation](skills/extend-lintpile/SKILL.md) using
+  [the customization walkthrough](docs/customizing-lintpile.md).

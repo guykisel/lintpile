@@ -12,7 +12,7 @@ rule:
     - pattern: $SPAN?.SetTag($KEY, $PERSON.PhoneNumber)
     - pattern: $SPAN?.AddTag($KEY, $PERSON.Email)
     - pattern: $SPAN?.AddTag($KEY, $PERSON.PhoneNumber)
-vetkit:
+lintpile:
   tags: [privacy, no-snippet]
   hint:
     message: Omit contact details. If you only need verification status, use an approved Boolean.

@@ -23,11 +23,11 @@ Give an artist the asset, target, observed value, expected value and next step. 
 
 ## First cross-language contract — BuildGraph XML and C#
 
-The [current validator](../crates/vetkit-unreal/src/buildgraph.rs) parses one XML document, collects names and tagged outputs, checks literal dependencies and finds cycles. It skips references containing property substitutions. Raw traversal can count inactive branches and macro definitions as live nodes or miss producers from includes.
+The [current validator](../crates/lintpile-unreal/src/buildgraph.rs) parses one XML document, collects names and tagged outputs, checks literal dependencies and finds cycles. It skips references containing property substitutions. Raw traversal can count inactive branches and macro definitions as live nodes or miss producers from includes.
 
 ### Inactive node probe
 
-On Windows at `5b9bee1` with Rust 1.100.1, enable the Unreal pack and `check_buildgraph`, set workspace VCS to `none` and run `vetkit check Build.xml --no-cache --format agent` on this fixture.
+On Windows at `5b9bee1` with Rust 1.100.1, enable the Unreal pack and `check_buildgraph`, set workspace VCS to `none` and run `lintpile check Build.xml --no-cache --format agent` on this fixture.
 
 ```xml
 <BuildGraph xmlns="http://www.epicgames.com/BuildGraph">
@@ -38,7 +38,7 @@ On Windows at `5b9bee1` with Rust 1.100.1, enable the Unreal pack and `check_bui
 </BuildGraph>
 ```
 
-Keep line 3 blank when removing Compile. The [element reference](https://dev.epicgames.com/documentation/en-us/unreal-engine/buildgraph-script-elements-reference-for-unreal-engine) says a false condition excludes the node. The expected column applies that rule. These are Vetkit observations only, pending comparison with a pinned Unreal invocation.
+Keep line 3 blank when removing Compile. The [element reference](https://dev.epicgames.com/documentation/en-us/unreal-engine/buildgraph-script-elements-reference-for-unreal-engine) says a false condition excludes the node. The expected column applies that rule. These are Lintpile observations only, pending comparison with a pinned Unreal invocation.
 
 | Compile | Cook | Expected missing reference | Observed |
 |---|---|---|---|
@@ -115,7 +115,7 @@ Replay changes against clean and incremental builds. Seed deleted inputs, rename
 
 **UnrealAssetStringify is the correct name.** [Epic's UE 5.9 release notes](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes) confirm JSON on stdout and diagnostics on stderr as a change in that release. [Source inspection](unreal-cook-research.md#unrealassetstringify) confirmed a cooked input can exit successfully without JSON. Use the tool for supported source packages and validate output explicitly.
 
-Use [Asset Registry queries](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/AssetRegistry/AssetRegistry/IAssetRegistry/GetDependencies/1?application_version=5.5) to verify dependency categories. Compare with [Vetkit's package reader](../crates/vetkit-unreal/src/uasset.rs). Name-table matches are candidates. Distinguish missing payloads and truncated prefixes from confirmed corruption. Use [Asset Manager](https://dev.epicgames.com/documentation/unreal-engine/asset-management-in-unreal-engine) and cooked manifests to validate chunk budgets, duplicated content and new hard dependency chains. Treat a lack of known incoming edges as insufficient to delete assets.
+Use [Asset Registry queries](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/AssetRegistry/AssetRegistry/IAssetRegistry/GetDependencies/1?application_version=5.5) to verify dependency categories. Compare with [Lintpile's package reader](../crates/lintpile-unreal/src/uasset.rs). Name-table matches are candidates. Distinguish missing payloads and truncated prefixes from confirmed corruption. Use [Asset Manager](https://dev.epicgames.com/documentation/unreal-engine/asset-management-in-unreal-engine) and cooked manifests to validate chunk budgets, duplicated content and new hard dependency chains. Treat a lack of known incoming edges as insufficient to delete assets.
 
 ### Texture efficiency
 
@@ -127,13 +127,13 @@ Check maximum dimensions, mip policy, compression block alignment and estimated 
 
 ## Portable names and multi-VCS snapshots
 
-[Vetkit's file pack](../crates/vetkit-files/src/lib.rs) already checks Windows device names, punctuation, trailing spaces and dots, a relative UTF-8 byte budget (default 220), and lowercased full-path collisions among scanned files. Extend it with explicit destination profiles.
+[Lintpile's file pack](../crates/lintpile-files/src/lib.rs) already checks Windows device names, punctuation, trailing spaces and dots, a relative UTF-8 byte budget (default 220), and lowercased full-path collisions among scanned files. Extend it with explicit destination profiles.
 
 - [Windows naming rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) include control characters and superscript device aliases such as `COM¹.txt`. Check every component including directories. [Path limits](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation) depend on the API and long-path opt-in. Model absolute workspace, cook, archive extraction and staging roots separately, including generated suffixes, UTF-16 units and terminators where relevant.
 - [Apple's APFS guide](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html) describes case variants and normalization behavior. Keep original spelling. Test composed and decomposed accents, case-only renames, directory aliases such as Art/a and art/b, and file-versus-directory conflicts. Mark approximate comparisons as potential conflicts. Configure component and path byte budgets for the destination filesystem.
 - Compare the entire proposed inventory before checkout where possible. Detect changed paths colliding with untouched paths and references whose spelling works locally but fails on case-sensitive workers. Report both owners and suggested rename steps. Avoid automatic renames that can break serialized references.
 
-The [VCS interface](../crates/vetkit-vcs/src/lib.rs) already includes Git, Perforce, Lore and filesystem providers. Its changed-path list cannot alone express a reproducible proposed submission. Add capability discovery, base and proposed identities, old and new paths, change kinds, inventory completeness and access to exact bytes. Distinguish unavailable, unmapped, deleted and empty. Keep checks read-only.
+The [VCS interface](../crates/lintpile-vcs/src/lib.rs) already includes Git, Perforce, Lore and filesystem providers. Its changed-path list cannot alone express a reproducible proposed submission. Add capability discovery, base and proposed identities, old and new paths, change kinds, inventory completeness and access to exact bytes. Distinguish unavailable, unmapped, deleted and empty. Keep checks read-only.
 
 | Provider | Required fixture |
 |---|---|

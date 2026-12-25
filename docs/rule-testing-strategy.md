@@ -29,7 +29,7 @@ The permanent fixtures now catch all four mutations. Each probe first verifies t
 
 ### Does the rule belong in YAML or Rust?
 
-The original [Unreal path check](../crates/vetkit-unreal/src/cpp/mod.rs) searched a line for a loader name and a literal. The experimental YAML matcher binds the second argument of one LoadObject template call to a TEXT string literal. Expected behavior was specified by the argument passed to the loader.
+The original [Unreal path check](../crates/lintpile-unreal/src/cpp/mod.rs) searched a line for a loader name and a literal. The experimental YAML matcher binds the second argument of one LoadObject template call to a TEXT string literal. Expected behavior was specified by the argument passed to the loader.
 
 | Input | Expected | Native line check | YAML probe |
 |---|---|---|---|
@@ -53,14 +53,14 @@ The probe traces twenty synthetic Rust files. Nineteen have neither macro. One c
 | smells/rust-dbg-macro | 20 | 1 |
 | smells/rust-todo-macro | 20 | 1 |
 
-The trace counts calls to the [per-rule evaluator](../crates/vetkit-smells/src/lib.rs). Measure elapsed time separately.
+The trace counts calls to the [per-rule evaluator](../crates/lintpile-smells/src/lib.rs). Measure elapsed time separately.
 
 ### Local release comparison
 
 Run in PowerShell from the project root.
 
 ```powershell
-mise exec -- cargo build --release --locked -p vetkit-cli
+mise exec -- cargo build --release --locked -p lintpile-cli
 $env:RAYON_NUM_THREADS = "4"
 mise exec -- python experiments/rule_quality.py --release-comparison
 ```
@@ -76,7 +76,7 @@ Each variant had one warmup and 20 measured runs in alternating order. Times inc
 
 ## Other techniques worth adopting
 
-| Technique | Vetkit example | Evidence to require |
+| Technique | Lintpile example | Evidence to require |
 |---|---|---|
 | Metamorphic testing | Reformat a single-line load across lines, change line endings or rename an unrelated parameter | Preserve the intended outcome and anchoring on the transformed code. Recompute positions. Only vary semantics-preserving features for that language |
 | Differential testing | Compare Rust and YAML, cached and uncached, or a matcher with and without its prefilter | Investigate disagreements against independently labeled inputs. Agreement alone can hide a shared bug |
@@ -88,11 +88,11 @@ Each variant had one warmup and 20 measured runs in alternating order. Times inc
 | Coverage-guided fuzzing | Truncate a binary header, vary lengths and nest malformed DSL constructs | Bound time, allocation and reads. Preserve an explicit incomplete outcome when required input cannot be decoded |
 | Behavioral fix testing | Execute reviewed, inert examples before and after a rewrite, including side effects and exception paths | Check observable behavior as well as golden bytes, parsing and idempotence. Never execute arbitrary repository code during ordinary lint |
 
-Method references include [compiler validation using equivalent variants](https://www.vuminhle.com/pdf/pldi14-emi.pdf), [NIST combinatorial testing guidance](https://csrc.nist.gov/Projects/automated-combinatorial-testing-for-software/faqs) and [LLVM coverage-guided fuzzing](https://www.llvm.org/docs/LibFuzzer.html). These motivate the techniques. Vetkit results above are local observations.
+Method references include [compiler validation using equivalent variants](https://www.vuminhle.com/pdf/pldi14-emi.pdf), [NIST combinatorial testing guidance](https://csrc.nist.gov/Projects/automated-combinatorial-testing-for-software/faqs) and [LLVM coverage-guided fuzzing](https://www.llvm.org/docs/LibFuzzer.html). These motivate the techniques. Lintpile results above are local observations.
 
 ## Compare analyzer revisions
 
-Start with a small, pinned subset of the [game corpus](benchmarking.md). Clippy's [lintcheck](https://github.com/rust-lang/rust-clippy/blob/a1af8474b5fde655471f6bdebee735b89720b9d8/lintcheck/README.md) compares warnings on fixed inputs. Its [report writer](https://github.com/rust-lang/rust-clippy/blob/a1af8474b5fde655471f6bdebee735b89720b9d8/lintcheck/src/output.rs) sorts messages and reports counts by lint. Borrow the comparison method for Vetkit. A rule can lose one true positive and gain one false positive while its count stays constant.
+Start with a small, pinned subset of the [game corpus](benchmarking.md). Clippy's [lintcheck](https://github.com/rust-lang/rust-clippy/blob/a1af8474b5fde655471f6bdebee735b89720b9d8/lintcheck/README.md) compares warnings on fixed inputs. Its [report writer](https://github.com/rust-lang/rust-clippy/blob/a1af8474b5fde655471f6bdebee735b89720b9d8/lintcheck/src/output.rs) sorts messages and reports counts by lint. Borrow the comparison method for Lintpile. A rule can lose one true positive and gain one false positive while its count stays constant.
 
 1. Run the base and candidate binaries on identical source revisions. Record binary revisions, selected files, policy, targets, enabled packs and rule changes. Keep reports outside the inputs. Use separate caches or disable caching.
 2. Save unfiltered findings and coverage. Compare selected paths and skipped inputs before interpreting a decrease. An incomplete scan can explain a missing diagnostic. Keep that case separate from a confirmed fix.
@@ -102,7 +102,7 @@ Test the comparison itself by dropping one duplicate occurrence, moving a findin
 
 ### Compare clone checks across scopes
 
-Can a check of one file detect a duplicate in an unchanged file? In an empty project, set `clone_min_tokens = 20` under `[linters.yaml.smells]` in `vetkit.toml`. Put the same line in both `a.rs` and `b.rs` with a final newline.
+Can a check of one file detect a duplicate in an unchanged file? In an empty project, set `clone_min_tokens = 20` under `[linters.yaml.smells]` in `lintpile.toml`. Put the same line in both `a.rs` and `b.rs` with a final newline.
 
 ```rust
 fn compute(x: i32) -> i32 { if x > 0 { return x + 1; } else { x - 1 } }
@@ -111,22 +111,22 @@ fn compute(x: i32) -> i32 { if x > 0 { return x + 1; } else { x - 1 } }
 Run these checks from the project root with the same binary.
 
 ```sh
-vetkit check --no-cache --format agent
-vetkit check --no-cache --format agent a.rs b.rs
-vetkit check --no-cache --format agent b.rs
+lintpile check --no-cache --format agent
+lintpile check --no-cache --format agent a.rs b.rs
+lintpile check --no-cache --format agent b.rs
 ```
 
-On Windows with Rust 1.100.1 and Vetkit `a7bfa68`, the full and paired checks each reported `smells/duplicate-code-clone`. Selecting only `b.rs` left the other half of the pair outside the [workspace check](architecture.md#execution). All three runs exited 0 with `summary.source_coverage.over_limit` equal to zero.
+On Windows with Rust 1.100.1 and Lintpile `a7bfa68`, the full and paired checks each reported `smells/duplicate-code-clone`. Selecting only `b.rs` left the other half of the pair outside the [workspace check](architecture.md#execution). All three runs exited 0 with `summary.source_coverage.over_limit` equal to zero.
 
 Replace the contents of `b.rs` with `fn main() {}` and repeat. The clone disappeared from the full and paired reports and returned in both after restoring the original line. The single-file report stayed empty throughout. If scoped checks gain access to unchanged clone candidates, require the single-file run to detect the original and restored pair and stay quiet after the replacement.
 
 ## Check execution modes
 
-First establish that the same binary gives repeatable results. On Windows with Rust 1.100.1 and Vetkit revision `328cadd`, the following control produced identical ordered findings and source coverage across six runs per state. It extends the [CLI coverage cases](../crates/vetkit-cli/tests/regression.rs) with a same-size edit and a restore.
+First establish that the same binary gives repeatable results. On Windows with Rust 1.100.1 and Lintpile revision `328cadd`, the following control produced identical ordered findings and source coverage across six runs per state. It extends the [CLI coverage cases](../crates/lintpile-cli/tests/regression.rs) with a same-size edit and a restore.
 
-Build with `mise exec -- cargo build --locked -p vetkit-cli`. In an empty temporary project, set `workspace.vcs = "none"`, `workspace.cache_dir = ".cache"` and `workspace.max_text_read_bytes = 13` in `vetkit.toml`. Write `breakpoint()` followed by one LF to each of `a.py` and `b.py`. Keep the same directory and cache throughout.
+Build with `mise exec -- cargo build --locked -p lintpile-cli`. In an empty temporary project, set `workspace.vcs = "none"`, `workspace.cache_dir = ".cache"` and `workspace.max_text_read_bytes = 13` in `lintpile.toml`. Write `breakpoint()` followed by one LF to each of `a.py` and `b.py`. Keep the same directory and cache throughout.
 
-Run `vetkit check --format agent --shadow a.py b.py` with the debug binary. For each row, set `RAYON_NUM_THREADS` to 1, then 4. For each setting run once with `--no-cache`, then twice with caching enabled. Compare the full `findings` array and `summary.source_coverage` within each row.
+Run `lintpile check --format agent --shadow a.py b.py` with the debug binary. For each row, set `RAYON_NUM_THREADS` to 1, then 4. For each setting run once with `--no-cache`, then twice with caching enabled. Compare the full `findings` array and `summary.source_coverage` within each row.
 
 | Change from preceding row | Findings | Files over limit | Summary status |
 |---|---:|---:|---|
@@ -139,7 +139,7 @@ All 24 shadow runs exited successfully. The last row still missed both calls. Th
 
 ## Generate structured package headers
 
-The [Unreal parser](../crates/vetkit-unreal/src/uasset.rs) accepts two four-byte tags. With independent uniform bytes and at least four bytes available, only two of 2³² prefixes pass that first check. Keep the arbitrary-byte panic test and add [Proptest strategies](https://proptest-rs.github.io/proptest/proptest/tutorial/strategy-basics.html) that start with supported layouts.
+The [Unreal parser](../crates/lintpile-unreal/src/uasset.rs) accepts two four-byte tags. With independent uniform bytes and at least four bytes available, only two of 2³² prefixes pass that first check. Keep the arbitrary-byte panic test and add [Proptest strategies](https://proptest-rs.github.io/proptest/proptest/tutorial/strategy-basics.html) that start with supported layouts.
 
 Extend `build_synthetic_ue5_uasset` with generated names, imports and redirectors. Choose expected references before encoding. Include a plausible package name that no import uses. Require successful parsing, all expected references and no edge for that unused name. An error return must fail the valid case. Keep the swapped UE4 fixture as a separate byte-order control. Save minimized failures as fixed regressions and compare with engine exports before claiming a new layout works.
 
@@ -149,7 +149,7 @@ Use [Awesome Rust Checker](https://github.com/BurtonQin/Awesome-Rust-Checker) to
 
 | Question | First experiment | Decision |
 |---|---|---|
-| Would stronger tests catch a wrong edit? | Extend the [mutation task](../mise.toml) beyond core and architecture to a narrow part of [edit handling](../crates/vetkit-engine/src/autofix.rs). Change a splice boundary and check the untouched prefix and suffix. | Classify surviving mutations. Add a regression for a real behavioral difference. Try a bounded Kani proof of preservation and record bounds and runtime alongside the existing panic checks. |
+| Would stronger tests catch a wrong edit? | Extend the [mutation task](../mise.toml) beyond core and architecture to a narrow part of [edit handling](../crates/lintpile-engine/src/autofix.rs). Change a splice boundary and check the untouched prefix and suffix. | Classify surviving mutations. Add a regression for a real behavioral difference. Try a bounded Kani proof of preservation and record bounds and runtime alongside the existing panic checks. |
 | Would a microbenchmark explain a slowdown? | Select one hotspot from a [whole-project trace](telemetry-research.md). Trial [Criterion](https://github.com/criterion-rs/criterion.rs) on fixed inputs with setup outside the timed section. | Keep a development-only benchmark if it reproduces the change across runs and helps explain the full scan. Verify equal outputs first. |
 | Can an existing analyzer supply missing semantic evidence? | Read saved SARIF from one producer offline. Cover relative paths, missing locations and a failed invocation. Keep the producer ID and rule ID together. | Require stable locations and explicit incomplete results for ambiguous inputs. Keep external fixes disabled. Decide whether import is useful before adding process execution or an SDK. |
 

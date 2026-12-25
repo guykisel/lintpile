@@ -29,8 +29,11 @@ jobs:
         run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # The first release predates the rename. Document the current CLI as
+          # a source preview until a branded stable release is available.
+          if [[ "$tag" == v0.1.0 ]]; then tag=preview; fi
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            live=$(curl --max-time 20 -fsS https://guykisel.github.io/vetkit/version.txt || true)
+            live=$(curl --max-time 20 -fsS https://guykisel.github.io/lintpile/version.txt || true)
             if [[ "$live" == "$tag" ]]; then exit 0; fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -46,16 +49,16 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ needs.version.outputs.tag }}
+          ref: ${{ needs.version.outputs.tag == 'preview' && github.sha || format('refs/tags/{0}', needs.version.outputs.tag) }}
           path: stable
           persist-credentials: false
-      - name: Compile the released CLI
+      - name: Compile the documented CLI
         working-directory: stable
-        run: cargo build --locked -p vetkit-cli
+        run: cargo build --locked -p lintpile-cli
       - name: Generate documentation
         env:
           VERSION: ${{ needs.version.outputs.tag }}
-        run: python3 -B docs/site/build.py stable/target/debug/vetkit "$VERSION" target/site
+        run: python3 -B docs/site/build.py stable/target/debug/lintpile "$VERSION" target/site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         if: github.ref == 'refs/heads/main'
         with:

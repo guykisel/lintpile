@@ -11,10 +11,10 @@ on:
         default: all
         options:
           - all
-          - vetkit-core/prove_line_index_never_panics_and_is_one_based
-          - vetkit-engine/validated_text_edits_respect_multibyte_boundaries
-          - vetkit-engine/prove_edit_resolution_and_splice_never_panic
-          - vetkit-unreal/parse_uasset_header_never_panics_on_arbitrary_bytes
+          - lintpile-core/prove_line_index_never_panics_and_is_one_based
+          - lintpile-engine/validated_text_edits_respect_multibyte_boundaries
+          - lintpile-engine/prove_edit_resolution_and_splice_never_panic
+          - lintpile-unreal/parse_uasset_header_never_panics_on_arbitrary_bytes
       solver:
         description: SAT solver
         type: choice
@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep the nightly run unfiltered so new harnesses in these crates run too.
-        target: ${{ fromJSON((inputs.target && inputs.target != 'all') && '["selected"]' || '["vetkit-core","vetkit-engine","vetkit-unreal"]') }}
+        target: ${{ fromJSON((inputs.target && inputs.target != 'all') && '["selected"]' || '["lintpile-core","lintpile-engine","lintpile-unreal"]') }}
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:

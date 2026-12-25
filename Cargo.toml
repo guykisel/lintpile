@@ -1,18 +1,18 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/vetkit-core",
-    "crates/vetkit-vcs",
-    "crates/vetkit-telemetry",
-    "crates/vetkit-output",
-    "crates/vetkit-files",
-    "crates/vetkit-smells",
-    "crates/vetkit-arch",
-    "crates/vetkit-unreal",
-    "crates/vetkit-unreal/src/cpp/patterns",
-    "crates/vetkit-engine",
-    "crates/vetkit-app",
-    "crates/vetkit-cli",
+    "crates/lintpile-core",
+    "crates/lintpile-vcs",
+    "crates/lintpile-telemetry",
+    "crates/lintpile-output",
+    "crates/lintpile-files",
+    "crates/lintpile-smells",
+    "crates/lintpile-arch",
+    "crates/lintpile-unreal",
+    "crates/lintpile-unreal/src/cpp/patterns",
+    "crates/lintpile-engine",
+    "crates/lintpile-app",
+    "crates/lintpile-cli",
 ]
 
 [workspace.package]
@@ -75,14 +75,14 @@ tracing = "0.1"
 tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
-vetkit-core = { version = "0.1.0", path = "crates/vetkit-core" }
-vetkit-vcs = { version = "0.1.0", path = "crates/vetkit-vcs" }
-vetkit-telemetry = { version = "0.1.0", path = "crates/vetkit-telemetry" }
-vetkit-output = { version = "0.1.0", path = "crates/vetkit-output" }
-vetkit-files = { version = "0.1.0", path = "crates/vetkit-files" }
-vetkit-smells = { version = "0.1.0", path = "crates/vetkit-smells" }
-vetkit-arch = { version = "0.1.0", path = "crates/vetkit-arch" }
-vetkit-unreal-patterns = { version = "0.1.0", path = "crates/vetkit-unreal/src/cpp/patterns" }
-vetkit-unreal = { version = "0.1.0", path = "crates/vetkit-unreal" }
-vetkit-engine = { version = "0.1.0", path = "crates/vetkit-engine" }
-vetkit-app = { version = "0.1.0", path = "crates/vetkit-app" }
+lintpile-core = { version = "0.1.0", path = "crates/lintpile-core" }
+lintpile-vcs = { version = "0.1.0", path = "crates/lintpile-vcs" }
+lintpile-telemetry = { version = "0.1.0", path = "crates/lintpile-telemetry" }
+lintpile-output = { version = "0.1.0", path = "crates/lintpile-output" }
+lintpile-files = { version = "0.1.0", path = "crates/lintpile-files" }
+lintpile-smells = { version = "0.1.0", path = "crates/lintpile-smells" }
+lintpile-arch = { version = "0.1.0", path = "crates/lintpile-arch" }
+lintpile-unreal-patterns = { version = "0.1.0", path = "crates/lintpile-unreal/src/cpp/patterns" }
+lintpile-unreal = { version = "0.1.0", path = "crates/lintpile-unreal" }
+lintpile-engine = { version = "0.1.0", path = "crates/lintpile-engine" }
+lintpile-app = { version = "0.1.0", path = "crates/lintpile-app" }

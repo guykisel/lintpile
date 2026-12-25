@@ -4,9 +4,9 @@ Before choosing an implementation, [compare coverage](principles.md#prioritize-g
 
 Use YAML for local syntax and Rust for binary formats, metadata, workspace graphs or stateful parsers. Choose a stable, namespaced rule ID. Describe the observable problem, confidence and a specific remediation.
 
-Run `mise run lint-rules` or `vetkit lint-rules tests --format json` for a private project whose fixtures live under tests. Review the [rule audit examples](rule-audit.md) before trusting a passing fixture. Test a positive case without its annotation and isolate it from unrelated triggers.
+Run `mise run lint-rules` or `lintpile lint-rules tests --format json` for a private project whose fixtures live under tests. Review the [rule audit examples](rule-audit.md) before trusting a passing fixture. Test a positive case without its annotation and isolate it from unrelated triggers.
 
-Keep each pack and its adjacent `tests/` fixtures with its owner. The [cross-language smells](../crates/vetkit-smells/src/patterns) ship with the standalone smells linter. The [Unreal patterns](../crates/vetkit-unreal/src/cpp/patterns) live beside the native Unreal analyzer in a dependency-free data crate so YAML-only builds still embed them. The workspace loads [repository policy](../crates/vetkit-cli/rules/project) from disk. Consumer projects still default to `rules/`.
+Keep each pack and its adjacent `tests/` fixtures with its owner. The [cross-language smells](../crates/lintpile-smells/src/patterns) ship with the standalone smells linter. The [Unreal patterns](../crates/lintpile-unreal/src/cpp/patterns) live beside the native Unreal analyzer in a dependency-free data crate so YAML-only builds still embed them. The workspace loads [repository policy](../crates/lintpile-cli/rules/project) from disk. Consumer projects still default to `rules/`.
 
 Both `test-rules` and `lint-rules` accept multiple fixture directories. Each root preserves its own relative paths for rule filters. Give fixtures unique pack-relative paths so the audit can distinguish them. Run the mise tasks to test all packs together and compute coverage once.
 
@@ -18,14 +18,14 @@ If a matcher starts repeating scope analysis or needs control flow, extract the 
 
 ## Loading extra rules
 
-Use the default CLI or `vetkit-smells`. For a one-off check or a preview of the active rules, run:
+Use the default CLI or `lintpile-smells`. For a one-off check or a preview of the active rules, run:
 
 ```sh
-vetkit check --rule-dir team-rules --rule local.yaml
-vetkit rules --no-builtin-rules --rule-dir team-rules --format json
+lintpile check --rule-dir team-rules --rule local.yaml
+lintpile rules --no-builtin-rules --rule-dir team-rules --format json
 ```
 
-For a persistent project policy, put the directories in `vetkit.toml`:
+For a persistent project policy, put the directories in `lintpile.toml`:
 
 ```toml
 [linters.yaml]
@@ -33,11 +33,11 @@ use_builtins = true
 rule_dirs = ["rules", "../shared-rules"]
 ```
 
-Vetkit loads sources in the following order. Later sources replace earlier rules with the same ID.
+Lintpile loads sources in the following order. Later sources replace earlier rules with the same ID.
 
 1. Embedded YAML packs, unless disabled by `--no-builtin-rules` or `use_builtins = false`. Native checks remain active.
 2. Configured `rule_dirs` (default `["rules"]`), relative to the configuration directory. Missing directories are skipped unless marked required.
-3. `VETKIT_RULE_DIRS`, a path list separated by `;` on Windows or `:` on Linux and macOS.
+3. `LINTPILE_RULE_DIRS`, a path list separated by `;` on Windows or `:` on Linux and macOS.
 4. Repeated `--rule-dir` directories, in order.
 5. Repeated `--rule` files, in order, even when a directory flag appears later.
 
@@ -56,9 +56,9 @@ allowed_overrides = ["studio/probe"]
 
 Omit `allowed_overrides` for normal last-source-wins behavior. Set it to `[]` to reject every cross-source YAML ID collision, including identical definitions. An allowed ID can be replaced by any later source. This is not a trust check on that source. Same-source duplicates always fail.
 
-`vetkit explain studio/probe --format json` shows `origins` in load order (last wins) and `effective_severity` after `[rules]` overrides. These describe the loaded policy, not whether a particular file or target activates the rule. Keep inspection output local when paths are private.
+`lintpile explain studio/probe --format json` shows `origins` in load order (last wins) and `effective_severity` after `[rules]` overrides. These describe the loaded policy, not whether a particular file or target activates the rule. Keep inspection output local when paths are private.
 
-Use `VETKIT_CONFIG` to select a config file instead of searching parent directories. An explicit `--config` wins. The selected file's directory becomes the workspace root.
+Use `LINTPILE_CONFIG` to select a config file instead of searching parent directories. An explicit `--config` wins. The selected file's directory becomes the workspace root.
 
 ## Structural example
 
@@ -71,7 +71,7 @@ severity: warning
 message: Review this debug log before shipping
 rule:
   pattern: console.debug($$$ARGS)
-vetkit:
+lintpile:
   category: smell
   confidence: medium
   triggers: ["debug"]
@@ -89,10 +89,10 @@ console.info(value);
 ```
 
 - Prefer structural constraints such as `kind`, `inside`, `has` and `not`. Reserve regular expressions for names and string contents. A prefilter must be necessary for every match. Check spaces, comments and line endings.
-- Register new built-in files in the [smells registry](../crates/vetkit-smells/src/patterns/mod.rs) or [Unreal registry](../crates/vetkit-unreal/src/cpp/patterns/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Vetkit metadata must fail loading.
+- Register new built-in files in the [smells registry](../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Lintpile metadata must fail loading.
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
-- Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p vetkit-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
+- Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p lintpile-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
 
 ## Native packs
 
-Implement [Linter](../crates/vetkit-core/src/rule.rs), declare consistent metadata and use file-relative byte spans. Supply a stable cache key for any additional analysis inputs. Exercise workspace rules with the memory filesystem. Inline fixtures run file checks only. Add the optional standalone feature, register the pack in the [CLI](../crates/vetkit-cli/src/main.rs) and workspace policy, and verify the reduced and standalone builds.
+Implement [Linter](../crates/lintpile-core/src/rule.rs), declare consistent metadata and use file-relative byte spans. Supply a stable cache key for any additional analysis inputs. Exercise workspace rules with the memory filesystem. Inline fixtures run file checks only. Add the optional standalone feature, register the pack in the [CLI](../crates/lintpile-cli/src/main.rs) and workspace policy, and verify the reduced and standalone builds.
