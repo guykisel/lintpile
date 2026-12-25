@@ -1,3 +1,4 @@
+mod dispatch;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ast_grep_core::tree_sitter::StrDoc;
@@ -278,10 +279,10 @@ fn check_node(
 
     // 3. Stringly-typed branching (chained if / else if comparing same expression to string literals)
     if is_if_node(kind_str) && !is_chained_else_if(node) {
-        let mut counts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut counts = BTreeMap::new();
         collect_string_comparisons_in_chain(node, &mut counts);
-        for (lhs, literals) in counts {
-            if literals.len() >= cfg.min_stringly_branches {
+        for (lhs, (arms, literals)) in counts {
+            if arms.min(literals.len()) >= cfg.min_stringly_branches {
                 let range = node.range();
                 let span = Span::new(range.start, range.end.min(range.start + 60));
                 let loc =
@@ -487,12 +488,12 @@ fn count_direct_methods(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
 
 fn collect_string_comparisons_in_chain(
     node: &Node<'_, StrDoc<SupportLang>>,
-    out: &mut BTreeMap<String, BTreeSet<String>>,
+    out: &mut dispatch::Counts,
 ) {
     let mut pending = vec![node.clone()];
     while let Some(branch) = pending.pop() {
         if let Some(cond) = branch.field("condition") {
-            extract_eq_string(&cond, out);
+            dispatch::collect(cond, out);
         }
         pending.extend(branch.children().filter(|child| {
             matches!(
@@ -501,38 +502,6 @@ fn collect_string_comparisons_in_chain(
             )
         }));
     }
-}
-
-fn extract_eq_string(
-    expr: &Node<'_, StrDoc<SupportLang>>,
-    out: &mut BTreeMap<String, BTreeSet<String>>,
-) {
-    let k = expr.kind();
-    if matches!(
-        k.as_ref(),
-        "binary_expression" | "comparison_operator" | "parenthesized_expression"
-    ) {
-        let text = expr.text();
-        for op in ["===", "=="] {
-            if let Some((left, right)) = text.split_once(op) {
-                let l = left.trim().trim_start_matches('(').trim();
-                let r = right.trim().trim_end_matches(')').trim();
-                if is_quoted_string_literal(r) && !l.is_empty() && !is_quoted_string_literal(l) {
-                    out.entry(l.to_string()).or_default().insert(r.to_string());
-                    return;
-                }
-                if is_quoted_string_literal(l) && !r.is_empty() && !is_quoted_string_literal(r) {
-                    out.entry(r.to_string()).or_default().insert(l.to_string());
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn is_quoted_string_literal(s: &str) -> bool {
-    (s.len() >= 2 && s.starts_with('"') && s.ends_with('"'))
-        || (s.len() >= 2 && s.starts_with('\'') && s.ends_with('\''))
 }
 
 fn json_complexity(v: &serde_json::Value) -> (usize, usize) {
