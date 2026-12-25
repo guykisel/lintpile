@@ -186,31 +186,49 @@ fn container(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Opti
 // Stay inside the condition, not checkf's diagnostic-only formatting arguments.
 // Walk iteratively: deeply nested expressions must not consume the Rust stack.
 fn mutation<'a>(condition: tree_sitter::Node<'a>, text: &str) -> Option<tree_sitter::Node<'a>> {
+    let mut pending = vec![condition];
     let mut cursor = condition.walk();
-    loop {
-        match cursor.node().kind() {
-            "assignment_expression" | "update_expression" => return Some(cursor.node()),
-            // The C++ grammar represents noexcept(expr) as a call.
-            "call_expression"
-                if cursor
-                    .node()
-                    .child_by_field_name("function")
-                    .is_some_and(|f| &text[f.byte_range()] == "noexcept") => {}
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "assignment_expression" | "update_expression" => return Some(node),
             "sizeof_expression"
             | "alignof_expression"
             | "noexcept_expression"
             | "requires_expression"
-            | "lambda_expression"
-            | "decltype" => (),
-            _ if cursor.goto_first_child() => continue,
+            | "decltype"
+            // Local type definitions in an invoked body do not run their members.
+            | "class_specifier" | "struct_specifier" | "union_specifier" => continue,
+            // Constructing a closure evaluates its init-captures, not its body.
+            "lambda_expression" => {
+                pending.extend(node.child_by_field_name("captures"));
+                continue;
+            }
+            "call_expression" => {
+                if let Some(callee) = node
+                    .child_by_field_name("function")
+                    .and_then(strip_parentheses)
+                {
+                    // The C++ grammar represents noexcept(expr) as a call.
+                    if &text[callee.byte_range()] == "noexcept" {
+                        continue;
+                    }
+                    // Only a directly invoked lambda proves the body is a call target.
+                    // Push in reverse source order to preserve the first mutation span.
+                    if callee.kind() == "lambda_expression" {
+                        pending.extend(node.child_by_field_name("arguments"));
+                        pending.extend(callee.child_by_field_name("body"));
+                        pending.push(callee);
+                        continue;
+                    }
+                }
+            }
             _ => (),
         }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return None;
-            }
-        }
+        let start = pending.len();
+        pending.extend(node.named_children(&mut cursor));
+        pending[start..].reverse();
     }
+    None
 }
 
 fn assertion(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
@@ -464,6 +482,39 @@ mod tests {
             ["Count++", "++Other", "Count += 2"]
                 .map(|s| (RULE_CPP_CHECK_SIDE_EFFECT.into(), s.into()))
         );
+    }
+
+    #[test]
+    fn assertion_lambda_construction_is_not_body_execution() {
+        for (expr, expected) in [
+            ("[&] { return ++Count; }()", Some("++Count")),
+            ("([&] { return Count += 2; })()", Some("Count += 2")),
+            ("Queue([n = ++Count] { return n; })", Some("++Count")),
+            ("Queue([n = Count] { return n; })", None),
+            (
+                "([n = ++Count, &Other] { return ++Other; }())",
+                Some("++Count"),
+            ),
+            (
+                "[] { struct S { int n; int next() { return ++n; } }; return true; }()",
+                None,
+            ),
+            ("Queue([&] { return ++Count; })", None),
+            ("[&](int n) { return n; }(++Count)", Some("++Count")),
+            ("[&] { return Queue([&] { return ++Count; }); }()", None),
+            ("Queue([&] { return [&] { return ++Count; }(); })", None),
+            ("sizeof([&] { return ++Count; }())", None),
+            ("noexcept(Queue([n = ++Count] { return n; }))", None),
+        ] {
+            let code =
+                format!("void f(int& Count, int& Other) {{ check({expr}); check(++Other); }}");
+            let wanted: Vec<_> = expected
+                .into_iter()
+                .chain(["++Other"])
+                .map(|site| (RULE_CPP_CHECK_SIDE_EFFECT.to_owned(), site.to_owned()))
+                .collect();
+            assert_eq!(syntax_hits(&code), wanted, "{expr}");
+        }
     }
 
     #[test]
