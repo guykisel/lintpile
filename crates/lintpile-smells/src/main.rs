@@ -15,7 +15,6 @@ fn main() -> ExitCode {
             Ok(vec![
                 Box::new(linter),
                 Box::new(lintpile_smells::GodotLinter::new(cfg)),
-                Box::new(lintpile_smells::EndlessSkyLinter::new(cfg)),
             ])
         },
     )

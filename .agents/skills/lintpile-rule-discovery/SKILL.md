@@ -5,6 +5,8 @@ description: Inspect existing Lintpile rules for valuable new checks, related la
 
 Trace a [failure](../../../docs/failure-catalog.md) to its earliest observable cause. Compare [sibling rules](../../../docs/rule-transfer.md) and [review existing coverage](../../../docs/rule-portfolio.md#review-a-deployed-rule) before adding a variant.
 
+Before proposing a built-in, identify the shared contract and another independent project that could use it. For a failure specific to one game, keep the game as evidence and [recommend a downstream rule](../../../docs/customizing-lintpile.md#choose-the-extension-point). Do not generalize by renaming game-specific syntax.
+
 Map the [affected stack](../../../docs/tech-stack-coverage.md) and compare [check families and techniques](../../../docs/analysis-techniques.md). Include adjacent producers and consumers, not only the file where the failure appeared.
 
 Start from a rule's failure mode and the action a developer can take. Inspect its implementation, rule metadata, negative fixtures and relevant platform or language versions. Compare sibling rules and competing tools. A missing language variant alone is weak evidence.
