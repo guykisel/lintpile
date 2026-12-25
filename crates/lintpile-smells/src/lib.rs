@@ -9,6 +9,7 @@ pub use godot::GodotLinter;
 pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
+mod placeholder;
 pub mod structural;
 
 use std::cell::OnceCell;
@@ -31,17 +32,6 @@ use tracing::debug;
 
 pub const LINTER_NAME: &str = "yaml";
 pub const RULE_AI_PLACEHOLDER_COMMENT: &str = "smells/ai-placeholder-comment";
-
-/// Common AI-generated code omission/truncation markers that accidentally get pasted into commits.
-const AI_PLACEHOLDER_PHRASES: &[&str] = &[
-    "... existing code ...",
-    "... rest of code ...",
-    "... rest of implementation ...",
-    "... rest of file ...",
-    "... unchanged ...",
-    "... omitted ...",
-    "... remaining code ...",
-];
 
 /// Optional lintpile-specific metadata block inside any YAML structural rule file.
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -514,63 +504,6 @@ impl CompiledYamlRule {
     }
 }
 
-/// Scans comment lines across all source/script languages (including PowerShell, `AngelScript`,
-/// C++, C#, Python, Rust, TS, Lua, Bash) for accidentally pasted AI truncation placeholders.
-fn check_ai_placeholder_comments(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
-    if ctx
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-    {
-        return;
-    }
-    let Some(text) = ctx.text() else {
-        return;
-    };
-    let mut offset = 0usize;
-    // lintpile-ignore-next-line[project/physical-line-syntax]: Legacy comment prefix matcher; review token context in #325.
-    for raw_line in text.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
-        let trimmed = line.trim_start();
-        let is_comment = trimmed.starts_with("//")
-            || trimmed.starts_with('#')
-            || trimmed.starts_with("--")
-            || trimmed.starts_with("/*");
-        if is_comment {
-            let lower = line.to_ascii_lowercase();
-            for phrase in AI_PLACEHOLDER_PHRASES {
-                if let Some(pos) = lower.find(phrase) {
-                    let span = Span::new(offset + pos, offset + pos + phrase.len());
-                    let loc = Location::file(ctx.rel_path.clone())
-                        .with_span(span, ctx.line_col(span.start));
-                    diags.push(
-                        Diagnostic::new(
-                            RULE_AI_PLACEHOLDER_COMMENT,
-                            LINTER_NAME,
-                            Severity::Error,
-                            format!(
-                                "AI placeholder omission comment `{phrase}` found in source file"
-                            ),
-                            loc,
-                        )
-                        .with_category(RuleCategory::Correctness)
-                        .with_confidence(Confidence::High)
-                        .with_context_fingerprint(line)
-                        .with_hint(
-                            Hint::new("Restore the omitted code or remove the AI truncation placeholder comment.")
-                                .with_steps([
-                                    "Check git/VCS diff to ensure existing code was not accidentally deleted.",
-                                    "Replace the placeholder comment with complete, working code.",
-                                ]),
-                        ),
-                    );
-                    break;
-                }
-            }
-        }
-        offset += raw_line.len();
-    }
-}
-
 impl Linter for SmellsLinter {
     fn audit_rules(
         &self,
@@ -652,7 +585,7 @@ impl Linter for SmellsLinter {
             id: RULE_AI_PLACEHOLDER_COMMENT.to_string(),
             linter: LINTER_NAME.to_string(),
             name: "Forbid AI truncation/omission placeholder comments".to_string(),
-            description: "Detects AI-generated omission comments like `// ... existing code ...` across all languages (including PowerShell & AngelScript).".to_string(),
+            description: "Flags standalone omission markers in parsed comments; falls back to line prefixes without a grammar.".to_string(),
             default_severity: Severity::Error,
             category: RuleCategory::Correctness,
             confidence: Confidence::High,
@@ -702,7 +635,10 @@ impl SmellsLinter {
         };
 
         let mut diagnostics = Vec::new();
-        check_ai_placeholder_comments(ctx, &mut diagnostics);
+        let markers = text.contains("...")
+            && !ctx
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
         structural::check_file_and_config_smells(
             ctx,
             &config.linters.yaml.smells,
@@ -710,6 +646,9 @@ impl SmellsLinter {
         );
 
         let Some(lang) = detect_ast_lang(&ctx.rel_path, text, config) else {
+            if markers {
+                placeholder::fallback_comments(ctx, text, &mut diagnostics);
+            }
             return diagnostics;
         };
 
@@ -729,7 +668,7 @@ impl SmellsLinter {
                 SupportLang::Json | SupportLang::Yaml | SupportLang::Html | SupportLang::Css
             );
 
-        if matching_rules.is_empty() && !run_cst_smells {
+        if matching_rules.is_empty() && !run_cst_smells && !markers {
             return diagnostics;
         }
 
@@ -745,6 +684,10 @@ impl SmellsLinter {
 
         let root = grep.root();
         let comments = OnceCell::new();
+        if markers {
+            let spans = comments.get_or_init(|| collect_syntax_spans(root.clone(), false));
+            placeholder::check_comments(ctx, text, spans, &mut diagnostics);
+        }
         for compiled in matching_rules {
             run_single_yaml_rule(ctx, &root, compiled, &comments, &mut diagnostics);
         }
