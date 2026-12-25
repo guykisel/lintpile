@@ -79,6 +79,77 @@ def expression_layout(root):
     print("Expression split: 24 layout and byte-span controls passed")
 
 
+def boundary_checks(root):
+    """Change one source of evidence while a second finding remains live."""
+    root.mkdir()
+    state = "state-keys/possible-typo"
+    assertion = "unreal/cpp-check-side-effect"
+
+    def location(path, text, token, *, last=False):
+        data = text.encode()
+        start = (data.rindex if last else data.index)(token.encode())
+        return path, start, start + len(token.encode())
+
+    def actual(loc):
+        return loc["path"], loc["span"]["start"], loc["span"]["end"]
+
+    def check(label, rule, expected):
+        for mode, flags in [("uncached", ("--no-cache",)), ("reuse", ()), ("warm", ())]:
+            run = invoke(root, "check", "--shadow", "--format", "json", *flags)
+            report = json.loads(run.stdout)
+            metrics = report["metrics"]
+            if mode == "warm" and metrics["cache_hits"] != metrics["files_scanned"]:
+                raise ValueError(label, "incomplete warm scan", metrics["cache_hits"])
+            observed = Counter(
+                (actual(d["location"]), tuple(actual(r["location"]) for r in d.get("related", [])))
+                for d in report["diagnostics"]
+                if d["rule_id"] == rule
+            )
+            if run.returncode or observed != Counter(expected):
+                raise ValueError(label, mode, expected, observed)
+
+    key = "harbour_repaired"
+    readers = f"/* café */ quest.get('{key}'); badges.get('{key}');\n"
+    writers = "quest.set('harbor_repaired')\nbadges.set('harbour_repiared')\n"
+    write(root / "read.js", readers)
+    write(root / "write.py", writers)
+    quest = location("read.js", readers, key), (location("write.py", writers, "harbor_repaired"),)
+    badge = (
+        location("read.js", readers, key, last=True),
+        (location("write.py", writers, "harbour_repiared"),),
+    )
+    policy = '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
+    sources = ["read.js", "write.py", "extra.py"]
+    for order in [sources, sources[::-1]]:
+        config = policy + "".join(
+            f"[linters.state_keys.{name}]\nsources={json.dumps(order)}\n"
+            f'readers=["{name}.get"]\nwriters=["{name}.set"]\n'
+            for name in ["quest", "badges"]
+        )
+        write(root / "lintpile.toml", config)
+        for extra, expected in [
+            ("", [quest, badge]),
+            ("quest.set(name)", [badge]),
+            ("quest.set('harbour_repiared')", [badge]),
+            ("badges.set('harbour_repaired')", [quest]),
+            ("other.quest.set(name)", [quest, badge]),
+            ("", [quest, badge]),
+        ]:
+            write(root / "extra.py", extra + "\n")
+            check((order, extra), state, expected)
+
+    # Swap a live condition and a deferred body. Same tokens, same count, different span.
+    live = "check(++Count);"
+    deferred = "check(Queue([&] { return ++Count; }));"
+    for first, second in [(live, deferred), (deferred, live)]:
+        code = f"void f(int& Count, int& Other) {{ {first} {second} check(++Other); }}\n"
+        write(root / "test.cpp", code)
+        count = location("test.cpp", code, "++Count", last=second == live)
+        other = location("test.cpp", code, "++Other")
+        check(first, assertion, [(count, ()), (other, ())])
+    print("Evidence boundaries: state namespaces, writer order and deferred callbacks passed")
+
+
 def mutations(root):
     suite = invoke(root, "test-rules", "rules")
     if suite.returncode or ", 0 assertion(s)," in suite.stdout:
@@ -359,6 +430,7 @@ if __name__ == "__main__":
         if release:
             release_comparison(project)
         else:
+            boundary_checks(project / "boundaries")
             expression_layout(project)
             layout(project)
             mutations(project)

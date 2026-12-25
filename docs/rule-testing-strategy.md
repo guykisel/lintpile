@@ -12,6 +12,22 @@ mise run test-rule-quality
 
 The tables record the original Windows experiment on the cd985d9 worktree with 62 assertions. The first expansion reached 70 assertions. The [rule audit](rule-audit.md) prompted nine more across the same ten fixtures. CI runs the probes on Windows and Linux. These selected examples cannot estimate overall rule accuracy or release speed.
 
+### Can a false positive hide a miss?
+
+Keep a second, independent finding live while changing the evidence for the
+first. In `boundary_checks`, two state namespaces read the same spelling on
+one line. Each has a different nearby writer. A computed or ambiguous quest
+writer must silence only the quest hint. An exact badge writer must silence
+only the badge hint. Reverse the declared source order and restore the
+original bytes to catch first-match decisions and stale results. Compare
+both reader and related writer spans, not just the number of suggestions.
+
+For Unreal assertions, swap a direct increment with an identical increment
+inside a callback passed to a queue. The expected count stays constant but
+the highlighted increment moves. This tests the syntactic scope boundary,
+not whether arbitrary callees execute their callbacks. Both probes compare
+uncached, cache-enabled and warm scans against explicit expected locations.
+
 ### Does a comment hide the call?
 
 `mise run test-rule-quality` also varies selected gaps in C++, C#, Rust,
