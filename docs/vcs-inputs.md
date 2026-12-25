@@ -14,6 +14,12 @@ A complete inventory identifies available paths. A scoped check still analyzes s
 
 **Experiment.** On Windows with Git 2.56.1, create a disposable Git repository with `core.autocrlf=false` and a `.gitattributes` entry of `*.py text eol=crlf`. Write `breakpoint()` plus CRLF to `case.py` and stage only that file. Compare `git rev-parse :case.py`, `git cat-file blob :case.py` and the original bytes. The stored blob ended in LF. Replace the working file with `pass` plus LF without staging it. The index ID stayed unchanged. Lintpile reported the breakpoint with `check --staged --format agent --no-cache` and no breakpoint with `check case.py --format agent --no-cache`.
 
+### Symlinks replaced by path text
+
+`files/lost-symlink` warns when a Git symlink (`120000`) becomes a regular file (`100644` or `100755`) at the same path with the same blob ID. Git stores the target path in the link blob, so the staged file contains the path itself. The check never follows the link and offers no fix. Review whether the change was intentional.
+
+A checkout with `core.symlinks=false` is not itself a staged type change. A different blob (including an added newline), a move to a new path or a byte-only manifest without mode evidence does not qualify. This is separate from checking whether a working symlink resolves.
+
 ### PNG assets and Git text conversion
 
 `files/git-text-png` warns on `check --staged` when versioned attributes force text conversion for a `.png` with a PNG signature and first `IHDR` chunk header. A fresh add can strip the signature's carriage return. Explicit `eol=crlf` can also insert a byte on export of an unchanged blob. An already LF-normalized signature is reported as malformed, not proof that Git caused it. Restore the original binary and set `-text` for affected assets before re-staging. There is no autofix.

@@ -35,9 +35,86 @@ pub(super) fn check_comments(
     }
 }
 
-// No grammar for some script extensions (notably PowerShell and AngelScript).
-// Retain the legacy standalone-line heuristic only for unsupported languages.
+// PowerShell accepts horizontal tabs before the opening newline. The 0.26.6
+// expandable here-string production only accepts spaces. Retry a failed parse
+// with just these gaps normalized, preserving all original byte coordinates.
+fn retry_headers(text: &str) -> Option<Vec<u8>> {
+    let mut scratch = None;
+    for (index, _) in text.match_indices("@\"") {
+        let start = index + 2;
+        let tail = &text[start..];
+        let rest = tail.trim_start_matches([' ', '\t']);
+        let gap = &tail[..tail.len() - rest.len()];
+        if gap.contains('\t') && (rest.starts_with('\n') || rest.starts_with("\r\n")) {
+            let bytes = scratch.get_or_insert_with(|| text.as_bytes().to_vec());
+            bytes[start..start + gap.len()].fill(b' ');
+        }
+    }
+    scratch
+}
+
+// PowerShell is not an ast-grep SupportLang. Use the same tree-sitter runtime
+// directly and never fall back to matching raw lines after parser recovery.
+fn powershell_comments(text: &str) -> Option<Vec<Span>> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_powershell::LANGUAGE.into())
+        .ok()?;
+    let mut tree = parser.parse(text, None)?;
+    if tree.root_node().has_error() {
+        if let Some(bytes) = retry_headers(text) {
+            tree = parser.parse(bytes, None)?;
+        }
+    }
+    let spans = comment_ranges(&tree);
+    // 0.26.6 requires a statement and recovers a comment-only file as ERROR.
+    // Accept recovery only when the parser accounted for every non-space byte
+    // as a comment. An unterminated string leaves its opener outside the spans.
+    if tree.root_node().has_error() {
+        let mut end = 0;
+        for span in &spans {
+            if !text[end..span.start].trim().is_empty() {
+                return None;
+            }
+            end = span.end;
+        }
+        if !text[end..].trim().is_empty() {
+            return None;
+        }
+    }
+    Some(spans)
+}
+
+fn comment_ranges(tree: &tree_sitter::Tree) -> Vec<Span> {
+    let mut comments = Vec::new();
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        if node.kind() == "comment" {
+            comments.push(Span::new(node.start_byte(), node.end_byte()));
+        }
+        if !cursor.goto_first_child() {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return comments;
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn fallback_comments(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) {
+    if ctx.extension().is_some_and(|ext| {
+        ["ps1", "psm1", "psd1"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    }) {
+        if let Some(spans) = powershell_comments(text) {
+            check_comments(ctx, text, &spans, diags);
+        }
+        return;
+    }
+    // Retain the legacy standalone-line heuristic for unsupported languages.
     let mut offset = 0;
     // lintpile-ignore-next-line[project/physical-line-syntax]: Compatibility for files without a comment grammar.
     for raw in text.split_inclusive('\n') {
@@ -92,6 +169,60 @@ mod tests {
     use crate::SmellsLinter;
     use camino::Utf8Path;
     use lintpile_core::{Linter, LintpileConfig};
+    fn marker_offsets(file: &str, text: &str) -> Vec<usize> {
+        let ctx = FileContext::from_bytes(file.into(), file.into(), text.as_bytes().to_vec());
+        let mut hits = Vec::new();
+        fallback_comments(&ctx, text, &mut hits);
+        hits.into_iter()
+            .map(|hit| {
+                let span = hit.location.span.unwrap();
+                assert_eq!(&text[span.start..span.end], "... existing code ...");
+                span.start
+            })
+            .collect()
+    }
+
+    #[test]
+    fn powershell_comment_only_files_still_report() {
+        for text in [
+            "# ... existing code ...\n",
+            "<# ... existing code ... #>\n",
+            "# résumé\r\n<#\r\n... existing code ...\r\n#>\r\n",
+        ] {
+            assert_eq!(
+                marker_offsets("only.ps1", text),
+                [text.find("... existing").unwrap()]
+            );
+        }
+    }
+
+    #[test]
+    fn powershell_data_and_standalone_markers_have_distinct_ranges() {
+        for quote in ["'", "\""] {
+            for newline in ["\n", "\r\n"] {
+                for gap in ["", " ", "\t"] {
+                    let text = format!("$s = @{quote}{gap}{newline}# ... existing code ...{newline}{quote}@{newline}# é ... existing code ...{newline}");
+                    assert_eq!(
+                        marker_offsets("a.ps1", &text),
+                        [text.rfind("... existing").unwrap()],
+                        "{text:?}"
+                    );
+                }
+            }
+            let broken = format!("$s = @{quote}\n# ... existing code ...\n");
+            assert_eq!(marker_offsets("a.ps1", &broken), Vec::<usize>::new());
+        }
+        for file in ["a.PS1", "a.psm1", "a.psd1"] {
+            let text = "$s = \"\n# ... existing code ...\n\"\n# normal\n$x = 1 # ... existing code ...\n<# ... existing code ... #>\n<#\n ... existing code ...\n#>\n";
+            let expected: Vec<_> = text
+                .match_indices("... existing code ...")
+                .skip(2)
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(marker_offsets(file, text), expected, "{file}");
+        }
+    }
+
     #[test]
     fn placeholders_require_standalone_comments_not_multiline_data() {
         let linter = SmellsLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
@@ -101,6 +232,7 @@ mod tests {
             ("f.lua", "local s=[=[\n-- ... existing code ...\n]=]\n-- é ... OMITTED ...\n"),
             ("f.cpp", "#define X \"... existing code ...\"\n/* ok */ const char* s=\"... existing code ...\";\n/*\n * é ... OMITTED ...\n */\n"),
             ("f.ps1", "# résumé\r\n  # é ... OMITTED ...\n"),
+            ("f.as", "// résumé\r\n  // é ... OMITTED ...\n"),
         ];
         for (file, source) in cases {
             let ctx = FileContext::from_bytes(file.into(), file.into(), source.as_bytes().to_vec());

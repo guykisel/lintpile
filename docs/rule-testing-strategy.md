@@ -115,6 +115,41 @@ Windows 11, Ryzen 7 7840U, rustc 1.100.1, cd985d9 with working changes. The prob
 
 Each variant had one warmup and 20 measured runs in alternating order. Times include process startup, uncached scanning and decoding the agent report. This small comparison supports keeping the triggers. It leaves memory use, cached changes, high match density and large repositories unmeasured. Follow the [release benchmark protocol](benchmarking.md) for those claims.
 
+## Compare checks that ask the same question
+
+The Unreal Tick rule looks for synchronous loads. The assertion rule looks for mutations that a build might skip. Both need to know whether evaluating an expression runs an operation. Put the mutation **inside** the load argument so the two checks have a common reference, but expect different spans.
+
+Save this synthetic example as `probe.cpp` in an empty directory. Compile only this trusted example, for instance with `cl /std:c++20 /permissive- /c probe.cpp` in a Visual Studio developer shell. No linking, engine or game code is needed.
+
+```cpp
+template<class T> constexpr int LoadObject(int v) { return v; }
+template<class F> constexpr int Queue(F) { return 1; }
+constexpr void check(int) {}
+struct Actor { static constexpr int Tick(); };
+constexpr int Actor::Tick() {
+    int n = 0;
+    check((([&]{ return LoadObject<int>(++n); }).operator()()));
+    return n;
+}
+static_assert(Actor::Tick() == 1);
+```
+
+Invert the expected count to confirm the compiler rejects the control, then restore it. Set `unreal = "5.5"` under `[targets]` in a local `lintpile.toml`. Run `lintpile check --no-cache --shadow --format json probe.cpp` on each variant separately. For an increment expect `unreal/cpp-tick-synchronous-load` on `LoadObject<int>(++n)` and `unreal/cpp-check-side-effect` on `++n`, once each. For zero expect neither. Confirm both checks run on the direct case before interpreting silence.
+
+Use each row below as the argument to `check`, substituting `LoadObject<int>(++n)` for `X`. Update the expected count each time. These observations reproduce five cases from the [28-case replay](https://github.com/guykisel/lintpile/issues/476) with the Windows debug CLI built at `ce41a1f` and MSVC 14.44.35207. They describe that revision, not the desired behavior.
+
+| Argument | Expected count | Tick reported | Assertion reported |
+| --- | ---: | --- | --- |
+| `X` | 1 | Yes | Yes |
+| `Queue([&]{ return X; })` | 0 | No | No |
+| `Queue([v=X]{ return v; })` | 1 | No | Yes |
+| `[&]{ return X; }.operator()()` | 1 | Yes | No |
+| `([&]{ return X; }).operator()()` | 1 | No | No |
+
+The stub queue never calls its argument, but constructing the closure evaluates its capture initializer. Grouping the receiver does not stop an explicit call. **Comparing only disagreements would miss the last row.** The compiler checks the count for these stubs, not Unreal macro expansion, callback scheduling or frame time. Keep the small cases as candidate fixtures, not a compiler requirement for scans.
+
+When applying this technique elsewhere, pin the executable as well as the rules. Vary the input while holding the rule fixed to find missed behavior. Then change a rule in a disposable copy to see whether fixtures protect it. Removing a traversal boundary can *add* a finding, so check negative assertions too. Review a surviving change before preserving the original behavior: it might remove a false alarm.
+
 ## Other techniques worth adopting
 
 | Technique | Lintpile example | Evidence to require |
