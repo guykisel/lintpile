@@ -1,6 +1,7 @@
 mod baseline_diff;
 mod context;
 mod run_context;
+mod suggestion;
 use run_context::{prepare_run_context, RunContext};
 pub mod corpus;
 pub mod trace_summary;
@@ -547,8 +548,10 @@ where
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
-    let Some(rule) = engine.all_rules().into_iter().find(|r| r.id == rule_id) else {
-        bail!("unknown rule `{rule_id}` (run `rules` to list registered rule IDs)");
+    let rules = engine.all_rules();
+    let Some(rule) = rules.iter().find(|r| r.id == rule_id) else {
+        let hint = suggestion::hint(rule_id, rules.iter().map(|r| r.id.as_str()));
+        bail!("unknown rule `{rule_id}`{hint} (run `rules` to list registered rule IDs)");
     };
     let effective = cfg
         .effective_severity(&rule.id, rule.default_severity)
@@ -562,7 +565,7 @@ where
         .map_or_default(|audit| audit.origins);
     match format {
         SimpleFormat::Json => {
-            let mut report = serde_json::to_value(&rule)?;
+            let mut report = serde_json::to_value(rule)?;
             report["effective_severity"] = effective.into();
             report["origins"] = serde_json::json!(origins);
             println!("{}", serde_json::to_string_pretty(&report)?);

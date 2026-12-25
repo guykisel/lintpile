@@ -107,3 +107,14 @@ The [embedded pattern registry](../crates/lintpile-smells/src/patterns/mod.rs) l
 | [Telemetry](telemetry-research.md) and [player text](player-text-review.md) | Research and examples, not general built-in semantic coverage | Can sink or localization context separate an actionable issue from ordinary text? |
 
 When a pack, target gate or parser changes, update the affected row and link a distinguishing fixture or [pinned sample](benchmarking.md). Leave exact inventories to the CLI. For a gap, use the [technique registry](analysis-techniques.md) before deciding whether to add a rule.
+
+## Omission markers in source
+
+`smells/ai-placeholder-comment` looks for a known omission phrase inside a
+comment that starts after only whitespace on its line. Trailing comments after
+code are intentionally excluded. A standalone block comment may contain the
+phrase on a later line. In grammar-backed files the rule uses the parser's
+comment ranges, not delimiter-like text inside a string. Without a supported
+grammar (including PowerShell here-strings), the legacy line-prefix check
+cannot reliably distinguish quoted data. Markdown `.md` files stay excluded.
+A marker is a reason to inspect the change, not proof of authorship or deletion.

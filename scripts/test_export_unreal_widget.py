@@ -62,6 +62,25 @@ class WidgetTests(unittest.TestCase):
         self.end.list_connected_pins.return_value = [self.start, Mock()]
         self.assertEqual(snapshot(self.engine, self.plan)["graphs"][0]["calls"], [])
 
+    def test_actor_receive_tick_not_startup_or_widget_tick(self):
+        plan = {"revision": "test", "actors": self.plan["widgets"]}
+        self.engine.Blueprint = Mock
+        self.engine.Actor = Mock
+        self.refs[self.call] = "GameplayStatics.GetAllActorsOfClass"
+        for ref in ("entry self.ReceiveBeginPlay", "entry self.Tick"):
+            self.refs[self.event] = ref
+            self.assertEqual(snapshot(self.engine, plan)["graphs"], [])
+        self.refs[self.event] = "entry self.ReceiveTick"
+        result = snapshot(self.engine, plan)
+        self.assertEqual(result["actors"], plan["actors"])
+        self.assertNotIn("widgets", result)
+        self.assertEqual(result["graphs"][0]["calls"][0]["reference"], self.refs[self.call])
+        self.engine.get_default_object.return_value = object()
+        with self.assertRaises(ValueError):
+            snapshot(self.engine, plan)
+        with self.assertRaises(ValueError):
+            snapshot(self.engine, plan | self.plan)
+
     def test_not_ticks(self):
         for ref in ("entry self.Construct", "entry self.OnClicked"):
             self.refs[self.event] = ref

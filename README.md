@@ -80,6 +80,8 @@ lintpile fix --diff
 lintpile fix --dry-run --format agent
 ```
 
+`explain` and `corpus --only` require exact, case-sensitive names. For an unknown name, the CLI may show a related registered rule or manifest target on stderr. A related name can mean something different (for example, a rule for another language). The command still exits with code 2 and never runs the suggested alternative.
+
 When you select a module manifest, architecture checks include unchanged manifests and report cycles and boundaries involving the selection. Git staged checks use index blobs for both sets of files and [staged project policy](docs/vcs-inputs.md#git). Use `--config` to select external policy explicitly. Staged writes and mixed VCS and explicit path scopes are refused. Keep a full scan in CI for other workspace checks. Perforce changed and staged checks read opened workspace files. Perforce `--since N` selects paths submitted after changelist N and checks their local contents. See the [local P4 smoke test and limits](docs/large-workspaces.md#repeatable-local-p4-test). Lore still needs live integration testing.
 
 For file diagnostics, put `lintpile-ignore[rule/id]` in a comment on the same line. Use `lintpile-ignore-next-line[rule/id]` or `lintpile-ignore-file[rule/id]` for wider scope. The default CLI recognizes comments through the language parser. Without a grammar, put the directive immediately after a leading `//`, `#`, `--` or `;` comment prefix at the top of the file.

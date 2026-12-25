@@ -1,6 +1,7 @@
 mod absolute_paths;
 use absolute_paths::check_absolute_paths;
 mod file_kind;
+mod git_text;
 
 use file_kind::FileKind;
 use std::collections::BTreeMap;
@@ -70,6 +71,10 @@ fn rule_meta(
 }
 
 impl Linter for FilesLinter {
+    fn git_text_rule(&self, config: &LintpileConfig) -> Option<lintpile_core::rule::GitTextRule> {
+        git_text::rule(config)
+    }
+
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         config.linters.files.enabled
             && matches!(
@@ -84,6 +89,7 @@ impl Linter for FilesLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            git_text::metadata(),
             rule_meta(
                 RULE_NO_BOM,
                 "Forbid Byte Order Mark (BOM)",
