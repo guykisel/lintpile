@@ -4,6 +4,8 @@ Use the [project principles](docs/principles.md) when proposing, implementing or
 
 Lintpile is distributed under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at the recipient's option. Submit only material you can contribute under those terms.
 
+Use individual games to discover failures and build test cases. Propose a built-in check for a shared engine, tool, format or convention only when you can explain how it applies to independent projects. Keep a single game’s grammar and policy in a [project-owned rule pack](docs/customizing-lintpile.md#choose-the-extension-point), even when the check would be opt-in.
+
 Want to try a studio rule first? The [customization walkthrough](docs/customizing-lintpile.md) uses a small Python build helper. You can run it without an engine, a game checkout or a vendor SDK. You can keep the result in your own repository.
 
 ## Report a problem

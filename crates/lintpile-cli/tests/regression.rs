@@ -974,8 +974,5 @@ fn deep_header_syntax_keeps_checks_active_at_the_bottom_of_the_tree() {
 #[path = "regression/godot.rs"]
 mod godot;
 
-#[path = "regression/endless_sky.rs"]
-mod endless_sky;
-
 #[path = "regression/path_comments.rs"]
 mod path_comments;

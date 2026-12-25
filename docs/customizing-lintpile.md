@@ -33,6 +33,19 @@ With a full distributed binary, replace the command prefix through the standalon
 | Integrate private source control | [Provider interface](../crates/lintpile-vcs/src/lib.rs) and [engine execution](../crates/lintpile-engine/src/lib.rs) | A custom host can supply a provider. The stock CLI has fixed choices and special handling for staged Git data. Test byte identity, deletes, moves and unavailable scopes. |
 | Customize a report | [Output structures](../crates/lintpile-output/src/lib.rs) | Read JSON, agent JSON or SARIF in a downstream tool. Preserve policy status, test missing spans and avoid including sensitive source excerpts. |
 
+### Project-owned dialogue checks
+
+A game can commit its own YAML rules and point `lintpile.toml` at them:
+
+```toml
+[linters.yaml]
+rule_dirs = ["rules", "dialogue-rules"]
+```
+
+This loads patterns for supported languages. It does not install a parser or join facts across files. For example, distinguishing a misspelled quest flag from one supplied by a save file requires knowing where flags come from. Distinguishing a copied choice condition from an intentionally shared prerequisite requires understanding the dialogue branches.
+
+For those checks, use a [downstream native pack](#private-native-pack-or-upstream-contribution). Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
+
 ### Example of downstream presentation
 
 This PowerShell example writes a short list for an editor integration. It captures the status before formatting, so a successful formatter cannot hide a failing check. Run it in a script when forwarding the exit status.

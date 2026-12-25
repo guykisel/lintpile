@@ -138,25 +138,8 @@ impl Default for WorkspaceConfig {
 pub struct LintersConfig {
     pub files: FilesLinterConfig,
     pub yaml: YamlLinterConfig,
-    /// Opt-in Endless Sky data checks in the smells pack.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endless_sky: Option<EndlessSkyConfig>,
     pub arch: ArchLinterConfig,
     pub unreal: UnrealLinterConfig,
-}
-
-/// One compatible set of loaded Endless Sky data files, including plugins.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EndlessSkyConfig {
-    /// Complete inventory of project-relative input files (literal paths, no globs).
-    pub sources: Vec<String>,
-    /// Case-sensitive literal prefixes owned exclusively by these data files.
-    #[serde(default)]
-    pub condition_prefixes: Vec<String>,
-    /// Conditions provided by the engine, dynamic scripts, or legacy saves.
-    #[serde(default)]
-    pub external_conditions: Vec<String>,
 }
 
 /// Configuration for the Unreal Engine linter pack (`lintpile-unreal`).
