@@ -125,6 +125,7 @@ pub const RULE_BG_CYCLE: &str = "unreal/buildgraph-cycle";
 pub const RULE_CPP_RAW_UOBJECT_MEMBER: &str = "unreal/cpp-raw-uobject-member";
 pub const RULE_CPP_STL_UOBJECT: &str = "unreal/cpp-stl-uobject-container";
 pub const RULE_CPP_HARDCODED_GAME_PATH: &str = "unreal/cpp-hardcoded-game-path";
+pub const RULE_CPP_GENERATED_INCLUDE_ORDER: &str = "unreal/cpp-generated-include-order";
 pub const RULE_CPP_CHECK_SIDE_EFFECT: &str = "unreal/cpp-check-side-effect";
 pub const RULE_CPP_TRANSIENT_GC_NOTE: &str = "unreal/cpp-transient-gc-note";
 
@@ -385,6 +386,15 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "cpp", "cook"],
+            ),
+            rule_meta(
+                RULE_CPP_GENERATED_INCLUDE_ORDER,
+                "Keep the generated header last",
+                "Flags top-level includes after a reflected header's own generated include.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cpp", "reflection"],
             ),
             rule_meta(
                 RULE_CPP_CHECK_SIDE_EFFECT,
