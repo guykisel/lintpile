@@ -267,6 +267,19 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
     ]);
     let findings = png_findings(root);
     assert_eq!(findings.len(), 1);
+    // A staged-only diagnostic must also be discoverable in the CLI registry.
+    let rules: Vec<Value> =
+        serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).unwrap();
+    let registered: Vec<_> = rules
+        .iter()
+        .filter(|r| r["id"] == findings[0]["rule_id"])
+        .collect();
+    assert_eq!(registered.len(), 1, "expected one PNG rule registration");
+    for key in ["linter", "category", "confidence"] {
+        assert_eq!(registered[0][key], findings[0][key]);
+    }
+    assert_eq!(registered[0]["default_severity"], findings[0]["severity"]);
+    assert_eq!(registered[0]["fixable"], false);
     assert!(findings[0]["message"]
         .as_str()
         .unwrap()
