@@ -38,6 +38,8 @@ const LEGACY_HAS_UE5_VERSION: i32 = -8;
 const UE4_GATHERABLE_TEXT: i32 = 459;
 const UE4_NAME_HASHES: i32 = 504;
 const UE4_LOCALIZATION_ID: i32 = 516;
+const UE4_NON_OUTER_PACKAGE_IMPORT: i32 = 520;
+const UE5_OPTIONAL_RESOURCES: i32 = 1003;
 const UE5_SOFT_OBJECT_PATHS: i32 = 1008;
 const UE5_PACKAGE_SAVED_HASH: i32 = 1016;
 const NO_UE5_VERSION: i32 = 0;
@@ -63,6 +65,8 @@ pub struct UAssetHeader {
     pub import_count: usize,
     pub import_offset: usize,
     pub names: Vec<String>,
+    /// False if the layout is unknown or the prefix does not cover both tables.
+    pub import_table_complete: bool,
     pub imported_packages: BTreeSet<String>,
     pub has_object_redirector: bool,
 }
@@ -245,10 +249,7 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         file_version_ue4 >= UE4_NAME_HASHES || file_version_ue5 > NO_UE5_VERSION,
     );
 
-    let (imported_packages, has_object_redirector) =
-        extract_imports_and_redirectors(&names, bytes, endian, import_offset, import_count);
-
-    Ok(UAssetHeader {
+    let mut header = UAssetHeader {
         legacy_file_version,
         file_version_ue4,
         file_version_ue5,
@@ -262,9 +263,28 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         import_count,
         import_offset,
         names,
-        imported_packages,
-        has_object_redirector,
-    })
+        import_table_complete: import_count == 0,
+        imported_packages: BTreeSet::new(),
+        has_object_redirector: false,
+    };
+    if import_count > 0 && header.names.len() == name_count {
+        if let Some(rows) = import_rows(&header, bytes) {
+            for row in rows {
+                // Only the shared prefix contains the fields inspected here.
+                let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
+                record_import_entry(
+                    &header.names,
+                    entry.class_package.index,
+                    entry.class_name.index,
+                    entry.object_name.index,
+                    &mut header.imported_packages,
+                    &mut header.has_object_redirector,
+                );
+            }
+            header.import_table_complete = true;
+        }
+    }
+    Ok(header)
 }
 
 fn skip_custom_versions(
@@ -328,7 +348,6 @@ fn parse_name_map(
             && (cur.read::<u16>("NonCasePreservingHash").is_err()
                 || cur.read::<u16>("CasePreservingHash").is_err())
         {
-            names.push(name);
             break;
         }
         names.push(name);
@@ -336,35 +355,27 @@ fn parse_name_map(
     names
 }
 
-fn extract_imports_and_redirectors(
-    names: &[String],
-    bytes: &[u8],
-    endian: Endian,
-    import_offset: usize,
-    import_count: usize,
-) -> (BTreeSet<String>, bool) {
-    let mut imported_packages = BTreeSet::new();
-    let mut has_redirector = false;
-
-    if import_count > 0 && import_offset > 0 && import_offset < bytes.len() {
-        let mut cur = PackageReader::new(&bytes[import_offset..], endian);
-        for _ in 0..import_count {
-            let Ok(entry) = cur.read::<ObjectImport>("Import") else {
-                break;
-            };
-            record_import_entry(
-                names,
-                entry.class_package.index,
-                entry.class_name.index,
-                entry.object_name.index,
-                &mut imported_packages,
-                &mut has_redirector,
-            );
-        }
+// FObjectImport serializes an extra FName and later a 32-bit optional flag.
+// Pin known file versions through UE 5.9; recheck the serializer before extending.
+fn import_rows<'a>(
+    header: &UAssetHeader,
+    bytes: &'a [u8],
+) -> Option<std::slice::ChunksExact<'a, u8>> {
+    let stride = match (header.file_version_ue4, header.file_version_ue5) {
+        (214..UE4_NON_OUTER_PACKAGE_IMPORT, 0) => 28,
+        (UE4_NON_OUTER_PACKAGE_IMPORT..=522, 0 | 1000..UE5_OPTIONAL_RESOURCES) => 36,
+        (UE4_NON_OUTER_PACKAGE_IMPORT..=522, UE5_OPTIONAL_RESOURCES..=1018) => 40,
+        _ => return None,
+    };
+    let start = header.import_offset;
+    let end = start.checked_add(header.import_count.checked_mul(stride)?)?;
+    if start == 0
+        || end > usize::try_from(header.total_header_size).ok()?
+        || (header.export_offset > start && end > header.export_offset)
+    {
+        return None;
     }
-
-    // A name alone can be a soft reference or unused. Require an import record.
-    (imported_packages, has_redirector)
+    Some(bytes.get(start..end)?.chunks_exact(stride))
 }
 
 #[derive(BinRead)]
@@ -668,14 +679,28 @@ mod tests {
         names: &[&str],
         imports: &[(i32, i32)],
     ) -> Vec<u8> {
+        build_asset(package_name, names, imports, 522, 1008, 40)
+    }
+
+    // Fixtures pin row widths independently of the reader's version gates.
+    fn build_asset(
+        package_name: &str,
+        names: &[&str],
+        imports: &[(i32, i32)],
+        ue4: i32,
+        ue5: i32,
+        width: usize,
+    ) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.extend_from_slice(&PACKAGE_FILE_TAG_LE.to_le_bytes());
-        buf.extend_from_slice(&(-8i32).to_le_bytes()); // LegacyFileVersion (UE5)
-        buf.extend_from_slice(&0i32.to_le_bytes()); // LegacyUE3Version
-        buf.extend_from_slice(&522i32.to_le_bytes()); // FileVersionUE4
-        buf.extend_from_slice(&1008i32.to_le_bytes()); // FileVersionUE5
-        buf.extend_from_slice(&0i32.to_le_bytes()); // FileVersionLicenseeUE4
-        buf.extend_from_slice(&0i32.to_le_bytes()); // CustomVersionCount = 0
+        let legacy: i32 = if ue5 == 0 { -7 } else { -8 };
+        for value in [legacy, 0, ue4] {
+            buf.extend_from_slice(&value.to_le_bytes());
+        }
+        if ue5 != 0 {
+            buf.extend_from_slice(&ue5.to_le_bytes());
+        }
+        buf.extend_from_slice(&[0; 8]); // Licensee and custom version count
 
         let total_header_size_pos = buf.len();
         buf.extend_from_slice(&0i32.to_le_bytes()); // TotalHeaderSize placeholder
@@ -687,9 +712,9 @@ mod tests {
         let name_offset_pos = buf.len();
         buf.extend_from_slice(&0i32.to_le_bytes()); // NameOffset placeholder
 
-        // SoftObjectPathsCount/Offset (UE5 >= 1008)
-        buf.extend_from_slice(&0i32.to_le_bytes());
-        buf.extend_from_slice(&0i32.to_le_bytes());
+        if ue5 >= 1008 {
+            buf.extend_from_slice(&[0; 8]); // SoftObjectPathsCount/Offset
+        }
         // LocalizationId (UE4 >= 516)
         write_fstring(&mut buf, "");
         // GatherableTextDataCount/Offset (UE4 >= 459)
@@ -715,7 +740,8 @@ mod tests {
         let import_offset = i32::try_from(buf.len()).unwrap();
         buf[import_offset_pos..import_offset_pos + 4].copy_from_slice(&import_offset.to_le_bytes());
         for &(class, object) in imports {
-            for field in [-1, 0, class, 0, 0, object, 0] {
+            let fields = [-1, 0, class, 0, 0, object, 0, 0, 0, 0];
+            for field in &fields[..width / 4] {
                 buf.extend_from_slice(&field.to_le_bytes());
             }
         }
@@ -814,6 +840,45 @@ mod tests {
             assert_eq!(header.total_header_size, 512);
             assert_eq!(header.package_name, "/Game/Maps/Sample");
         }
+    }
+
+    #[test]
+    fn import_tail_is_not_the_next_row() {
+        for (ue4, ue5, width) in [(519, 0, 28), (520, 0, 36), (522, 1002, 36), (522, 1003, 40)] {
+            let raw = build_asset(
+                "/Game/A",
+                &["/Game/Decoy", "Class", "ObjectRedirector", "/Game/Real"],
+                &[(1, 1), (2, 3)],
+                ue4,
+                ue5,
+                width,
+            );
+            let header = parse_uasset_header(&raw).unwrap();
+            assert_eq!(
+                header.imported_packages,
+                BTreeSet::from(["/Game/Real".into()])
+            );
+            assert!(header.import_table_complete && header.has_object_redirector);
+            let short = parse_uasset_header(&raw[..raw.len() - 1]).unwrap();
+            assert!(!short.import_table_complete && short.imported_packages.is_empty());
+        }
+    }
+
+    #[test]
+    fn incomplete_imports_do_not_publish_a_partial_graph() {
+        let mut raw =
+            build_synthetic_ue5_uasset("/Game/A", &["ObjectRedirector", "/Game/B"], &[(0, 1); 2]);
+        let full = parse_uasset_header(&raw).unwrap();
+        assert!(full.import_table_complete && full.has_object_redirector);
+        let check = |bytes: &[u8]| {
+            let header = parse_uasset_header(bytes).unwrap();
+            assert!(!header.import_table_complete);
+            assert!(!header.has_object_redirector);
+            assert!(header.imported_packages.is_empty());
+        };
+        check(&raw[..raw.len() - 1]);
+        raw[12..16].copy_from_slice(&523_i32.to_le_bytes());
+        check(&raw);
     }
 
     #[test]
