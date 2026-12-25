@@ -376,12 +376,10 @@ fn check_shipping_cvars(
     }
 
     for entry in entries {
-        if !entry.section.eq_ignore_ascii_case("ConsoleVariables")
-            && !entry.section.eq_ignore_ascii_case("SystemSettings")
-            && !entry
-                .section
-                .to_ascii_lowercase()
-                .contains("consolevariables")
+        // Check local writes, not the effective value after merging config layers.
+        if !matches!(entry.op, IniOp::Set | IniOp::AddUnique | IniOp::AddAlways)
+            || !(entry.section.eq_ignore_ascii_case("ConsoleVariables")
+                || entry.section.eq_ignore_ascii_case("SystemSettings"))
         {
             continue;
         }
@@ -400,7 +398,7 @@ fn check_shipping_cvars(
                 LINTER_NAME,
                 Severity::Error,
                 format!(
-                    "Debug/cheat CVar `{}` is enabled (`{}`) in `{}`",
+                    "Debug/cheat CVar `{}` is assigned `{}` in `{}`",
                     entry.key, entry.value, ctx.rel_path
                 ),
                 loc,
@@ -518,6 +516,30 @@ mod tests {
             ctx.snippet(span),
             Some("+GameplayTagRedirects=(OldTagName=\"Bad\")")
         );
+    }
+
+    #[test]
+    fn shipping_cvars_require_a_supported_section_and_a_write() {
+        for (section, entry, expected) in [
+            ("ConsoleVariables", "r.ForceDebugViewModes=1", true),
+            ("systemSETTINGS", "R.ForceDebugViewModes=true", true),
+            ("consolevariables", "+r.ForceDebugViewModes=1", true),
+            ("ConsoleVariables", ".r.ForceDebugViewModes=1", true),
+            ("ConsoleVariables", "-r.ForceDebugViewModes=1", false),
+            ("SystemSettings", "!r.ForceDebugViewModes=1", false),
+            ("ConsoleVariables", "r.ForceDebugViewModes=0", false),
+            ("MyConsoleVariablesNotes", "r.ForceDebugViewModes=1", false),
+        ] {
+            let path = "Config/DefaultEngine.ini";
+            let ini = format!("[{section}]\n{entry}\n");
+            let ctx = FileContext::from_bytes(path.into(), path.into(), ini.into_bytes());
+            let diags = check_ini_file(&ctx, &UnrealLinterConfig::default());
+            assert_eq!(diags.len(), usize::from(expected), "{section}: {entry}");
+            if let Some(diag) = diags.first() {
+                assert_eq!(diag.rule_id, RULE_INI_DEV_CVAR);
+                assert_eq!(ctx.snippet(diag.location.span.unwrap()), Some(entry));
+            }
+        }
     }
 
     #[test]
