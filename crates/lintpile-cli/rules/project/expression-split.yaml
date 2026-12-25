@@ -1,0 +1,115 @@
+id: project/expression-text-split
+language: Rust
+severity: hint
+message: Can this equality operator occur inside a string or comment?
+files:
+  - crates/lintpile-smells/src/**/*.rs
+  - crates/lintpile-arch/src/**/*.rs
+  - crates/lintpile-unreal/src/**/*.rs
+  - '**/expression-split.rs'
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    has:
+      field: field
+      regex: '^split_once$'
+  any:
+    - matches: direct
+    - matches: in-loop
+utils:
+  direct:
+    all:
+      - matches: on-text
+      - matches: equality-argument
+  on-text:
+    has:
+      field: function
+      has:
+        field: value
+        matches: text-call
+  equality-argument:
+    has:
+      field: arguments
+      has:
+        matches: equality
+  in-loop:
+    all:
+      - matches: receiver
+      - matches: separator
+      - inside:
+          stopBy: end
+          matches: operator-loop
+  receiver:
+    has:
+      field: function
+      has:
+        field: value
+        kind: identifier
+        pattern: $TEXT
+  separator:
+    has:
+      field: arguments
+      has:
+        kind: identifier
+        pattern: $OP
+  operator-loop:
+    kind: for_expression
+    all:
+      - has:
+          field: pattern
+          pattern: $OP
+      - matches: operators
+      - inside:
+          matches: after-text
+  operators:
+    has:
+      field: value
+      kind: array_expression
+      has:
+        matches: equality
+  after-text:
+    kind: expression_statement
+    follows:
+      matches: text-binding
+  text-binding:
+    kind: let_declaration
+    all:
+      - has:
+          field: pattern
+          pattern: $TEXT
+      - has:
+          field: value
+          matches: text-call
+  text-call:
+    kind: call_expression
+    has:
+      field: function
+      kind: field_expression
+      has:
+        field: field
+        regex: '^text$'
+    not:
+      matches: takes-input
+  takes-input:
+    has:
+      field: arguments
+      has:
+        not:
+          matches: trivia
+  trivia:
+    any:
+      - kind: line_comment
+      - kind: block_comment
+      - regex: '^[()]$'
+  equality:
+    kind: string_literal
+    regex: '^"===?"$'
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [split_once]
+  tags: [rust, maintainability]
+  hint:
+    message: Inspect the operator and operand nodes instead. Test comments, parentheses and a quoted operator.

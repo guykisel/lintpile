@@ -44,6 +44,40 @@ def write(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def expression_layout(root):
+    # Keep positives isolated so an unrelated example cannot supply a trigger.
+    path = Path("crates/lintpile-smells/src/probe.rs")
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    for gap in ("", " ", "\t", "\n", "\r\n", " /* gap */ "):
+        direct = f'expr.text{gap}(){gap}.split_once{gap}("===")'
+        loop = f"text.split_once{gap}(op)"
+        prefix = f'let text = expr.text{gap}(); for op in ["==", "==="]'
+        for source, expected in (
+            (f"let _ = {direct};", direct),
+            (f"{prefix} {{ let _ = {loop}; }}", loop),
+            (f"{prefix} {{ let _ = other.split_once{gap}(op); }}", None),
+            (f'let _ = r#"{direct}"#;', None),
+        ):
+            text = f"fn inspect() {{ /* é */ {source} }}\n"
+            write(root / path, text)
+            result = invoke(root, "check", path, "--no-cache", "--format", "json")
+            report = json.loads(result.stdout)
+            if report["metrics"]["files_scanned"] != 1:
+                raise ValueError("Layout control did not scan one file")
+            spans = [
+                hit["location"]["span"]
+                for hit in report["diagnostics"]
+                if hit["rule_id"] == "project/expression-text-split"
+            ]
+            wanted = []
+            if expected:
+                start = text.encode().index(expected.encode())
+                wanted.append({"start": start, "end": start + len(expected.encode())})
+            if spans != wanted:
+                raise ValueError((source, spans, wanted))
+    print("Expression split: 24 layout and byte-span controls passed")
+
+
 def mutations(root):
     suite = invoke(root, "test-rules", "rules")
     if suite.returncode or ", 0 assertion(s)," in suite.stdout:
@@ -245,6 +279,7 @@ if __name__ == "__main__":
         if release:
             release_comparison(project)
         else:
+            expression_layout(project)
             mutations(project)
             loader(project)
             trigger_cost(project)
