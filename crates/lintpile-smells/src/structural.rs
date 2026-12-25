@@ -204,6 +204,11 @@ pub fn check_cst_smells(
     }
 }
 
+fn preview_span(node: &Node<'_, StrDoc<SupportLang>>) -> Span {
+    let start = node.range().start;
+    Span::new(start, start + node.text().floor_char_boundary(60))
+}
+
 fn check_node(
     ctx: &FileContext,
     node: &Node<'_, StrDoc<SupportLang>>,
@@ -217,8 +222,7 @@ fn check_node(
     if is_function_node(kind_str) {
         let score = compute_cognitive_complexity(node);
         if score > cfg.max_cognitive_complexity {
-            let range = node.range();
-            let span = Span::new(range.start, range.end.min(range.start + 60));
+            let span = preview_span(node);
             let loc =
                 Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
             diags.push(
@@ -249,8 +253,7 @@ fn check_node(
     if is_class_like_node(kind_str) {
         let methods = count_direct_methods(node);
         if methods > cfg.max_class_methods {
-            let range = node.range();
-            let span = Span::new(range.start, range.end.min(range.start + 60));
+            let span = preview_span(node);
             let loc =
                 Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
             diags.push(
@@ -283,8 +286,7 @@ fn check_node(
         collect_string_comparisons_in_chain(node, &mut counts);
         for (lhs, (arms, literals)) in counts {
             if arms.min(literals.len()) >= cfg.min_stringly_branches {
-                let range = node.range();
-                let span = Span::new(range.start, range.end.min(range.start + 60));
+                let span = preview_span(node);
                 let loc =
                     Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
                 diags.push(
