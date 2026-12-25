@@ -166,6 +166,7 @@ impl Engine {
             staged || options.submission.is_none(),
             "submissions require staged scope"
         );
+        let mut staged_diagnostics = Vec::new();
         let snapshot = if staged
             && (options.submission.is_some()
                 || vcs.staged_source() != lintpile_vcs::StagedSource::LocalPaths)
@@ -178,6 +179,7 @@ impl Engine {
                 owned = vcs.submission()?;
                 &owned
             };
+            staged_diagnostics = self.git_text_checks(submission, root, &filter, config)?;
             Some(submission.materialize(root, &filter, |path| {
                 self.linters.iter().any(|l| l.is_workspace_manifest(path))
             })?)
@@ -248,6 +250,7 @@ impl Engine {
         let (mut all_diagnostics, ws_summaries, fix_candidates) =
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
+        all_diagnostics.extend(staged_diagnostics);
         self.run_workspace_checks(
             root,
             ws_summaries,
@@ -418,6 +421,28 @@ impl Engine {
             raw_diags.extend(diags);
         }
         raw_diags
+    }
+
+    fn git_text_checks(
+        &self,
+        submission: &lintpile_vcs::Submission,
+        root: &Utf8Path,
+        filter: &PathFilter,
+        config: &LintpileConfig,
+    ) -> Result<Vec<Diagnostic>> {
+        let mut staged_diagnostics = Vec::new();
+        for rule in self.linters.iter().filter_map(|l| l.git_text_rule(config)) {
+            for file in submission.git_text_files(root, filter, rule.extensions)? {
+                let Some(mut diag) = (rule.check)(&file) else {
+                    continue;
+                };
+                if let Some(sev) = config.effective_severity(&diag.rule_id, diag.severity) {
+                    diag.severity = sev;
+                    staged_diagnostics.push(diag);
+                }
+            }
+        }
+        Ok(staged_diagnostics)
     }
 
     fn run_workspace_checks(
