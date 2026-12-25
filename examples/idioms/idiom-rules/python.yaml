@@ -11,7 +11,7 @@ rule:
       field: body
       has:
         nthChild: 2
-vetkit:
+lintpile:
   category: smell
   tags: [python, idiomatic]
   confidence: medium
@@ -24,7 +24,7 @@ severity: hint
 message: The studio already has a Unity sidecar path helper.
 rule:
   pattern: Path(str($ASSET) + ".meta")
-vetkit:
+lintpile:
   category: smell
   tags: [studio, reuse]
   confidence: medium

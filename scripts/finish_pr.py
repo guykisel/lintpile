@@ -1,10 +1,10 @@
-"""Finish one reviewed Vetkit PR from its clean worktree. Read-only by default."""
+"""Finish one reviewed Lintpile PR from its clean worktree. Read-only by default."""
 
 import argparse
 import json
 import subprocess
 
-REPO = "guykisel/vetkit"
+REPO = "guykisel/lintpile"
 JOBS = {"dependencies", "check-and-test (ubuntu-latest)", "check-and-test (windows-latest)"}
 FIELDS = (
     "state,isDraft,author,headRepository,baseRefName,baseRefOid,headRefName,headRefOid,"
@@ -13,7 +13,7 @@ FIELDS = (
 REVIEWS = """
 query($number: Int!) {
   viewer { login }
-  repository(owner: "guykisel", name: "vetkit") {
+  repository(owner: "guykisel", name: "lintpile") {
     pullRequest(number: $number) {
       reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }
     }
@@ -62,7 +62,7 @@ def verify(pr, viewer, threads, branch, head, base):
     )
     require(
         JOBS <= {c.get("name") for c in checks if c.get("workflowName") == "CI"},
-        "Missing Vetkit CI jobs",
+        "Missing Lintpile CI jobs",
     )
     require(
         pr["mergeable"] == "MERGEABLE"

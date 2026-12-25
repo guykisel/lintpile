@@ -2,118 +2,118 @@
 name = "gamemaker-breakout"
 expect = { files = 21, rules = { "files/final-newline" = 19 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/gamemaker-breakout/breakout-clone-starter"
+path = "${HOME}/.lintpile-corpus/source-v1/gamemaker-breakout/breakout-clone-starter"
 
 [[targets]]
 name = "godot-kinematic"
 expect = { files = 10, rules = { "files/final-newline" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/godot-kinematic/3d/kinematic_character"
+path = "${HOME}/.lintpile-corpus/source-v1/godot-kinematic/3d/kinematic_character"
 
 [[targets]]
 name = "unity-inventory"
 expect = { files = 32, rules = { "files/no-bom" = 3 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unity-inventory/UOP1_Project"
+path = "${HOME}/.lintpile-corpus/source-v1/unity-inventory/UOP1_Project"
 
 [[targets]]
 name = "unreal-5-0"
 expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-0"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-0"
 
 [[targets]]
 name = "unreal-5-1"
 expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-1"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-1"
 
 [[targets]]
 name = "unreal-5-2"
 expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 1, "unreal/uasset-object-redirector" = 1 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-2"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-2"
 
 [[targets]]
 name = "unreal-5-3"
 expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-3"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-3"
 
 [[targets]]
 name = "unreal-5-4"
 expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 1 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-4"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-4"
 
 [[targets]]
 name = "unreal-5-5-roguelike"
 expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-5-roguelike"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-5-roguelike"
 
 [[targets]]
 name = "unreal-5-6-roguelike"
 expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-6-roguelike"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-6-roguelike"
 
 [[targets]]
 name = "unreal-5-8-roguelike"
 expect = { files = 6, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-8-roguelike"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-8-roguelike"
 
 [[targets]]
 name = "unreal-5-9"
 expect = { files = 7, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-editor-only-ref" = 1 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-5-9"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-5-9"
 
 [[targets]]
 name = "unreal-bomber"
 expect = { files = 266, rules = { "unreal/uasset-invalid-header" = 0, "unreal/uasset-object-redirector" = 1 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-bomber"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-bomber"
 
 [[targets]]
 name = "unreal-building-escape"
 expect = { files = 23, rules = { "unreal/uasset-invalid-header" = 0 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/unreal-building-escape/BuildingEscape"
+path = "${HOME}/.lintpile-corpus/source-v1/unreal-building-escape/BuildingEscape"
 
 [[targets]]
 name = "tiled"
 expect = { files = 122, rules = { "files/final-newline" = 1 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/tiled/examples"
+path = "${HOME}/.lintpile-corpus/source-v1/tiled/examples"
 
 [[targets]]
 name = "gltf-models"
 expect = { files = 26, rules = { "files/final-newline" = 4 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/gltf-models/Models"
+path = "${HOME}/.lintpile-corpus/source-v1/gltf-models/Models"
 
 [[targets]]
 name = "gltf-cases"
 expect = { files = 138, rules = { "files/final-newline" = 69 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/gltf-cases/Output"
+path = "${HOME}/.lintpile-corpus/source-v1/gltf-cases/Output"
 
 [[targets]]
 name = "defold"
 expect = { files = 104, rules = { "files/final-newline" = 7 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/defold/examples"
+path = "${HOME}/.lintpile-corpus/source-v1/defold/examples"
 
 [[targets]]
 name = "superjumper"
 expect = { files = 42, rules = { "files/final-newline" = 2 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/superjumper"
+path = "${HOME}/.lintpile-corpus/source-v1/superjumper"
 
 [[targets]]
 name = "bytepath"
 expect = { files = 90, rules = { "smells/duplicate-code-clone" = 40 } }
 kind = "local"
-path = "${HOME}/.vetkit-corpus/source-v1/bytepath"
+path = "${HOME}/.lintpile-corpus/source-v1/bytepath"

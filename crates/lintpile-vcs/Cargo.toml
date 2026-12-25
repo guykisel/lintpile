@@ -1,0 +1,16 @@
+[package]
+name = "lintpile-vcs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+camino.workspace = true
+tracing.workspace = true
+tempfile.workspace = true
+lintpile-core.workspace = true

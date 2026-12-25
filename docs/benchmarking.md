@@ -1,10 +1,10 @@
 # Corpus and performance measurements
 
-`mise run corpus` scans Vetkit plus installed Lyra targets. The [manifest](../corpus/manifest.toml) pins ripgrep. Selecting it fetches source into the configured corpus cache. Keep snapshots and traces outside analyzed roots.
+`mise run corpus` scans Lintpile plus installed Lyra targets. The [manifest](../corpus/manifest.toml) pins ripgrep. Selecting it fetches source into the configured corpus cache. Keep snapshots and traces outside analyzed roots.
 
 ## Scan any Git repository
 
-From the Vetkit checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
+From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
 
 ```sh
 mise run scan-repo pre-commit/identify
@@ -14,13 +14,13 @@ mise run scan-repo asottile/pyupgrade --strict
 
 The [utility](../scripts/scan_repo.py) builds the local debug CLI and shallow-fetches remote HEAD on every run. Use `--ref` for a branch, tag or full commit ID available from the remote. The exact commit and checkout path go to stderr, so structured output can be redirected to a file. A failed fetch stops the scan.
 
-Snapshots live under `~/.vetkit-corpus/repos-v1`, separate from pinned samples. Repeated scans of a URL reuse one checkout. Run them sequentially. The utility refuses dirty checkouts, including untracked and ignored files. Git LFS objects and submodules are skipped.
+Snapshots live under `~/.lintpile-corpus/repos-v1`, separate from pinned samples. Repeated scans of a URL reuse one checkout. Run them sequentially. The utility refuses dirty checkouts, including untracked and ignored files. Git LFS objects and submodules are skipped.
 
-Vetkit runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode. Only scan repositories whose configuration you trust.
+Lintpile runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode. Only scan repositories whose configuration you trust.
 
 ## Source samples
 
-Use [setup_corpus.py](../scripts/setup_corpus.py) with Python 3.11+ and a recent Git supporting `clone --revision`. The script uses the standard library and installs sparse, revision-pinned checkouts under the user's `.vetkit-corpus` directory. It refuses modified or mismatched existing checkouts. It never builds or runs sample code.
+Use [setup_corpus.py](../scripts/setup_corpus.py) with Python 3.11+ and a recent Git supporting `clone --revision`. The script uses the standard library and installs sparse, revision-pinned checkouts under the user's `.lintpile-corpus` directory. It refuses modified or mismatched existing checkouts. It never builds or runs sample code.
 
 ```sh
 mise exec -- python -B scripts/setup_corpus.py
@@ -28,7 +28,7 @@ mise exec -- python -B scripts/setup_corpus.py --include-lyra
 mise run corpus-samples
 ```
 
-The optional second command requires access to Epic's Unreal Engine repository. It installs two sparse Lyra checkouts with source, descriptors and configuration. Verify the engine version in each checkout's `Engine/Build/Build.version` when updating the pins. For the [full Lyra sample](https://dev.epicgames.com/documentation/unreal-engine/lyra-sample-game-in-unreal-engine), create the matching project through Fab and point `VETKIT_LYRA_DIR` at its project directory. A skipped target or an empty scan provides no coverage.
+The optional second command requires access to Epic's Unreal Engine repository. It installs two sparse Lyra checkouts with source, descriptors and configuration. Verify the engine version in each checkout's `Engine/Build/Build.version` when updating the pins. For the [full Lyra sample](https://dev.epicgames.com/documentation/unreal-engine/lyra-sample-game-in-unreal-engine), create the matching project through Fab and point `LINTPILE_LYRA_DIR` at its project directory. A skipped target or an empty scan provides no coverage.
 
 | Target | Source selection | Evidence |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ mise exec -- python -B scripts/setup_corpus.py --games-only
 mise run corpus-games
 ```
 
-The [game manifest](../corpus/games.toml) requires all 20 public [pinned selections](../corpus/game-sources.toml). Setup only checks out data. Keep the samples outside Vetkit and consult each project's asset licenses before redistribution. These sparse selections omit dependencies and are intended for static scans only.
+The [game manifest](../corpus/games.toml) requires all 20 public [pinned selections](../corpus/game-sources.toml). Setup only checks out data. Keep the samples outside Lintpile and consult each project's asset licenses before redistribution. These sparse selections omit dependencies and are intended for static scans only.
 
 ### Unreal package versions
 
@@ -90,7 +90,7 @@ For one version, run `mise run corpus-games --only unreal-5-9`. The manifest exp
 | [libGDX Super Jumper](https://github.com/libgdx/libgdx-demo-superjumper) | 42 | Core Java, extensionless Gradle wrapper, fonts, images and sound files |
 | [BYTEPATH](https://github.com/a327ex/BYTEPATH) | 90 | Lua game code with repeated logic and complex functions, excluding libraries and packaged resources |
 
-These baselines check file counts and selected Vetkit rules. They do not validate mesh semantics or measure game correctness. In the generated glTF sample, all 69 final-newline findings were in text files (32 glTF, 36 JSON, one Markdown). None targeted the 32 buffers or 34 PNG images. If counts change, inspect the affected extensions before accepting a new baseline. Treat upstream style differences and intentional repetition as review candidates.
+These baselines check file counts and selected Lintpile rules. They do not validate mesh semantics or measure game correctness. In the generated glTF sample, all 69 final-newline findings were in text files (32 glTF, 36 JSON, one Markdown). None targeted the 32 buffers or 34 PNG images. If counts change, inspect the affected extensions before accepting a new baseline. Treat upstream style differences and intentional repetition as review candidates.
 
 ## Unicode and string checks
 
@@ -114,7 +114,7 @@ mise exec -- python -B scripts/setup_corpus.py --problems-only
 mise run corpus-problems
 ```
 
-The runner checks the file count and selected rule counts per target. Missing inputs, unknown target names, unregistered rules, rules explicitly set to off and mismatched counts fail the run. Edit `expect` only after reviewing the changed findings. Equal counts can still hide location changes. For a single target, run `mise exec -- cargo run --locked -q -p vetkit-cli -- corpus --manifest corpus/problems.toml --only ruff-cases`.
+The runner checks the file count and selected rule counts per target. Missing inputs, unknown target names, unregistered rules, rules explicitly set to off and mismatched counts fail the run. Edit `expect` only after reviewing the changed findings. Equal counts can still hide location changes. For a single target, run `mise exec -- cargo run --locked -q -p lintpile-cli -- corpus --manifest corpus/problems.toml --only ruff-cases`.
 
 | Source | Files | Observation on the pinned input |
 | --- | ---: | --- |
@@ -131,16 +131,16 @@ The runner checks the file count and selected rule counts per target. Missing in
 | [Biome analyzer cases](https://github.com/biomejs/biome/tree/fe187124fb362f8e52a74609199a9f3b736f55ec/crates/biome_js_analyze/tests/specs/suspicious) | 10 | Three JavaScript debugger statements. Two empty catches each in JavaScript and TypeScript. Documented catches stay quiet. |
 | [Project Orion](https://github.com/tomlooman/ActionRoguelike/tree/42a9f05f678373fddc86346b1470e3147d14ace9) | 180 | The BOM and three valid redirects originally produced four INI findings. All four cleared while the separate file hygiene findings remained. |
 
-These are observations under Vetkit's repository policy. Upstream fixtures can intentionally violate a rule or use different settings. The counts measure regression coverage, not upstream defect rates or precision. The Orion target includes project metadata, C++ and configuration without game assets. Collect parser failures and memory separately if needed. The snapshots do not report those metrics.
+These are observations under Lintpile's repository policy. Upstream fixtures can intentionally violate a rule or use different settings. The counts measure regression coverage, not upstream defect rates or precision. The Orion target includes project metadata, C++ and configuration without game assets. Collect parser failures and memory separately if needed. The snapshots do not report those metrics.
 
 ## Reproducible comparison
 
 Run these PowerShell commands from the same checkout and keep the baseline across revisions.
 
 ```powershell
-$baseline = Join-Path ([IO.Path]::GetTempPath()) "vetkit-before.json"
-mise exec -- cargo run --release --locked -p vetkit-cli -- corpus --only ripgrep --snapshot $baseline
-mise exec -- cargo run --release --locked -p vetkit-cli -- corpus --only ripgrep --compare $baseline
+$baseline = Join-Path ([IO.Path]::GetTempPath()) "lintpile-before.json"
+mise exec -- cargo run --release --locked -p lintpile-cli -- corpus --only ripgrep --snapshot $baseline
+mise exec -- cargo run --release --locked -p lintpile-cli -- corpus --only ripgrep --compare $baseline
 ```
 
 The runner performs a dry-run fix pass. Snapshots include counts by rule and severity, elapsed time and convergence. Comparison prints the total diagnostic delta. Review individual findings separately. A flat total can conceal both additions and removals.
@@ -148,9 +148,9 @@ The runner performs a dry-run fix pass. Snapshots include counts by rule and sev
 ## Time a full scan
 
 ```powershell
-$trace = Join-Path ([IO.Path]::GetTempPath()) "vetkit-trace.json"
-mise exec -- cargo run --release --locked -p vetkit-cli -- --trace-perf $trace check --no-cache --stats
-mise exec -- cargo run --release --locked -p vetkit-cli -- trace-summary $trace --format json
+$trace = Join-Path ([IO.Path]::GetTempPath()) "lintpile-trace.json"
+mise exec -- cargo run --release --locked -p lintpile-cli -- --trace-perf $trace check --no-cache --stats
+mise exec -- cargo run --release --locked -p lintpile-cli -- trace-summary $trace --format json
 ```
 
 Use untraced release builds for timing. Record compiler, revision, corpus hash, OS, processor, worker count, exclusions, file counts and effective configuration. Compare uncached, primed and one-file-change scans separately. Run at least 20 repetitions for a p95 and report median and p95 wall time. Include peak memory and verify the same diagnostic fingerprints for identical inputs.

@@ -13,13 +13,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
-EXE = "vetkit.exe" if os.name == "nt" else "vetkit"
+EXE = "lintpile.exe" if os.name == "nt" else "lintpile"
 
 
 def invoke(root, *args, trace=False):
     env = dict(os.environ)
     if trace:
-        env["VETKIT_LOG"] = "warn,vetkit_smells=debug"
+        env["LINTPILE_LOG"] = "warn,lintpile_smells=debug"
     run = subprocess.run(
         [CLI, *args],
         cwd=root,
@@ -232,13 +232,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         project = Path(tmp)
         for name, source in [
-            ("ai-smells", "crates/vetkit-smells/src/patterns"),
-            ("unreal", "crates/vetkit-unreal/src/cpp/patterns"),
-            ("project", "crates/vetkit-cli/rules/project"),
+            ("ai-smells", "crates/lintpile-smells/src/patterns"),
+            ("unreal", "crates/lintpile-unreal/src/cpp/patterns"),
+            ("project", "crates/lintpile-cli/rules/project"),
         ]:
             shutil.copytree(ROOT / source, project / "rules" / name)
         write(
-            project / "vetkit.toml",
+            project / "lintpile.toml",
             '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
             '[linters.yaml]\nuse_builtins=false\nrule_dirs=["rules"]\n',
         )

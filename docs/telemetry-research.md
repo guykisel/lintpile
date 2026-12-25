@@ -1,4 +1,4 @@
-# Vetkit telemetry and static analysis research
+# Lintpile telemetry and static analysis research
 
 Evidence and proposals, 2026-12-23. Companion to the [game CI research](game-ci-research.md) and [benchmark protocol](benchmarking.md).
 
@@ -6,7 +6,7 @@ Evidence and proposals, 2026-12-23. Companion to the [game CI research](game-ci-
 
 An uncached debug self-check in this worktree scanned 84 files with eight suppressed findings, zero baselined findings and no emitted issues. It took 177 ms elapsed and recorded 1,134 ms of accumulated YAML work across workers. A separate uncached trace took 169 ms. These observations demonstrate instrumentation behavior. They do not establish release performance.
 
-The [YAML evaluator](../crates/vetkit-smells/src/lib.rs) records a rule ID on each debug span and records shared AST parsing separately. The [tracing setup](../crates/vetkit-telemetry/src/lib.rs) defaults to info for traces. The [summary](../crates/vetkit-app/src/trace_summary.rs) groups by span name. Enabling YAML debug spans produced one summary row for 87 calls. Pairing the raw begin and end events by thread and retaining the opening rule field gave the following breakdown.
+The [YAML evaluator](../crates/lintpile-smells/src/lib.rs) records a rule ID on each debug span and records shared AST parsing separately. The [tracing setup](../crates/lintpile-telemetry/src/lib.rs) defaults to info for traces. The [summary](../crates/lintpile-app/src/trace_summary.rs) groups by span name. Enabling YAML debug spans produced one summary row for 87 calls. Pairing the raw begin and end events by thread and retaining the opening rule field gave the following breakdown.
 
 | Rule | Calls | Cumulative ms |
 |---|---:|---:|
@@ -17,11 +17,11 @@ The [YAML evaluator](../crates/vetkit-smells/src/lib.rs) records a rule ID on ea
 Reproduce locally in a fresh PowerShell session. The filter limits this capture to YAML detail and warnings. Treat traces as local data because they can include paths.
 
 ```powershell
-$trace = Join-Path ([IO.Path]::GetTempPath()) "vetkit-smells-$([guid]::NewGuid()).json"
-mise exec -- cargo run --quiet -p vetkit-cli -- check --no-cache --stats
-$env:VETKIT_LOG = "warn,vetkit_smells=debug"
-mise exec -- cargo run --quiet -p vetkit-cli -- --trace-perf $trace check --no-cache
-mise exec -- cargo run --quiet -p vetkit-cli -- trace-summary $trace --format json
+$trace = Join-Path ([IO.Path]::GetTempPath()) "lintpile-smells-$([guid]::NewGuid()).json"
+mise exec -- cargo run --quiet -p lintpile-cli -- check --no-cache --stats
+$env:LINTPILE_LOG = "warn,lintpile_smells=debug"
+mise exec -- cargo run --quiet -p lintpile-cli -- --trace-perf $trace check --no-cache
+mise exec -- cargo run --quiet -p lintpile-cli -- trace-summary $trace --format json
 ```
 
 ## Proposed capture design
@@ -35,7 +35,7 @@ mise exec -- cargo run --quiet -p vetkit-cli -- trace-summary $trace --format js
 
 The opt-in [C#](../examples/telemetry-privacy/privacy-rules/csharp.yaml) and [Python](../examples/telemetry-privacy/privacy-rules/python.yaml) rules scan your project's source locally. They require no live telemetry or player data. For example, `Activity.Current?.AddTag("contact", player.PhoneNumber)` and `span.set_attribute("other", player.email)` warn even when the key hides the purpose of the field. A verification Boolean such as `player.email_verified` stays quiet.
 
-**Use in another project.** Copy the [privacy-rules directory](../examples/telemetry-privacy/privacy-rules) into the project root. Append `"privacy-rules"` to the existing `[linters.yaml]` rule_dirs array in vetkit.toml, preserving other rule directories and builtin settings. If you have no YAML configuration, add the following.
+**Use in another project.** Copy the [privacy-rules directory](../examples/telemetry-privacy/privacy-rules) into the project root. Append `"privacy-rules"` to the existing `[linters.yaml]` rule_dirs array in lintpile.toml, preserving other rule directories and builtin settings. If you have no YAML configuration, add the following.
 
 ```toml
 [linters.yaml]
@@ -43,11 +43,11 @@ use_builtins = true
 rule_dirs = ["privacy-rules"]
 ```
 
-Run `vetkit check` from that project. To try the isolated sample from the Vetkit checkout, run these commands. The sample disables builtins to isolate the two rules. Expect nine passing assertions and four intentional warnings.
+Run `lintpile check` from that project. To try the isolated sample from the Lintpile checkout, run these commands. The sample disables builtins to isolate the two rules. Expect nine passing assertions and four intentional warnings.
 
 ```sh
-vetkit --config examples/telemetry-privacy/vetkit.toml test-rules tests
-vetkit --config examples/telemetry-privacy/vetkit.toml check --no-cache
+lintpile --config examples/telemetry-privacy/lintpile.toml test-rules tests
+lintpile --config examples/telemetry-privacy/lintpile.toml check --no-cache
 ```
 
 **Scope.** These are advisory syntax checks for direct reads of Email and PhoneNumber in two-argument C# SetTag/AddTag calls and email and phone_number in Python set_attribute calls. Unrelated methods with those names can match. Aliases, event dictionaries, wrapper calls, default enrichers, unrelated field names and runtime values can escape detection. Adapt the names and [fixtures](../examples/telemetry-privacy/tests) to your studio. No fix is applied automatically.
@@ -70,17 +70,17 @@ Start with exact structural matches for a studio's named APIs. Add local data fl
 
 **Validation.** Use invented sentinel data and a local capture adapter. Test a direct field, a renamed variable, a field overwritten before submission, an unrelated method with the same name, a global default, and an approved aggregate. Exercise failure and verbose paths. Inspect serialized output after SDK enrichment and before transport. Static checks cannot prove what a remote service receives or determine regulatory compliance.
 
-**Avoid reproducing the data.** Omit raw values and snippets at the diagnostic boundary. Vetkit's [human and agent renderers](../crates/vetkit-output/src/lib.rs) can reconstruct source lines from a location, so sanitizing only the message is insufficient. Use a synthetic sentinel to test terminal output, JSON, SARIF, agent output, traces and metrics. The [engine](../crates/vetkit-engine/src/lib.rs) records the workspace root and file paths in local spans. [JSONL metrics](../crates/vetkit-telemetry/src/lib.rs) include slow file paths when present. These paths can identify a workstation user. Keep local profiling separate from any future remote export and allow only approved aggregate fields. See [OpenTelemetry data minimization](https://opentelemetry.io/docs/security/handling-sensitive-data/).
+**Avoid reproducing the data.** Omit raw values and snippets at the diagnostic boundary. Lintpile's [human and agent renderers](../crates/lintpile-output/src/lib.rs) can reconstruct source lines from a location, so sanitizing only the message is insufficient. Use a synthetic sentinel to test terminal output, JSON, SARIF, agent output, traces and metrics. The [engine](../crates/lintpile-engine/src/lib.rs) records the workspace root and file paths in local spans. [JSONL metrics](../crates/lintpile-telemetry/src/lib.rs) include slow file paths when present. These paths can identify a workstation user. Keep local profiling separate from any future remote export and allow only approved aggregate fields. See [OpenTelemetry data minimization](https://opentelemetry.io/docs/security/handling-sensitive-data/).
 
 ## Measuring rule value
 
-In the [engine](../crates/vetkit-engine/src/lib.rs), cached suppression totals lose per-rule attribution and the final per-rule counts come after baseline filtering. Preserve per-rule counts through each stage and version the cache. Verify warm and uncached count parity. Cache hits supply no timing samples.
+In the [engine](../crates/lintpile-engine/src/lib.rs), cached suppression totals lose per-rule attribution and the final per-rule counts come after baseline filtering. Preserve per-rule counts through each stage and version the cache. Verify warm and uncached count parity. Cache hits supply no timing samples.
 
 For a comparable cohort, count policy-eligible occurrences, inline suppressions, baseline matches and emitted occurrences. Report denominators explicitly and mark missing samples unavailable. Count offered fixes, applied edits, refused edits and verified resolutions independently. A disappeared finding can reflect changed scope, configuration, a deletion or incomplete analysis. Suppressions alone cannot measure false positives or prevented production bugs.
 
 ## Sources and decisions
 
-- [Awesome Rust](https://github.com/rust-unofficial/awesome-rust) and [Static Analysis](https://github.com/analysis-tools-dev/static-analysis) supplied candidates. [Criterion](https://github.com/criterion-rs/criterion.rs) is worth evaluating for isolated regressions. Consider [Salsa](https://github.com/salsa-rs/salsa) only after measuring repeated workspace recomputation. Vetkit already uses petgraph in BuildGraph.
+- [Awesome Rust](https://github.com/rust-unofficial/awesome-rust) and [Static Analysis](https://github.com/analysis-tools-dev/static-analysis) supplied candidates. [Criterion](https://github.com/criterion-rs/criterion.rs) is worth evaluating for isolated regressions. Consider [Salsa](https://github.com/salsa-rs/salsa) only after measuring repeated workspace recomputation. Lintpile already uses petgraph in BuildGraph.
 - [Google's Tricorder experience](https://abseil.io/resources/swe-book/html/ch20.html) supports feedback and a target below 10% effective false positives. It does not establish a universal 10–15% abandonment threshold or justify disabling checks automatically based on suppressions. Review noisy rules in shadow mode.
 - [ESLint rule timing](https://eslint.org/docs/latest/extend/stats) and [bulk suppressions](https://eslint.org/docs/latest/use/suppressions) provide existing precedents. [Infer CI](https://fbinfer.com/docs/next/steps-for-ci/) compares baseline and proposed reports. [Reviewdog](https://github.com/reviewdog/reviewdog) separates diff filtering from analyzer execution. Preserve the full dependency context when limiting visible findings.
 - [actionlint](https://github.com/rhysd/actionlint) integrates script checks for embedded commands. The transferable idea is to preserve host-file locations when another language supplies the diagnostic.

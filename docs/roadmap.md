@@ -1,4 +1,4 @@
-# Vetkit roadmap
+# Lintpile roadmap
 
 The [December audit](project-audit-2026-12-23.md) records the original failures. The [README](../README.md) describes current behavior. Use the milestones below to decide when to change defaults.
 
@@ -16,7 +16,7 @@ The [autofix evaluation](research/autofix-validation.md) records the embedded-da
 
 - [ ] [Select pending Perforce changes](vcs-inputs.md#perforce) in a read-only check. Validate client mappings, moves and deletes. Treat shelved and submitted content separately.
 - [x] [Distinguish parameters, direct local assignments and nested global declarations](rule-validation.md#worked-example) in the Python debugger rule.
-- [ ] [Evaluate binding analysis](https://github.com/guykisel/vetkit/issues/76) for conditional assignments and module-level shadowing.
+- [ ] [Evaluate binding analysis](https://github.com/guykisel/lintpile/issues/76) for conditional assignments and module-level shadowing.
 
 The CLI regression suite now covers debugger expressions, string whitespace, syntax regressions, oscillation, staged Git blobs, cache invalidation, duplicate baselines and configuration errors. Keep hooks check-only.
 
@@ -37,10 +37,10 @@ Exit when cached and uncached findings agree for identical inputs, scoped result
 - [ ] [Review sibling rules](rule-validation.md#finding-valuable-sibling-rules) for scope errors and require positive and negative evidence before expanding coverage.
 - [ ] [Review supply chain changes](quality-standards.md#supply-chain-review) with particular attention to newly introduced build scripts, procedural macros and CI tools.
 
-- [x] Use project evidence for missing engine versions and expose the selected VCS, host and targets with `vetkit context`.
+- [x] Use project evidence for missing engine versions and expose the selected VCS, host and targets with `lintpile context`.
 - [x] Add [dogfood checks](dogfood-research.md) for direct Cargo aliases, sibling name typos, library idioms, extensionless scripts and orphan conflict markers.
 - [ ] Compare declared and resolved Cargo graphs per feature set. Evaluate identifier similarity on labeled fixes before extending it across files.
-- [ ] Expand [CLI regressions](../crates/vetkit-cli/tests/regression.rs) to cover stable agent fields, SARIF consumer compatibility, non-ASCII columns and errors during discovery.
+- [ ] Expand [CLI regressions](../crates/lintpile-cli/tests/regression.rs) to cover stable agent fields, SARIF consumer compatibility, non-ASCII columns and errors during discovery.
 - [ ] Measure per-package nightly Kani jobs and mutation runs before setting budgets. Add bounded arbitrary input tests for custom configuration and binary parsers.
 - [ ] Compare a maintained YAML parser with the current loader across scalar, tag, alias and multi-document cases. Adopt it only after diagnostics and fixtures agree.
 
@@ -56,7 +56,7 @@ See [change risks and search costs](change-risks-and-search.md) for candidate ru
 - [ ] [Measure staged Git batch reads](vcs-inputs.md#git) and evaluate blob-based cache reuse separately from working tree checks.
 
 - [ ] [Test cache persistence and directory pruning](incremental-analysis.md) against unchanged runs, preserved timestamps, competing writers and nested includes. Count writes and visited entries before changing scheduling.
-- [ ] [Compare eager and selective file classification](dogfood-research.md#what-hook-runners-can-teach-vetkit) on staged and working tree inputs. Verify cold and warm diagnostics and measure repeated reads before changing cache storage.
+- [ ] [Compare eager and selective file classification](dogfood-research.md#what-hook-runners-can-teach-lintpile) on staged and working tree inputs. Verify cold and warm diagnostics and measure repeated reads before changing cache storage.
 
 - [ ] Follow the [benchmark protocol](benchmarking.md) on a pinned corpus. Record new and resolved fingerprints, parser failures, peak memory and filesystem reads.
 - [ ] Attribute trace spans by rule ID, then profile duplicate reads, token reuse and per-file glob compilation. Evaluate a database or daemon only after measuring the benefit.

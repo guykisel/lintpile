@@ -53,7 +53,7 @@ wheels = [
 ]
 
 [[package]]
-name = "vetkit-tools"
+name = "lintpile-tools"
 version = "0.0.0"
 source = { virtual = "." }
 

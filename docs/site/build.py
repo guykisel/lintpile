@@ -1,4 +1,4 @@
-"""Generate a static reference from the CLI built at the latest stable tag."""
+"""Generate a static reference from the latest stable CLI or a labeled source preview."""
 
 import argparse
 import html
@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 SITE = Path(__file__).resolve().parent
-REPO = "https://github.com/guykisel/vetkit"
+REPO = "https://github.com/guykisel/lintpile"
 esc = html.escape
 
 
@@ -23,7 +23,7 @@ def rule_card(rule):
     return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}">
     <summary><span><code>{name}</code><strong>{esc(rule['name'])}</strong></span>
     <small class="{severity}">{severity}</small></summary>
-    <p>{esc(rule['description'])}</p><p class="labels">{esc(' · '.join(labels))}</p>
+    <p>{esc(rule['description'])}</p><p class="labels">{esc(' Â· '.join(labels))}</p>
     <a href="#rule-{name}">Permalink</a></details>"""
 
 
@@ -47,16 +47,17 @@ def config_sections(schema):
 
 
 def build(binary, tag, out):
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+    preview = tag == "preview"
+    if not preview and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("Expected a stable tag")
     binary = binary.resolve(strict=True)
     with tempfile.TemporaryDirectory() as cwd:
-        Path(cwd, "vetkit.toml").touch()
+        Path(cwd, "lintpile.toml").touch()
 
         def cli(*args):
             return subprocess.check_output([binary, *args], encoding="utf-8", cwd=cwd).strip()
 
-        if cli("--version").split()[-1] != tag[1:]:
+        if not preview and cli("--version").split()[-1] != tag[1:]:
             raise ValueError("Tag and CLI version disagree")
         rules = json.loads(cli("rules", "--format", "json"))
         schema = json.loads(cli("schema"))
@@ -67,12 +68,17 @@ def build(binary, tag, out):
         help_blocks = []
         for cmd in commands:
             if cmd != "help":
-                help_blocks.append(f'<details id="cmd-{cmd}"><summary><code>vetkit {cmd}</code>'
+                help_blocks.append(f'<details id="cmd-{cmd}"><summary><code>lintpile {cmd}</code>'
                                    f'</summary><pre>{esc(cli(cmd, "--help"))}</pre></details>')
 
     packs = sorted({r["linter"] for r in rules})
     values = {
-        "tag": tag, "repo": REPO, "count": str(len(rules)),
+        "tag": "source preview" if preview else tag, "repo": REPO, "count": str(len(rules)),
+        "ref": "main" if preview else tag,
+        "download": "#build-from-source" if preview else f"/releases/tag/{tag}",
+        "action": "Build from source" if preview else f"Download {tag} ↓",
+        "setup": ("Build the current CLI from source. The v0.1.0 binaries predate the rename." if preview
+                  else "Extract the archive for Windows, Linux or macOS and add the executable to your PATH."),
         "options": "".join(f'<option>{esc(p)}</option>' for p in packs),
         "rules": "\n".join(map(rule_card, sorted(rules, key=lambda r: r["id"]))),
         "config": "\n".join(config_sections(schema)), "commands": "\n".join(help_blocks),
@@ -82,7 +88,7 @@ def build(binary, tag, out):
     page = re.sub(r"{{(\w+)}}", lambda match: values[match[1]], template)
     (out / "index.html").write_text(page, encoding="utf-8")
     (out / "version.txt").write_text(tag + "\n", encoding="utf-8")
-    for name, data in [("rules", rules), ("vetkit.config.schema", schema)]:
+    for name, data in [("rules", rules), ("lintpile.config.schema", schema)]:
         (out / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     for name in ["style.css", "search.js"]:
         shutil.copyfile(SITE / name, out / name)

@@ -1,8 +1,8 @@
 # Can a safe fix break a working program?
 
-2026-12-23 · [Research workflow](../research-workflow.md) · [Validation tests](../../crates/vetkit-cli/tests/regression/behavior.rs)
+2026-12-23 · [Research workflow](../research-workflow.md) · [Validation tests](../../crates/lintpile-cli/tests/regression/behavior.rs)
 
-The [preview implementation](https://github.com/guykisel/vetkit/pull/11) checked edit ranges, syntax for supported languages and convergence. Could those checks justify automatically adding a final newline? A single unchanged consumer whose build or behavior changed would disprove that claim.
+The [preview implementation](https://github.com/guykisel/lintpile/pull/11) checked edit ranges, syntax for supported languages and convergence. Could those checks justify automatically adding a final newline? A single unchanged consumer whose build or behavior changed would disprove that claim.
 
 ## Evidence from other projects
 
@@ -18,7 +18,7 @@ The upstream evidence below comes from source inspection. We did not run their s
 
 ## Two local controls
 
-On Windows with Rust 1.100.1, start with the tree of [7cda441](https://github.com/guykisel/vetkit/commit/7cda441). In a temporary project with default workspace settings, put exactly three bytes (`abc`) in `token.txt`. Build the consumer before and after `vetkit fix token.txt`. The pre-fix expectation in each case is a successful build and unchanged behavior.
+On Windows with Rust 1.100.1, start with the tree of [7cda441](https://github.com/guykisel/lintpile/commit/7cda441). In a temporary project with default workspace settings, put exactly three bytes (`abc`) in `token.txt`. Build the consumer before and after `lintpile fix token.txt`. The pre-fix expectation in each case is a successful build and unchanged behavior.
 
 | Consumer | Before | After the original default fix |
 | --- | --- | --- |
@@ -27,16 +27,16 @@ On Windows with Rust 1.100.1, start with the tree of [7cda441](https://github.co
 
 Both checks reported a safe insertion at byte offset 3. Preview preserved the bytes. Applying the fix added LF and the second application made no changes. The compiler exposed only the first failure.
 
-[PR #19](https://github.com/guykisel/vetkit/pull/19) moved file hygiene edits behind explicit opt-in and separated transformation fixtures from preservation fixtures. The cost is an extra review step even for ordinary source files. Reconsider a narrower default only with evidence that it protects exact-byte consumers in scoped and whole-project runs.
+[PR #19](https://github.com/guykisel/lintpile/pull/19) moved file hygiene edits behind explicit opt-in and separated transformation fixtures from preservation fixtures. The cost is an extra review step even for ordinary source files. Reconsider a narrower default only with evidence that it protects exact-byte consumers in scoped and whole-project runs.
 
 Run `mise run test` for the controlled Rust regressions, including the unsafe controls and a genuine test-only rewrite. Run `mise run test-rules` for fixture expectations. Compiling trusted programs costs test time and requires Rust. Ordinary linting does not execute user projects. These tests establish behavior for the examples, not every possible consumer.
 
 ## Follow-up questions
 
-These are proposed experiments. Start with the existing [testing strategy](../rule-testing-strategy.md) and extend the [regression tests](../../crates/vetkit-cli/tests/regression/behavior.rs) where they leave a gap.
+These are proposed experiments. Start with the existing [testing strategy](../rule-testing-strategy.md) and extend the [regression tests](../../crates/lintpile-cli/tests/regression/behavior.rs) where they leave a gap.
 
 - **Translation validation.** Can an independent check reject a precedence-changing edit even when parsing succeeds? Compare a grouped rewrite with a missing-parentheses variant. Accept the former, reject the latter and report unsupported constructs as unknown.
-- **Differential testing.** Extend the [Rust controls](../../crates/vetkit-cli/tests/regression/behavior.rs) to one controlled Python example. Compare output, exception type and side effects. Catch a compiling rewrite that changes an exception while accepting an equivalent rewrite.
+- **Differential testing.** Extend the [Rust controls](../../crates/lintpile-cli/tests/regression/behavior.rs) to one controlled Python example. Compare output, exception type and side effects. Catch a compiling rewrite that changes an exception while accepting an equivalent rewrite.
 - **Metamorphic testing.** Vary whitespace, redundant grouping and unrelated local names in a known positive and a refusal. Recompute spans. Require the same fix eligibility, observable result and stable second pass for every equivalent variant.
 - **Compiler fuzzing.** Generate bounded, well-typed expressions with a fixed seed. Include short-circuiting and counted side effects. Seed a double evaluation and require a reproducible, minimized counterexample. Report skipped or invalid inputs separately.
 - **Mutation testing.** Mutate a replacement, remove a safety guard and duplicate an evaluation in disposable copies. Each non-equivalent mutant must fail the intended assertion. Count setup failures separately and inspect survivors.

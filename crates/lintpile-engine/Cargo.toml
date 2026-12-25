@@ -1,0 +1,28 @@
+[package]
+name = "lintpile-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+camino.workspace = true
+ignore.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tracing.workspace = true
+tempfile.workspace = true
+lintpile-core.workspace = true
+lintpile-telemetry.workspace = true
+lintpile-vcs.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+lintpile-files.workspace = true
+lintpile-smells.workspace = true

@@ -5,7 +5,7 @@
 
 # Local telemetry & temporary SARIF reports
 *.sarif
-.vetkit-telemetry.jsonl
+.*-telemetry.jsonl
 
 # OS & editor junk
 .DS_Store

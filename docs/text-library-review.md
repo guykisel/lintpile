@@ -1,4 +1,4 @@
-# Text and search libraries for Vetkit
+# Text and search libraries for Lintpile
 
 Reviewed 2026-12-23 against the workspace at `cd985d9`. This is a selection review, with no new dependencies or comparative speed measurements. Recheck the exact selected release, features, license metadata, supported targets and dependency tree before adoption.
 
@@ -6,9 +6,9 @@ Reviewed 2026-12-23 against the workspace at `cd985d9`. This is a selection revi
 
 Start with the failure mode, the transferable idea, its limitations and a test that could disprove the proposed benefit. Evaluate a dependency only after identifying a gap in the current implementation. See [player-facing text review](player-text-review.md) for an application of this approach to BadWords and Matcher.
 
-Keep the current matcher. Test how Vetkit uses it before evaluating replacements. Prioritize correctness of trigger filtering and bounded text handling over raw substring throughput. Optional report processing and document extraction can evolve independently of the shipped linter.
+Keep the current matcher. Test how Lintpile uses it before evaluating replacements. Prioritize correctness of trigger filtering and bounded text handling over raw substring throughput. Optional report processing and document extraction can evolve independently of the shipped linter.
 
-The [workspace](../Cargo.toml) already depends on [aho-corasick](https://github.com/BurntSushi/aho-corasick) 1.1.5 through [vetkit-smells](../crates/vetkit-smells/src/lib.rs). The loader builds one matcher per rule with triggers. The file check filters by language, severity, targets and path, then queries each eligible matcher. Rules without triggers always pass the literal filter. Shared structural checks may still require an AST. Of 26 rule IDs in the eight YAML files under rules at review time, 13 declare triggers. At that scale there may be little benefit from changing the matcher.
+The [workspace](../Cargo.toml) already depends on [aho-corasick](https://github.com/BurntSushi/aho-corasick) 1.1.5 through [lintpile-smells](../crates/lintpile-smells/src/lib.rs). The loader builds one matcher per rule with triggers. The file check filters by language, severity, targets and path, then queries each eligible matcher. Rules without triggers always pass the literal filter. Shared structural checks may still require an AST. Of 26 rule IDs in the eight YAML files under rules at review time, 13 declare triggers. At that scale there may be little benefit from changing the matcher.
 
 | Project | Fit | Decision |
 |---|---|---|

@@ -1,0 +1,194 @@
+# Declarative YAML rules for Python (build pipelines, Unreal Editor Python, tooling).
+# Pure structural AST matching â€” no brittle regexes.
+id: smells/python-empty-except
+language: Python
+severity: warning
+message: "`except` block with only `pass` silently swallows exceptions"
+rule:
+  kind: except_clause
+  has:
+    kind: block
+    all:
+      - has:
+          kind: pass_statement
+      - not:
+          has:
+            not:
+              any:
+                - kind: pass_statement
+                - kind: comment
+lintpile:
+  tags: [ai-smells, python, error-handling]
+  hint:
+    message: Log or handle the exception explicitly instead of ignoring it with `pass`.
+---
+id: smells/python-breakpoint
+language: Python
+severity: error
+message: Leftover `breakpoint()` debugger call in code
+rule:
+  pattern: breakpoint($$$ARGS)
+  not:
+    inside:
+      field: body
+      # A global declaration cuts off lookup in enclosing function scopes.
+      stopBy:
+        kind: function_definition
+        has:
+          field: body
+          has:
+            kind: global_statement
+            has:
+              kind: identifier
+              regex: "^breakpoint$"
+      any:
+        # Only direct statements: a nested function's assignment is not ours.
+        - kind: function_definition
+          has:
+            field: body
+            has:
+              kind: expression_statement
+              has:
+                kind: assignment
+                has:
+                  field: left
+                  kind: identifier
+                  regex: "^breakpoint$"
+        - any:
+            - kind: function_definition
+            - kind: lambda
+          has:
+            field: parameters
+            has:
+              any:
+                - kind: identifier
+                  regex: "^breakpoint$"
+                - any:
+                    - kind: default_parameter
+                    - kind: typed_default_parameter
+                  has:
+                    field: name
+                    pattern: breakpoint
+                - kind: typed_parameter
+                  has:
+                    kind: identifier
+                    regex: "^breakpoint$"
+lintpile:
+  tags: [ai-smells, python, debug]
+  hint:
+    message: Remove interactive `breakpoint()` calls before committing.
+---
+id: smells/python-not-implemented
+language: Python
+severity: warning
+message: Unfinished `NotImplementedError` stub left in code
+rule:
+  pattern: raise NotImplementedError($$$ARGS)
+lintpile:
+  tags: [ai-smells, python, completeness]
+  hint:
+    message: Implement the method before merging, or mark an abstract base method explicitly.
+---
+id: smells/python-lbyl-dict-lookup
+language: Python
+severity: hint
+message: A membership check guards a read of the same dictionary key
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        pattern: $KEY in $DICT
+    - has:
+        field: consequence
+        has:
+          pattern: $DICT[$KEY]
+          stopBy: end
+          not:
+            any:
+              - inside:
+                  field: left
+                  stopBy: end
+                  any:
+                    - kind: assignment
+                    - kind: augmented_assignment
+                    - kind: for_statement
+                    - kind: for_in_clause
+              - inside:
+                  kind: delete_statement
+                  stopBy: end
+              - inside:
+                  kind: as_pattern
+                  field: alias
+                  stopBy: end
+lintpile:
+  tags: [smells, python, idiomatic, eafp]
+  hint:
+    message: For a dict, fetch the value once while preserving the difference between a missing key and a stored `None`.
+    steps:
+      - "Use `missing = object()`, then `val = d.get(key, missing)` and `if val is not missing:`."
+---
+id: smells/python-lbyl-path-exists-open
+language: Python
+severity: warning
+message: Look-before-you-leap `os.path.exists(...)` check before `open(...)` (TOCTOU race)
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        pattern: os.path.exists($PATH)
+    - has:
+        field: consequence
+        has:
+          any:
+            - pattern: open($PATH)
+            - pattern: open($PATH, $$$ARGS)
+          stopBy: end
+lintpile:
+  triggers: ["exists"]
+  tags: [smells, python, idiomatic, eafp, correctness]
+  hint:
+    message: "Prefer EAFP (`try: with open(path): ... except FileNotFoundError:`) to avoid a time-of-check/time-of-use race condition."
+---
+id: smells/python-tautological-assert
+language: Python
+severity: warning
+message: Assertion uses literal True or repeats the same name or literal
+rule:
+  any:
+    - pattern: assert True
+    - pattern: assert $X == $X
+    - pattern: self.assertEqual($X, $X)
+constraints:
+  X:
+    any:
+      - kind: identifier
+      - kind: integer
+      - kind: float
+      - kind: 'true'
+      - kind: 'false'
+      - kind: none
+      - kind: string
+        not:
+          has:
+            kind: interpolation
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: ["assert"]
+  tags: [ai-smells, python, testing, tautology]
+  hint:
+    message: Check against an independent expected value. If testing for NaN, consider an explicit NaN check.
+---
+id: smells/python-identity-comprehension
+language: Python
+severity: hint
+message: Consider list(iterable) for an unfiltered list comprehension that copies every item.
+rule:
+  pattern: "[$ITEM for $ITEM in $SOURCE]"
+lintpile:
+  confidence: medium
+  tags: [python, idioms, builtins]
+  hint:
+    message: Check for a shadowed list builtin or a custom length hint before changing the expression.

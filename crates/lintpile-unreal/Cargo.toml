@@ -1,0 +1,30 @@
+[package]
+name = "lintpile-unreal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+standalone = ["dep:lintpile-app"]
+
+[[bin]]
+name = "lintpile-unreal"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[dependencies]
+binrw.workspace = true
+camino.workspace = true
+petgraph.workspace = true
+roxmltree.workspace = true
+tree-sitter.workspace = true
+tree-sitter-cpp.workspace = true
+lintpile-app = { workspace = true, optional = true }
+lintpile-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target/p4-lab/bin"
 EXT = ".exe" if os.name == "nt" else ""
-VETKIT = ROOT / "target/debug" / ("vetkit" + EXT)
+LINTPILE = ROOT / "target/debug" / ("lintpile" + EXT)
 
 
 def exercise(tmp):
@@ -26,7 +26,7 @@ def exercise(tmp):
     env.update(
         PATH=str(BIN) + os.pathsep + env["PATH"],
         P4PORT=port,
-        P4USER="vetkit",
+        P4USER="lintpile",
         P4CLIENT="fixture",
         P4CONFIG=".fixture-p4",
         P4ENVIRO=str(tmp / "env"),
@@ -72,7 +72,7 @@ def exercise(tmp):
             "-i",
             data=f"Client: fixture\nRoot: {work}\nView:\n\t//depot/... //fixture/...\n",
         )
-        (work / "vetkit.toml").write_text(
+        (work / "lintpile.toml").write_text(
             '[workspace]\nvcs="perforce"\ncache_dir=".cache"\n[policy]\nfail_on_categories=[]\n',
             newline="\n",
         )
@@ -85,7 +85,7 @@ def exercise(tmp):
 
         def check(expected, *args):
             result = subprocess.run(
-                [VETKIT, "check", "--no-cache", "--format", "json", *args],
+                [LINTPILE, "check", "--no-cache", "--format", "json", *args],
                 cwd=work,
                 env=env,
                 capture_output=True,
@@ -100,7 +100,7 @@ def exercise(tmp):
                 raise RuntimeError((args, expected, actual))
             if expected:
                 direct = subprocess.run(
-                    [VETKIT, "check", "--vcs", "none", "--format", "json", *reversed(expected)],
+                    [LINTPILE, "check", "--vcs", "none", "--format", "json", *reversed(expected)],
                     cwd=work,
                     env={**env, "RAYON_NUM_THREADS": "1"},
                     capture_output=True,

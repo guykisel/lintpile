@@ -43,7 +43,7 @@ class FinishTests(unittest.TestCase):
 
     def test_same_job_names_from_another_workflow_do_not_count(self):
         unrelated = [check | {"workflowName": "Other"} for check in self.checks]
-        with self.assertRaisesRegex(SystemExit, "Missing Vetkit CI jobs"):
+        with self.assertRaisesRegex(SystemExit, "Missing Lintpile CI jobs"):
             self.verify(statusCheckRollup=unrelated)
 
     def test_requires_complete_checks_and_current_review(self):
@@ -56,7 +56,7 @@ class FinishTests(unittest.TestCase):
             dict(baseRefName="release"),
             dict(headRefName="another"),
             dict(author={"login": "other"}),
-            dict(headRepository={"nameWithOwner": "fork/vetkit"}),
+            dict(headRepository={"nameWithOwner": "fork/lintpile"}),
             dict(reviewRequests=["reviewer"]),
             dict(reviewDecision="CHANGES_REQUESTED"),
             dict(mergeable="UNKNOWN"),

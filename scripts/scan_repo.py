@@ -1,4 +1,4 @@
-"""Sync a Git sample into a dedicated cache and run the local Vetkit CLI."""
+"""Sync a Git sample into a dedicated cache and run the local Lintpile CLI."""
 
 import argparse
 import os
@@ -72,21 +72,21 @@ def main() -> int:
     parser.add_argument(
         "--format", choices=["human", "json", "agent", "sarif", "github"], default="human"
     )
-    parser.add_argument("--strict", action="store_true", help="Apply Vetkit's failure policy")
+    parser.add_argument("--strict", action="store_true", help="Apply Lintpile's failure policy")
     args = parser.parse_args()
     try:
         subprocess.run(
-            ["cargo", "build", "--quiet", "--locked", "-p", "vetkit-cli"], cwd=ROOT, check=True
+            ["cargo", "build", "--quiet", "--locked", "-p", "lintpile-cli"], cwd=ROOT, check=True
         )
         target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
-        exe = target / "debug" / ("vetkit.exe" if os.name == "nt" else "vetkit")
+        exe = target / "debug" / ("lintpile.exe" if os.name == "nt" else "lintpile")
         root, revision = sync(CACHE.parent / "repos-v1", args.repo, args.ref)
         print(f"{args.repo} @ {revision}\n{root}", file=sys.stderr)
         # Config discovery sets the scan root to the config's parent.
-        if not (root / "vetkit.toml").is_file() and any(
-            (parent / "vetkit.toml").is_file() for parent in root.parents
+        if not (root / "lintpile.toml").is_file() and any(
+            (parent / "lintpile.toml").is_file() for parent in root.parents
         ):
-            raise ValueError("A parent vetkit.toml would redirect this scan outside the sample")
+            raise ValueError("A parent lintpile.toml would redirect this scan outside the sample")
         command = [exe, "check", "--no-cache", "--format", args.format]
         if args.format == "human":
             command.append("--stats")

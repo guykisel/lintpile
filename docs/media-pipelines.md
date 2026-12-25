@@ -1,6 +1,6 @@
 # From game projects to production handoffs
 
-Start with an opt-in portability check for editorial deliveries. A timeline can work on the editor's machine and lose its media when delivered to another studio. Vetkit can inspect the delivery manifest in CI without opening an editor or downloading the referenced media. This page records experiments and proposals. Today's [media corpus](benchmarking.md#editorial-and-vfx-fixtures) runs only existing rules.
+Start with an opt-in portability check for editorial deliveries. A timeline can work on the editor's machine and lose its media when delivered to another studio. Lintpile can inspect the delivery manifest in CI without opening an editor or downloading the referenced media. This page records experiments and proposals. Today's [media corpus](benchmarking.md#editorial-and-vfx-fixtures) runs only existing rules.
 
 ## What the samples reveal
 
@@ -26,9 +26,9 @@ All 37 warnings came from one timeline. The 17 other lines may be useful for gen
 
 ### Animation and visual effects
 
-The [OpenUSD checker fixtures](https://github.com/PixarAnimationStudios/OpenUSD/tree/3d49ffee96f05243d9958512fc414b4f28c81cd2/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker) include a clean control, an asset pointing to a nonexistent image and a broken layer reference. Vetkit scanned 18 files and emitted ten trailing-whitespace and two final-newline findings. It didn't identify either broken dependency.
+The [OpenUSD checker fixtures](https://github.com/PixarAnimationStudios/OpenUSD/tree/3d49ffee96f05243d9958512fc414b4f28c81cd2/pxr/usdValidation/bin/usdchecker/testenv/testUsdChecker) include a clean control, an asset pointing to a nonexistent image and a broken layer reference. Lintpile scanned 18 files and emitted ten trailing-whitespace and two final-newline findings. It didn't identify either broken dependency.
 
-Use [usdchecker](https://openusd.org/release/toolset.html) for scene validation. A useful Vetkit extension would compare a dependency export from an agreed [resolver context](https://openusd.org/release/api/class_ar_resolver.html) with the files in a delivery. Sparse checkouts omit assets by design. Only a declared complete inventory can support a missing-file finding.
+Use [usdchecker](https://openusd.org/release/toolset.html) for scene validation. A useful Lintpile extension would compare a dependency export from an agreed [resolver context](https://openusd.org/release/api/class_ar_resolver.html) with the files in a delivery. Sparse checkouts omit assets by design. Only a declared complete inventory can support a missing-file finding.
 
 ### Other applications worth testing
 
@@ -38,7 +38,7 @@ Use [usdchecker](https://openusd.org/release/toolset.html) for scene validation.
 
 ## What Microsoft Unity Analyzers adds
 
-[Project Auditor](project-auditor.md) sees compiled code and imported assets. [Microsoft's analyzers](https://github.com/microsoft/Microsoft.Unity.Analyzers/blob/7ebcc4ade8c5bb9f0c4d4a638d5ab495ae830765/doc/index.md) use Roslyn's C# semantics. Vetkit can contribute project context, target configuration and cross-file checks. Prefer consuming compiler findings when a rule depends on symbol resolution.
+[Project Auditor](project-auditor.md) sees compiled code and imported assets. [Microsoft's analyzers](https://github.com/microsoft/Microsoft.Unity.Analyzers/blob/7ebcc4ade8c5bb9f0c4d4a638d5ab495ae830765/doc/index.md) use Roslyn's C# semantics. Lintpile can contribute project context, target configuration and cross-file checks. Prefer consuming compiler findings when a rule depends on symbol resolution.
 
 **Prioritize catalog-backed typos.** [UNT0043](https://github.com/microsoft/Microsoft.Unity.Analyzers/blob/7ebcc4ade8c5bb9f0c4d4a638d5ab495ae830765/src/Microsoft.Unity.Analyzers/ConditionalCompilationSymbolTypo.cs#L54-L198) handles single edits including adjacent swaps, preserves numeric components and declines ambiguous suggestions. Its [tests](https://github.com/microsoft/Microsoft.Unity.Analyzers/blob/7ebcc4ade8c5bb9f0c4d4a638d5ab495ae830765/src/Microsoft.Unity.Analyzers.Tests/ConditionalCompilationSymbolTypoTests.cs#L139-L271) supply useful negative cases. Apply this to declared build flags, export presets or color spaces. Collect all relevant targets and local definitions first. Suppress accepted aliases, short names and version variants. With an incomplete catalog, abstain. Suggest a unique candidate without autofixing.
 

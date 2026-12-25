@@ -4,7 +4,7 @@ The most useful report explains what a change made harder. For example, a UI edi
 
 ## What works today
 
-The [architecture pack](../crates/vetkit-arch/src/lib.rs) checks direct forbidden dependencies, scoped forbidden imports, cycles, normalized cumulative component dependency and dependency stability. The last two are structural indicators. They cannot tell whether a particular feature is easy to change. See the [workspace policy](../vetkit.toml) for working examples.
+The [architecture pack](../crates/lintpile-arch/src/lib.rs) checks direct forbidden dependencies, scoped forbidden imports, cycles, normalized cumulative component dependency and dependency stability. The last two are structural indicators. They cannot tell whether a particular feature is easy to change. See the [workspace policy](../lintpile.toml) for working examples.
 
 The following cases use uncached checks against synthetic Build.cs files. Shared always declares a private dependency on UnrealEd. The policy forbids Game from depending on UnrealEd. Each row replaces the entire Game file. These are extraction probes, not compilable modules. Only architecture results are shown.
 
@@ -15,9 +15,9 @@ The following cases use uncached checks against synthetic Build.cs files. Shared
 | `// PrivateDependencyModuleNames.Add("UnrealEd");` | 0, no architecture finding | Comments do not create edges |
 | `if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | An unconditional ban catches this. A shipping-only ban needs target evaluation |
 
-The [Build.cs reader](../crates/vetkit-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
+The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
 
-Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/vetkit-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
+Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/lintpile-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 
 Coverage still depends on the checkout, filters and parser. Unreal public, private and dynamically loaded names collapse into one set. Unity assembly references are read verbatim without resolving GUIDs. Cargo skips optional dependencies and merges build dependencies with ordinary dependencies. Renames and target tables need resolution. Treat unresolved references and missing inputs as unknowns.
 
@@ -74,4 +74,4 @@ Start with one important promise per project. Record existing violations and fla
 
 Run proposed checks against historical failures and clean changes in shadow mode. Record confirmed early catches, false alarms, unknown coverage, analysis time and the time between each potential finding and the actual failing CI step. Count saved worker time only when the failing work could actually have been avoided. Block on explicit, reproducible contract violations. Keep estimates and maintenance signals advisory.
 
-For Vetkit itself, try two canaries. Verify that default rule libraries stay independent of the runner while standalone binaries may depend on it. Then extract a publishable archive into a clean location and verify its embedded rules without the workspace. These exercise both conditional dependency resolution and distribution completeness.
+For Lintpile itself, try two canaries. Verify that default rule libraries stay independent of the runner while standalone binaries may depend on it. Then extract a publishable archive into a clean location and verify its embedded rules without the workspace. These exercise both conditional dependency resolution and distribution completeness.

@@ -1,4 +1,4 @@
-"""Package and exercise a native Vetkit release with no third-party Python modules."""
+"""Package and exercise a native Lintpile release with no third-party Python modules."""
 
 import argparse
 import json
@@ -66,7 +66,7 @@ def inventory(target, compiler):
         "tree",
         "--locked",
         "-p",
-        "vetkit-cli",
+        "lintpile-cli",
         "--target",
         target,
         "--prefix",
@@ -91,7 +91,7 @@ def inventory(target, compiler):
             continue
         edges[ref] = set()
         components[ref] = {
-            "type": "application" if name == "vetkit-cli" else "library",
+            "type": "application" if name == "lintpile-cli" else "library",
             "bom-ref": ref,
             "purl": ref,
             "name": name,
@@ -109,8 +109,8 @@ def inventory(target, compiler):
         "metadata": {
             "component": root,
             "properties": [
-                {"name": "vetkit:target", "value": target},
-                {"name": "vetkit:compiler", "value": compiler},
+                {"name": "lintpile:target", "value": target},
+                {"name": "lintpile:compiler", "value": compiler},
             ],
         },
         "components": list(components.values()),
@@ -127,8 +127,8 @@ def package(tag, dist):
     tag = release_tag(version, tag)
     compiler = output("rustc", "-vV")
     target = next(line.split()[1] for line in compiler.splitlines() if line.startswith("host: "))
-    base = f"vetkit-{tag}-{target}"
-    binary = "vetkit.exe" if "windows" in target else "vetkit"
+    base = f"lintpile-{tag}-{target}"
+    binary = "lintpile.exe" if "windows" in target else "lintpile"
     bom, notices = inventory(target, compiler)
     dist.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -138,12 +138,12 @@ def package(tag, dist):
         for path in [
             "LICENSE-MIT",
             "LICENSE-APACHE",
-            "schemas/vetkit.config.schema.json",
+            "schemas/lintpile.config.schema.json",
             "docs/release/README.md",
         ]:
             shutil.copy2(path, stage)
-        example = Path("docs/release/vetkit.example.toml").read_text(encoding="utf-8")
-        (stage / "vetkit.example.toml").write_text(
+        example = Path("docs/release/lintpile.example.toml").read_text(encoding="utf-8")
+        (stage / "lintpile.example.toml").write_text(
             example.replace("../../schemas/", "./"), encoding="utf-8", newline="\n"
         )
         (stage / "THIRD-PARTY-NOTICES.txt").write_text(
@@ -161,7 +161,7 @@ def package(tag, dist):
                 tar.extractall(test, filter="data")
         work = test / base
         exe = work / binary
-        shutil.copy2(work / "vetkit.example.toml", work / "vetkit.toml")
+        shutil.copy2(work / "lintpile.example.toml", work / "lintpile.toml")
         rules = json.loads(output(exe, "rules", "--format", "json", cwd=work))
         if not any(r["id"] == "smells/python-empty-except" for r in rules):
             raise ValueError("Missing embedded Python rule")
@@ -173,7 +173,7 @@ def package(tag, dist):
         fixture.write_bytes(b"hello\n")
         output(exe, "check", "--no-cache", "example.txt", cwd=work)
         if target == "x86_64-unknown-linux-gnu":
-            write_json(dist / f"vetkit-{tag}-rules.json", rules)
+            write_json(dist / f"lintpile-{tag}-rules.json", rules)
         write_json(dist / f"{base}.cdx.json", bom)
         print(f"{archive}: {len(rules)} rules, {len(bom['components'])} dependencies")
 

@@ -1,0 +1,68 @@
+# Starter declarative YAML rules targeting common Rust / AI-generated code smells.
+id: smells/rust-dbg-macro
+language: Rust
+severity: warning
+message: Avoid leaving `dbg!()` debug macros in committed code
+rule:
+  pattern: dbg!($$$EXPR)
+lintpile:
+  triggers: ["dbg"]
+  tags: [ai-smells, rust, debug]
+  hint:
+    message: Replace `dbg!()` with structured `tracing::debug!` or remove it before committing.
+---
+id: smells/rust-todo-macro
+language: Rust
+severity: warning
+message: Unfinished `todo!()` stub left in code
+rule:
+  pattern: todo!($$$ARGS)
+lintpile:
+  triggers: ["todo"]
+  tags: [ai-smells, rust, completeness]
+  hint:
+    message: Implement the missing logic or return a typed error instead of panicking at runtime.
+    steps:
+      - Complete the implementation before merging.
+      - If intentionally deferred, track an issue and return an explicit error instead of `todo!()`.
+---
+id: smells/rust-unimplemented-macro
+language: Rust
+severity: warning
+message: Unfinished `unimplemented!()` stub left in code
+rule:
+  pattern: unimplemented!($$$ARGS)
+lintpile:
+  triggers: ["unimplemented"]
+  tags: [ai-smells, rust, completeness]
+  hint:
+    message: Avoid panicking placeholders (`unimplemented!()`) in production code paths.
+---
+id: smells/rust-tautological-assert
+language: Rust
+severity: warning
+message: Tautological assertion always succeeds or compares an expression to itself
+rule:
+  any:
+    - pattern: assert!(true)
+    - pattern: assert_eq!($X, $X)
+    - pattern: assert_ne!($X, $X)
+lintpile:
+  category: smell
+  confidence: high
+  triggers: ["assert"]
+  tags: [ai-smells, rust, testing, tautology]
+  hint:
+    message: Assert against an independently computed expected value or observable side effect instead of a tautology.
+---
+id: smells/rust-manual-contains
+language: Rust
+severity: hint
+message: This equality search may be expressible as contains(&value).
+rule:
+  pattern: $ITEMS.iter().any(|$ITEM| *$ITEM == $VALUE)
+lintpile:
+  confidence: medium
+  tags: [rust, idioms, membership]
+  hint:
+    message: Check the receiver type and confirm the value is stable and side-effect free before using contains.

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Vetkit {{tag}} documentation. Browse {{count}} lint rules, command options and configuration settings.">
-  <title>Vetkit {{tag}} · CLI documentation</title>
+  <meta name="description" content="Lintpile {{tag}} documentation. Browse {{count}} lint rules, command options and configuration settings.">
+  <title>Lintpile {{tag}} · CLI documentation</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="search.js"></script>
 </head>
@@ -13,35 +13,35 @@
 <header><nav aria-label="Documentation">
   <a class="brand" href="#main"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
     <rect width="32" height="32" rx="8" fill="currentColor"/>
-    <path d="M6 10l8 14L26 6M18 24l8-12" stroke="var(--paper)" stroke-width="3" fill="none"/>
-  </svg>Vetkit</a>
+    <path d="M9 6v19h15M15 18h9M15 12h6" stroke="var(--paper)" stroke-width="3" fill="none"/>
+  </svg>Lintpile</a>
   <a href="#rules">Rules</a><a href="#cli">CLI</a><a href="#config">Config</a>
   <a class="github" href="{{repo}}">GitHub ↗</a>
 </nav></header>
 <main id="main">
   <section class="intro">
     <div><span class="eyebrow">Documentation &nbsp; / &nbsp; {{tag}}</span>
-      <h1>Check your code<br>with Vetkit.</h1>
+      <h1>Check your code<br>with Lintpile.</h1>
       <p>Find issues in source files, project structure and Unreal assets. Run one portable CLI locally, in CI or from a coding agent.</p>
-      <a class="primary" href="{{repo}}/releases/tag/{{tag}}">Download {{tag}} ↓</a>
-      <a class="guide" href="{{repo}}/blob/{{tag}}/docs/rule-authoring.md">Write a rule ↗</a>
+      <a class="primary" href="{{repo}}{{download}}">{{action}}</a>
+      <a class="guide" href="{{repo}}/blob/{{ref}}/docs/rule-authoring.md">Write a rule ↗</a>
     </div>
     <aside>
       <div class="terminal">
         <div class="bar"><span aria-hidden="true">● ● ●</span> Quick start</div>
         <pre><span># From the root of your project</span>
-<b>$</b> vetkit check
-<b>$</b> vetkit check --format agent
+<b>$</b> lintpile check
+<b>$</b> lintpile check --format agent
 
 <span># Preview fixes before writing</span>
-<b>$</b> vetkit fix --dry-run</pre>
+<b>$</b> lintpile fix --dry-run</pre>
       </div>
-      <p>Extract the archive for Windows, Linux or macOS and add the executable to your PATH. Built-in rules work offline.</p>
+      <p>{{setup}} Built-in rules work offline.</p>
     </aside>
   </section>
   <section id="rules">
     <div class="heading"><h2>Rule catalog</h2><a href="rules.json">Rules JSON ↗</a></div>
-    <p>Expand a rule to see what it checks. Run <code>vetkit explain &lt;rule-id&gt;</code> for more guidance.</p>
+    <p>Expand a rule to see what it checks. Run <code>lintpile explain &lt;rule-id&gt;</code> for more guidance.</p>
     <form hidden role="search" id="filters">
       <input type="search" id="query" placeholder="Search rules, tags or descriptions" aria-label="Search rules">
       <select id="pack" aria-label="Rule pack"><option value="">All packs</option>{{options}}</select>
@@ -56,11 +56,11 @@
     <div class="list">{{commands}}</div>
   </section>
   <section id="config">
-    <div class="heading"><h2>Configuration</h2><a href="vetkit.config.schema.json">JSON Schema ↗</a></div>
-    <p>Run <code>vetkit init</code> to create <code>vetkit.toml</code>. Browse top-level settings below or use the schema for nested options.</p>
+    <div class="heading"><h2>Configuration</h2><a href="lintpile.config.schema.json">JSON Schema ↗</a></div>
+    <p>Run <code>lintpile init</code> to create <code>lintpile.toml</code>. Browse top-level settings below or use the schema for nested options.</p>
     <div class="list">{{config}}</div>
   </section>
-  <footer>Vetkit {{tag}} · MIT or Apache-2.0 <a href="{{repo}}/releases">Release notes ↗</a></footer>
+  <footer>Lintpile {{tag}} · MIT or Apache-2.0 <a href="{{repo}}/releases">Release notes ↗</a></footer>
 </main>
 </body>
 </html>

@@ -1,0 +1,5 @@
+"$schema" = "../../schemas/lintpile.config.schema.json"
+
+[linters.yaml]
+use_builtins = true
+rule_dirs = ["rules"]

@@ -1,6 +1,6 @@
 # Static Analysis Research Landscape, Mathematical Foundations & Multi-Engine Blueprint
 
-This document synthesizes industry prior art, academic research, mathematical/CS theory, AAA-scale performance engineering, and game-engine domain pitfalls into a concrete technical blueprint for **`vetkit`**.
+This document synthesizes industry prior art, academic research, mathematical/CS theory, AAA-scale performance engineering, and game-engine domain pitfalls into a concrete technical blueprint for **`lintpile`**.
 
 ---
 
@@ -10,17 +10,17 @@ This document synthesizes industry prior art, academic research, mathematical/CS
 
 Not every static analysis finding should break a build. Mixing deterministic correctness bugs with heuristic code smells under the same hard-failure gate causes alert fatigue and causes teams to disable linters altogether.
 
-`vetkit` separates three orthogonal axes on every rule:
+`lintpile` separates three orthogonal axes on every rule:
 
 | Axis | Values | Purpose |
 |---|---|---|
 | **`category`** | `correctness`, `security`, `hygiene`, `architecture`, `performance`, `smell` | Semantic class of the finding (enables `--fail-on-category correctness,security`) |
-| **`severity`** | `error`, `warning`, `info`, `hint` | Default impact level (overridable per rule in `vetkit.toml`) |
+| **`severity`** | `error`, `warning`, `info`, `hint` | Default impact level (overridable per rule in `lintpile.toml`) |
 | **`confidence`** | `high`, `medium`, `low` | Signal precision (lets CI gate on `high`, while agents inspect `medium`/`low`) |
 
 **Default policy**:
 - **Hard failures (`error`, `high` confidence)**: Broken cook/asset references, missing `UPROPERTY` GC hazards, missing Unity scripts / duplicate `.meta` GUIDs, Trojan Source BiDi attacks, circular crate/assembly dependencies, layer inversions, AI truncation comments (`... existing code ...`), hardcoded machine paths, broken symlinks.
-- **Advisory (`warning` / `info` / `hint` + structured agent `Hint`)**: Heuristic code smells & AI smells (cognitive complexity hotspots, copy-paste clone clusters, broad exception handlers, leftover `console.log`, over-defensive boilerplate). These never hard-block CI by default, emit rich structured `hint.steps` in `--format agent`, and let teams or coding agents triage/refactor them deliberately — or opt into promoting any rule to `error` in `vetkit.toml`.
+- **Advisory (`warning` / `info` / `hint` + structured agent `Hint`)**: Heuristic code smells & AI smells (cognitive complexity hotspots, copy-paste clone clusters, broad exception handlers, leftover `console.log`, over-defensive boilerplate). These never hard-block CI by default, emit rich structured `hint.steps` in `--format agent`, and let teams or coding agents triage/refactor them deliberately — or opt into promoting any rule to `error` in `lintpile.toml`.
 
 ---
 
@@ -41,7 +41,7 @@ Every autofix pass is a **term rewriting system** $(T, \to)$. Two foundational T
 - **Termination (Noetherianity)**: Every sequence of rewrites ends in finite steps.
 - **Confluence (Church-Rosser / Newman's Lemma)**: Independent overlapping or cascading rules yield a unique normal form regardless of application order.
 
-Because independent user-authored rules are *not* globally confluent in general (Rule A can create a trigger for Rule B, or toggle back and forth), `vetkit` enforces practical TRS safety via:
+Because independent user-authored rules are *not* globally confluent in general (Rule A can create a trigger for Rule B, or toggle back and forth), `lintpile` enforces practical TRS safety via:
 1. **Deterministic conflict resolution**: Sort edits by `(start, end)` and drop overlapping spans within a single pass.
 2. **Bounded convergence loop (Ruff pattern)**: Iterate up to `MAX_FIX_PASSES` with `blake3` state-hash cycle detection to catch oscillation immediately.
 3. **Formal & property verification**: `proptest` idempotence invariants (`fix(fix(x)) == fix(x)`) + `#[cfg(kani)]` bounded model checking proofs for the splice engine.
@@ -64,20 +64,20 @@ Representing crates, C++ headers (`#include`), Unreal `.Build.cs` / `.uasset` re
 
 ### 2.6 Fuzzy Matching & Clone Detection (Countering AI Copy-Paste Bloat)
 Treat repeated code as a discovery opportunity regardless of who wrote it. See [idioms and reuse](idioms-and-reuse.md) for the tested scope and an opt-in pack.
-- **[Winnowing](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf)** uses local fingerprints. With unfiltered k-grams and windows of w consecutive hashes, the classical shared substring threshold is k + w − 1 tokens. Vetkit filters by control flow, so this guarantee does not apply to arbitrary code.
+- **[Winnowing](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf)** uses local fingerprints. With unfiltered k-grams and windows of w consecutive hashes, the classical shared substring threshold is k + w − 1 tokens. Lintpile filters by control flow, so this guarantee does not apply to arbitrary code.
 - **MinHash + Locality-Sensitive Hashing (LSH)**: Approximates Jaccard similarity $J(A, B)$ across millions of function bodies in near-linear time.
 - **DECKARD** *(Jiang et al., ICSE 2007)*: Maps AST subtrees into numerical characteristic vectors in $\mathbb{R}^n$ and clusters them with Euclidean LSH — catches **Type-3 structural near-clones** (renamed variables, minor reordered/inserted statements) across polyglot codebases.
 
 ### 2.7 Dataflow, Abstract Interpretation & When to Use SCIP
-Full inter-procedural abstract interpretation (Cousot & Cousot) and whole-program C++/C# type inference are compiler-scale problems. `vetkit`'s pragmatic boundary:
+Full inter-procedural abstract interpretation (Cousot & Cousot) and whole-program C++/C# type inference are compiler-scale problems. `lintpile`'s pragmatic boundary:
 - **Intra-procedural syntactic/CFG checks**: Handled natively over `tree-sitter` CSTs (fast, zero build-system setup, works on partial/broken files).
-- **Cross-file semantic & type-aware checks**: Ingest **SCIP** (`index.scip` from `scip-clang`, `rust-analyzer`, `scip-dotnet`, `scip-python`, `scip-typescript`) so `vetkit` gets exact compiler-grade call/reference/inheritance graphs without re-implementing 8 compilers.
+- **Cross-file semantic & type-aware checks**: Ingest **SCIP** (`index.scip` from `scip-clang`, `rust-analyzer`, `scip-dotnet`, `scip-python`, `scip-typescript`) so `lintpile` gets exact compiler-grade call/reference/inheritance graphs without re-implementing 8 compilers.
 
 ---
 
 ## 3. AAA-Scale Performance Architecture (100k+ Files, Multi-GB Unreal Repos)
 
-To stay sub-second on incremental runs and fast on full CI sweeps of AAA repositories (e.g., Unreal Engine + Lyra + game content), `vetkit` follows a **5-stage work-elimination funnel**:
+To stay sub-second on incremental runs and fast on full CI sweeps of AAA repositories (e.g., Unreal Engine + Lyra + game content), `lintpile` follows a **5-stage work-elimination funnel**:
 
 ```mermaid
 flowchart TD
@@ -87,12 +87,12 @@ flowchart TD
     S4 --> S5["5. Single-Pass Shared Substrate + Rayon Work-Stealing + Optional Salsa Daemon"]
 ```
 
-Key engineering upgrades to implement as `vetkit` scales to AAA projects:
+Key engineering upgrades to implement as `lintpile` scales to AAA projects:
 1. **Never load huge binary files blindly**: Before `fs::read`, check `metadata.size`. For files above a text threshold (e.g., `> 4 MiB`), skip full buffer reads for text linters and hand binary linters (`.uasset`, `.umap`, `.pak`) a **bounded streaming/header reader** (reading only `FPackageFileSummary` + `NameMap`/`ImportMap`/`ExportMap` instead of gigabytes of bulk texture/mesh data).
-2. **Content-addressed local disk cache** (`blake3` key = file content hash + active rule config hash + `vetkit` binary version, stored in `redb`/SQLite outside OneDrive): Makes repeat full-repo runs skip 99%+ of unchanged files in tens of milliseconds (same technique as Ruff & Turborepo).
+2. **Content-addressed local disk cache** (`blake3` key = file content hash + active rule config hash + `lintpile` binary version, stored in `redb`/SQLite outside OneDrive): Makes repeat full-repo runs skip 99%+ of unchanged files in tens of milliseconds (same technique as Ruff & Turborepo).
 3. **Rule-driven Aho-Corasick pre-filter**: Automatically extract required literal tokens from YAML rules (`dbg!`, `unimplemented`, `breakpoint`, `NotImplementedException`, `set -x`, etc.) and build one workspace-wide Aho-Corasick automaton per language. If a `.cpp` file contains none of the required triggers for active C++ rules, **skip `tree-sitter` parsing completely**.
-4. **Zero-allocation hot paths & pre-compiled `GlobSet`s**: Compile all `vetkit.toml` boundary/import globs once at `Linter` construction time (not per-file).
-5. **Autonomous profiling loop**: Continuously validate against `corpus/manifest.toml` (including Unreal Lyra) using `--trace-perf` + `vetkit trace-summary --format json`.
+4. **Zero-allocation hot paths & pre-compiled `GlobSet`s**: Compile all `lintpile.toml` boundary/import globs once at `Linter` construction time (not per-file).
+5. **Autonomous profiling loop**: Continuously validate against `corpus/manifest.toml` (including Unreal Lyra) using `--trace-perf` + `lintpile trace-summary --format json`.
 
 ---
 
@@ -100,7 +100,7 @@ Key engineering upgrades to implement as `vetkit` scales to AAA projects:
 
 [GitClear 2025 analysis](https://www.gitclear.com/ai_assistant_code_quality_2025_research) describes increased duplication and less code movement in its sample. [A controlled maintenance study](https://arxiv.org/abs/2507.00788) found no systematic advantage or disadvantage on its tasks. Neither result supports inferring authorship from individual findings. Evaluate rule precision on observed behavior and publish the corpus, denominator and sampling method with measurements.
 
-### High-Value Multi-Language Smell Catalog for `vetkit`
+### High-Value Multi-Language Smell Catalog for `lintpile`
 
 | Rule Family | Languages | Default Severity | Confidence | Technique |
 |---|---|---|---|---|
@@ -120,7 +120,7 @@ Key engineering upgrades to implement as `vetkit` scales to AAA projects:
 
 ## 5. File, Encoding & Repository Hygiene Problems
 
-Beyond the 9 rules already implemented in `vetkit-files`, high-leverage cross-platform & security hygiene rules with minimal OSS unified coverage include:
+Beyond the 9 rules already implemented in `lintpile-files`, high-leverage cross-platform & security hygiene rules with minimal OSS unified coverage include:
 1. **Trojan Source BiDi spoofing (CVE-2021-42574)**: Detect Unicode Bidirectional override/isolate control characters (`U+202A–U+202E`, `U+2066–U+2069`, `U+061C`, `U+200E`, `U+200F`) in source files; configurable allowance inside localized string literals.
 2. **Invisible & Homoglyph characters**: Zero-width spaces (`U+200B`, `U+FEFF` mid-file), non-breaking spaces in indentation, NFC/NFD normalization mismatches in filenames (notorious macOS ↔ Linux/Windows Git/Perforce bug!).
 3. **Merge conflict markers**: Leftover `<<<<<<<`, `=======`, `>>>>>>>` markers in any text/config/scene file (`.unity`, `.tscn`, `.ini`, `.uplugin`, code).
@@ -132,8 +132,8 @@ Beyond the 9 rules already implemented in `vetkit-files`, high-leverage cross-pl
 
 ## 6. Architecture Problems (Under-Covered in OSS)
 
-`vetkit-arch` already enforces Cargo crate layer boundaries, Tarjan SCC cycle detection, and scoped forbidden API imports. High-leverage next capabilities:
-1. **Polyglot import-graph extractors**: Extend `vetkit-arch` beyond `Cargo.toml` to extract dependency graphs from:
+`lintpile-arch` already enforces Cargo crate layer boundaries, Tarjan SCC cycle detection, and scoped forbidden API imports. High-leverage next capabilities:
+1. **Polyglot import-graph extractors**: Extend `lintpile-arch` beyond `Cargo.toml` to extract dependency graphs from:
    - **C/C++ & Unreal**: `#include "..."` headers + `.Build.cs` (`PublicDependencyModuleNames` / `PrivateDependencyModuleNames`) + `.uplugin` (`Plugins`)
    - **Unity C#**: `.asmdef` JSON assembly reference graphs
    - **Godot**: `.gd` `preload()` / `class_name` + `.tscn` `ext_resource` graphs
@@ -162,8 +162,8 @@ Beyond the 9 rules already implemented in `vetkit-files`, high-leverage cross-pl
   - **`UPROPERTY(Transient)` misconception**: Warn when `Transient` is used expecting weak reference semantics (`Transient` skips disk serialization but *still* keeps the target alive in GC — recommend `TWeakObjectPtr` when breaking reference cycles).
   - **STL containers of `UObject*`**: Flag `std::vector<UObject*>` / `std::unordered_map<..., UObject*>` which completely hide objects from Unreal GC.
   - **`WITH_EDITOR` vs. `WITH_EDITORONLY_DATA`** mismatches, side effects inside `check()` (compiled out in Shipping builds!), `Cast<>`/`FindObject`/`LoadObject`/allocating containers inside `Tick()`.
-- **Unreal-Dialect `.ini` (`vetkit-unreal-ini`)**: Span-preserving parser supporting `+`, `-`, `.`, `!` array operators and `Base → Default → Platform` layer resolution (catches duplicate keys missing `+`, dev/cheat CVar leaks into Shipping configs, broken class redirectors).
-- **Unreal BuildGraph XML (`vetkit-buildgraph`)**: `roxmltree` semantic DAG validator for `Agent`/`Node`/`Trigger`/`Option`/`Tag` graphs (undefined tags, unused outputs, dependency cycles).
+- **Unreal-Dialect `.ini` (`lintpile-unreal-ini`)**: Span-preserving parser supporting `+`, `-`, `.`, `!` array operators and `Base → Default → Platform` layer resolution (catches duplicate keys missing `+`, dev/cheat CVar leaks into Shipping configs, broken class redirectors).
+- **Unreal BuildGraph XML (`lintpile-buildgraph`)**: `roxmltree` semantic DAG validator for `Agent`/`Node`/`Trigger`/`Option`/`Tag` graphs (undefined tags, unused outputs, dependency cycles).
 - **AngelScript (`UnrealEngine-Angelscript`)**: Tree-sitter grammar integration for Tier-1 YAML rules (hot-reload-unsafe globals, missing `UFUNCTION` specifiers, `Tick` smells).
 
 ### 7.2 Unity3D (Unity 2021 LTS → Unity 6+)
@@ -208,7 +208,7 @@ Beyond the 9 rules already implemented in `vetkit-files`, high-leverage cross-pl
 
 ## 8. Configurability & Extensibility for Language, Stack & Engine Versions
 
-Game studios frequently target specific **language versions** (C++17 vs C++20, Python 3.9 vs 3.12, C# 10 vs 12), **engine versions** (UE 5.4 vs 5.7, Unity 2022 LTS vs Unity 6, Godot 4.3), and **custom engine forks**. `vetkit` models all of these uniformly via a **`[targets]` version matrix**:
+Game studios frequently target specific **language versions** (C++17 vs C++20, Python 3.9 vs 3.12, C# 10 vs 12), **engine versions** (UE 5.4 vs 5.7, Unity 2022 LTS vs Unity 6, Godot 4.3), and **custom engine forks**. `lintpile` models all of these uniformly via a **`[targets]` version matrix**:
 
 ```toml
 # Example configuration for an Unreal 5.5 and Python 3.12 studio project
@@ -245,23 +245,23 @@ min_fail_confidence = "high"
 2. **No-Brittle-Regex Policy**: Structural YAML rules MUST prefer AST combinators (`kind`, `pattern`, `has`, `inside`, `all`/`any`/`not`) over `regex:` — reserving `regex:` strictly for matching inside string literals or identifier naming conventions.
 3. **Composable Config Inheritance (`extends`) & Shadow Rollout (`--shadow`)**: Layer built-in presets, studio baselines, and per-plugin overrides, and roll out new rules in telemetry-only `--shadow` mode before enforcing.
 4. **Custom Fork Symbol Aliasing**: Engine linters read configurable macro, attribute, base-class, and module-classification lists rather than hardcoding upstream engine names.
-5. **Tiered Custom Rules**: Tier 1 (drop-in `.yaml`), Tier 2 (standalone `vetkit-*` Rust crates), Tier 3 (future WASM/WIT sandboxed plugins & `vetkit lsp` editor server).
+5. **Tiered Custom Rules**: Tier 1 (drop-in `.yaml`), Tier 2 (standalone `lintpile-*` Rust crates), Tier 3 (future WASM/WIT sandboxed plugins & `lintpile lsp` editor server).
 
 ---
 
 ## 9. Proposed validation strategy
 
-Beyond unit tests and `ruleid:`/`ok:` fixtures, `vetkit` aims to combine five complementary verification methods:
+Beyond unit tests and `ruleid:`/`ok:` fixtures, `lintpile` aims to combine five complementary verification methods:
 - **Property-Based Testing (`proptest`)**: No-panic on arbitrary bytes/paths, span & UTF-8 boundary validity, autofix idempotence (`fix(fix(x)) == fix(x)`), parallel-vs-sequential determinism, and suppression soundness.
 - **Metamorphic Testing**:
-  - **Post-fix parse validity**: If a file had 0 `tree-sitter` syntax errors before `vetkit fix`, it MUST have 0 syntax errors after `vetkit fix` (prevents broken YAML rewrites from ever corrupting source code).
+  - **Post-fix parse validity**: If a file had 0 `tree-sitter` syntax errors before `lintpile fix`, it MUST have 0 syntax errors after `lintpile fix` (prevents broken YAML rewrites from ever corrupting source code).
   - **Trivia invariance**: Changing LF ↔ CRLF or adding comments must not alter AST/architecture findings.
-- **Mutation Testing (`cargo-mutants`)**: Mutates `vetkit`'s own Rust logic (`vetkit-engine`, `vetkit-files`, `vetkit-arch`) against `cargo nextest` to find surviving mutants and weak assertions.
+- **Mutation Testing (`cargo-mutants`)**: Mutates `lintpile`'s own Rust logic (`lintpile-engine`, `lintpile-files`, `lintpile-arch`) against `cargo nextest` to find surviving mutants and weak assertions.
 - **Unified Fuzzing & Formal Verification (`bolero` + `Kani`)**: Coverage-guided `libFuzzer` fuzzing on binary/config/suppression parsers and `#[cfg(kani)]` bounded model checking proofs on critical safety kernels (`LineIndex`, edit splicer, `.uasset` header arithmetic).
-- **Corpus Regression (`vetkit corpus`)**: Runs `check` + `fix --dry-run` + post-fix parse validity + `--trace-perf` against pinned OSS repos (`ripgrep`, Unreal Lyra, Unity/Godot samples).
+- **Corpus Regression (`lintpile corpus`)**: Runs `check` + `fix --dry-run` + post-fix parse validity + `--trace-perf` against pinned OSS repos (`ripgrep`, Unreal Lyra, Unity/Godot samples).
 
 ---
 
 ## 10. Implementation roadmap
 
-Use the [current milestones](roadmap.md) and [capability matrix](../README.md) when planning work. Policy filters, presets, file caching, structural metrics, clone checks, graph metrics and an experimental Unreal pack now exist. Corpus precision, production-scale latency and engine parity remain open. The design examples above include proposed schema fields and commands. Check the [generated schema](../schemas/vetkit.config.schema.json) before adopting them.
+Use the [current milestones](roadmap.md) and [capability matrix](../README.md) when planning work. Policy filters, presets, file caching, structural metrics, clone checks, graph metrics and an experimental Unreal pack now exist. Corpus precision, production-scale latency and engine parity remain open. The design examples above include proposed schema fields and commands. Check the [generated schema](../schemas/lintpile.config.schema.json) before adopting them.

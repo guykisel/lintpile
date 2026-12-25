@@ -32,15 +32,15 @@ run = "cargo nextest run --locked --workspace"
 
 [tasks.test-rules]
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
-run = "cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules"
+run = "cargo run --quiet --locked -p lintpile-cli -- test-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules"
 
 [tasks.lint-rules]
 description = "Audit effective YAML rules and their fixtures"
-run = "cargo run --quiet --locked -p vetkit-cli -- lint-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules"
+run = "cargo run --quiet --locked -p lintpile-cli -- lint-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules"
 
 [tasks.test-rule-quality]
 description = "Verify seeded mutations, loader syntax and trigger evaluation counts"
-run = ["cargo build --locked -q -p vetkit-cli", "python experiments/rule_quality.py"]
+run = ["cargo build --locked -q -p lintpile-cli", "python experiments/rule_quality.py"]
 
 [tasks.probe-unity]
 description = "Exercise experimental C# symbol and callback checks on synthetic controls"
@@ -50,7 +50,7 @@ run = "python -B scripts/probe_unity.py"
 run = [{ task = "check" }, "cargo fmt --all -- --check"]
 
 [tasks.finish-pr]
-description = "Check one reviewed Vetkit PR and optionally squash-merge it"
+description = "Check one reviewed Lintpile PR and optionally squash-merge it"
 run = "python -B scripts/finish_pr.py"
 
 [tasks.check-python]
@@ -89,7 +89,7 @@ run = [
 ]
 
 [tasks.diagnostics]
-run = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --format agent"
+run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --format agent"
 
 [tasks.install-analysis]
 run = [
@@ -104,16 +104,16 @@ run = "cargo hack check --locked --workspace --each-feature"
 run = "cargo llvm-cov --locked --workspace --summary-only"
 
 [tasks.semver]
-description = "Compare vetkit-core with the local origin/main ref"
-run = "cargo semver-checks -p vetkit-core --baseline-rev origin/main"
+description = "Compare lintpile-core with the local origin/main ref"
+run = "cargo semver-checks -p lintpile-core --baseline-rev origin/main"
 
 [tasks.vet]
-description = "Dogfood vetkit against this repository"
-run = "cargo run --quiet --locked -p vetkit-cli -- check --no-cache --stats"
+description = "Dogfood lintpile against this repository"
+run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats"
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only vetkit-self --only unreal-lyra --only unreal-lyra-source --only unreal-lyra-ue6"
+run = "cargo run --quiet --locked -p lintpile-cli -- corpus --only lintpile-self --only unreal-lyra --only unreal-lyra-source --only unreal-lyra-ue6"
 
 [tasks.scan-repo]
 description = "Sync and check a GitHub owner/repo or HTTPS Git URL"
@@ -121,30 +121,30 @@ run = "python -B scripts/scan_repo.py"
 
 [tasks.corpus-media]
 description = "Scan pinned editorial timelines and VFX scenes"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --manifest corpus/media.toml"
+run = "cargo run --quiet --locked -p lintpile-cli -- corpus --manifest corpus/media.toml"
 
 [tasks.corpus-games]
 description = "Scan pinned games, tilesets and 3D asset fixtures"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --manifest corpus/games.toml"
+run = "cargo run --quiet --locked -p lintpile-cli -- corpus --manifest corpus/games.toml"
 
 [tasks.corpus-text]
 description = "Check UTF-8 spans and snippets against installed string datasets"
 run = [
-  "cargo build --quiet --locked -p vetkit-cli",
+  "cargo build --quiet --locked -p lintpile-cli",
   "python -B scripts/check_text.py",
 ]
 
 [tasks.corpus-problems]
 description = "Scan pinned rule fixtures, exercises, solutions and game source"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --manifest corpus/problems.toml"
+run = "cargo run --quiet --locked -p lintpile-cli -- corpus --manifest corpus/problems.toml"
 
 [tasks.corpus-samples]
 description = "Scan pinned sources installed by scripts/setup_corpus.py"
-run = "cargo run --quiet --locked -p vetkit-cli -- corpus --only unreal-lyra-source --only unreal-lyra-ue6 --only unity-bossroom --only godot-platformer --only python-flask --only cpp-catch2 --only typescript-ky --only bash-bats --only lua-socket"
+run = "cargo run --quiet --locked -p lintpile-cli -- corpus --only unreal-lyra-source --only unreal-lyra-ue6 --only unity-bossroom --only godot-platformer --only python-flask --only cpp-catch2 --only typescript-ky --only bash-bats --only lua-socket"
 
 [tasks.schema]
-description = "Regenerate JSON Schemas for vetkit config"
-run = "cargo run --quiet --locked -p vetkit-cli -- schema --output schemas/vetkit.config.schema.json"
+description = "Regenerate JSON Schemas for lintpile config"
+run = "cargo run --quiet --locked -p lintpile-cli -- schema --output schemas/lintpile.config.schema.json"
 
 [tasks.install-mutants]
 description = "Install the optional mutation testing tool"
@@ -152,18 +152,18 @@ run = "cargo install --locked cargo-mutants --version 27.1.0"
 
 [tasks.mutants]
 env = { CARGO_TARGET_DIR = "{{ config_root }}/target/mutants" }
-description = "Run mutation testing on core vetkit crates (requires cargo-mutants)"
-run = "cargo mutants -p vetkit-core -p vetkit-arch --test-tool nextest"
+description = "Run mutation testing on core lintpile crates (requires cargo-mutants)"
+run = "cargo mutants -p lintpile-core -p lintpile-arch --test-tool nextest"
 
 [tasks.schema-check]
 description = "Verify the checked-in configuration schema without overwriting local edits"
-run = "cargo test --locked -p vetkit-cli --test regression checked_in_schema"
+run = "cargo test --locked -p lintpile-cli --test regression checked_in_schema"
 
 [tasks.features]
 description = "Check standalone targets and a reduced umbrella CLI"
 run = [
   "cargo check --workspace --locked --all-targets --all-features",
-  "cargo check --locked -p vetkit-cli --no-default-features --features files,arch",
+  "cargo check --locked -p lintpile-cli --no-default-features --features files,arch",
 ]
 
 [tasks.workflow]

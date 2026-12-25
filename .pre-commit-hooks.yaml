@@ -1,14 +1,14 @@
-# Allows downstream repositories to consume vetkit via standard pre-commit
-- id: vetkit-check
-  name: vetkit check
-  description: Run vetkit static analysis checks on changed files
-  entry: vetkit check --no-cache --
+# Allows downstream repositories to consume lintpile via standard pre-commit
+- id: lintpile-check
+  name: lintpile check
+  description: Run lintpile static analysis checks on changed files
+  entry: lintpile check --no-cache --
   language: system
   pass_filenames: true
 
-- id: vetkit-fix
-  name: vetkit fix
-  description: Run vetkit safe autofixes on changed files
-  entry: vetkit fix --
+- id: lintpile-fix
+  name: lintpile fix
+  description: Run lintpile safe autofixes on changed files
+  entry: lintpile fix --
   language: system
   pass_filenames: true

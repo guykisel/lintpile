@@ -1,4 +1,4 @@
-"""Install revision-pinned, source-only Vetkit samples. Requires Python 3.11+."""
+"""Install revision-pinned, source-only Lintpile samples. Requires Python 3.11+."""
 
 import argparse
 import os
@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = Path.home() / ".vetkit-corpus" / "source-v1"
+CACHE = Path.home() / ".lintpile-corpus" / "source-v1"
 
 
 def git(root: Path, *args: str, stdin: str = "") -> str:

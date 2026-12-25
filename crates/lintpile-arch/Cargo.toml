@@ -1,0 +1,29 @@
+[package]
+name = "lintpile-arch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+standalone = ["dep:lintpile-app"]
+
+[[bin]]
+name = "lintpile-arch"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[dependencies]
+camino.workspace = true
+globset.workspace = true
+petgraph.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tree-sitter.workspace = true
+tree-sitter-c-sharp.workspace = true
+lintpile-app = { workspace = true, optional = true }
+lintpile-core.workspace = true

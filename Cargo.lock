@@ -664,6 +664,180 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "lintpile-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "clap",
+ "lintpile-core",
+ "lintpile-engine",
+ "lintpile-output",
+ "lintpile-telemetry",
+ "lintpile-vcs",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "lintpile-arch"
+version = "0.1.0"
+dependencies = [
+ "camino",
+ "globset",
+ "lintpile-app",
+ "lintpile-core",
+ "petgraph",
+ "serde",
+ "serde_json",
+ "toml",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+]
+
+[[package]]
+name = "lintpile-cli"
+version = "0.1.0"
+dependencies = [
+ "lintpile-app",
+ "lintpile-arch",
+ "lintpile-core",
+ "lintpile-files",
+ "lintpile-smells",
+ "lintpile-unreal",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "lintpile-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "camino",
+ "content_inspector",
+ "globset",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "lintpile-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "camino",
+ "ignore",
+ "lintpile-core",
+ "lintpile-files",
+ "lintpile-smells",
+ "lintpile-telemetry",
+ "lintpile-vcs",
+ "proptest",
+ "rayon",
+ "serde",
+ "serde_json",
+ "similar",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "lintpile-files"
+version = "0.1.0"
+dependencies = [
+ "camino",
+ "chardetng",
+ "lintpile-app",
+ "lintpile-core",
+]
+
+[[package]]
+name = "lintpile-output"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "insta",
+ "lintpile-core",
+ "lintpile-telemetry",
+ "owo-colors",
+ "serde",
+ "serde-sarif",
+ "serde_json",
+]
+
+[[package]]
+name = "lintpile-smells"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "ast-grep-config",
+ "ast-grep-core",
+ "ast-grep-language",
+ "blake3",
+ "camino",
+ "lintpile-app",
+ "lintpile-core",
+ "lintpile-unreal-patterns",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "lintpile-telemetry"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "lintpile-core",
+ "serde",
+ "serde_json",
+ "tracing-chrome",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "lintpile-unreal"
+version = "0.1.0"
+dependencies = [
+ "binrw",
+ "camino",
+ "lintpile-app",
+ "lintpile-core",
+ "petgraph",
+ "proptest",
+ "roxmltree",
+ "tree-sitter",
+ "tree-sitter-cpp",
+]
+
+[[package]]
+name = "lintpile-unreal-patterns"
+version = "0.1.0"
+
+[[package]]
+name = "lintpile-vcs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "camino",
+ "lintpile-core",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1852,180 +2026,6 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
-
-[[package]]
-name = "vetkit-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "camino",
- "clap",
- "serde",
- "serde_json",
- "toml",
- "vetkit-core",
- "vetkit-engine",
- "vetkit-output",
- "vetkit-telemetry",
- "vetkit-vcs",
-]
-
-[[package]]
-name = "vetkit-arch"
-version = "0.1.0"
-dependencies = [
- "camino",
- "globset",
- "petgraph",
- "serde",
- "serde_json",
- "toml",
- "tree-sitter",
- "tree-sitter-c-sharp",
- "vetkit-app",
- "vetkit-core",
-]
-
-[[package]]
-name = "vetkit-cli"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tempfile",
- "vetkit-app",
- "vetkit-arch",
- "vetkit-core",
- "vetkit-files",
- "vetkit-smells",
- "vetkit-unreal",
-]
-
-[[package]]
-name = "vetkit-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "camino",
- "content_inspector",
- "globset",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "vetkit-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "camino",
- "ignore",
- "proptest",
- "rayon",
- "serde",
- "serde_json",
- "similar",
- "tempfile",
- "tracing",
- "vetkit-core",
- "vetkit-files",
- "vetkit-smells",
- "vetkit-telemetry",
- "vetkit-vcs",
-]
-
-[[package]]
-name = "vetkit-files"
-version = "0.1.0"
-dependencies = [
- "camino",
- "chardetng",
- "vetkit-app",
- "vetkit-core",
-]
-
-[[package]]
-name = "vetkit-output"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "camino",
- "insta",
- "owo-colors",
- "serde",
- "serde-sarif",
- "serde_json",
- "vetkit-core",
- "vetkit-telemetry",
-]
-
-[[package]]
-name = "vetkit-smells"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "anyhow",
- "ast-grep-config",
- "ast-grep-core",
- "ast-grep-language",
- "blake3",
- "camino",
- "serde",
- "serde_json",
- "serde_yaml",
- "toml",
- "tracing",
- "vetkit-app",
- "vetkit-core",
- "vetkit-unreal-patterns",
-]
-
-[[package]]
-name = "vetkit-telemetry"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "camino",
- "serde",
- "serde_json",
- "tracing-chrome",
- "tracing-subscriber",
- "vetkit-core",
-]
-
-[[package]]
-name = "vetkit-unreal"
-version = "0.1.0"
-dependencies = [
- "binrw",
- "camino",
- "petgraph",
- "proptest",
- "roxmltree",
- "tree-sitter",
- "tree-sitter-cpp",
- "vetkit-app",
- "vetkit-core",
-]
-
-[[package]]
-name = "vetkit-unreal-patterns"
-version = "0.1.0"
-
-[[package]]
-name = "vetkit-vcs"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "camino",
- "tempfile",
- "tracing",
- "vetkit-core",
-]
 
 [[package]]
 name = "wait-timeout"

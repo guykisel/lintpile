@@ -63,7 +63,7 @@ Distinguish the machine running a tool from the target it builds. A Linux host p
 | Linux plugin works locally but fails on the worker | Compare ELF architecture, interpreter and declared shared libraries against the target sysroot or container. Resolve origin-relative paths. [DT_RUNPATH](https://man7.org/linux/man-pages/man8/ld.so.8.html) applies to direct dependencies, so test a plugin with its own missing child dependency. |
 | macOS app works in a build tree but fails when staged | Check required [binary slices](https://developer.apple.com/documentation/apple-silicon/building-a-universal-macos-binary), framework placement, install names and [run paths](https://developer.apple.com/library/archive/documentation/DeveloperTools/Conceptual/DynamicLibraries/100-Articles/RunpathDependentLibraries.html) against the staged bundle. Include APFS case variants, symlinks and signing after final copy. |
 
-The [files pack](../crates/vetkit-files/src/lib.rs) already detects unexpected executable bits. Missing permission for a directly executed launcher is the complementary case. Unknown mode metadata, an unavailable container image and unresolved host libraries should yield explicit coverage notes.
+The [files pack](../crates/lintpile-files/src/lib.rs) already detects unexpected executable bits. Missing permission for a directly executed launcher is the complementary case. Unknown mode metadata, an unavailable container image and unresolved host libraries should yield explicit coverage notes.
 
 ## Godot source and Unity documentation
 
