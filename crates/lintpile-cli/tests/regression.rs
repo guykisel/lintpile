@@ -822,6 +822,10 @@ fn baseline_follows_a_line_shift_but_rejects_the_same_count_in_another_file() {
     run(root, &["check", "--baseline", "base.json"], 1);
 }
 
+#[cfg(feature = "arch")]
+#[path = "regression/quick_start.rs"]
+mod quick_start;
+
 #[path = "regression/rule_audit.rs"]
 mod rule_audit;
 
