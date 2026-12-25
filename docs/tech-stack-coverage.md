@@ -115,6 +115,17 @@ comment that starts after only whitespace on its line. Trailing comments after
 code are intentionally excluded. A standalone block comment may contain the
 phrase on a later line. In grammar-backed files the rule uses the parser's
 comment ranges, not delimiter-like text inside a string. Without a supported
-grammar (including PowerShell here-strings), the legacy line-prefix check
+grammar, the legacy line-prefix check
 cannot reliably distinguish quoted data. Markdown `.md` files stay excluded.
 A marker is a reason to inspect the change, not proof of authorship or deletion.
+
+For `.ps1`, `.psm1` and `.psd1`, this check uses
+[tree-sitter-powershell 0.26.6](https://github.com/airbus-cert/tree-sitter-powershell/tree/65ea6919e816a7ac142acec7ee72757f89db8439)
+without launching PowerShell. Both `#` and `<# ... #>` comments count.
+Here-string data and ordinary multiline strings do not. A syntax error can
+prevent a finding. When the grammar requires a statement in a comment-only
+file, the rule accepts the recovered comments only if they account for all
+non-whitespace bytes. A tab before the opening newline of an expandable
+here-string triggers a retry on parse failure with equal-length spaces in
+that gap. Recheck both exceptions against the PowerShell parser on grammar
+updates. This is not general PowerShell syntax validation or YAML rule support.
