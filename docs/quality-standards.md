@@ -46,7 +46,7 @@ Keep boundary cases independent of the parser. Pair literal versions with expect
 
 ## What qualifies as safe
 
-A safe rewrite preserves semantics, comments and literal data. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
+A safe rewrite preserves semantics, comments and literal data. For structural YAML fixes, `safety: safe` is an upper bound. If any edit overlaps a recognized comment node, the whole fix for that match requires `--unsafe-fixes`. Even a copied comment could move a directive. This guard relies on the language grammar and does not replace preservation tests. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
 
 The [executable Rust fixtures](../crates/lintpile-cli/tests/regression/behavior.rs) compile and run controlled programs before and after a CLI fix during workspace tests. One fixture requires an actual transformation and compares output including evaluation count. Another checks unchanged consumers of embedded bytes. Its unsafe control must break a fixed-size array and change a string comparison even when compilation succeeds. Add similar controls for each new class of behavior-sensitive rewrite. Keep external fixtures and corpus code inert. Ordinary checks, fixes and rule fixture tests never invoke this harness.
 
