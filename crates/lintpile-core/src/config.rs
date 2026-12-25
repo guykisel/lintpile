@@ -25,6 +25,9 @@ pub struct LintpileConfig {
     pub workspace: WorkspaceConfig,
     /// Per-rule severity overrides (`off`, `hint`, `info`, `warning`, `error`).
     pub rules: BTreeMap<String, RuleSeverityOverride>,
+    /// Winning file per override. Diagnostic context only, not policy or cache input.
+    #[serde(skip)]
+    pub rule_sources: BTreeMap<String, Utf8PathBuf>,
     pub linters: LintersConfig,
     pub output: OutputConfig,
     pub telemetry: TelemetryConfig,
@@ -490,9 +493,12 @@ impl LintpileConfig {
         path: &Utf8Path,
         read: impl Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
     ) -> Result<Self> {
-        load_merged_toml(path, &mut HashSet::new(), &read)?
+        let mut sources = BTreeMap::new();
+        let mut config: Self = load_merged_toml(path, &mut HashSet::new(), &read, &mut sources)?
             .try_into()
-            .with_context(|| format!("failed to deserialize merged config from `{path}`"))
+            .with_context(|| format!("failed to deserialize merged config from `{path}`"))?;
+        config.rule_sources = sources;
+        Ok(config)
     }
 
     /// Resolves effective severity for a rule (`None` means disabled).
@@ -520,6 +526,7 @@ fn load_merged_toml(
     path: &Utf8Path,
     visited: &mut HashSet<Utf8PathBuf>,
     read: &dyn Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
+    sources: &mut BTreeMap<String, Utf8PathBuf>,
 ) -> Result<toml::Value> {
     let (canonical, raw) = read(path)?;
     if !visited.insert(canonical.clone()) {
@@ -537,12 +544,18 @@ fn load_merged_toml(
                 builtin_preset_toml(preset_name)?
             } else {
                 let target = base_dir.join(spec);
-                load_merged_toml(&target, visited, read)?
+                load_merged_toml(&target, visited, read, sources)?
             };
             merge_toml_values(&mut base, parent_val);
         }
     }
 
+    // Record in merge order, using the same reader for disk and staged policy.
+    if let Some(rules) = child.get("rules").and_then(toml::Value::as_table) {
+        for id in rules.keys() {
+            sources.insert(id.clone(), path.to_owned());
+        }
+    }
     merge_toml_values(&mut base, child);
     visited.remove(&canonical);
     Ok(base)

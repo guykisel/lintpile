@@ -5,12 +5,13 @@
 //! - `BuildGraph` XML semantic DAG & `#Tag` validator (`roxmltree` + `petgraph`)
 //! - Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, Incremental Cook & Shipping `check()` checks
 //! - Pure-Rust header-only `.uasset` / `.umap` static package & reference-cycle analyzer
-//! - Optional Blueprint Tick paths and Enhanced Input contracts from versioned Unreal editor snapshots
+//! - Optional Blueprint Tick paths, launch references and Enhanced Input contracts from versioned Unreal editor snapshots
 
 pub mod buildgraph;
 pub mod cpp;
 pub mod ini;
 mod input;
+mod launch;
 pub mod uasset;
 mod widget;
 
@@ -22,6 +23,14 @@ use lintpile_core::{
 };
 
 pub const LINTER_NAME: &str = "unreal";
+
+fn object_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.split_once('.').is_some_and(|(package, object)| {
+            !object.is_empty() && !object.contains(['/', '.']) && !package.ends_with('/')
+        })
+        && !path.chars().any(char::is_whitespace)
+}
 
 /// Shared helper to construct a span-anchored diagnostic within `lintpile-unreal`.
 pub(crate) fn span_diag(
@@ -44,18 +53,27 @@ pub(crate) fn span_diag(
 enum SourceKind {
     Ini,
     Input,
+    Launch,
     Tick(widget::Owner),
     Xml,
     Cpp,
 }
 
 impl SourceKind {
+    fn snapshot(path: &str) -> Option<Self> {
+        if path.ends_with(".unreal-input.json") {
+            Some(Self::Input)
+        } else if path.ends_with(".unreal-launch.json") {
+            Some(Self::Launch)
+        } else {
+            widget::Owner::from_path(path).map(Self::Tick)
+        }
+    }
+
     fn from_path(path: &camino::Utf8Path) -> Option<Self> {
         let ext = path.extension()?;
-        if path.as_str().ends_with(".unreal-input.json") {
-            Some(Self::Input)
-        } else if let Some(owner) = widget::Owner::from_path(path.as_str()) {
-            Some(Self::Tick(owner))
+        if let Some(kind) = Self::snapshot(path.as_str()) {
+            Some(kind)
         } else if ext.eq_ignore_ascii_case("ini") {
             Some(Self::Ini)
         } else if ext.eq_ignore_ascii_case("xml") {
@@ -70,7 +88,7 @@ impl SourceKind {
     fn enabled(self, cfg: &lintpile_core::UnrealLinterConfig) -> bool {
         match self {
             Self::Ini => cfg.check_ini,
-            Self::Input | Self::Tick(_) => true,
+            Self::Input | Self::Launch | Self::Tick(_) => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
         }
@@ -201,6 +219,24 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "ini", "redirects"],
+            ),
+            rule_meta(
+                launch::INVALID,
+                "Valid Unreal launch snapshot",
+                "Rejects unsupported, inconsistent or out-of-scope *.unreal-launch.json evidence.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "launch"],
+            ),
+            rule_meta(
+                launch::REFERENCE,
+                "Resolve Unreal launch references",
+                "Checks the editor GameDefaultMap and required menu IDs against typed engine lookups.",
+                Severity::Warning,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "launch"],
             ),
             rule_meta(
                 input::INVALID,
@@ -398,6 +434,9 @@ impl Linter for UnrealLinter {
         let cfg = &config.linters.unreal;
         if !cfg.enabled {
             return Vec::new();
+        }
+        if let Some(text) = SourceKind::Launch.text(ctx, cfg) {
+            return launch::check(ctx, text);
         }
         if let Some(text) = SourceKind::Input.text(ctx, cfg) {
             return input::check(ctx, text);
