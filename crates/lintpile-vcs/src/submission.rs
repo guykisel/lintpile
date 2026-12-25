@@ -29,6 +29,13 @@ enum Blob {
 }
 
 impl Blob {
+    fn is_symlink_with_oid(&self, expected: &str) -> bool {
+        let Self::Git { mode, oid } = self else {
+            return false;
+        };
+        mode == "120000" && oid == expected
+    }
+
     fn read(&self, root: &Utf8Path) -> Result<Vec<u8>> {
         match self {
             Self::Bytes(bytes) => Ok(bytes.clone()),
@@ -67,6 +74,7 @@ pub struct Submission {
     changes: BTreeMap<Utf8PathBuf, Change>,
     files: Inventory,
     base_attributes: Inventory,
+    replaced_symlinks: BTreeSet<Utf8PathBuf>,
 }
 
 pub(super) fn validate(path: &Utf8Path) -> Result<()> {
@@ -129,6 +137,7 @@ impl Submission {
             changes,
             files,
             base_attributes: Inventory::new(),
+            replaced_symlinks: BTreeSet::new(),
         })
     }
 
@@ -223,6 +232,7 @@ impl Submission {
         let raw = run_vcs_cmd("git", root, &args)?;
         let mut records = raw.split_terminator('\0');
         let mut changes = BTreeMap::new();
+        let mut replaced_symlinks = BTreeSet::new();
         while let Some(header) = records.next() {
             let path = Utf8PathBuf::from(records.next().context("missing staged path")?);
             validate(&path)?;
@@ -238,6 +248,15 @@ impl Submission {
             if change == Change::Deleted {
                 files.remove(&path);
             } else {
+                // A Git symlink blob holds the target name, not the target contents.
+                // Compare the same path in the pinned base before replacing it.
+                if matches!(mode.as_str(), "100644" | "100755")
+                    && files
+                        .get(&path)
+                        .is_some_and(|old| old.is_symlink_with_oid(&oid))
+                {
+                    replaced_symlinks.insert(path.clone());
+                }
                 files.insert(path.clone(), Blob::Git { mode, oid });
             }
             changes.insert(path, change);
@@ -249,6 +268,7 @@ impl Submission {
             changes,
             files,
             base_attributes,
+            replaced_symlinks,
         })
     }
 
@@ -263,6 +283,7 @@ impl Submission {
             .context("project outside submission")?;
         let mut paths = Vec::new();
         let mut deleted = Vec::new();
+        let mut replaced_symlinks = Vec::new();
         let mut graph = false;
         for (path, change) in &self.changes {
             let Ok(rel) = path.strip_prefix(prefix) else {
@@ -275,6 +296,9 @@ impl Submission {
             if *change == Change::Deleted {
                 deleted.push(rel.to_owned());
             } else {
+                if self.replaced_symlinks.contains(path) {
+                    replaced_symlinks.push(rel.to_owned());
+                }
                 paths.push(rel.to_owned());
             }
         }
@@ -289,6 +313,7 @@ impl Submission {
         let mut view = self.extract(project, copy)?;
         view.paths = paths;
         view.deleted = deleted;
+        view.replaced_symlinks = replaced_symlinks;
         Ok(view)
     }
 
@@ -324,6 +349,7 @@ impl Submission {
             root,
             paths: Vec::new(),
             deleted: Vec::new(),
+            replaced_symlinks: Vec::new(),
         })
     }
 }
@@ -335,4 +361,6 @@ pub struct Snapshot {
     pub root: Utf8PathBuf,
     pub paths: Vec<Utf8PathBuf>,
     pub deleted: Vec<Utf8PathBuf>,
+    /// Selected regular files whose blobs were symlinks at the same path in HEAD.
+    pub replaced_symlinks: Vec<Utf8PathBuf>,
 }

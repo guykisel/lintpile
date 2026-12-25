@@ -182,7 +182,7 @@ fn staged_gitlinks_cannot_be_hidden_by_diff_preferences() {
     assert_eq!(report["metrics"]["files_scanned"], 1);
 }
 
-fn commit_png_fixture(git: &impl Fn(&[&str])) {
+fn commit_fixture(git: &impl Fn(&[&str])) {
     git(&[
         "-c",
         "user.name=Test",
@@ -226,7 +226,7 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
     )
     .unwrap();
     git(&["add", "."]);
-    commit_png_fixture(&git);
+    commit_fixture(&git);
     fs::create_dir_all(root.join(".git/info")).unwrap();
     fs::write(root.join(".git/info/attributes"), "*.png -text !eol\n").unwrap();
     fs::write(root.join("Art/one tile.png"), "contrary checkout").unwrap();
@@ -298,7 +298,7 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
     fs::write(root.join("Art/.gitattributes"), "*.png -text\n").unwrap();
     fs::write(root.join("Art/tile.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
     git(&["add", "."]);
-    commit_png_fixture(&git);
+    commit_fixture(&git);
     git(&["rm", "-q", "Art/.gitattributes"]);
     assert_eq!(png_findings(root).len(), 1);
     for config in [
@@ -311,8 +311,107 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
         assert_eq!(png_findings(root).len(), 0);
     }
     git(&["reset", "-q", "HEAD", "--", "lintpile.toml"]);
-    commit_png_fixture(&git);
+    commit_fixture(&git);
     fs::write(&policy, "*.png text eol=crlf\n*.txt text\n").unwrap();
     git(&["add", ".gitattributes"]);
     assert_eq!(png_findings(root).len(), 0);
+}
+
+#[test]
+fn staged_symlink_loss_requires_same_path_and_blob() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let output = |args: &[&str]| {
+        let out = super::fixture_command(root, "git")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    // Make real Git link entries without creating or resolving OS links.
+    let blob = |bytes: &[u8]| {
+        fs::write(root.join("input"), bytes).unwrap();
+        output(&["hash-object", "-w", "--no-filters", "input"])
+    };
+    let stage = |mode: &str, oid: &str, name: &str| {
+        git(&["update-index", "--add", "--cacheinfo", mode, oid, name]);
+    };
+    let target = blob(b"tile.raw");
+    git(&["add", "lintpile.toml"]);
+    for path in [
+        "one tile.ref",
+        "tool",
+        "copy",
+        "edited",
+        "lf",
+        "crlf",
+        "removed",
+        "moved",
+        "excluded",
+        "unchanged",
+    ] {
+        stage("120000", &target, path);
+    }
+    stage("100644", &target, "ordinary");
+    commit_fixture(&git);
+    for path in ["one tile.ref", "excluded"] {
+        stage("100644", &target, path);
+    }
+    stage("100755", &target, "tool");
+    stage("100755", &target, "ordinary");
+    stage("100644", &blob(b"\x89PNG\r\n\x1a\n"), "copy");
+    stage("100644", &blob(b"tile.txt"), "edited");
+    stage("100644", &blob(b"tile.raw\n"), "lf");
+    stage("100644", &blob(b"tile.raw\r\n"), "crlf");
+    git(&["update-index", "--force-remove", "removed", "moved"]);
+    stage("100644", &target, "new-name");
+    fs::write(root.join("one tile.ref"), b"contrary checkout").unwrap();
+    let config = |text: &str| {
+        fs::write(root.join("lintpile.toml"), text).unwrap();
+        git(&["add", "lintpile.toml"]);
+    };
+    config("[workspace]\nexclude = ['excluded']\n");
+    let check = || {
+        let tree = output(&["write-tree"]);
+        let report: Value =
+            serde_json::from_str(&run(root, &["check", "--staged", "--format", "json"], 0))
+                .unwrap();
+        assert_eq!(output(&["write-tree"]), tree);
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["rule_id"] == "files/lost-symlink")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let hits = check();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["location"]["path"], "one tile.ref");
+    assert_eq!(hits[1]["location"]["path"], "tool");
+    assert_eq!(check(), hits);
+    let rules: Vec<Value> =
+        serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).unwrap();
+    let registered: Vec<_> = rules
+        .iter()
+        .filter(|r| r["id"] == hits[0]["rule_id"])
+        .collect();
+    assert_eq!(registered.len(), 1);
+    assert_eq!(registered[0]["fixable"], false);
+    for hit in hits {
+        assert_eq!(hit["severity"], "warning");
+        assert_eq!(hit["severity"], registered[0]["default_severity"]);
+        assert_eq!(hit["category"], "correctness");
+        assert!(hit["fix"].is_null());
+    }
+    config("[rules]\n'files/lost-symlink' = 'off'\n");
+    assert_eq!(check().len(), 0);
+    config("[linters.files]\nenabled = false\n");
+    assert_eq!(check().len(), 0);
+    assert_eq!(
+        fs::read(root.join("one tile.ref")).unwrap(),
+        b"contrary checkout"
+    );
 }

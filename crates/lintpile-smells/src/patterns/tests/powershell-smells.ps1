@@ -6,3 +6,10 @@ function Invoke-Build {
     # Run the Unreal build graph step
     Write-Output "Building..."
 }
+
+$sample = @'
+# ok: smells/ai-placeholder-comment
+# ... existing code ...
+'@
+# ruleid: smells/ai-placeholder-comment
+<# ... existing code ... #>
