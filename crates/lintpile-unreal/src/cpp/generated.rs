@@ -55,7 +55,8 @@ pub(super) fn check(ctx: &FileContext, text: &str, root: Node<'_>, out: &mut Vec
 
 #[cfg(test)]
 mod tests {
-    use crate::cpp::check_cpp_file;
+    use crate::{cpp::check_cpp_file, UnrealLinter};
+    use lintpile_core::Linter;
     use lintpile_core::{Confidence, Diagnostic, FileContext, LintpileConfig, Severity};
 
     const OWN: &str = "#include \"Tile.generated.h\"\n";
@@ -75,6 +76,13 @@ mod tests {
         let source = format!("// 🎨\r\n# include <TILE.generated.h>\r\n# include \"Extra.h\" // note\r\n{OWN}{CLASS}");
         let ds = hits("Public/Tile.h", &source);
         assert_eq!(ds.len(), 2);
+        let metadata = UnrealLinter
+            .rules()
+            .into_iter()
+            .find(|r| r.id == ds[0].rule_id)
+            .unwrap();
+        assert!(!metadata.fixable);
+        assert_eq!(metadata.default_severity, ds[0].severity);
         for (d, expected) in ds.iter().zip(["# include \"Extra.h\"", OWN.trim()]) {
             let span = d.location.span.unwrap();
             assert_eq!(&source[span.start..span.end], expected);
@@ -111,7 +119,7 @@ mod tests {
         for tail in [
             "UCLASS()\nclass UTile {\n",
             "// UCLASS()\n",
-            "UCLASS()\nclass UTile;\n",
+            "UCLASS()\nclass UTile;\nclass Unrelated {};\n",
             "#if 0\nUCLASS()\nclass UTile {};\n#endif\n",
         ] {
             assert_eq!(
