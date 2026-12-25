@@ -8,10 +8,10 @@ pub mod version;
 
 pub use baseline::Baseline;
 pub use config::{
-    ArchLinterConfig, DependencyBoundary, FilesLinterConfig, ForbiddenImportRule, LineEndingStyle,
-    LintersConfig, LintpileConfig, OutputConfig, OutputFormat, PolicyConfig, RuleSeverityOverride,
-    StructuralSmellsConfig, TelemetryConfig, UnrealAliasesConfig, UnrealLinterConfig, VcsSetting,
-    WorkspaceConfig, YamlLinterConfig,
+    ArchLinterConfig, DependencyBoundary, FilesLinterConfig, ForbiddenImportRule, ImportMode,
+    LineEndingStyle, LintersConfig, LintpileConfig, OutputConfig, OutputFormat, PolicyConfig,
+    RuleSeverityOverride, StructuralSmellsConfig, TelemetryConfig, UnrealAliasesConfig,
+    UnrealLinterConfig, VcsSetting, WorkspaceConfig, YamlLinterConfig,
 };
 pub use diagnostic::{
     Confidence, Diagnostic, Fix, FixSafety, Hint, LineCol, LineIndex, Location, RelatedLocation,

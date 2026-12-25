@@ -392,10 +392,22 @@ pub struct DependencyBoundary {
     pub hint: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImportMode {
+    /// Match literal substrings on non-comment lines (the compatibility default).
+    #[default]
+    Literal,
+    /// Match exact path components in Rust imports and qualified references.
+    RustPath,
+}
+
 /// Forbids specific API/import tokens inside files matching `files` globs.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ForbiddenImportRule {
+    #[serde(default)]
+    pub mode: ImportMode,
     #[serde(default)]
     pub name: Option<String>,
     pub files: Vec<String>,

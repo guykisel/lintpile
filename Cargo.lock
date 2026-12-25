@@ -694,6 +694,7 @@ dependencies = [
  "toml",
  "tree-sitter",
  "tree-sitter-c-sharp",
+ "tree-sitter-rust",
 ]
 
 [[package]]

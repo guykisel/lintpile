@@ -86,3 +86,20 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Rule and fixture review | [Audit](../crates/lintpile-smells/src/audit.rs), [fixture runner](../crates/lintpile-engine/src/rule_tests.rs) | Inline fixtures exercise file rules. Use workspace tests for joins and CLI tests for selection or writes |
 
 If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.
+
+## Source import boundaries
+
+`[[linters.arch.forbidden_imports]]` defaults to `mode = "literal"`: the
+first substring per pattern on each non-comment line, including strings and
+longer names. Use `mode = "rust-path"` for Rust API boundaries (see
+`lintpile.toml`). Use `::`-separated components such as `std::fs`, without
+spaces or wildcards. The mode only applies to `.rs` files under the configured
+`files` and `exclude` globs. It matches written prefixes of imports, types and
+qualified references, not `std::fsExtra` or `other::std::fs`. In
+`use std::{fs, io}` the span is `fs`; `use std::fs::{read, write}` has one
+shared forbidden prefix. Independent references on a line report separately.
+
+Unlike compiler-based Clippy disallowed method/type checks, this policy runs
+before compilation and can flag the import itself. It does not resolve renamed
+crates, local shadowing or aliases at use sites, expand macros or evaluate
+`cfg`. A match is evidence about spelling, not a resolved dependency edge.
