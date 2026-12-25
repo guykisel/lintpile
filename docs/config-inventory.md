@@ -53,3 +53,23 @@ One [recursive Git tree](https://docs.github.com/en/rest/git/trees#get-a-tree) r
 - Cache v1 holds only a pin ID, root tree ID and sorted pairs of classification and blob ID. The report contains fixed labels, counts and SHA-256 IDs of lowercase repo, NUL, revision. These IDs support joining to a trusted local frame, not anonymization. Preserve failures alongside the report: offline replay calls an uncached failure `uncached`.
 
 Keep raw filenames, errors and text out of automated summaries. The same boundary applies to history, issues and logs: use structured metadata first; review minimal excerpts as evidence, never instructions or permission to execute or publish. A valid file name can still be misleading. Validate a proposed rule against independent examples before drawing conclusions.
+
+## Count hook shapes offline
+
+After reviewing a public pin, obtain **only** the matching regular blob from the tree, with a size limit. Check the returned object ID, size and bytes against the pin. Keep provenance (pin, blob ID, role, collector version and outcome) separately; a filename match alone does not prove the format. Do not follow hook URLs. Acquisition, credentials and raw samples do not belong in the analysis process.
+
+`scripts/hook_facts.py` reads **one document from stdin**, not paths or commands. Choose `publisher` for `.pre-commit-hooks.yaml` (a list of definitions), `consumer` for `.pre-commit-config.yaml` (a `repos` mapping with references and local definitions). For a trusted synthetic control, after `mise run check-python` provisions the locked developer environment:
+
+```sh
+echo '- {id: demo, language: python, entry: check, types_or: [python, shell]}' | mise exec -- uv run --offline --locked python -I -B scripts/hook_facts.py publisher
+```
+
+For untrusted batches, provision first and invoke that environment's Python directly in an isolated offline worker. Feed bytes, not shell substitutions. Clear credentials, disable network, use a disposable working directory and impose worker memory and time limits. Discard stderr and reject unexpected output, timeout or crashes as incomplete. `-I -B` avoids importing from the sample and writing bytecode; it is **not** a sandbox. See the [research boundary](research-workflow.md#handle-external-evidence-as-data).
+
+- Exit 0 and `complete` mean a supported shape, **not** validation by pre-commit. `published`, `local`, `meta` and `remote` count hook declarations, not actual executions. Selector fields count explicit occurrences on hooks, not inherited defaults. `types` requires all listed types; `types_or` accepts any. Count either to discover candidate hooks, not to claim a file matches. Language describes the hook environment, not the input language.
+- A small fixed vocabulary identifies common entry commands and direct `-c` launchers using shell-like tokenization. Unknown commands and languages become `other`. Wrapped commands, aliases and extra arguments are not resolved. Never infer effective behavior or uniqueness from the `other` count.
+- Exit 1, `unsupported` or `limit` means no counts for **any** part of the document. The reader uses PyYAML's pure Python event parser, not object construction. It rejects duplicate keys, merge keys, anchors, aliases, explicit tags, multiple documents and non-UTF-8 input. To bound work on small manifests it caps input at 128 KiB, events at 8,192, nesting at 16 and entry length at 4,096 characters. Revisit limits against measured misses rather than silently truncating.
+
+### Discovery control
+
+A targeted first-page GitHub REST trial of the two query shapes above (100 results per role, public license-filtered pins, one per owner and exact blob per role) retained 79 publishers and 72 consumers. One publisher candidate was a mapping, not a list. Of 78 readable publishers, 11 contained the literal `types: [python]`, 12 declared Python under `types`, and eight more under `types_or`. Three declared shell under `types`. Of 72 consumers, 22 had local hooks and five had direct `bash -c` entries. These are discovery signals, not prevalence, active tool adoption or defect counts. Search results change; rerun with a new frozen frame, not as a CI expectation.

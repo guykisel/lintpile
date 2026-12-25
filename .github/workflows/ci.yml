@@ -57,7 +57,7 @@ jobs:
           uv run --locked ruff format --check
           uv run --locked ty check
       - name: Test Python utilities offline
-        run: python -B -m unittest discover -s scripts
+        run: uv run --locked --offline python -B -m unittest discover -s scripts
       - name: Test release signature policy with disposable keys
         if: runner.os == 'Linux'
         run: python -B scripts/integration_release_tag.py
