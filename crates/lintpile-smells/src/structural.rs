@@ -450,12 +450,12 @@ fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
                     nesting
                 }
                 "binary_expression" | "boolean_operator" => {
-                    let txt = child.text();
-                    if txt.contains("&&")
-                        || txt.contains("||")
-                        || txt.contains(" and ")
-                        || txt.contains(" or ")
-                    {
+                    // Only direct operator tokens belong to this expression. Descending
+                    // into operand text also counts comments, strings and inner operators.
+                    if child.children().any(|token| {
+                        !token.is_named()
+                            && matches!(token.kind().as_ref(), "&&" | "||" | "and" | "or")
+                    }) {
                         score += 1;
                     }
                     nesting
@@ -581,5 +581,71 @@ fn yaml_complexity(v: &serde_yaml::Value) -> (usize, usize) {
             (max_d, keys)
         }
         _ => (0, 0),
+    }
+}
+
+#[cfg(test)]
+mod complexity_tests {
+    use super::*;
+    use ast_grep_language::LanguageExt;
+
+    fn score(lang: SupportLang, source: &str) -> usize {
+        let tree = lang.ast_grep(source);
+        let function = tree
+            .root()
+            .dfs()
+            .find(|n| is_function_node(&n.kind()))
+            .unwrap();
+        compute_cognitive_complexity(&function)
+    }
+
+    #[test]
+    fn counts_only_each_expressions_own_boolean_operator() {
+        for (expr, expected) in [
+            ("a and b", 1),
+            ("a and(b)", 1),
+            ("a\tor\tb", 1),
+            ("a == ' and '", 0),
+            ("(a and b) or c", 2),
+            ("a and (b == '||')", 1),
+        ] {
+            assert_eq!(
+                score(
+                    SupportLang::Python,
+                    &format!("def f(a,b,c):\n    return {expr}\n")
+                ),
+                expected,
+                "{expr}"
+            );
+        }
+        for (expr, expected) in [
+            ("a == \"&&\"", 0),
+            ("a /* || */ == b", 0),
+            ("(a && b) == c", 1),
+            ("a && b || c", 2),
+            ("a && b && c", 2),
+            ("a & b", 0),
+            ("a and(b)", 1),
+        ] {
+            assert_eq!(
+                score(SupportLang::Cpp, &format!("bool f() {{ return {expr}; }}")),
+                expected,
+                "{expr}"
+            );
+        }
+        assert_eq!(score(SupportLang::Rust, "fn f() { (a || b) == c; }"), 1);
+        assert_eq!(
+            score(
+                SupportLang::JavaScript,
+                "function f() { return a === ' or '; }"
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn long_comparison_chain_does_not_recount_a_nested_conjunction() {
+        let source = format!("bool f() {{ return (a && b){}; }}", " == c".repeat(4096));
+        assert_eq!(score(SupportLang::Cpp, &source), 1);
     }
 }
