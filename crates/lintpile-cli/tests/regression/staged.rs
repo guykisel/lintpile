@@ -181,3 +181,124 @@ fn staged_gitlinks_cannot_be_hidden_by_diff_preferences() {
     let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
     assert_eq!(report["metrics"]["files_scanned"], 1);
 }
+
+fn commit_png_fixture(git: &impl Fn(&[&str])) {
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+}
+
+fn png_findings(root: &std::path::Path) -> Vec<Value> {
+    let report: Value =
+        serde_json::from_str(&run(root, &["check", "--staged", "--format", "json"], 0))
+            .expect("staged JSON");
+    report["diagnostics"]
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .filter(|d| d["rule_id"] == "files/git-text-png")
+        .cloned()
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn staged_git_text_checks_png_bytes_and_versioned_policy() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc```\0\0\0\x04\0\x01\xf6\x178U\0\0\0\0IEND\xaeB`\x82";
+    let attrs = root.join("Art/.gitattributes");
+    fs::create_dir(root.join("Art")).unwrap();
+    fs::write(root.join(".gitattributes"), "*.png -text\n").unwrap();
+    fs::write(root.join("Art/one tile.png"), png).unwrap();
+    fs::write(root.join("Art/example.png"), "not an image\n").unwrap();
+    fs::write(
+        root.join("Art/pointer.png"),
+        "version https://git-lfs.github.com/spec/v1\n",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    commit_png_fixture(&git);
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/attributes"), "*.png -text !eol\n").unwrap();
+    fs::write(root.join("Art/one tile.png"), "contrary checkout").unwrap();
+    for (policy, expected) in [
+        ("text eol=crlf", Some("export")),
+        ("text eol=lf", Some("staging")),
+        ("!text eol=crlf", Some("export")),
+        ("eol=crlf", None),
+        ("text=auto eol=crlf", None),
+        ("-text", None),
+        ("text filter=external eol=crlf", None),
+        ("text working-tree-encoding=UTF-8", None),
+    ] {
+        fs::write(&attrs, format!("*.png {policy}\n")).unwrap();
+        git(&["add", "Art/.gitattributes"]);
+        fs::write(&attrs, "*.png -text\n").unwrap();
+        let findings = png_findings(root);
+        assert_eq!(findings.len(), usize::from(expected.is_some()), "{policy}");
+        if let Some(word) = expected {
+            assert!(findings[0]["message"].as_str().unwrap().contains(word));
+            assert_eq!(findings[0]["location"]["path"], "Art/one tile.png");
+            assert!(findings[0]["fix"].is_null());
+        }
+    }
+    // Git warns about an invalid attribute name but can still exit successfully.
+    fs::write(&attrs, "*.png bad?name\n").unwrap();
+    git(&["add", "Art/.gitattributes"]);
+    run(root, &["check", "--staged"], 2);
+    fs::remove_file(root.join(".git/info/attributes")).unwrap();
+    fs::write(&attrs, "fresh.png text eol=lf\n").unwrap();
+    fs::write(root.join("Art/fresh.png"), png).unwrap();
+    git(&[
+        "-c",
+        "core.safecrlf=false",
+        "add",
+        "Art/.gitattributes",
+        "Art/fresh.png",
+    ]);
+    let findings = png_findings(root);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("normalized"));
+    assert_eq!(fs::read(root.join("Art/fresh.png")).unwrap(), png);
+}
+
+#[test]
+fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::create_dir(root.join("Art")).unwrap();
+    let policy = root.join(".gitattributes");
+    fs::write(&policy, "*.png text eol=crlf\n").unwrap();
+    fs::write(root.join("Art/.gitattributes"), "*.png -text\n").unwrap();
+    fs::write(root.join("Art/tile.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    git(&["add", "."]);
+    commit_png_fixture(&git);
+    git(&["rm", "-q", "Art/.gitattributes"]);
+    assert_eq!(png_findings(root).len(), 1);
+    for config in [
+        "[workspace]\nexclude = ['Art/*.png']\n",
+        "[rules]\n'files/git-text-png' = 'off'\n",
+    ] {
+        fs::write(root.join("lintpile.toml"), config).unwrap();
+        git(&["add", "lintpile.toml"]);
+        assert_eq!(png_findings(root).len(), 0);
+    }
+    git(&["reset", "-q", "HEAD", "--", "lintpile.toml"]);
+    commit_png_fixture(&git);
+    fs::write(&policy, "*.png text eol=crlf\n*.txt text\n").unwrap();
+    git(&["add", ".gitattributes"]);
+    assert_eq!(png_findings(root).len(), 0);
+}

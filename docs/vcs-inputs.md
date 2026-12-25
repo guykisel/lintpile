@@ -14,6 +14,16 @@ A complete inventory identifies available paths. A scoped check still analyzes s
 
 **Experiment.** On Windows with Git 2.56.1, create a disposable Git repository with `core.autocrlf=false` and a `.gitattributes` entry of `*.py text eol=crlf`. Write `breakpoint()` plus CRLF to `case.py` and stage only that file. Compare `git rev-parse :case.py`, `git cat-file blob :case.py` and the original bytes. The stored blob ended in LF. Replace the working file with `pass` plus LF without staging it. The index ID stayed unchanged. Lintpile reported the breakpoint with `check --staged --format agent --no-cache` and no breakpoint with `check case.py --format agent --no-cache`.
 
+### PNG assets and Git text conversion
+
+`files/git-text-png` warns on `check --staged` when versioned attributes force text conversion for a `.png` with a PNG signature and first `IHDR` chunk header. A fresh add can strip the signature's carriage return. Explicit `eol=crlf` can also insert a byte on export of an unchanged blob. An already LF-normalized signature is reported as malformed, not proof that Git caused it. Restore the original binary and set `-text` for affected assets before re-staging. There is no autofix.
+
+The check includes in-scope unchanged assets when staging or deleting an ancestor `.gitattributes` changes their effective conversion. These context reads do not add files to the ordinary scan count. Lintpile uses `git check-attr` in an isolated, case-sensitive tree containing only the relevant versioned attributes, not checkout edits, local or global overrides. It reads raw Git blobs, never exports assets or runs conversion drivers. Missing input or an attribute evaluation warning fails the check rather than proving safety.
+
+The rule targets `text` and implicit text from `eol` when `text` and the legacy `crlf` attribute are unspecified. It does not predict local Git settings, `text=auto`, custom filters or working-tree encodings, validate entire images, or fetch LFS payloads. A pointer or a text example with a `.png` suffix is not a PNG signature. Other VCS providers and offline manifests do not supply Git conversion evidence.
+
+### Staged object reads
+
 **Proposed optimization.** Measure a single [batch object reader](https://git-scm.com/docs/git-cat-file) against the current per-blob process. Compare every blob's length and bytes, including empty and binary files. Reject missing objects and partial reads. Benchmark on many small files before changing the cache. A staged cache could reuse file diagnostics by object format and ID, mode, path, effective configuration, rules and tool identity. Keep workspace dependencies separate. Retain byte fingerprints for working files, including partially staged paths. Cache hits may still need bytes for snippets or workspace checks.
 
 ## Perforce
