@@ -17,6 +17,8 @@ For a new source, search by API spelling, file path or failure message in upstre
 
 Review license, access, storage cost and configuration first. Keep sample code inert and private inputs local. For repeat use, record URL, immutable revision, sparse paths, versions, exclusions and expected opportunities. Follow [source pins](../corpus/sources.toml) and [problem expectations](../corpus/problems.toml) for their different roles. Keep one-off exploration out of required suites. Recheck identities before refreshing any pin.
 
+For untrusted public repository discovery, start with the [metadata-only config inventory](config-inventory.md). It does not check out source or load project policy.
+
 ## Scan any Git repository
 
 From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
