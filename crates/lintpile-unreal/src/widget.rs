@@ -201,7 +201,7 @@ fn analyze(ctx: &FileContext, text: &str, kind: Owner) -> Result<Vec<Diagnostic>
         // A component may be enabled later. Never borrow its owner's default,
         // or let a component-only flag silence an Actor or widget finding.
         match (kind, graph.start_with_tick_enabled) {
-            (Owner::Component, Some(false)) => continue,
+            (Owner::Component, Some(false)) => (),
             (Owner::Component, Some(true)) | (Owner::Widget | Owner::Actor, None) => {
                 inspect(ctx, graph, kind, &mut out);
             }
