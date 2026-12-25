@@ -35,6 +35,22 @@ Snapshots live under `~/.lintpile-corpus/repos-v1`, separate from pinned samples
 
 Lintpile runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode. Only scan repositories whose configuration you trust.
 
+## Cargo dependencies and developer tools
+
+From a trusted Lintpile checkout, run `mise run corpus-upstream` for this workspace or pass another project's **lockfile**, not a checkout to execute:
+
+```sh
+mise run corpus-upstream --lock ../game/Cargo.lock --depth 2 --limit 64 --seconds 120
+```
+
+This separate task builds Lintpile, not the game. For an offline run with an existing trusted scanner, use `python -B scripts/upstream_corpus.py --exe PATH --lock LOCK`. It reads Cargo.lock v3/v4 (up to 4 MiB), treating every source-less package as a root. This inventories resolved edges, including inactive platform, optional and development dependencies; it does not establish what ships. Default depth one scans direct external dependencies. Breadth-first traversal follows only this lock, visits each package index once and records incoming edges within the requested depth. No nested resolution, downloads, target builds, plugins, fixes or change to `lintpile check`.
+
+Only checksum-matching crates.io `.crate` archives in Cargo's standard sparse registry cache are supported. Pass `--cache DIR` for a different trusted archive directory. A lock checksum ties bytes to the supplied lock, not a trusted publisher. To include the **repository** snapshot of ripgrep 16.0.0 from `mise.toml`, separately save [the pinned source archive](https://codeload.github.com/BurntSushi/ripgrep/tar.gz/669cb4c755db20b26c3af3d923c042ae224c7496) and pass `--ripgrep PATH`. The script verifies both pin and archive digest. Recheck both when upgrading or if archive packaging changes. This does not replace the older ripgrep benchmark.
+
+Each target gets an isolated root with only regular `.rs` sources and an empty trusted config. This excludes other languages and project context. The default 64 targets (tool first), 120 seconds, 10,000 archive entries and 256 MiB expanded across all targets bound wide graphs as well as deep ones. Time is checked between operations and enforced on scanner processes, not a hard deadline on filesystem I/O. Per input: 8 MiB compressed, 64 MiB expanded (some parser crates exceed 32 MiB), 8 MiB per source, 16 MiB report read limit. These are local smoke-test budgets; revisit against measured corpus sizes before broadening coverage.
+
+JSON indexes and parents are zero-based positions in the lock's `package` array (`-1` for the tool). Compare `identity` per target on the same lock and pins: it hashes sorted full diagnostic record hashes including duplicates. Use `--reports NEW_DIR` outside the repository to retain private `<index>.json` reports; treat their contents as untrusted. Findings do not fail the task or establish upstream defects. Missing, unsupported, mismatched, failed, partial, empty or budget-limited scans exit nonzero; `omitted` counts unattempted targets within the selected depth. An invalid lock or stale tool pin is an input error, not a clean run.
+
 ## Source samples
 
 Use [setup_corpus.py](../scripts/setup_corpus.py) with Python 3.11+ and a recent Git supporting `clone --revision`. The script uses the standard library and installs sparse, revision-pinned checkouts under the user's `.lintpile-corpus` directory. It refuses modified or mismatched existing checkouts. It never builds or runs sample code.
