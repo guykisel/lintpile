@@ -1,3 +1,24 @@
+// Only these settings use the tuple schemas below. A suffix alone does not
+// distinguish engine redirects from unrelated game or plugin options.
+pub(super) fn is_redirect_setting(section: &str, key: &str) -> bool {
+    if section.eq_ignore_ascii_case("CoreRedirects") {
+        return [
+            "ClassRedirects",
+            "EnumRedirects",
+            "FunctionRedirects",
+            "PackageRedirects",
+            "PropertyRedirects",
+            "StructRedirects",
+        ]
+        .iter()
+        .any(|name| key.eq_ignore_ascii_case(name));
+    }
+    (section.eq_ignore_ascii_case("/Script/GameplayTags.GameplayTagsSettings")
+        && key.eq_ignore_ascii_case("GameplayTagRedirects"))
+        || (section.eq_ignore_ascii_case("/Script/Engine.Engine")
+            && key.eq_ignore_ascii_case("ActiveGameNameRedirects"))
+}
+
 // The outer parentheses have already been removed. Only commas at depth
 // zero end members. Walk once without recursion, retaining borrowed slices.
 fn members(fields: &str) -> Option<Vec<&str>> {
@@ -69,6 +90,47 @@ mod tests {
     use super::redirect_error;
     use crate::ini::{check_ini_file, RULE_INI_INVALID_REDIRECTOR};
     use lintpile_core::{FileContext, UnrealLinterConfig};
+
+    #[test]
+    fn only_known_section_and_key_pairs_select_a_redirect_schema() {
+        let tags = "/Script/GameplayTags.GameplayTagsSettings";
+        let engine = "/Script/Engine.Engine";
+        for (section, key, old, new) in [
+            ("CoreRedirects", "ClassRedirects", "OldName", "NewName"),
+            ("CoreRedirects", "StructRedirects", "OldName", "NewName"),
+            ("CoreRedirects", "FunctionRedirects", "OldName", "NewName"),
+            ("CoreRedirects", "PropertyRedirects", "OldName", "NewName"),
+            ("CoreRedirects", "PackageRedirects", "OldName", "NewName"),
+            ("CoreRedirects", "EnumRedirects", "OldName", "NewName"),
+            (tags, "GameplayTagRedirects", "OldTagName", "NewTagName"),
+            (
+                engine,
+                "ActiveGameNameRedirects",
+                "OldGameName",
+                "NewGameName",
+            ),
+        ] {
+            let bad = format!("+{}=({old}=Before)", key.to_ascii_lowercase());
+            let other = if section == engine { tags } else { engine };
+            let source = format!(
+                "[/Script/Game.Options]\nFollowRedirects=true\n+{key}=({old}=Before)\n\
+                 [{other}]\n+{key}=false\n\
+                 [CoreRedirects]\nLogLevel=4\n+CustomRedirects=false\n\
+                 [{}]\n!{key}=ClearArray\n+{key}=({old}=Before,{new}=After)\n{bad}\n",
+                section.to_ascii_uppercase()
+            );
+            let path = "Config/DefaultEngine.ini";
+            let ctx = FileContext::from_bytes(path.into(), path.into(), source.into_bytes());
+            let hits = check_ini_file(&ctx, &UnrealLinterConfig::default());
+            assert_eq!(hits.len(), 1, "{key}: {hits:?}");
+            assert_eq!(hits[0].rule_id, RULE_INI_INVALID_REDIRECTOR);
+            assert_eq!(
+                ctx.snippet(hits[0].location.span.unwrap()),
+                Some(bad.as_str())
+            );
+            assert!(hits[0].fix.is_none());
+        }
+    }
 
     #[test]
     fn only_outer_members_satisfy_redirect_fields() {

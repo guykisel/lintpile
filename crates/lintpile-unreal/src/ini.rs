@@ -2,7 +2,7 @@
 //!
 //! Supports Unreal's array mutation prefixes (`+`, `-`, `.`, `!`), `;` / `#` comments,
 //! `[Section]` headers, duplicate plain-key shadowing detection, dev/cheat `CVar` leakage
-//! checks in `Default*.ini` / `Shipping*.ini`, and `+CoreRedirects` / `+ClassRedirects` validation.
+//! checks in `Default*.ini` / `Shipping*.ini`, and syntax checks for known redirect settings.
 
 use std::collections::HashMap;
 
@@ -428,9 +428,7 @@ mod redirects;
 
 fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut Vec<Diagnostic>) {
     for entry in entries {
-        let is_redirect =
-            entry.section.eq_ignore_ascii_case("CoreRedirects") || entry.key.ends_with("Redirects");
-        if !is_redirect || entry.op == IniOp::Clear {
+        if entry.op == IniOp::Clear || !redirects::is_redirect_setting(&entry.section, &entry.key) {
             continue;
         }
         if let Some(reason) = redirects::redirect_error(&entry.key, &entry.value) {
