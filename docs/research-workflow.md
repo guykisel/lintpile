@@ -55,4 +55,4 @@ Record the revision, toolchain, platform, configuration, input, commands and obs
 | Outcome | What changed, what failed and what remains unverified |
 | Follow-up | Existing or new record, next discriminating test and stopping condition |
 
-See [autofix validation](research/autofix-validation.md) for a worked example.
+See [autofix validation](research/autofix-validation.md) and [comparing two checks against a compiler](rule-testing-strategy.md#compare-checks-that-ask-the-same-question) for worked examples.

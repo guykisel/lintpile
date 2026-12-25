@@ -179,10 +179,11 @@ impl Engine {
                 owned = vcs.submission()?;
                 &owned
             };
-            staged_diagnostics = self.git_text_checks(submission, root, &filter, config)?;
-            Some(submission.materialize(root, &filter, |path| {
+            let view = submission.materialize(root, &filter, |path| {
                 self.linters.iter().any(|l| l.is_workspace_manifest(path))
-            })?)
+            })?;
+            staged_diagnostics = self.staged_checks(submission, root, &filter, &view, config)?;
+            Some(view)
         } else {
             None
         };
@@ -423,26 +424,26 @@ impl Engine {
         raw_diags
     }
 
-    fn git_text_checks(
+    fn staged_checks(
         &self,
         submission: &lintpile_vcs::Submission,
         root: &Utf8Path,
         filter: &PathFilter,
+        view: &lintpile_vcs::Snapshot,
         config: &LintpileConfig,
     ) -> Result<Vec<Diagnostic>> {
-        let mut staged_diagnostics = Vec::new();
-        for rule in self.linters.iter().filter_map(|l| l.git_text_rule(config)) {
-            for file in submission.git_text_files(root, filter, rule.extensions)? {
-                let Some(mut diag) = (rule.check)(&file) else {
-                    continue;
-                };
-                if let Some(sev) = config.effective_severity(&diag.rule_id, diag.severity) {
-                    diag.severity = sev;
-                    staged_diagnostics.push(diag);
+        let mut diagnostics = Vec::new();
+        for linter in &self.linters {
+            for path in &view.replaced_symlinks {
+                diagnostics.extend(linter.check_replaced_symlink(path, config));
+            }
+            if let Some(rule) = linter.git_text_rule(config) {
+                for file in submission.git_text_files(root, filter, rule.extensions)? {
+                    diagnostics.extend((rule.check)(&file));
                 }
             }
         }
-        Ok(staged_diagnostics)
+        Ok(filter_diagnostics(diagnostics, config, None).0)
     }
 
     fn run_workspace_checks(

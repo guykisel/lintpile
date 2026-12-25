@@ -36,8 +36,17 @@ fn main() -> ExitCode {
                 linters.push(Box::new(smells));
                 linters.push(Box::new(lintpile_smells::GodotLinter::new(cfg)));
                 linters.push(Box::new(lintpile_smells::StateKeysLinter::new(cfg)?));
+                linters.push(Box::new(lintpile_smells::IdentifierLinter::new(cfg)?));
             }
 
+            if !cfg.linters.identifiers.is_empty()
+                && (!cfg!(feature = "yaml") || !cfg.linters.yaml.enabled)
+            {
+                return Err(std::io::Error::other(
+                    "linters.identifiers requires a build with the YAML linter enabled",
+                )
+                .into());
+            }
             let _ = (root, cfg);
             Ok(linters)
         },

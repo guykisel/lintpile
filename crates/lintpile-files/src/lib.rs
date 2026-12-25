@@ -2,6 +2,7 @@ mod absolute_paths;
 use absolute_paths::check_absolute_paths;
 mod file_kind;
 mod git_text;
+mod symlinks;
 
 use file_kind::FileKind;
 use std::collections::BTreeMap;
@@ -71,6 +72,18 @@ fn rule_meta(
 }
 
 impl Linter for FilesLinter {
+    fn check_replaced_symlink(
+        &self,
+        path: &camino::Utf8Path,
+        config: &LintpileConfig,
+    ) -> Option<Diagnostic> {
+        config
+            .linters
+            .files
+            .enabled
+            .then(|| symlinks::replacement(path))
+    }
+
     fn git_text_rule(&self, config: &LintpileConfig) -> Option<lintpile_core::rule::GitTextRule> {
         git_text::rule(config)
     }
@@ -90,6 +103,7 @@ impl Linter for FilesLinter {
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
             git_text::metadata(),
+            symlinks::metadata(),
             rule_meta(
                 RULE_NO_BOM,
                 "Forbid Byte Order Mark (BOM)",
@@ -212,7 +226,7 @@ impl Linter for FilesLinter {
         }
         let mut diags = Vec::new();
         if cfg.forbid_broken_symlinks {
-            check_workspace_symlinks(ctx, &mut diags);
+            symlinks::check_workspace_symlinks(ctx, &mut diags);
         }
         if cfg.check_case_collisions {
             check_workspace_case_collisions(ctx, &mut diags);
@@ -315,47 +329,6 @@ impl FilesLinter {
         }
 
         diags
-    }
-}
-
-fn check_workspace_symlinks(ctx: &WorkspaceContext, diags: &mut Vec<Diagnostic>) {
-    for f in ctx.files.iter().filter(|f| f.metadata.is_symlink) {
-        let Some(target) = &f.metadata.symlink_target else {
-            continue;
-        };
-        if target.is_absolute() {
-            diags.push(
-                Diagnostic::new(
-                    RULE_VALID_SYMLINKS,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!("symlink points to absolute path `{target}`"),
-                    Location::file(f.rel_path.clone()),
-                )
-                .with_category(RuleCategory::Correctness)
-                .with_hint(Hint::new(
-                    "Replace absolute symlinks with repository-relative symlinks or remove the symlink for Windows compatibility.",
-                )),
-            );
-            continue;
-        }
-        if let Some(resolved) = f.rel_path.parent().map(|p| p.join(target)) {
-            if !ctx.fs.exists(&resolved) {
-                diags.push(
-                    Diagnostic::new(
-                        RULE_VALID_SYMLINKS,
-                        LINTER_NAME,
-                        Severity::Error,
-                        format!("broken symlink target `{target}` (resolved `{resolved}` does not exist)"),
-                        Location::file(f.rel_path.clone()),
-                    )
-                    .with_category(RuleCategory::Correctness)
-                    .with_hint(Hint::new(
-                        "Fix the symlink target or delete the dangling symlink.",
-                    )),
-                );
-            }
-        }
     }
 }
 

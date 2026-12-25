@@ -16,6 +16,16 @@ Run `mise run test-rule-quality` for the [seeded mutations and comparison probes
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
+## Decide what to reuse
+
+For a substantial rule, name the fact you need and check the [capability inventory](architecture.md#capability-inventory) for a reader, context or test that supplies it. Which other check needs the same fact? What would make its decision wrong here? A sentence in the existing PR or research note is enough. For example:
+
+- **Reuse:** Use the workspace snapshot to read a manifest. Opening the working file instead could mix an unstaged edit into an index check.
+- **Extract:** If two checks need the same bounded spelling edits, compare candidate pairs and exact diagnostics before and after extracting the edit generator. Keep reporting local: two declared names a letter apart can merit a sibling-name hint, but a read of a declared state key is not an unresolved read.
+- **Defer:** Keep a version exception in its format reader. Revisit if a second reader needs the same interpretation of those bytes.
+
+Share [distinguishing examples](rule-testing-strategy.md#compare-checks-that-ask-the-same-question) first when the contracts differ. A second consumer is a reason to compare, not a requirement to build a framework.
+
 ## Version requirements
 
 Use `lintpile.requires` to limit a rule to a target, for example `requires: { unreal: ">=5.4, <6" }` under `lintpile`. Every comma-separated comparison must hold. Use `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. A bare version means equality, not a compatible release range.

@@ -183,7 +183,7 @@ impl Linter for ArchLinter {
         if !cfg.enabled {
             return Vec::new();
         }
-        let modules = load_workspace_module_deps(ctx);
+        let modules = load_workspace_module_deps(ctx, config);
         if modules.is_empty() {
             return Vec::new();
         }
@@ -565,10 +565,16 @@ fn default_true() -> bool {
 
 /// Polyglot workspace module extractor supporting Rust `Cargo.toml`, Unity `*.asmdef`,
 /// and Unreal `*.Build.cs` & `*.uplugin`.
-fn load_workspace_module_deps(ctx: &WorkspaceContext) -> BTreeMap<String, ModuleDepInfo> {
+fn load_workspace_module_deps(
+    ctx: &WorkspaceContext,
+    config: &LintpileConfig,
+) -> BTreeMap<String, ModuleDepInfo> {
+    let unity = config.targets.iter().any(|(key, value)| {
+        key.eq_ignore_ascii_case("unity") && lintpile_core::version::unity_release(value).is_some()
+    });
     let mut out = cargo::modules(ctx);
     for file in &ctx.files {
-        if let Some((name, info)) = parse_module_manifest(ctx, &file.rel_path) {
+        if let Some((name, info)) = parse_module_manifest(ctx, &file.rel_path, unity) {
             out.insert(name, info);
         }
     }
@@ -578,6 +584,7 @@ fn load_workspace_module_deps(ctx: &WorkspaceContext) -> BTreeMap<String, Module
 fn parse_module_manifest(
     ctx: &WorkspaceContext,
     rel_path: &camino::Utf8Path,
+    unity: bool,
 ) -> Option<(String, ModuleDepInfo)> {
     let fname = rel_path.file_name()?;
     let mut locations = BTreeMap::new();
@@ -586,6 +593,15 @@ fn parse_module_manifest(
         locations = build_cs::dependencies(&text, rel_path)?;
         (module.to_owned(), locations.keys().cloned().collect())
     } else if fname.ends_with(".asmdef") {
+        // Unity ignores folders ending in `~` at import time. Keep discovery and
+        // file-level policy independent of assembly graph membership.
+        let mut parts = rel_path.iter();
+        if unity
+            && matches!(parts.next(), Some("Assets" | "Packages"))
+            && parts.any(|part| part.ends_with('~'))
+        {
+            return None;
+        }
         parse_unity_asmdef(ctx, rel_path)?
     } else if fname.ends_with(".uplugin") {
         parse_unreal_uplugin(ctx, rel_path, fname)?
