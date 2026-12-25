@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Result};
+use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
@@ -23,15 +24,15 @@ impl StateKeysLinter {
         if cfg.linters.yaml.enabled && cfg.effective_severity(ID, Severity::Warning).is_some() {
             for (name, spec) in &cfg.linters.state_keys {
                 ensure!(
-                    valid_name(name)
+                    valid_name(name, false)
                         && !spec.sources.is_empty()
                         && !spec.readers.is_empty()
                         && !spec.writers.is_empty(),
                     "linters.state_keys requires an ASCII identifier and nonempty sources, readers and writers"
                 );
                 for function in spec.readers.iter().chain(&spec.writers) {
-                    ensure!(valid_name(function),
-                        "linters.state_keys.{name}: expected a bare function name, got {function:?}");
+                    ensure!(function.split('.').all(|part| valid_name(part, true)),
+                        "linters.state_keys.{name}: expected a bare or dotted function name, got {function:?}");
                 }
                 let mut seen = BTreeSet::new();
                 for path in &spec.sources {
@@ -51,11 +52,14 @@ impl StateKeysLinter {
     }
 }
 
-fn valid_name(s: &str) -> bool {
+fn valid_name(s: &str, allow_dollar: bool) -> bool {
     !s.is_empty()
-        && s.bytes()
-            .enumerate()
-            .all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit()))
+        && s.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_alphabetic()
+                || b == b'_'
+                || (allow_dollar && b == b'$')
+                || (i > 0 && b.is_ascii_digit())
+        })
 }
 
 impl Linter for StateKeysLinter {
@@ -146,6 +150,32 @@ struct Facts {
     writes: BTreeMap<String, Location>,
 }
 
+// Walk the parsed chain, not the source spelling: whitespace and comments
+// are immaterial, but calls, subscripts and extra qualifiers are not.
+fn matches_api(function: &Node<'_, StrDoc<SupportLang>>, api: &str) -> bool {
+    let mut node = function.clone();
+    let mut path = api;
+    while let Some((prefix, name)) = path.rsplit_once('.') {
+        let field = match node.kind().as_ref() {
+            "member_expression" => "property",
+            "attribute" => "attribute",
+            _ => return false,
+        };
+        if node
+            .field(field)
+            .is_none_or(|property| property.text() != name)
+        {
+            return false;
+        }
+        let Some(object) = node.field("object") else {
+            return false;
+        };
+        node = object;
+        path = prefix;
+    }
+    matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
+}
+
 impl Facts {
     fn collect(&mut self, spec: &StateKeysConfig, path: &Utf8Path, text: &str) -> bool {
         let lang = match path.extension() {
@@ -162,12 +192,11 @@ impl Facts {
             if !matches!(node.kind().as_ref(), "call" | "call_expression") {
                 continue;
             }
-            let Some(function) = node.field("function").filter(|n| n.kind() == "identifier") else {
+            let Some(function) = node.field("function") else {
                 continue;
             };
-            let function = function.text();
-            let writer = spec.writers.iter().any(|w| w == &function);
-            let reader = spec.readers.iter().any(|r| r == &function);
+            let writer = spec.writers.iter().any(|w| matches_api(&function, w));
+            let reader = spec.readers.iter().any(|r| matches_api(&function, r));
             if !writer && !reader {
                 continue;
             }

@@ -58,7 +58,16 @@ external_keys = ["imported_save"]
 
 Run `lintpile check --shadow --format json`. Expect one `state-keys/possible-typo` warning on the read with a related location at the write. Correct the spelling or add an exact writer and rerun: the warning should disappear. Use `external_keys` only for real outside providers, such as save migrations. Add another table (for example `linters.state_keys.badges`) for an independent namespace. No project code runs. Both the standard CLI and `lintpile-smells` support this with the YAML pack enabled.
 
-- **Contract:** Give the complete set of project-relative `.py` and `.js` paths using `/`, not globs. Use ASCII identifiers for namespaces and functions. Reserve those bare function names for this API. Only the first positional argument of a direct call counts. Methods, aliases and shadowed bindings are not resolved. Do not rely on this check if those can supply keys.
+For methods, name the entire receiver path in the same table. For example, to check calls to `save.flags.get("harbour_repaired")` against `save.flags.set("harbor_repaired", true)`, replace the two lists:
+
+```toml
+readers = ["save.flags.get"]
+writers = ["save.flags.set"]
+```
+
+`get`, `other.flags.get` and `player.save.flags.get` do not match. Use separate namespaces for independent stores. The check compares parsed names, not object identity: `self.flags` in two classes has the same spelling.
+
+- **Contract:** Give the complete set of project-relative `.py` and `.js` paths using `/`, not globs. Use ASCII identifiers for namespaces and function paths (`$` is also accepted in JavaScript names). Only the first positional argument of a direct call counts. Aliases, shadowed bindings, indexed access and calls returning receivers are not resolved. Do not rely on this check if those can supply keys.
 - **Evidence:** Keys are case-sensitive plain quoted strings of 8–64 ASCII letters, digits, spaces or `_:-.`. The rule suggests one unique written spelling differing by an interior letter insertion/deletion or adjacent letter swap. It never renames keys or proves a branch unreachable.
 - **Abstentions:** A missing, excluded, unreadable, oversized or malformed source, or a configured writer with a computed or escaped key, prevents a finding for that namespace. A computed read is ignored. A quiet scan does not prove that every key resolves. See [paired tests](../crates/lintpile-cli/tests/regression/state_keys.rs).
 
