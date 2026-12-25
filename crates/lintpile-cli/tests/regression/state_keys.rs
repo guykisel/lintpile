@@ -162,7 +162,9 @@ fn state_keys_reject_unsupported_inputs() {
         CONFIG.replace("quest.py", "*.py"),
         CONFIG.replace("quest.py", "../other.py"),
         CONFIG.replace("quest.py", "quest.txt"),
-        CONFIG.replace("set_flag", "obj.set_flag"),
+        CONFIG.replace("set_flag", "obj..set_flag"),
+        CONFIG.replace("set_flag", "obj[0].set_flag"),
+        CONFIG.replace("set_flag", "obj().set_flag"),
         CONFIG.replace("quest.py", "providers.py"),
     ] {
         fs::write(dir.path().join("lintpile.toml"), config).expect("write fixture");
@@ -202,5 +204,49 @@ fn state_keys_require_opt_in_and_a_unique_close_spelling() {
     ] {
         fs::write(&reader, format!("has_flag('{key}');\n")).expect("read distinct key");
         assert_eq!(hits(root, &[]), Vec::<Value>::new(), "{key}");
+    }
+}
+
+#[test]
+fn qualified_state_calls_require_the_entire_receiver_chain() {
+    let dir = project();
+    let root = dir.path();
+    let config = r#"[linters.state_keys.flags]
+sources = ["write.py", "read.js"]
+readers = ["$session.flags.get", "this.flags.get"]
+writers = ["self.flags.set", "$session.flags.set"]
+"#;
+    let write = "self . flags . set('harbor_repaired', True)\n";
+    let read = r#"$session /* shared */ .flags.get('harbour_repaired');
+this.flags.get('harbour_repaired');
+other.flags.get('harbour_repaired');
+other.$session.flags.get('harbour_repaired');
+$session['flags'].get('harbour_repaired');
+$session().flags.get('harbour_repaired');
+get('harbour_repaired');
+"$session.flags.set('harbour_repaired')";
+// $session.flags.set('harbour_repaired')
+other.flags.set('harbour_repaired');
+"#;
+    fs::write(root.join("lintpile.toml"), config).expect("configuration");
+    fs::write(root.join("write.py"), write).expect("writer");
+    fs::write(root.join("read.js"), read).expect("readers");
+    let full = hits(root, &[]);
+    assert_eq!(full.len(), 2);
+    for (d, offset) in full
+        .iter()
+        .zip(read.match_indices("harbour").map(|(i, _)| i))
+    {
+        assert_eq!(d["location"]["span"]["start"], offset);
+        assert_eq!(d["related"][0]["location"]["path"], "write.py");
+    }
+    assert_eq!(hits(root, &["write.py"]), full);
+    for argument in ["'harbour_repaired'", "prefix + name"] {
+        fs::write(
+            root.join("read.js"),
+            format!("{read}$session.flags.set({argument}, true);\n"),
+        )
+        .expect("provider");
+        assert_eq!(hits(root, &["write.py"]), Vec::<Value>::new());
     }
 }

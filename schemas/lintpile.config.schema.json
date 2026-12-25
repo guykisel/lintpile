@@ -607,7 +607,7 @@
       ]
     },
     "StateKeysConfig": {
-      "description": "Bare function calls with a case-sensitive string key in the first argument.",
+      "description": "Bare or dotted function calls with a case-sensitive string key in the first argument.",
       "type": "object",
       "required": [
         "readers",

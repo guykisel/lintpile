@@ -145,7 +145,7 @@ pub struct LintersConfig {
     pub unreal: UnrealLinterConfig,
 }
 
-/// Bare function calls with a case-sensitive string key in the first argument.
+/// Bare or dotted function calls with a case-sensitive string key in the first argument.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StateKeysConfig {
