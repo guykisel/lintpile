@@ -140,6 +140,19 @@ pub struct RuleAudit {
     pub warnings: Vec<(&'static str, String)>,
 }
 
+/// A staged rule that needs versioned text conversion and binary prefix evidence.
+pub struct GitTextRule {
+    pub extensions: &'static [&'static str],
+    pub check: fn(&GitTextFile) -> Option<Diagnostic>,
+}
+
+/// Prefix of a staged blob subject to forced Git text conversion.
+pub struct GitTextFile {
+    pub path: Utf8PathBuf,
+    pub prefix: Vec<u8>,
+    pub export_crlf: bool,
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
     fn audit_rules(&self, _fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
@@ -160,6 +173,11 @@ pub trait Linter: Send + Sync {
         _ctx: &FileContext,
         _config: &LintpileConfig,
     ) -> Option<crate::SuppressionIndex> {
+        None
+    }
+
+    /// Opt in to versioned text-conversion evidence for selected asset types.
+    fn git_text_rule(&self, _config: &LintpileConfig) -> Option<GitTextRule> {
         None
     }
 
