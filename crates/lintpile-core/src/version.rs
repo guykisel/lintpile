@@ -192,8 +192,14 @@ mod tests {
             assert_eq!(unity_release(invalid), None);
         }
         assert_eq!(unity_release("2022.3"), Some("2022.3"));
-        // The generic comparison still treats nonnumeric project versions as unknown.
-        assert!(version_satisfies("2022.3.5f1", "<2020.2"));
+        assert_eq!(unity_release("2022.3.5f+1"), None);
+    }
+
+    #[test]
+    fn unity_release_parsing_does_not_override_other_targets() {
+        let targets = BTreeMap::from([("rust".into(), "1.85.0-nightly".into())]);
+        let requires = BTreeMap::from([("rust".into(), ">=1.85".into())]);
+        assert!(targets_satisfy(&targets, &requires));
     }
 
     #[test]
