@@ -1,6 +1,6 @@
 # Lintpile project principles
 
-**Shorten the time between making a change and learning what needs fixing.** Prioritize problems people would otherwise discover late in a slow CI pipeline, during packaging or after delivery. Aim to give useful feedback while the author still has the change in mind.
+**Help people discover in seconds what they would otherwise discover in minutes, hours or days.** Give the person making a change enough evidence to take the next step while the change is still fresh. A level designer needs the broken asset reference before cooking the game just as a programmer needs the failing call before CI. Judge speed by the time to a useful correction, including time spent investigating false alarms.
 
 For example, if a build script names a missing input, show the reference and the path it resolves to before the build starts. If an earlier step might generate that file, check the dependency or explain what remains unknown. A fast local check should make clear which work still needs CI.
 
@@ -23,6 +23,12 @@ Expand language, domain-specific language (DSL) and domain coverage gradually. S
 Give priority to missed failures and to proven checks that can reach an underserved stack or domain. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
 
 Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
+
+## Make the next check easier to build
+
+When a failure exposes a recurring question, look for another check that already answers it. A load during Tick and a mutation inside an assertion both depend on **when an expression runs**. Compare the answers on the same small examples before sharing code. Keep the consequences and advice specific to each rule.
+
+Use Lintpile on its own source, rules and fixtures. A suspicious match or a passing test suggests what to try next. Challenge it with a valid lookalike and independent evidence, even when two checks agree. Keep the smallest regression that would catch the mistake. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).
 
 ## Keep project context composable
 

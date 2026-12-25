@@ -10,21 +10,50 @@ Lintpile is a personal project I develop independently of my work. My employer i
 
 ## Quick start
 
-The original v0.1.0 archives predate the rename and still use their original executable and configuration names. Build from source for the `lintpile` CLI until the first Lintpile-branded [release](https://github.com/guykisel/lintpile/releases). See [distribution](docs/vendoring-and-distribution.md#github-releases) for architectures, checksums and release instructions.
+### Catch an editor dependency before shipping
+
+Suppose a Unity runtime assembly starts referencing editor code. Lintpile can flag the dependency from the assembly definition alone. No Unity installation is needed.
+
+If you don’t have `lintpile` on your PATH, [build the CLI below](#build-from-source). In an empty directory outside the checkout, create two UTF-8 files with LF line endings:
+
+`lintpile.toml`
+
+```toml
+[[linters.arch.boundaries]]
+from = 'Game.Runtime'
+forbid = ['Game.Editor']
+```
+
+`Game.Runtime.asmdef`
+
+```json
+{"name":"Game.Runtime","references":["Game.Editor"]}
+```
+
+Run `lintpile check` in that directory. It exits **1** and reports:
+
+```text
+error[arch/forbidden-dependency]: module `Game.Runtime` must not depend on `Game.Editor`: violates configured architectural layer boundary
+  --> Game.Runtime.asmdef
+```
+
+Change `"references":["Game.Editor"]` to `"references":[]` and run `lintpile check` again. It exits **0** with no findings. Explore the [rule catalog](https://guykisel.github.io/lintpile/#rules) or [write a project rule](docs/customizing-lintpile.md).
 
 ### Build from source
 
-Install Git, [mise](https://mise.jdx.dev/) and the native compiler toolchain for Rust and tree-sitter. On Windows use the MSVC C++ build tools. Review [mise tasks](mise.toml) before trusting the checkout.
+The v0.1.0 archives predate the rename. Until the first Lintpile-branded [release](https://github.com/guykisel/lintpile/releases), install Git, [mise](https://mise.jdx.dev/) and a native compiler toolchain for Rust and tree-sitter (MSVC C++ build tools on Windows). From the checkout root, review [mise tasks](mise.toml) before trusting the checkout, then run:
 
-```powershell
+```sh
 mise trust
 mise install
-mise exec -- cargo build --release --locked -p lintpile-cli
-mise run verify
-mise run lint-rules
+mise exec -- cargo build --locked -p lintpile-cli
 ```
 
-Use `mise run quick` for typechecking and formatting. Full verification runs check, test, test-rules, lint and vet once each. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
+Use the absolute path to `target/debug/lintpile` (`target/debug/lintpile.exe` on Windows) in place of `lintpile` in the [example above](#catch-an-editor-dependency-before-shipping). For optimized builds and checksums, see [distribution](docs/vendoring-and-distribution.md#github-releases).
+
+### Contributor checks
+
+Run `mise run verify` and `mise run lint-rules` before submitting changes. Use `mise run quick` for typechecking and formatting. Full verification runs check, test, test-rules, lint and vet once each. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
 
 Rust tracks stable with components listed in the [toolchain configuration](rust-toolchain.toml). Development utilities have explicit versions. Cargo uses the checkout's ignored target directory. Run `mise exec -- hk validate` to check [hook configuration](hk.pkl). Installing local Git hooks is optional with `mise exec -- hk install`. Pre-commit runs in check-only mode. Downstream users can consume the [pre-commit manifest](.pre-commit-hooks.yaml) with an installed executable.
 
