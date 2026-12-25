@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
@@ -155,8 +155,8 @@ pub(crate) fn converge_with_baseline(
     let _span = info_span!("lintpile::autofix_converge", path = %rel_path).entered();
     let cap = max_passes.max(1);
     let mut current = initial_bytes;
-    let mut seen_hashes = HashSet::new();
-    seen_hashes.insert(blake3::hash(&current));
+    let mut seen_hashes = HashMap::from([(blake3::hash(&current), 0)]);
+    let mut trace = PassTrace::default();
 
     let mut result = FileConvergenceResult {
         final_bytes: Vec::new(),
@@ -208,12 +208,10 @@ pub(crate) fn converge_with_baseline(
         result.passes = pass;
         result.edits_applied += applied;
         result.changed = true;
-        if !seen_hashes.insert(blake3::hash(&next)) {
+        trace.record(pass, &plan.rules);
+        if let Some(previous) = seen_hashes.insert(blake3::hash(&next), pass) {
             result.oscillated = true;
-            plan.refuse(
-                FixReason::Oscillation,
-                "Rewrite repeats an earlier file state",
-            );
+            plan.refuse(FixReason::Oscillation, &trace.oscillation(previous));
             break;
         }
         debug!(path = %rel_path, pass, applied, "autofix pass applied edits");
@@ -227,6 +225,51 @@ pub(crate) fn converge_with_baseline(
     }
     result.final_bytes = current;
     result
+}
+
+/// Keep the normal CLI pass window even when a library caller sets a larger cap.
+#[derive(Default)]
+struct PassTrace(VecDeque<(usize, String)>);
+
+impl PassTrace {
+    fn record(&mut self, pass: usize, rules: &[String]) {
+        if self.0.len() == DEFAULT_MAX_FIX_PASSES {
+            self.0.pop_front();
+        }
+        // Keep the refusal readable when a pass selects many project-defined rules.
+        let mut entry = format!("{pass}: ");
+        for (index, rule) in rules.iter().enumerate() {
+            if index > 0 {
+                entry.push_str(", ");
+            }
+            if entry.len() + rule.len() > 256 {
+                entry.push_str("...");
+                break;
+            }
+            entry.push_str(rule);
+        }
+        self.0.push_back((pass, entry));
+    }
+
+    fn oscillation(&self, previous: usize) -> String {
+        let state = if previous == 0 {
+            "initial state".to_owned()
+        } else {
+            format!("state after pass {previous}")
+        };
+        let mut message = format!("Rewrite returns to {state}; selected rules by pass: ");
+        if self.0.front().is_some_and(|(pass, _)| *pass > previous + 1) {
+            message.push_str("...; ");
+        }
+        let entries: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(pass, _)| *pass > previous)
+            .map(|(_, entry)| entry.as_str())
+            .collect();
+        message.push_str(&entries.join("; "));
+        message
+    }
 }
 
 struct PassPlan<'a> {
@@ -414,6 +457,17 @@ mod proptests {
             span: Span::new(a.min(b), a.max(b)),
             replacement: repl,
         })
+    }
+
+    #[test]
+    fn oscillation_trace_bounds_long_histories_and_rule_lists() {
+        let mut trace = PassTrace::default();
+        for pass in 1..=DEFAULT_MAX_FIX_PASSES + 1 {
+            trace.record(pass, &["demo".into(), "x".repeat(300)]);
+        }
+        let message = trace.oscillation(0);
+        assert!(message.contains("by pass: ...; 2: demo, ..."));
+        assert!(!message.contains("xxx"));
     }
 
     #[test]
