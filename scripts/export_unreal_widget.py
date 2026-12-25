@@ -1,4 +1,4 @@
-"""Export a read-only projection of Actor or Widget Blueprint Tick paths in Unreal Editor."""
+"""Export a read-only projection of Actor, ActorComponent or Widget Blueprint Tick paths in Unreal Editor."""
 
 import importlib
 import json
@@ -65,46 +65,67 @@ def tick_path(event: Any, library: Any) -> dict:
     return result
 
 
-def load_blueprint(ue: Any, path: str, actor: bool) -> Any:
+SUFFIXES = {
+    "actors": ".unreal-actor.json",
+    "components": ".unreal-component.json",
+    "widgets": ".unreal-widget.json",
+}
+
+
+def plan_kind(plan: dict) -> str:
+    kinds = SUFFIXES.keys() & plan.keys()
+    if len(kinds) != 1:
+        raise ValueError("Specify exactly one of actors, components or widgets")
+    return kinds.pop()
+
+
+def load_blueprint(ue: Any, path: str, kind: str) -> tuple[Any, bool | None]:
     asset = ue.load_asset(path)
     if not asset or asset.get_path_name() != path:
         raise ValueError(f"Expected canonical Blueprint object path: {path}")
-    if actor:
-        cls = (
-            ue.BlueprintEditorLibrary.generated_class(asset)
-            if isinstance(asset, ue.Blueprint)
-            else None
-        )
-        if not cls or not isinstance(ue.get_default_object(cls), ue.Actor):
-            raise ValueError(f"Expected Actor Blueprint: {path}")
-    elif not isinstance(asset, ue.WidgetBlueprint):
-        raise ValueError(f"Expected canonical WidgetBlueprint: {path}")
-    return asset
+    if kind == "widgets":
+        if not isinstance(asset, ue.WidgetBlueprint):
+            raise ValueError(f"Expected canonical WidgetBlueprint: {path}")
+        return asset, None
+    cls = (
+        ue.BlueprintEditorLibrary.generated_class(asset)
+        if isinstance(asset, ue.Blueprint)
+        else None
+    )
+    default = ue.get_default_object(cls) if cls else None
+    if kind == "components":
+        if not isinstance(default, ue.ActorComponent):
+            raise ValueError(f"Expected ActorComponent Blueprint: {path}")
+        tick = default.get_editor_property("primary_component_tick")
+        return asset, tick.get_editor_property("start_with_tick_enabled")
+    if not isinstance(default, ue.Actor):
+        raise ValueError(f"Expected Actor Blueprint: {path}")
+    return asset, None
 
 
 def snapshot(ue: Any, plan: dict) -> dict:
     library = ue.BlueprintEditorLibrary
-    actor = "actors" in plan
-    if actor == ("widgets" in plan):
-        raise ValueError("Specify exactly one of actors or widgets")
-    kind = "actors" if actor else "widgets"
-    tick = "entry self.ReceiveTick" if actor else "entry self.Tick"
+    kind = plan_kind(plan)
+    tick = "entry self.Tick" if kind == "widgets" else "entry self.ReceiveTick"
     paths = sorted(plan[kind])
     graphs = []
     # Keep strong references until the iterator finishes. Transient compiler
     # copies are not part of the asset's listed graphs.
     owners = {}
     for path in paths:
-        asset = load_blueprint(ue, path, actor)
+        asset, starts_enabled = load_blueprint(ue, path, kind)
         for graph in library.list_graphs(asset):
-            owners[graph.get_path_name()] = asset
+            owners[graph.get_path_name()] = (asset, starts_enabled)
     for event in ue.ObjectIterator(ue.K2Node):
         if event.get_class().get_name() != "K2Node_Event":
             continue
-        if event.get_outer().get_path_name() not in owners:
+        owner = owners.get(event.get_outer().get_path_name())
+        if owner is None or library.get_node_reference(event) != tick:
             continue
-        if library.get_node_reference(event) == tick:
-            graphs.append(tick_path(event, library))
+        graph_path = tick_path(event, library)
+        if kind == "components":
+            graph_path["start_with_tick_enabled"] = owner[1]
+        graphs.append(graph_path)
     return {
         "version": 1,
         "engine": ue.SystemLibrary.get_engine_version(),
@@ -118,7 +139,7 @@ def main() -> None:
     prefix = "LINTPILE_TICK" if "LINTPILE_TICK_PLAN" in os.environ else "LINTPILE_WIDGET"
     plan = json.loads(Path(os.environ[f"{prefix}_PLAN"]).read_text(encoding="utf-8"))
     dest = Path(os.environ[f"{prefix}_OUTPUT"])
-    suffix = ".unreal-actor.json" if "actors" in plan else ".unreal-widget.json"
+    suffix = SUFFIXES[plan_kind(plan)]
     if not dest.name.endswith(suffix):
         raise ValueError(f"Use a new *{suffix} file")
     result = snapshot(importlib.import_module("unreal"), plan)

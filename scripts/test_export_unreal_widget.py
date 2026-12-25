@@ -81,6 +81,26 @@ class WidgetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             snapshot(self.engine, plan | self.plan)
 
+    def test_component_identity_and_primary_tick_default(self):
+        plan = {"revision": "test", "components": self.plan["widgets"]}
+        self.engine.Blueprint = Mock
+        self.engine.ActorComponent = Mock
+        default = self.engine.get_default_object.return_value
+        tick = Mock()
+        default.get_editor_property.side_effect = {"primary_component_tick": tick}.__getitem__
+        for ref in ("entry self.ReceiveBeginPlay", "entry self.ReceiveAsyncPhysicsTick"):
+            self.refs[self.event] = ref
+            self.assertEqual(snapshot(self.engine, plan)["graphs"], [])
+        self.refs[self.event] = "entry self.ReceiveTick"
+        for enabled in (False, True):
+            tick.get_editor_property.side_effect = {"start_with_tick_enabled": enabled}.__getitem__
+            result = snapshot(self.engine, plan)
+            self.assertEqual(result["components"], plan["components"])
+            self.assertIs(result["graphs"][0]["start_with_tick_enabled"], enabled)
+        self.engine.get_default_object.return_value = object()
+        with self.assertRaisesRegex(ValueError, "ActorComponent"):
+            snapshot(self.engine, plan)
+
     def test_not_ticks(self):
         for ref in ("entry self.Construct", "entry self.OnClicked"):
             self.refs[self.event] = ref
