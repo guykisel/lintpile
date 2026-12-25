@@ -407,6 +407,10 @@ fn selecting_a_dependency_target_includes_its_boundary_violation() {
     assert_eq!(json["findings"][0]["related"][0]["file"], "B.asmdef");
 }
 
+#[cfg(all(feature = "arch", feature = "unreal"))]
+#[path = "regression/cycle_reports.rs"]
+mod cycle_reports;
+
 #[cfg(feature = "arch")]
 #[test]
 fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {

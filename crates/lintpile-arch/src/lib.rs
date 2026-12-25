@@ -326,8 +326,8 @@ fn check_dependency_cycles(
             LINTER_NAME,
             Severity::Error,
             format!(
-                "circular dependency cycle detected: {}",
-                names.join(" <-> ")
+                "circular dependency cycle detected; group members: {}",
+                names.join(", ")
             ),
             Location::file(manifest_path),
         )
@@ -338,7 +338,7 @@ fn check_dependency_cycles(
                 "Break the cycle by extracting shared interfaces/traits into a lower-layer module.",
             )
             .with_steps([
-                "Identify the shared types causing the bidirectional dependency.",
+                "Trace dependencies within this group to find which types the modules share.",
                 "Move those types into a shared core module that both depend on.",
             ]),
         );
@@ -346,7 +346,7 @@ fn check_dependency_cycles(
             if let Some(other_info) = modules.get(other) {
                 diag = diag.with_related(
                     Location::file(other_info.manifest_path.clone()),
-                    format!("participates in cycle with `{primary}`"),
+                    "Member of the same cyclic dependency group",
                 );
             }
         }
