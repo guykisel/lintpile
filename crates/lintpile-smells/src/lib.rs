@@ -158,6 +158,62 @@ fn is_cpp_header(text: &str, config: &LintpileConfig) -> bool {
         || CPP_HEADER_MARKERS.iter().any(|m| text.contains(m))
 }
 
+/// Non-overlapping source ranges for advisory machine paths, in byte order.
+pub fn path_example_spans(ctx: &FileContext, config: &LintpileConfig) -> Option<Vec<Span>> {
+    syntax_spans(ctx, config, SpanScope::PathExamples)
+}
+
+#[derive(Clone, Copy)]
+enum SpanScope {
+    Comments,
+    PathExamples,
+}
+
+fn rust_test_item(
+    node: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
+) -> bool {
+    let is_function = node.kind() == "function_item";
+    if !is_function && node.kind() != "mod_item" {
+        return false;
+    }
+    node.prev_all()
+        .take_while(|prev| {
+            matches!(
+                prev.kind().as_ref(),
+                "attribute_item" | "line_comment" | "block_comment"
+            )
+        })
+        .filter(|prev| prev.kind() == "attribute_item")
+        .any(|attr| {
+            let compact: String = attr.text().split_whitespace().collect();
+            compact == "#[cfg(test)]" || (is_function && compact == "#[test]")
+        })
+}
+
+fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) -> Option<Vec<Span>> {
+    let text = ctx.text()?;
+    let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
+    let tree = lang.ast_grep(text);
+    let rust_examples = matches!(scope, SpanScope::PathExamples) && lang == SupportLang::Rust;
+    let mut spans = Vec::new();
+    let mut pending = vec![tree.root()];
+    while let Some(node) = pending.pop() {
+        let kind = node.kind();
+        if kind == "comment"
+            || kind.ends_with("_comment")
+            || (rust_examples && rust_test_item(&node))
+        {
+            let range = node.range();
+            spans.push(Span::new(range.start, range.end));
+        } else {
+            pending.extend(node.children());
+        }
+    }
+    // The stack visits the last sibling first.
+    spans.reverse();
+    Some(spans)
+}
+
 /// Checks whether a `tree-sitter`-supported file contains any parse/syntax `ERROR` nodes.
 /// Used for metamorphic post-fix parse validity testing (`fix` must never introduce syntax errors).
 pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
@@ -524,19 +580,12 @@ impl Linter for SmellsLinter {
         config: &LintpileConfig,
     ) -> Option<lintpile_core::SuppressionIndex> {
         let text = ctx.text()?;
-        let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
-        let tree = lang.ast_grep(text);
         let mut index = lintpile_core::SuppressionIndex::default();
-        let mut pending = vec![tree.root()];
-        while let Some(node) = pending.pop() {
-            let kind = node.kind();
-            if kind == "comment" || kind.ends_with("_comment") {
-                let range = node.range();
-                if let (Some(start), Some(comment)) = (ctx.line_col(range.start), text.get(range)) {
-                    index.add_comment(start.line, comment);
-                }
-            } else {
-                pending.extend(node.children());
+        for span in syntax_spans(ctx, config, SpanScope::Comments)? {
+            if let (Some(start), Some(comment)) =
+                (ctx.line_col(span.start), text.get(span.start..span.end))
+            {
+                index.add_comment(start.line, comment);
             }
         }
         Some(index)
