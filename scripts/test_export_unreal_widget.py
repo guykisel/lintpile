@@ -1,0 +1,71 @@
+"""Test the editor boundary without importing Unreal in CI."""
+
+import unittest
+from unittest.mock import Mock
+
+from export_unreal_widget import snapshot
+
+
+class WidgetTests(unittest.TestCase):
+    def setUp(self):
+        widget = Mock()
+        path = "/Game/Menu.Menu"
+        widget.get_path_name.return_value = path
+        graph = Mock()
+        graph.get_path_name.return_value = path + ":EventGraph"
+        self.event = Mock()
+        self.event.get_class.return_value.get_name.return_value = "K2Node_Event"
+        self.event.get_outer.return_value = graph
+        self.event.get_name.return_value = "TickEvent"
+        self.call = Mock()
+        self.call.get_class.return_value.get_name.return_value = "K2Node_CallFunction"
+        self.call.get_outer.return_value = graph
+        self.call.get_name.return_value = "Write"
+        self.call.find_then_pin.return_value.is_valid.return_value = False
+        self.value = Mock()
+        self.value.get_pin_name.return_value = "InText"
+        self.value.get_pin_value.return_value = "private literal"
+        self.value.list_connected_pins.return_value = []
+        self.call.list_input_pins.return_value = [self.value]
+        self.start = self.event.find_then_pin.return_value
+        self.start.get_pin_name.return_value = "then"
+        self.end = self.call.find_execute_pin.return_value
+        self.end.get_pin_name.return_value = "execute"
+        self.start.list_connected_pins.return_value = [self.end]
+        self.end.list_connected_pins.return_value = [self.start]
+        self.end.get_owning_node.return_value = self.call
+        self.engine = Mock(WidgetBlueprint=Mock)
+        self.engine.load_asset.return_value = widget
+        self.engine.ObjectIterator.return_value = [self.event, self.call]
+        library = self.engine.BlueprintEditorLibrary
+        library.list_graphs.return_value = [graph]
+        self.refs = {self.event: "entry self.Tick", self.call: "TextBlock.SetText"}
+        library.get_node_reference.side_effect = self.refs.__getitem__
+        self.plan = {"revision": "test", "widgets": [path]}
+
+    def test_default_requires_unlinked_data(self):
+        graph = snapshot(self.engine, self.plan)["graphs"][0]
+        self.assertEqual(graph["then"], "Write")
+        self.assertEqual(graph["calls"][0]["defaults"], ["InText"])
+        self.assertNotIn("private literal", str(graph))
+        self.value.list_connected_pins.return_value = [Mock()]
+        self.assertEqual(snapshot(self.engine, self.plan)["graphs"][0]["calls"][0]["defaults"], [])
+
+    def test_boundary_stops(self):
+        for kind in ("K2Node_IfThenElse", "K2Node_MacroInstance", "K2Node_CallParentFunction"):
+            self.call.get_class.return_value.get_name.return_value = kind
+            self.assertEqual(snapshot(self.engine, self.plan)["graphs"][0]["calls"], [])
+        self.call.get_class.return_value.get_name.return_value = "K2Node_CallFunction"
+        self.start.is_same_native_pin.return_value = False
+        self.assertEqual(snapshot(self.engine, self.plan)["graphs"][0]["calls"], [])
+        self.start.is_same_native_pin.return_value = True
+        self.end.list_connected_pins.return_value = [self.start, Mock()]
+        self.assertEqual(snapshot(self.engine, self.plan)["graphs"][0]["calls"], [])
+
+    def test_not_ticks(self):
+        for ref in ("entry self.Construct", "entry self.OnClicked"):
+            self.refs[self.event] = ref
+            self.assertEqual(snapshot(self.engine, self.plan)["graphs"], [])
+        self.refs[self.event] = "entry self.Tick"
+        self.engine.BlueprintEditorLibrary.list_graphs.return_value = []
+        self.assertEqual(snapshot(self.engine, self.plan)["graphs"], [])
