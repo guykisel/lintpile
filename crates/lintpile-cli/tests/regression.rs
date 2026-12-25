@@ -176,63 +176,8 @@ fn project_context_respects_vcs_and_engine_overrides() {
     assert_eq!(context()["targets"], serde_json::json!({}));
 }
 
-#[test]
-fn inferred_engine_changes_invalidate_cached_rule_gates() {
-    let dir = project();
-    let root = dir.path();
-    fs::write(root.join("sample.cpp"), "#include \"Engine.h\"\n").unwrap();
-    let reports_include = || {
-        run(root, &["check", "sample.cpp", "--format", "agent"], 0)
-            .contains("unreal/cpp-include-engine-h")
-    };
-    assert!(!reports_include());
-    let descriptor = root.join("Game.uproject");
-    fs::write(&descriptor, r#"{"EngineAssociation":"5.5"}"#).unwrap();
-    assert!(reports_include());
-    assert!(reports_include());
-    fs::write(&descriptor, r#"{"EngineAssociation":"4.27"}"#).unwrap();
-    assert!(!reports_include());
-}
-
-#[test]
-fn engine_versions_require_unambiguous_evidence() {
-    let dir = project();
-    let root = dir.path();
-    let context = || serde_json::from_str::<Value>(&run(root, &["context"], 0)).expect("context");
-    fs::create_dir_all(root.join("Engine/Build")).unwrap();
-    fs::write(
-        root.join("Engine/Build/Build.version"),
-        r#"{"MajorVersion":5,"MinorVersion":7,"PatchVersion":1}"#,
-    )
-    .unwrap();
-    fs::write(root.join("Game.uproject"), "{}").unwrap();
-    assert_eq!(context()["targets"]["unreal"], "5.7.1");
-    for descriptor in [r#"{"EngineAssociation":"{custom}"}"#, "broken"] {
-        fs::write(root.join("Game.uproject"), descriptor).unwrap();
-        assert!(context()["targets"]["unreal"].is_null());
-    }
-    fs::write(
-        root.join("Other.uproject"),
-        r#"{"EngineAssociation":"5.3"}"#,
-    )
-    .unwrap();
-    assert!(context()["targets"]["unreal"].is_null());
-    fs::create_dir(root.join("ProjectSettings")).unwrap();
-    fs::write(
-        root.join("ProjectSettings/ProjectVersion.txt"),
-        "m_EditorVersion: 6000.0.52f1\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("project.godot"),
-        "config_version=5\nconfig/features=PackedStringArray(\"4.7\", \"GL Compatibility\")\n",
-    )
-    .unwrap();
-    assert_eq!(
-        context()["targets"],
-        serde_json::json!({"unity":"6000.0.52","godot":"4.7"})
-    );
-}
+#[path = "regression/engine_versions.rs"]
+mod engine_versions;
 
 #[test]
 fn extensionless_python_and_sibling_names() {

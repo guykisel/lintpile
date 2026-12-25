@@ -62,6 +62,24 @@ fn parse_clause(clause: &str) -> Option<(&str, Version)> {
     Some((op, parse_version_tuple(numbers)?))
 }
 
+/// Extract the numeric release used by Unity rule gates. A channel needs a
+/// complete editor version and a decimal revision, not just a matching prefix.
+pub fn unity_release(raw: &str) -> Option<&str> {
+    let raw = raw.trim();
+    let version = raw.strip_prefix('v').unwrap_or(raw);
+    let numeric =
+        |part: &str| part.bytes().all(|b| b.is_ascii_digit()) && part.parse::<u32>().is_ok();
+    let release = if let Some((base, revision)) = version.split_once(['a', 'b', 'f', 'p']) {
+        if base.split('.').count() != 3 || !numeric(revision) {
+            return None;
+        }
+        base
+    } else {
+        version
+    };
+    (release.split('.').count() <= 3 && release.split('.').all(numeric)).then_some(release)
+}
+
 /// Checks whether a rule's `requires` map is satisfied by `[targets]` in `lintpile.toml`.
 ///
 /// Rules requiring a specific stack/engine key (e.g. `unreal: ">=5.4"`) are skipped if the
@@ -80,6 +98,11 @@ pub fn targets_satisfy(
             .find(|(k, _)| k.eq_ignore_ascii_case(&lower_key))
             .map(|(_, v)| v.as_str());
         match actual {
+            Some(ver) if lower_key == "unity" => {
+                if !unity_release(ver).is_some_and(|release| version_satisfies(release, req)) {
+                    return false;
+                }
+            }
             Some(ver) if !version_satisfies(ver, req) => return false,
             None if ENGINE_KEYS.contains(&lower_key.as_str()) => return false,
             None if validate_requirement(req).is_err() => return false,
@@ -150,6 +173,27 @@ mod tests {
         assert!(!version_satisfies("14", ">=17"));
         assert!(version_satisfies("2019.4", "<2020.2"));
         assert!(!version_satisfies("2022.3", "<2020.2"));
+    }
+
+    #[test]
+    fn unity_channels_need_a_complete_revision() {
+        for channel in ["a", "b", "f", "p"] {
+            let version = format!("2022.3.5{channel}12");
+            assert_eq!(unity_release(&version), Some("2022.3.5"));
+        }
+        for invalid in [
+            "5.3f1",
+            "2022.3.5f",
+            "2022.3.5f1more",
+            "5..1",
+            "1.2.3.4",
+            "1.2.3x1",
+        ] {
+            assert_eq!(unity_release(invalid), None);
+        }
+        assert_eq!(unity_release("2022.3"), Some("2022.3"));
+        // The generic comparison still treats nonnumeric project versions as unknown.
+        assert!(version_satisfies("2022.3.5f1", "<2020.2"));
     }
 
     #[test]
