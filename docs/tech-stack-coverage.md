@@ -126,6 +126,27 @@ their own symbol resolution: use the compiler for declared Ink variables,
 account for implicit variables in Yarn Spinner, and check registered gameplay
 tags and redirects rather than searching source strings.
 
+### Copied choice conditions
+
+`endless-sky/sibling-choice-gate` checks a different failure: the key exists,
+but a second option appears to have copied its neighbor's visibility test.
+For example, both **Find map** and **Find compass** hide after finding the map,
+even though each sets a different flag and unlocks its own follow-up option.
+
+This check needs the same 0.11 target and `sources` list, but no
+`condition_prefixes`: it compares options within one `choice` in a single
+file, without inferring missing global state. Both destinations must lead
+directly to a simple `action` setting the destination's own flag. The check
+looks for separate follow-ups testing `has` that flag and `not` their own.
+The `goto` and `to display` blocks may appear in either order. It skips
+ambiguous assignments and resets, except a final cleanup immediately
+before an exit. Use `external_conditions` to reserve externally managed flags.
+
+Review whether hiding both options is intentional. The warning points to the
+copied `not` test and the assignments, not to a proven unreachable branch.
+The check does not validate numeric conditions, nested Boolean expressions,
+or arbitrary jumps. See the [paired examples](../crates/lintpile-cli/tests/regression/endless_sky.rs).
+
 ## Languages and toolchains
 
 The [embedded pattern registry](../crates/lintpile-smells/src/patterns/mod.rs) lists dedicated language packs. Other grammars can support custom rules without shipping language-specific patterns. Check [routing](../crates/lintpile-smells/src/lib.rs), including header heuristics and interpreter detection, before extending this list.
