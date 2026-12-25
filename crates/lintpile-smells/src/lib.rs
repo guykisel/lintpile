@@ -1,6 +1,8 @@
 //! Cross-language code smells: structural patterns, native checks and clones.
 
 mod audit;
+mod endless_sky;
+pub use endless_sky::EndlessSkyLinter;
 mod godot;
 pub use godot::GodotLinter;
 pub mod clones;
