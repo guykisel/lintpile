@@ -79,6 +79,7 @@ impl SourceKind {
     }
 }
 
+pub const RULE_PROFILE_CYCLE: &str = "unreal/device-profile-cycle";
 pub const RULE_INI_SYNTAX_ERROR: &str = "unreal/ini-syntax-error";
 pub const RULE_INI_DUPLICATE_KEY: &str = "unreal/ini-duplicate-key";
 pub const RULE_INI_DEV_CVAR: &str = "unreal/ini-dev-cvar-in-config";
@@ -146,6 +147,15 @@ impl Linter for UnrealLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            rule_meta(
+                RULE_PROFILE_CYCLE,
+                "Acyclic Unreal device profile inheritance",
+                "Checks BaseProfileName chains in one target's *.resolved-deviceprofiles.ini snapshot.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "ini", "device-profile"],
+            ),
             rule_meta(
                 RULE_INI_SYNTAX_ERROR,
                 "Valid Unreal INI syntax",
