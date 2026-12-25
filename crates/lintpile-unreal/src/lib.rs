@@ -5,13 +5,14 @@
 //! - `BuildGraph` XML semantic DAG & `#Tag` validator (`roxmltree` + `petgraph`)
 //! - Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, Incremental Cook & Shipping `check()` checks
 //! - Pure-Rust header-only `.uasset` / `.umap` static package & reference-cycle analyzer
-//! - Optional Enhanced Input contracts from versioned Unreal editor snapshots
+//! - Optional widget Tick paths and Enhanced Input contracts from versioned Unreal editor snapshots
 
 pub mod buildgraph;
 pub mod cpp;
 pub mod ini;
 mod input;
 pub mod uasset;
+mod widget;
 
 use std::collections::BTreeMap;
 
@@ -43,6 +44,7 @@ pub(crate) fn span_diag(
 enum SourceKind {
     Ini,
     Input,
+    Widget,
     Xml,
     Cpp,
 }
@@ -52,6 +54,8 @@ impl SourceKind {
         let ext = path.extension()?;
         if path.as_str().ends_with(".unreal-input.json") {
             Some(Self::Input)
+        } else if path.as_str().ends_with(".unreal-widget.json") {
+            Some(Self::Widget)
         } else if ext.eq_ignore_ascii_case("ini") {
             Some(Self::Ini)
         } else if ext.eq_ignore_ascii_case("xml") {
@@ -66,7 +70,7 @@ impl SourceKind {
     fn enabled(self, cfg: &lintpile_core::UnrealLinterConfig) -> bool {
         match self {
             Self::Ini => cfg.check_ini,
-            Self::Input => true,
+            Self::Input | Self::Widget => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
         }
@@ -217,6 +221,24 @@ impl Linter for UnrealLinter {
                 &["unreal", "input"],
             ),
             rule_meta(
+                widget::INVALID,
+                "Valid Unreal widget snapshot",
+                "Rejects invalid or unsupported *.unreal-widget.json evidence.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "widget"],
+            ),
+            rule_meta(
+                widget::WRITE,
+                "Profile default-value writes on widget Tick",
+                "Identifies unconnected default inputs on setters along direct Blueprint Tick execution paths.",
+                Severity::Hint,
+                RuleCategory::Performance,
+                Confidence::Low,
+                &["unreal", "widget", "blueprint"],
+            ),
+            rule_meta(
                 RULE_BG_XML_ERROR,
                 "Valid BuildGraph XML syntax",
                 "Reports XML syntax errors in Unreal BuildGraph scripts with exact spans.",
@@ -352,6 +374,9 @@ impl Linter for UnrealLinter {
         }
         if let Some(text) = SourceKind::Input.text(ctx, cfg) {
             return input::check(ctx, text);
+        }
+        if let Some(text) = SourceKind::Widget.text(ctx, cfg) {
+            return widget::check(ctx, text);
         }
         let mut out = Vec::new();
         let explicit = config
