@@ -1,5 +1,6 @@
 mod baseline_diff;
 mod context;
+mod rule_overrides;
 mod run_context;
 mod suggestion;
 use run_context::{prepare_run_context, RunContext};
@@ -47,6 +48,10 @@ struct RuleOptions {
     /// Skip the embedded YAML rule packs.
     #[arg(long, global = true)]
     no_builtin_rules: bool,
+
+    /// Reject unregistered [rules] overrides instead of warning when loading a rule catalog.
+    #[arg(long, global = true)]
+    strict_rule_ids: bool,
 }
 
 impl RuleOptions {
@@ -392,6 +397,7 @@ where
         if requested_yaml && !linters.iter().any(|linter| linter.name() == "yaml") {
             bail!("YAML rule options require a build with the YAML linter enabled");
         }
+        rule_overrides::validate(cfg, &linters, cfg_arg.strict_rule_ids)?;
         Ok(linters)
     };
 

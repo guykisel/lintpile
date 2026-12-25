@@ -156,3 +156,40 @@ fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
         "{second}"
     );
 }
+
+#[test]
+fn exact_spans_check_the_whole_fixture_for_selected_rules_only() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "tests"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/other.yaml"),
+        rule("other", "other()", "pass"),
+    )
+    .unwrap();
+    let fixture = root.join("tests/demo.py");
+    let args = ["test-rules", "tests"];
+    let input="# lintpile-exact: test/demo 0..7 9..16\r\n# ok: test/other\r\ntrace(); trace()\r\nother()\r\n";
+    fs::write(&fixture, input).unwrap();
+    run(root, &args, 0);
+    for bad in [
+        input.replace("trace(); trace()", "trace(); quiet()"),
+        input.replace("9..16", "0..7"),
+        input.replace("9..16", "9..15"),
+        input.replace("9..16", "bad"),
+        input.replace("test/demo", "test/missing"),
+        format!("{input}trace()\n"),
+    ] {
+        fs::write(&fixture, bad).unwrap();
+        run(root, &args, 1);
+    }
+    fs::write(&fixture, "# ruleid: test/demo\ntrace(); trace()\ntrace()\n").unwrap();
+    run(root, &args, 0);
+}

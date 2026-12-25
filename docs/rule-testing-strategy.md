@@ -199,3 +199,28 @@ Use [Awesome Rust Checker](https://github.com/BurtonQin/Awesome-Rust-Checker) to
 Ask whether one small fixture can trigger it, whether changing one fact can silence it and whether an independent reviewer can specify the expected result. If every test needs an editor, depot or full build, separate fact extraction from policy. Test the decision on tiny synthetic facts. Test the exporter against versioned samples. Keep a small live integration suite to catch drift. If a rule needs information that the available inputs cannot supply, narrow its claim, make it advisory or defer it.
 
 Run cheap paired cases on every rule change. Run targeted mutations and comparisons when a family or parser changes. Schedule large historical replays, sustained fuzzing and scale tests separately. Treat difficulty, complexity and raw timings as review signals. A reproduced incorrect result is a concrete regression.
+
+## Checking exact spans in a fixture
+
+`ruleid:` checks presence on a line. Splitting cases across lines is usually
+simplest, but cannot test two matches on the same line. Use `lintpile-exact:`
+when a missing, extra, duplicate or shifted match must fail `test-rules`:
+
+```js
+// lintpile-exact: smells/js-console-log 0..14 16..30
+console.log(x); console.log(y);
+logger.log(x);
+```
+
+The ranges are zero-based UTF-8 byte offsets on the next non-directive
+line, including indentation and excluding the line ending. Ends are exclusive.
+The example requires both calls and **no other** `smells/js-console-log`
+diagnostics anywhere in that fixture. Add another exact annotation for each
+additional target line. Order doesn't matter; repeated spans count. Each
+annotated ID and target line also counts as a positive assertion for the rule
+audit. `ruleid:` alone does not add an allowed span for an exact ID.
+Other IDs keep their usual `ruleid:`/`ok:` semantics. Golden checks are separate.
+
+Use the layout experiment for generated or multiline ranges. Unlike these
+inline expectations, its oracle is computed from the original source templates
+and can follow an expression across line breaks.

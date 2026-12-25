@@ -9,6 +9,7 @@ use lintpile_core::{collect_files_recursive, FileContext, FileMetadata, Linter, 
 use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
 mod audit;
+mod exact;
 pub use audit::{audit_rule_dirs, audit_rules};
 
 /// A single assertion failure discovered while running inline `ruleid:` / `ok:` or `.fixed` tests.
@@ -128,11 +129,12 @@ fn run_single_fixture(
     let text = String::from_utf8(bytes.clone())
         .with_context(|| format!("fixture `{abs_path}` is not valid UTF-8"))?;
 
-    let expectations = parse_expectations(&text);
+    let mut expectations = parse_expectations(&text);
     let fixed = companion_path(abs_path, "fixed").filter(|p| p.is_file());
     let unchanged = companion_path(abs_path, "unchanged").filter(|p| p.is_file());
     if expectations.ruleid.is_empty()
         && expectations.ok.is_empty()
+        && expectations.exact.is_empty()
         && fixed.is_none()
         && unchanged.is_none()
     {
@@ -155,7 +157,14 @@ fn run_single_fixture(
 
     let effective_cfg = apply_fixture_targets(config, &text);
     let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes);
-    let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg, report);
+    let actual_by_line = collect_actual_rules_by_line(
+        &ctx,
+        linters,
+        &effective_cfg,
+        report,
+        &mut expectations.exact,
+    );
+    expectations.exact.verify(&rel_path, report);
     verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
 
     verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
@@ -191,7 +200,7 @@ fn verify_prefilters(
         let trimmed = line.trim_start();
         let annotation = ["//", "#", "--", "/*"].iter().find_map(|prefix| {
             let body = trimmed.strip_prefix(prefix)?.trim_start();
-            ["ruleid:", "ok:", "lintpile-target:"]
+            ["ruleid:", "ok:", "lintpile-target:", exact::MARKER]
                 .iter()
                 .any(|marker| body.contains(marker))
                 .then_some(body)
@@ -270,10 +279,12 @@ fn collect_actual_rules_by_line(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
     report: &mut RuleTestReport,
+    exact: &mut exact::Exact,
 ) -> BTreeMap<usize, BTreeSet<String>> {
     let mut actual_by_line: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     for linter in linters {
         for diag in linter.check_file(ctx, config) {
+            exact.record(&ctx.rel_path, &diag);
             if let Some(span) = invalid_text_span(ctx, &diag.location) {
                 report.failures.push(RuleTestFailure {
                     fixture: ctx.rel_path.clone(),
@@ -412,6 +423,7 @@ fn verify_golden(
 
 #[derive(Default)]
 struct FixtureExpectations {
+    exact: exact::Exact,
     ruleid: BTreeMap<usize, BTreeSet<String>>,
     ok: BTreeMap<usize, BTreeSet<String>>,
 }
@@ -419,6 +431,9 @@ struct FixtureExpectations {
 fn parse_expectations(text: &str) -> FixtureExpectations {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = FixtureExpectations::default();
+    let offsets: Vec<_> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
 
     for (idx, line) in lines.iter().enumerate() {
         let mut target_line = idx + 2; // 1-based next line
@@ -427,6 +442,7 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
             let candidate = lines[target_line - 1].trim();
             if extract_rule_list(candidate, "ruleid:").is_some()
                 || extract_rule_list(candidate, "ok:").is_some()
+                || exact::directive(candidate).is_some()
             {
                 target_line += 1;
             } else {
@@ -434,6 +450,15 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
             }
         }
 
+        if let Some(body) = exact::directive(line) {
+            let target = lines
+                .get(target_line - 1)
+                .map(|l| (*l, offsets[target_line - 1]));
+            if let Some(id) = out.exact.add(idx + 1, body, target) {
+                out.ruleid.entry(target_line).or_default().insert(id);
+            }
+            continue;
+        }
         if let Some(rules) = extract_rule_list(line, "ruleid:") {
             out.ruleid.entry(target_line).or_default().extend(rules);
         }
