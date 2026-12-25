@@ -857,3 +857,30 @@ fn build_cs_boundaries_only_report_live_dependency_literals() {
     assert_eq!(result[0]["line"], 7);
     assert_eq!(result[0]["file"], "Game.Build.cs");
 }
+
+#[test]
+fn python_self_comparison_is_advisory_even_for_a_named_nan() {
+    let dir = project();
+    let root = dir.path();
+    let text = "value = float('nan')\nassert value == value\nassert next(it) == next(it)\n";
+    fs::write(root.join("case.py"), text).unwrap();
+    let report = run(
+        root,
+        &[
+            "check",
+            "case.py",
+            "--fail-on",
+            "warning",
+            "--format",
+            "agent",
+        ],
+        0,
+    );
+    let report: Value = serde_json::from_str(&report).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["rule_id"], "smells/python-tautological-assert");
+    assert_eq!(findings[0]["line"], 2);
+    assert_eq!(findings[0]["confidence"], "medium");
+    assert!(findings[0]["fix"].is_null());
+}

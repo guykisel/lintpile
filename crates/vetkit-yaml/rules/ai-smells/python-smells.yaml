@@ -132,19 +132,32 @@ vetkit:
 id: smells/python-tautological-assert
 language: Python
 severity: warning
-message: Tautological assertion always passes or compares an expression to itself
+message: Assertion uses literal True or repeats the same name or literal
 rule:
   any:
     - pattern: assert True
     - pattern: assert $X == $X
     - pattern: self.assertEqual($X, $X)
+constraints:
+  X:
+    any:
+      - kind: identifier
+      - kind: integer
+      - kind: float
+      - kind: 'true'
+      - kind: 'false'
+      - kind: none
+      - kind: string
+        not:
+          has:
+            kind: interpolation
 vetkit:
   category: smell
-  confidence: high
+  confidence: medium
   triggers: ["assert"]
   tags: [ai-smells, python, testing, tautology]
   hint:
-    message: Replace vacuous/tautological assertions with checks against expected outputs or state changes.
+    message: Check against an independent expected value. If testing for NaN, consider an explicit NaN check.
 ---
 id: smells/python-identity-comprehension
 language: Python

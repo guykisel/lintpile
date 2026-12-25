@@ -89,7 +89,9 @@ The updated `test-rules` rejects this example at line 2. It masks directive text
 
 ### Identical syntax can evaluate differently
 
-The [Python assertion rule](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. Review repeated expression captures used to claim semantic equality, particularly calls and property access. Avoid automatic rewrites.
+Before the operand constraint, the [Python assertion rule](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. The rule now limits repeated captures to names and simple literals, excluding interpolated strings. It reports the syntax at medium confidence, not a guarantee that equality holds. This also applies to `assert True` because confidence belongs to the whole rule. No rewrite is offered.
+
+The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_EQ`, C# `Assert.Equal` and TypeScript `toEqual`. Rust `assert_eq!` matched the repeated name but not the repeated call. Track those different matchers separately in [#194](https://github.com/guykisel/vetkit/issues/194).
 
 ## Review a proposed rule
 
