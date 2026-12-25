@@ -263,6 +263,39 @@
       },
       "additionalProperties": false
     },
+    "EndlessSkyConfig": {
+      "description": "One compatible set of loaded Endless Sky data files, including plugins.",
+      "type": "object",
+      "required": [
+        "sources"
+      ],
+      "properties": {
+        "condition_prefixes": {
+          "description": "Case-sensitive literal prefixes owned exclusively by these data files.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "external_conditions": {
+          "description": "Conditions provided by the engine, dynamic scripts, or legacy saves.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "description": "Complete inventory of project-relative input files (literal paths, no globs).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "FilesLinterConfig": {
       "type": "object",
       "properties": {
@@ -409,6 +442,17 @@
           "allOf": [
             {
               "$ref": "#/definitions/ArchLinterConfig"
+            }
+          ]
+        },
+        "endless_sky": {
+          "description": "Opt-in Endless Sky data checks in the smells pack.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EndlessSkyConfig"
+            },
+            {
+              "type": "null"
             }
           ]
         },
