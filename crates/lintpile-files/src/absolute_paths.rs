@@ -1,4 +1,5 @@
 // lintpile-ignore-file[files/no-absolute-paths]: this file implements and unit-tests absolute path detection
+mod provider;
 use super::{LINTER_NAME, RULE_NO_ABSOLUTE_PATHS};
 use lintpile_core::{Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span};
 
@@ -33,15 +34,49 @@ fn likely_path_example(path: &str) -> bool {
     })
 }
 
-pub(super) fn check_absolute_paths(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
+// Keep one finding per line, preferring the first live path over a leading example.
+fn select_path<'a>(
+    line: &str,
+    offset: usize,
+    examples: impl Fn() -> &'a [Span],
+) -> Option<(Span, bool)> {
+    let mut first_example = None;
+    let mut cursor = 0;
+    while let Some((start, end)) = find_machine_absolute_path(&line[cursor..]) {
+        let span = Span::new(cursor + start, cursor + end);
+        let ranges = examples();
+        let pos = offset + span.start;
+        let next = ranges.partition_point(|range| range.end <= pos);
+        let Some(example) = ranges.get(next).filter(|range| range.start <= pos) else {
+            return Some((span, false));
+        };
+        first_example.get_or_insert((span, true));
+        let end = (example.end - offset).min(line.len());
+        if end <= cursor || !line.is_char_boundary(end) {
+            return Some((span, false));
+        }
+        cursor = end;
+    }
+    first_example
+}
+
+pub(super) fn check_absolute_paths(
+    ctx: &FileContext,
+    diags: &mut Vec<Diagnostic>,
+    parse: impl FnOnce() -> Vec<Span>,
+) {
     let Some(text) = ctx.text() else { return };
-    let example = likely_path_example(ctx.rel_path.as_str());
+    let example_file = likely_path_example(ctx.rel_path.as_str());
+    let examples = std::cell::LazyCell::new(parse);
     let mut offset = 0usize;
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
-        if let Some((start_in_line, end_in_line)) = find_machine_absolute_path(line) {
-            let span = Span::new(offset + start_in_line, offset + end_in_line);
-            let matched = &line[start_in_line..end_in_line];
+        if let Some((local, in_example)) =
+            select_path(line, offset, || if example_file { &[] } else { &examples })
+        {
+            let example = example_file || in_example;
+            let span = Span::new(offset + local.start, offset + local.end);
+            let matched = &line[local.start..local.end];
             let loc =
                 Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
             diags.push(
@@ -49,7 +84,9 @@ pub(super) fn check_absolute_paths(ctx: &FileContext, diags: &mut Vec<Diagnostic
                     RULE_NO_ABSOLUTE_PATHS,
                     LINTER_NAME,
                     if example { Severity::Hint } else { Severity::Error },
-                    if example {
+                    if in_example {
+                        format!("machine-specific absolute path `{matched}` in a comment or test scope")
+                    } else if example_file {
                         format!("machine-specific absolute path `{matched}` in a test or documentation context")
                     } else {
                         format!("hardcoded machine-specific absolute path `{matched}`")
@@ -159,6 +196,24 @@ mod tests {
     use lintpile_core::{Confidence, Linter, LintpileConfig};
 
     #[test]
+    fn parse_only_when_a_match_could_change_severity() {
+        for (name, text) in [
+            ("main.ts", "let x = 1;"),
+            ("tests/main.ts", "// /home/player/game"),
+        ] {
+            let ctx = ctx_from(name, text.as_bytes());
+            check_absolute_paths(&ctx, &mut Vec::new(), || {
+                panic!("unexpected parse of {name}")
+            });
+        }
+        let ctx = ctx_from("demo.ts", b"// /home/player/game\n");
+        let hits = FilesLinter::new().check_file(&ctx, &LintpileConfig::default());
+        assert!(hits
+            .iter()
+            .any(|hit| hit.rule_id == RULE_NO_ABSOLUTE_PATHS && hit.severity == Severity::Error));
+    }
+
+    #[test]
     fn program_files_spans_include_the_root_and_suffix() {
         for path in [
             "C:/Program Files/Engine",
@@ -170,7 +225,7 @@ mod tests {
             let text = format!("[工具]\r\nsdk=\"{path}\"; next\r\n");
             let ctx = ctx_from("config.ini", text.as_bytes());
             let mut hits = Vec::new();
-            check_absolute_paths(&ctx, &mut hits);
+            check_absolute_paths(&ctx, &mut hits, Vec::new);
             assert_eq!(hits.len(), 1);
             let hit = &hits[0];
             let span = hit.location.span.unwrap();
@@ -228,7 +283,7 @@ mod tests {
         ] {
             let ctx = ctx_from(path, b"root=/home/alice/game\n");
             let mut hits = Vec::new();
-            check_absolute_paths(&ctx, &mut hits);
+            check_absolute_paths(&ctx, &mut hits, Vec::new);
             assert_eq!(hits.len(), 1, "{path}");
             let hit = &hits[0];
             assert_eq!(hit.rule_id, RULE_NO_ABSOLUTE_PATHS);

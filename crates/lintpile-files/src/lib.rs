@@ -132,7 +132,7 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_NO_ABSOLUTE_PATHS,
                 "Forbid hardcoded absolute paths",
-                "Detects machine-specific Windows/macOS/Linux user directory paths. Documentation, tests and fixtures receive hints by default.",
+                "Detects machine-specific Windows/macOS/Linux user directory paths. Documentation, tests, fixtures and parser-recognized comments receive hints by default.",
                 Severity::Error,
                 RuleCategory::Hygiene,
                 false,
@@ -196,6 +196,31 @@ impl Linter for FilesLinter {
     }
 
     fn check_file(&self, ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
+        Self::check_with_path_examples(ctx, config, Vec::new)
+    }
+
+    fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
+        let cfg = &config.linters.files;
+        if !cfg.enabled {
+            return Vec::new();
+        }
+        let mut diags = Vec::new();
+        if cfg.forbid_broken_symlinks {
+            check_workspace_symlinks(ctx, &mut diags);
+        }
+        if cfg.check_case_collisions {
+            check_workspace_case_collisions(ctx, &mut diags);
+        }
+        diags
+    }
+}
+
+impl FilesLinter {
+    fn check_with_path_examples(
+        ctx: &FileContext,
+        config: &LintpileConfig,
+        parse: impl FnOnce() -> Vec<Span>,
+    ) -> Vec<Diagnostic> {
         let cfg = &config.linters.files;
         if !cfg.enabled {
             return Vec::new();
@@ -280,24 +305,9 @@ impl Linter for FilesLinter {
         check_line_endings(ctx, cfg.line_ending, &mut diags);
 
         if cfg.forbid_absolute_paths {
-            check_absolute_paths(ctx, &mut diags);
+            check_absolute_paths(ctx, &mut diags, parse);
         }
 
-        diags
-    }
-
-    fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
-        let cfg = &config.linters.files;
-        if !cfg.enabled {
-            return Vec::new();
-        }
-        let mut diags = Vec::new();
-        if cfg.forbid_broken_symlinks {
-            check_workspace_symlinks(ctx, &mut diags);
-        }
-        if cfg.check_case_collisions {
-            check_workspace_case_collisions(ctx, &mut diags);
-        }
         diags
     }
 }

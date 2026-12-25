@@ -976,3 +976,6 @@ mod godot;
 
 #[path = "regression/endless_sky.rs"]
 mod endless_sky;
+
+#[path = "regression/path_comments.rs"]
+mod path_comments;

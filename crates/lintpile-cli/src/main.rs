@@ -13,7 +13,15 @@ fn main() -> ExitCode {
         |root, cfg| {
             let mut linters: Vec<Box<dyn Linter>> = Vec::new();
             #[cfg(feature = "files")]
-            linters.push(Box::new(lintpile_files::FilesLinter::new()));
+            {
+                let files = lintpile_files::FilesLinter::new();
+                #[cfg(feature = "yaml")]
+                let files = files.with_path_examples(
+                    "files:ast-path-examples",
+                    lintpile_smells::path_example_spans,
+                );
+                linters.push(Box::new(files));
+            }
 
             #[cfg(feature = "arch")]
             linters.push(Box::new(lintpile_arch::ArchLinter::new()));

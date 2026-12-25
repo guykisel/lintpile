@@ -58,7 +58,7 @@ exclude = [".git/**", "target/**", "node_modules/**", "dist/**"]
 
 Omit `dist/**` when auditing shipped artifacts. The directory name alone does not prove its contents are generated.
 
-`files/no-absolute-paths` reports hints instead of errors in Markdown, `*.test.*` and `*.spec.*` files (one final extension), and directories matching `docs`, `test`, `tests`, `*.Tests`, `fixtures`, `__tests__` or `__fixtures__` (case insensitive). Tests can still depend on local paths. To enforce the rule everywhere, set `"files/no-absolute-paths" = "error"` under `[rules]`.
+`files/no-absolute-paths` reports hints instead of errors in Markdown, `*.test.*` and `*.spec.*` files (one final extension), and directories matching `docs`, `test`, `tests`, `*.Tests`, `fixtures`, `__tests__` or `__fixtures__` (case insensitive). The umbrella build with the `yaml` feature also reports paths in parsed comments, Rust `#[cfg(test)]` modules and Rust `#[test]` functions as hints. It does not evaluate arbitrary conditional expressions. If a line has both a comment example and a live path, the live path wins. Without a grammar (including the standalone files binary), comment-like text gets no special treatment. Tests can still depend on local paths. To enforce the rule everywhere, set `"files/no-absolute-paths" = "error"` under `[rules]`.
 
 Load [extra YAML rules](docs/rule-authoring.md#loading-extra-rules) with `lintpile check --rule-dir team-rules --rule custom.yaml`. Set `LINTPILE_RULE_DIRS` for shared directories or `LINTPILE_CONFIG` to select a project configuration.
 
