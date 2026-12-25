@@ -87,7 +87,7 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_NO_BOM,
                 "Forbid Byte Order Mark (BOM)",
-                "Detects UTF-8 and UTF-16 BOM headers that break cross-platform tools and parsers.",
+                "Detects UTF-8 and UTF-16 BOM headers. Recognized Unreal UTF-16LE localization files are exempt unless this rule is explicitly configured.",
                 Severity::Warning,
                 RuleCategory::Hygiene,
                 true,
@@ -96,7 +96,7 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_UTF8_ENCODING,
                 "Require valid UTF-8 text encoding",
-                "Detects non-UTF-8 text files and suggests the likely source encoding.",
+                "Detects non-UTF-8 text. Recognized Unreal UTF-16LE localization files are exempt unless this rule is explicitly configured.",
                 Severity::Error,
                 RuleCategory::Hygiene,
                 false,
@@ -256,14 +256,8 @@ impl Linter for FilesLinter {
             return diags;
         }
 
-        if cfg.forbid_bom {
-            check_bom(ctx, &mut diags);
-        }
-
+        check_encoding(ctx, config, &mut diags);
         if ctx.text().is_none() {
-            if cfg.check_utf8 && !ctx.bytes.is_empty() {
-                check_non_utf8(ctx, &mut diags);
-            }
             return diags;
         }
 
@@ -511,6 +505,50 @@ fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
             )),
         );
     }
+}
+
+fn check_encoding(ctx: &FileContext, config: &LintpileConfig, diags: &mut Vec<Diagnostic>) {
+    let cfg = &config.linters.files;
+    // UE localization serializers deliberately emit Unicode. An explicit rule
+    // override can still require a uniform encoding for a particular toolchain.
+    let localization = is_utf16_unreal_localization(ctx);
+    let enforce = |rule: &str| !localization || config.rules.contains_key(rule);
+    if cfg.forbid_bom && enforce(RULE_NO_BOM) {
+        check_bom(ctx, diags);
+    }
+    if cfg.check_utf8
+        && ctx.text().is_none()
+        && !ctx.bytes.is_empty()
+        && enforce(RULE_UTF8_ENCODING)
+    {
+        check_non_utf8(ctx, diags);
+    }
+}
+
+// Recognize the envelope, not the validity of translations or the engine version.
+// Do not substitute decoded text into FileContext: offsets refer to original bytes.
+fn is_utf16_unreal_localization(ctx: &FileContext) -> bool {
+    let Some(bytes) = ctx.bytes.strip_prefix(&[0xff, 0xfe]) else {
+        return false;
+    };
+    let (pairs, tail) = bytes.as_chunks::<2>();
+    if !tail.is_empty() || !matches!(ctx.extension(), Some("archive" | "manifest")) {
+        return false;
+    }
+    let path = ctx.rel_path.as_str().replace('\\', "/");
+    if !path.starts_with("Content/Localization/") && !path.contains("/Content/Localization/") {
+        return false;
+    }
+    let units = pairs.iter().copied().map(u16::from_le_bytes);
+    let Ok(text) = char::decode_utf16(units).collect::<Result<String, _>>() else {
+        return false;
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    root["FormatVersion"].is_u64()
+        && root["Namespace"].is_string()
+        && (root["Children"].is_array() || root["Subnamespaces"].is_array())
 }
 
 fn check_non_utf8(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
@@ -798,6 +836,55 @@ mod tests {
                 assert_eq!(findings.len(), expected, "{root} {file}");
             }
         }
+    }
+
+    #[test]
+    fn unreal_localization_encoding_is_format_specific() {
+        let text = r#"{"FormatVersion":2,"Namespace":"","Subnamespaces":[{"Namespace":"🦊"}]}"#;
+        let encode = |s: &str| {
+            s.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        };
+        let bytes = encode(&format!("\u{feff}{text}"));
+        let archive = "Content/Localization/Game/fr/Game.archive";
+        let mut unpaired = bytes.clone();
+        let surrogate = unpaired
+            .windows(4)
+            .position(|w| w == [0x3e, 0xd8, 0x8a, 0xdd])
+            .unwrap();
+        unpaired.drain(surrogate..surrogate + 2);
+        let check = |path: &str, input: &[u8], config: &LintpileConfig| {
+            let ctx = ctx_from(path, input);
+            let diagnostics = FilesLinter::new().check_file(&ctx, config);
+            assert!(diagnostics.iter().all(|d| d.fix.is_none()));
+            diagnostics
+                .into_iter()
+                .map(|d| d.rule_id)
+                .collect::<Vec<_>>()
+        };
+        let mut config = LintpileConfig::default();
+        for path in [archive, "Plugins/P/Content/Localization/Game/Game.manifest"] {
+            assert_eq!(check(path, &bytes, &config), Vec::<String>::new());
+        }
+        for (path, input) in [
+            ("src/a.cpp", bytes.as_slice()),
+            ("Other/Game.archive", &bytes),
+            (archive, &unpaired),
+            (archive, &bytes[..bytes.len() - 1]),
+            (archive, &bytes[..bytes.len() - 2]),
+            (archive, &encode("\u{feff}{}")),
+        ] {
+            assert_eq!(
+                check(path, input, &config),
+                [RULE_NO_BOM, RULE_UTF8_ENCODING]
+            );
+        }
+        config.rules.insert(
+            RULE_UTF8_ENCODING.into(),
+            lintpile_core::RuleSeverityOverride::Error,
+        );
+        assert_eq!(check(archive, &bytes, &config), [RULE_UTF8_ENCODING]);
     }
 
     #[test]

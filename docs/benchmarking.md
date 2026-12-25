@@ -98,6 +98,8 @@ report_editor_imports = true
 
 `unreal/uasset-editor-only-ref` now emits hints instead of errors. It still requires `check_uasset` (enabled by default). A `[rules]` severity override alone does not enable the check. A name such as `/Script/UnrealEd` can disappear during cooking, and a package under `/Engine/Editor…` can be cookable. Compare [target-specific evidence](unreal-cook-research.md) before changing an asset.
 
+Unreal writes some localization files as UTF-16LE. For `.archive` and `.manifest` files under `Content/Localization`, the file pack accepts a UTF-16LE BOM with decodable JSON and the expected localization root fields. This recognizes the format, not the correctness of translations. It does not supply UTF-8 source to other checks. To require UTF-8 or reject BOMs even here, set `"files/utf8-encoding" = "error"` or `"files/no-bom" = "error"` under `[rules]` with the corresponding file checks enabled.
+
 ### Game and content checks
 
 | Sample | Files | What to check |

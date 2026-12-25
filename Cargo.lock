@@ -755,6 +755,7 @@ dependencies = [
  "chardetng",
  "lintpile-app",
  "lintpile-core",
+ "serde_json",
 ]
 
 [[package]]
