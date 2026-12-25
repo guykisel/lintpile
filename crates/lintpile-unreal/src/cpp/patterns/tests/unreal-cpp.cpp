@@ -77,3 +77,10 @@ void AMyActor::BeginPlay()
     // ok: unreal/cpp-tick-synchronous-load
     UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("Mesh"));
 }
+
+void ALayout::Tick(float dt) {
+    // ruleid: unreal/cpp-tick-synchronous-load
+    LoadObject /*gap*/ <UObject> /*gap*/ (nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    LoadObject<A, B>(nullptr, path);
+}

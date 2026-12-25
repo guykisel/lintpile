@@ -58,3 +58,8 @@ function defaults(logger = console) {
   // ruleid: smells/js-console-log
   console.log("global");
 }
+
+// ruleid: smells/js-console-log
+console.log /*gap*/ ?.(value);
+// ok: smells/js-console-log
+console.log`tag`;

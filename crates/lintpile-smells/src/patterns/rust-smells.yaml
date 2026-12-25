@@ -4,7 +4,11 @@ language: Rust
 severity: warning
 message: Avoid leaving `dbg!()` debug macros in committed code
 rule:
-  pattern: dbg!($$$EXPR)
+  kind: macro_invocation
+  has:
+    field: macro
+    kind: identifier
+    regex: '^dbg$'
 lintpile:
   triggers: ["dbg"]
   tags: [ai-smells, rust, debug]
@@ -16,7 +20,11 @@ language: Rust
 severity: warning
 message: Unfinished `todo!()` stub left in code
 rule:
-  pattern: todo!($$$ARGS)
+  kind: macro_invocation
+  has:
+    field: macro
+    kind: identifier
+    regex: '^todo$'
 lintpile:
   triggers: ["todo"]
   tags: [ai-smells, rust, completeness]
@@ -31,7 +39,11 @@ language: Rust
 severity: warning
 message: Unfinished `unimplemented!()` stub left in code
 rule:
-  pattern: unimplemented!($$$ARGS)
+  kind: macro_invocation
+  has:
+    field: macro
+    kind: identifier
+    regex: '^unimplemented$'
 lintpile:
   triggers: ["unimplemented"]
   tags: [ai-smells, rust, completeness]
