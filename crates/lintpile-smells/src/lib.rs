@@ -2,7 +2,9 @@
 
 mod audit;
 mod godot;
+mod state_keys;
 pub use godot::GodotLinter;
+pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
 pub mod structural;

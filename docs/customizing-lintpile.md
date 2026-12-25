@@ -42,9 +42,29 @@ A game can commit its own YAML rules and point `lintpile.toml` at them:
 rule_dirs = ["rules", "dialogue-rules"]
 ```
 
-This loads patterns for supported languages. It does not install a parser or join facts across files. For example, distinguishing a misspelled quest flag from one supplied by a save file requires knowing where flags come from. Distinguishing a copied choice condition from an intentionally shared prerequisite requires understanding the dialogue branches.
+This loads patterns for supported languages. It does not install a parser or join facts across files.
 
-For those checks, use a [downstream native pack](#private-native-pack-or-upstream-contribution). Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
+### Cross-file state keys
+
+If your project reads and writes the same state through named functions, configure those calls directly in `lintpile.toml`. For example, `quest.py` calls `set_flag("harbor_repaired", True)` but `dialogue.js` tests `has_flag("harbour_repaired")`.
+
+```toml
+[linters.state_keys.quest]
+sources = ["quest.py", "dialogue.js"]
+writers = ["set_flag", "clear_flag"]
+readers = ["has_flag"]
+external_keys = ["imported_save"]
+```
+
+Run `lintpile check --shadow --format json`. Expect one `state-keys/possible-typo` warning on the read with a related location at the write. Correct the spelling or add an exact writer and rerun: the warning should disappear. Use `external_keys` only for real outside providers, such as save migrations. Add another table (for example `linters.state_keys.badges`) for an independent namespace. No project code runs. Both the standard CLI and `lintpile-smells` support this with the YAML pack enabled.
+
+- **Contract:** Give the complete set of project-relative `.py` and `.js` paths using `/`, not globs. Use ASCII identifiers for namespaces and functions. Reserve those bare function names for this API. Only the first positional argument of a direct call counts. Methods, aliases and shadowed bindings are not resolved. Do not rely on this check if those can supply keys.
+- **Evidence:** Keys are case-sensitive plain quoted strings of 8–64 ASCII letters, digits, spaces or `_:-.`. The rule suggests one unique written spelling differing by an interior letter insertion/deletion or adjacent letter swap. It never renames keys or proves a branch unreachable.
+- **Abstentions:** A missing, excluded, unreadable, oversized or malformed source, or a configured writer with a computed or escaped key, prevents a finding for that namespace. A computed read is ignored. A quiet scan does not prove that every key resolves. See [paired tests](../crates/lintpile-cli/tests/regression/state_keys.rs).
+
+### Custom grammars and branch semantics
+
+For a bespoke dialogue format or checks that depend on branch behavior, use a [downstream native pack](#private-native-pack-or-upstream-contribution). Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
 
 ### Example of downstream presentation
 
