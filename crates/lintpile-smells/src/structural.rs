@@ -316,8 +316,8 @@ fn check_node(
     }
 
     let mut names = BTreeMap::new();
-    for child in node.children() {
-        if let Some((name, span)) = function_name(&child) {
+    for function in node.children().filter_map(direct_function) {
+        if let Some((name, span)) = function_name(&function) {
             names.entry(name).or_insert(span);
         }
     }
@@ -326,10 +326,20 @@ fn check_node(
     }
 }
 
-fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
-    if !is_function_node(&node.kind()) {
-        return None;
+// Python wraps a decorated declaration once, even for stacked decorators.
+// Follow only its definition field: descendants can belong to another scope.
+fn direct_function<'a>(
+    node: Node<'a, StrDoc<SupportLang>>,
+) -> Option<Node<'a, StrDoc<SupportLang>>> {
+    let kind = node.kind();
+    if kind == "decorated_definition" && matches!(node.lang(), SupportLang::Python) {
+        let definition = node.field("definition")?;
+        return is_function_node(&definition.kind()).then_some(definition);
     }
+    is_function_node(&kind).then_some(node)
+}
+
+fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
     let name = node.field("name")?;
     let text = name.text();
     if !(8..=64).contains(&text.len())
@@ -471,18 +481,13 @@ fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
 fn count_direct_methods(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     let mut count = 0usize;
     for child in node.children() {
-        let k = child.kind();
-        if is_function_node(&k) {
-            count += 1;
-        } else if matches!(
-            k.as_ref(),
+        if matches!(
+            child.kind().as_ref(),
             "declaration_list" | "class_body" | "field_declaration_list" | "block"
         ) {
-            for member in child.children() {
-                if is_function_node(&member.kind()) {
-                    count += 1;
-                }
-            }
+            count += child.children().filter_map(direct_function).count();
+        } else if direct_function(child).is_some() {
+            count += 1;
         }
     }
     count
@@ -647,5 +652,71 @@ mod complexity_tests {
     fn long_comparison_chain_does_not_recount_a_nested_conjunction() {
         let source = format!("bool f() {{ return (a && b){}; }}", " == c".repeat(4096));
         assert_eq!(score(SupportLang::Cpp, &source), 1);
+    }
+}
+
+#[cfg(test)]
+mod declaration_tests {
+    use super::*;
+    use ast_grep_language::LanguageExt;
+
+    fn check(source: &str) -> Vec<Diagnostic> {
+        let ctx = FileContext::from_bytes(
+            "game.py".into(),
+            "game.py".into(),
+            source.as_bytes().to_vec(),
+        );
+        let cfg = StructuralSmellsConfig {
+            max_class_methods: 1,
+            ..Default::default()
+        };
+        let mut hits = Vec::new();
+        check_cst_smells(&ctx, &SupportLang::Python.ast_grep(source), &cfg, &mut hits);
+        hits
+    }
+
+    #[test]
+    fn decorators_preserve_direct_methods_and_sibling_name_anchors() {
+        for decorators in ["", "@staticmethod\n", "@custom(1)\n@staticmethod\n"] {
+            let functions =
+                format!("def render_mesh(): pass\n{decorators}async def rendder_mesh(): pass\n");
+            let class = format!(
+                "@custom\nclass Renderer:\n    {}",
+                functions.trim_end().replace('\n', "\n    ")
+            );
+            for (source, is_class) in [(functions, false), (class, true)] {
+                let hits = check(&source);
+                let mut iter = hits.iter();
+                if is_class {
+                    let class = iter.next().unwrap();
+                    assert_eq!(class.rule_id, RULE_GOD_CLASS);
+                    assert!(class.message.contains("declares 2 methods"));
+                    assert_eq!(
+                        class.location.span.unwrap().start,
+                        source.find("class Renderer").unwrap()
+                    );
+                }
+                let names = iter.next().unwrap();
+                assert_eq!(names.rule_id, RULE_SIMILAR_NAMES);
+                let span = |name: &str| {
+                    let start = source.find(name).unwrap();
+                    Some(Span::new(start, start + name.len()))
+                };
+                assert_eq!(names.location.span, span("rendder_mesh"));
+                assert_eq!(names.related.len(), 1);
+                assert_eq!(names.related[0].location.span, span("render_mesh"));
+                assert!(iter.next().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn decorated_nested_declarations_are_not_siblings() {
+        for source in [
+            "class Renderer:\n    def render_mesh(self): pass\n    @custom\n    class Inner:\n        @custom\n        def rendder_mesh(): pass\n",
+            "class Renderer:\n    @custom\n    def render_mesh(self):\n        @custom\n        def rendder_mesh(): pass\n",
+        ] {
+            assert!(check(source).is_empty(), "{source}");
+        }
     }
 }
