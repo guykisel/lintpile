@@ -816,8 +816,8 @@ fn discover_walk_target(
 mod tests {
     use tempfile::tempdir;
     use vetkit_files::FilesLinter;
+    use vetkit_smells::SmellsLinter;
     use vetkit_vcs::FsProvider;
-    use vetkit_yaml::YamlRuleLinter;
 
     use super::*;
 
@@ -891,7 +891,7 @@ vetkit:
 ";
         let engine = Engine::new(vec![
             Box::new(FilesLinter::new()),
-            Box::new(YamlRuleLinter::from_yaml_str(yaml).unwrap()),
+            Box::new(SmellsLinter::from_yaml_str(yaml).unwrap()),
         ]);
         let vcs = FsProvider::new(root.clone());
         let cfg = VetkitConfig::default();
@@ -919,7 +919,7 @@ vetkit:
 
         // Metamorphic post-fix parse validity: fixed Rust file must remain syntactically valid!
         assert_eq!(
-            vetkit_yaml::file_has_syntax_errors(Utf8Path::new("demo.rs"), &after),
+            vetkit_smells::file_has_syntax_errors(Utf8Path::new("demo.rs"), &after),
             Some(false)
         );
 
@@ -952,7 +952,7 @@ message: Tautological assert
 rule:
   pattern: assert_eq!($X, $X)
 ";
-        let linter = YamlRuleLinter::from_yaml_str(yaml).unwrap();
+        let linter = SmellsLinter::from_yaml_str(yaml).unwrap();
         let cfg = VetkitConfig::default();
         let lf = FileContext::from_bytes(
             Utf8PathBuf::from("t.rs"),

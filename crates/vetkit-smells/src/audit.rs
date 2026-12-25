@@ -1,6 +1,6 @@
 use super::{
     detect_ast_lang, run_single_yaml_rule, CompiledYamlRule, FileContext, LanguageExt,
-    VetkitConfig, YamlRuleLinter,
+    SmellsLinter, VetkitConfig,
 };
 use serde_yaml::Value;
 use std::collections::BTreeSet;
@@ -43,7 +43,7 @@ pub(super) fn inspect(
             }
             let result = serde_yaml::to_string(&variant)
                 .ok()
-                .and_then(|yaml| YamlRuleLinter::from_yaml_str(&yaml).ok());
+                .and_then(|yaml| SmellsLinter::from_yaml_str(&yaml).ok());
             let Some(other) = result.as_ref().and_then(|l| l.rules.first()) else {
                 info.warnings.push((
                     "branch-invalid",

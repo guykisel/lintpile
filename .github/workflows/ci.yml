@@ -37,16 +37,16 @@ jobs:
         run: |
           cargo check --locked -p vetkit-files --features standalone --bin vetkit-files
           cargo check --locked -p vetkit-arch --features standalone --bin vetkit-arch
-          cargo check --locked -p vetkit-yaml --features standalone --bin vetkit-smells
+          cargo check --locked -p vetkit-smells --features standalone --bin vetkit-smells
           cargo check --locked -p vetkit-unreal --features standalone --bin vetkit-unreal
       - name: Reduced CLI build
         run: cargo check --locked -p vetkit-cli --no-default-features --features "files,arch"
       - name: Inline rule fixture tests
-        run: cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-yaml/rules crates/vetkit-unreal/rules crates/vetkit-cli/rules
+        run: cargo run --quiet --locked -p vetkit-cli -- test-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules
       - name: Rule quality probes
         run: python experiments/rule_quality.py
       - name: Audit rule definitions and fixtures
-        run: cargo run --quiet --locked -p vetkit-cli -- lint-rules crates/vetkit-yaml/rules crates/vetkit-unreal/rules crates/vetkit-cli/rules
+        run: cargo run --quiet --locked -p vetkit-cli -- lint-rules crates/vetkit-smells/src/patterns crates/vetkit-unreal/src/cpp/patterns crates/vetkit-cli/rules
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"

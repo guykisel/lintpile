@@ -6,8 +6,8 @@ Design proposal and local verification, 2026-12-23. The design goal is a useful 
 
 | Need | Current path | Limitation |
 |---|---|---|
-| Private syntax rules | [YAML loader](../crates/vetkit-yaml/src/lib.rs) combines built-ins with ordered local directories. | Uses the supported parser languages. Missing directories are skipped. |
-| Unreal fork | [Reflection aliases](../crates/vetkit-core/src/config.rs) are consumed by the [Unreal C++ checker](../crates/vetkit-unreal/src/cpp.rs). | Only the modeled macros are configurable. Aliases do not describe arbitrary fork behavior. |
+| Private syntax rules | [YAML loader](../crates/vetkit-smells/src/lib.rs) combines built-ins with ordered local directories. | Uses the supported parser languages. Missing directories are skipped. |
+| Unreal fork | [Reflection aliases](../crates/vetkit-core/src/config.rs) are consumed by the [Unreal C++ checker](../crates/vetkit-unreal/src/cpp/mod.rs). | Only the modeled macros are configurable. Aliases do not describe arbitrary fork behavior. |
 | In-house engine | Implement [Linter](../crates/vetkit-core/src/rule.rs) in a private Rust crate. A small downstream binary can register it alongside built-ins through [run_app](../crates/vetkit-app/src/lib.rs). | Requires a custom build. Pin a workspace revision and check [packaging status](vendoring-and-distribution.md) before relying on registry releases. |
 | Custom VCS | [Engine::run](../crates/vetkit-engine/src/lib.rs) accepts a [VcsProvider](../crates/vetkit-vcs/src/lib.rs). | The provider kind and CLI choices are closed enums. Providers advertise staged input capabilities separately. A downstream adapter can supply a [complete proposed submission](vcs-inputs.md#offline-manifests) to the engine. |
 | Custom presentation | Transform JSON, agent JSON or SARIF in a downstream tool. A custom host can consume the engine result directly. | [Report dispatch](../crates/vetkit-output/src/lib.rs) uses a fixed list. See the [agent v2 migration](../README.md#source-coverage-and-ci). |

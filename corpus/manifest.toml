@@ -7,7 +7,7 @@ cache_dir = "${HOME}/.vetkit-corpus"
 name = "vetkit-self"
 kind = "local"
 path = "."
-exclude = ["crates/*/rules/**/tests/**"]
+exclude = ["crates/vetkit-cli/rules/**/tests/**", "crates/*/src/**/patterns/tests/**"]
 
 # Fast, well-structured Rust OSS repo for regression & performance checks
 [[targets]]

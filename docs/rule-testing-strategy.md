@@ -29,7 +29,7 @@ The permanent fixtures now catch all four mutations. Each probe first verifies t
 
 ### Does the rule belong in YAML or Rust?
 
-The original [Unreal path check](../crates/vetkit-unreal/src/cpp.rs) searched a line for a loader name and a literal. The experimental YAML matcher binds the second argument of one LoadObject template call to a TEXT string literal. Expected behavior was specified by the argument passed to the loader.
+The original [Unreal path check](../crates/vetkit-unreal/src/cpp/mod.rs) searched a line for a loader name and a literal. The experimental YAML matcher binds the second argument of one LoadObject template call to a TEXT string literal. Expected behavior was specified by the argument passed to the loader.
 
 | Input | Expected | Native line check | YAML probe |
 |---|---|---|---|
@@ -53,7 +53,7 @@ The probe traces twenty synthetic Rust files. Nineteen have neither macro. One c
 | smells/rust-dbg-macro | 20 | 1 |
 | smells/rust-todo-macro | 20 | 1 |
 
-The trace counts calls to the [per-rule evaluator](../crates/vetkit-yaml/src/lib.rs). Measure elapsed time separately.
+The trace counts calls to the [per-rule evaluator](../crates/vetkit-smells/src/lib.rs). Measure elapsed time separately.
 
 ### Local release comparison
 

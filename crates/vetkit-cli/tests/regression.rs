@@ -884,3 +884,33 @@ fn python_self_comparison_is_advisory_even_for_a_named_nan() {
     assert_eq!(findings[0]["confidence"], "medium");
     assert!(findings[0]["fix"].is_null());
 }
+
+#[cfg(feature = "yaml")]
+#[test]
+fn unreal_placeholder_is_one_smell_only_in_unreal_projects() {
+    let dir = project();
+    let root = dir.path();
+    let source = "void example() { unimplemented(); }\n";
+    fs::write(root.join("case.cpp"), source).unwrap();
+    for (targets, expected) in [
+        ("", 0),
+        ("unreal = '4.27'", 1),
+        ("unreal = '5.5'", 1),
+        ("unity = '2022.3'", 0),
+    ] {
+        fs::write(root.join("vetkit.toml"), format!("[targets]\n{targets}\n")).unwrap();
+        let report = run(
+            root,
+            &["check", "case.cpp", "--format", "agent", "--shadow"],
+            0,
+        );
+        let report: Value = serde_json::from_str(&report).unwrap();
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), expected, "{targets}");
+        if expected == 1 {
+            assert_eq!(findings[0]["rule_id"], "smells/unreal-unimplemented-macro");
+            assert_eq!(findings[0]["category"], "smell");
+            assert_eq!(findings[0]["line"], 1);
+        }
+    }
+}

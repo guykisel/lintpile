@@ -82,10 +82,10 @@ def manifests():
     print("unchanged")
     compare(inputs, cache)
     path = "crates/vetkit-arch/Cargo.toml"
-    inputs[path] = inputs[path].replace(b"vetkit-core", b"vetkit-yaml")
+    inputs[path] = inputs[path].replace(b"vetkit-core", b"vetkit-smells")
     edited = graph(inputs)
     if edges - edited != {("vetkit-arch", "vetkit-core")} or edited - edges != {
-        ("vetkit-arch", "vetkit-yaml")
+        ("vetkit-arch", "vetkit-smells")
     }:
         raise ValueError("expected exactly one replaced edge")
     print("one edit")

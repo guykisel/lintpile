@@ -66,7 +66,7 @@ Embedded YAML packs require no companion directory. Configured local rules can o
 ```powershell
 mise exec -- cargo build --locked --release -p vetkit-files --features standalone --bin vetkit-files
 mise exec -- cargo build --locked --release -p vetkit-arch --features standalone --bin vetkit-arch
-mise exec -- cargo build --locked --release -p vetkit-yaml --features standalone --bin vetkit-smells
+mise exec -- cargo build --locked --release -p vetkit-smells --features standalone --bin vetkit-smells
 mise exec -- cargo build --locked --release -p vetkit-unreal --features standalone --bin vetkit-unreal
 ```
 
@@ -82,4 +82,4 @@ See [Cargo vendoring](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html
 
 ## Registry status
 
-Internal workspace dependencies declare versions and inherit the `MIT OR Apache-2.0` license identifier. Publication still needs registry availability in dependency order, verification of notices in each archive and checks of the packaged sources. The [smells](../crates/vetkit-yaml/rules) and [Unreal patterns](../crates/vetkit-unreal/rules) ship in separate packages. Review `mise exec -- cargo package --list -p vetkit-yaml -p vetkit-unreal-rules` and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).
+Internal workspace dependencies declare versions and inherit the `MIT OR Apache-2.0` license identifier. Publication still needs registry availability in dependency order, verification of notices in each archive and checks of the packaged sources. The [smells](../crates/vetkit-smells/src/patterns) and [Unreal patterns](../crates/vetkit-unreal/src/cpp/patterns) ship in separate packages. Review `mise exec -- cargo package --list -p vetkit-smells -p vetkit-unreal-patterns` and verify extracted archives before announcing registry support. Track this separately from binary builds in the [roadmap](roadmap.md).

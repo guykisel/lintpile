@@ -1,4 +1,4 @@
-# Declarative YAML rules for C++ and Unreal Engine C++.
+# Declarative YAML rules for C++.
 # Pure structural AST matching — no brittle regexes.
 id: smells/cpp-empty-catch
 language: Cpp
@@ -16,18 +16,6 @@ vetkit:
     steps:
       - Handle the failure or rethrow with `throw;`.
       - "If intentionally ignored, add an inline `// vetkit-ignore[smells/cpp-empty-catch]: <reason>` comment."
----
-id: smells/unreal-unimplemented-macro
-language: Cpp
-severity: warning
-message: Unfinished Unreal `unimplemented()` macro stub left in code
-rule:
-  pattern: unimplemented()
-vetkit:
-  triggers: ["unimplemented"]
-  tags: [ai-smells, cpp, unreal, completeness]
-  hint:
-    message: Implement the method body or return an explicit error instead of triggering `unimplemented()` at runtime.
 ---
 id: smells/cpp-tautological-assert
 language: Cpp

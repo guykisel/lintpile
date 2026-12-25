@@ -15,7 +15,7 @@ Prefer diagnostics that can name a specific second edit or demonstrate a broken 
 
 Prioritize closed contracts and dropped data. Mistakes in save formats can persist across releases. Frequency is unknown. Repeated parameter groups and broad collections probably generate more candidates, with lower confidence in a useful change. Replay real bug-fix histories alongside intentionally unchanged lookalikes. Count erroneous alerts and missed known defects separately.
 
-The [current structural rule](../crates/vetkit-yaml/src/structural.rs) counts distinct string comparisons. Its [test](../crates/vetkit-yaml/src/lib.rs) uses four states. Counting states cannot prove one is absent. Use separate facts for declarations, consumers and target versions. A local tool can check a known pair without indexing every substring in the repo.
+The [current structural rule](../crates/vetkit-smells/src/structural.rs) counts distinct string comparisons. Its [test](../crates/vetkit-smells/src/lib.rs) uses four states. Counting states cannot prove one is absent. Use separate facts for declarations, consumers and target versions. A local tool can check a known pair without indexing every substring in the repo.
 
 ### When a dictionary is acting as a record
 
@@ -35,7 +35,7 @@ With two names and one path, Python 3.12.9 retained only the first pair by defau
 
 **Recommendation.** Keep ordinary lint independent of a persistent text index. Search existing symbols, call sites and approved helpers first. Batch known literal queries during the existing file pass. For repeated interactive work, reuse the editor's project index where available or keep a compact symbol inventory in the session. Consider an optional persistent provider after measuring the actual cost of loading and refreshing large projects.
 
-A trigram narrows literal candidates. It cannot by itself connect “find the asset sidecar” to a helper named meta_path, resolve visibility, or establish semantic equivalence. A [clone fingerprint](../crates/vetkit-yaml/src/clones.rs) serves a separate purpose. The [engine](../crates/vetkit-engine/src/lib.rs) already reads bytes before cache lookup. Using [cached diagnostics](../crates/vetkit-engine/src/cache.rs) as an authoritative symbol inventory would miss relationships and stale edits.
+A trigram narrows literal candidates. It cannot by itself connect “find the asset sidecar” to a helper named meta_path, resolve visibility, or establish semantic equivalence. A [clone fingerprint](../crates/vetkit-smells/src/clones.rs) serves a separate purpose. The [engine](../crates/vetkit-engine/src/lib.rs) already reads bytes before cache lookup. Using [cached diagnostics](../crates/vetkit-engine/src/cache.rs) as an authoritative symbol inventory would miss relationships and stale edits.
 
 ### What belongs in Vetkit versus Zoekt?
 

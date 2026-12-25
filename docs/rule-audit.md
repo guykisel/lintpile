@@ -41,9 +41,9 @@ See the [rule portfolio review](rule-portfolio.md) for measured counterexamples,
 
 ### Does an assertion protect the branch?
 
-At `3627528` on Windows, the second alternative of [`smells/ts-tautological-assert`](../crates/vetkit-yaml/rules/ai-smells/ts-smells.yaml) matched `expect(res).toEqual(res)` on [line 42](../crates/vetkit-yaml/rules/ai-smells/tests/ts-smells.ts#L42). The `ruleid` label on line 41 made that match a test requirement.
+At `3627528` on Windows, the second alternative of [`smells/ts-tautological-assert`](../crates/vetkit-smells/src/patterns/ts-smells.yaml) matched `expect(res).toEqual(res)` on [line 42](../crates/vetkit-smells/src/patterns/tests/ts-smells.ts#L42). The `ruleid` label on line 41 made that match a test requirement.
 
-To reproduce, copy `vetkit.toml` and `crates/vetkit-yaml/rules` into a fresh directory for each row, preserving their relative paths. Blank the indicated lines in both `ts-smells.ts` and `ts-smells.unchanged.ts` to preserve line numbers and golden file agreement. From each copy, run `vetkit lint-rules crates/vetkit-yaml/rules --format json` and `vetkit test-rules crates/vetkit-yaml/rules`. Then remove only `- pattern: expect($X).toEqual($X)` from the copied `ts-smells.yaml` and rerun `test-rules`.
+To reproduce, copy `vetkit.toml` and `crates/vetkit-smells/src/patterns` into a fresh directory for each row, preserving their relative paths. Blank the indicated lines in both `ts-smells.ts` and `ts-smells.unchanged.ts` to preserve line numbers and golden file agreement. From each copy, run `vetkit lint-rules crates/vetkit-smells/src/patterns --format json` and `vetkit test-rules crates/vetkit-smells/src/patterns`. Then remove only `- pattern: expect($X).toEqual($X)` from the copied `ts-smells.yaml` and rerun `test-rules`.
 
 | Lines blanked | Audit of the intact rule at `3627528` | Tests before deletion | Tests after deletion |
 | --- | --- | --- | --- |
@@ -83,13 +83,13 @@ trace()
 other()
 ```
 
-The [fixture runner](../crates/vetkit-engine/src/rule_tests.rs) passed both assertions. The [prefilter](../crates/vetkit-yaml/src/lib.rs) searches the entire file, including comments. A separate file containing only the call yielded zero findings. Removing only the trigger restriction restored one demo/debug finding at line 1. All three invocations exited 0 under the sample policy.
+The [fixture runner](../crates/vetkit-engine/src/rule_tests.rs) passed both assertions. The [prefilter](../crates/vetkit-smells/src/lib.rs) searches the entire file, including comments. A separate file containing only the call yielded zero findings. Removing only the trigger restriction restored one demo/debug finding at line 1. All three invocations exited 0 under the sample policy.
 
 The updated `test-rules` rejects this example at line 2. It masks directive text in a copy while preserving byte offsets and line endings. It compares complete YAML diagnostics with and without literal triggers under the same path, language and target gates. Normal assertions and golden checks still use the original. Another unrelated line can supply a trigger, so isolate tricky positives. Retain independent expected results because both modes can agree on the wrong answer.
 
 ### Identical syntax can evaluate differently
 
-Before the operand constraint, the [Python assertion rule](../crates/vetkit-yaml/rules/ai-smells/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. The rule now limits repeated captures to names and simple literals, excluding interpolated strings. It reports the syntax at medium confidence, not a guarantee that equality holds. This also applies to `assert True` because confidence belongs to the whole rule. No rewrite is offered.
+Before the operand constraint, the [Python assertion rule](../crates/vetkit-smells/src/patterns/python-smells.yaml) reported one high-confidence finding at line 1 for each of `assert n == n` and `assert next(it) == next(it)`. It stayed quiet for `assert n == m`. These were separate one-line files in one check. Successive iterator reads can return different values. Even a simple self-comparison can be intentional for NaN. The rule now limits repeated captures to names and simple literals, excluding interpolated strings. It reports the syntax at medium confidence, not a guarantee that equality holds. This also applies to `assert True` because confidence belongs to the whole rule. No rewrite is offered.
 
 The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_EQ`, C# `Assert.Equal` and TypeScript `toEqual`. Rust `assert_eq!` matched the repeated name but not the repeated call. Track those different matchers separately in [#194](https://github.com/guykisel/vetkit/issues/194).
 

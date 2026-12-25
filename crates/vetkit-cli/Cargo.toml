@@ -14,7 +14,7 @@ workspace = true
 [features]
 default = ["files", "yaml", "arch", "unreal"]
 files = ["dep:vetkit-files"]
-yaml = ["dep:vetkit-yaml"]
+yaml = ["dep:vetkit-smells"]
 arch = ["dep:vetkit-arch"]
 unreal = ["dep:vetkit-unreal"]
 
@@ -24,7 +24,7 @@ vetkit-arch = { workspace = true, optional = true }
 vetkit-core.workspace = true
 vetkit-files = { workspace = true, optional = true }
 vetkit-unreal = { workspace = true, optional = true }
-vetkit-yaml = { workspace = true, optional = true }
+vetkit-smells = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
