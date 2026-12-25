@@ -115,6 +115,10 @@ run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats"
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
 run = "cargo run --quiet --locked -p lintpile-cli -- corpus --only lintpile-self --only unreal-lyra --only unreal-lyra-source --only unreal-lyra-ue6"
 
+[tasks.evaluate-corpus]
+description = "Audit a pinned clean checkout with trusted release binaries; see docs/corpus-evaluation.md"
+run = "python -B scripts/evaluate_corpus.py"
+
 [tasks.scan-repo]
 description = "Sync and check a GitHub owner/repo or HTTPS Git URL"
 run = "python -B scripts/scan_repo.py"
