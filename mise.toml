@@ -115,6 +115,10 @@ run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats"
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
 run = "cargo run --quiet --locked -p lintpile-cli -- corpus --only lintpile-self --only unreal-lyra --only unreal-lyra-source --only unreal-lyra-ue6"
 
+[tasks.corpus-upstream]
+description = "Scan cached Cargo dependency sources separately from project checks"
+run = ["cargo build --quiet --locked -p lintpile-cli", "python -B scripts/upstream_corpus.py"]
+
 [tasks.corpus-linters]
 description = "Evaluate pinned Pylint and Ruff checkouts and debugger fixtures (docs/linter-corpus.md)"
 run = "python -B scripts/linter_corpus.py"
