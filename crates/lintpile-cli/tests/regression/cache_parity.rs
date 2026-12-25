@@ -101,3 +101,33 @@ fn check_labels(diagnostics: &Value, labels: &[(&str, &str)], context: &str) {
         }
     }
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn unreal_assertion_layout_survives_discovery_and_cache() {
+    let dir = super::project();
+    let root = dir.path();
+    let file = root.join("case.cpp");
+    let source = "void f() {\n    checkSlow /* gap */ (\n        ++Count > 0);\n}\n";
+    fs::write(&file, source).unwrap();
+    let check = || {
+        let report = super::run(
+            root,
+            &["check", "case.cpp", "--format", "json", "--shadow"],
+            0,
+        );
+        let parsed: Value = serde_json::from_str(&report).unwrap();
+        parsed["diagnostics"].as_array().unwrap().to_owned()
+    };
+    assert_eq!(check(), Vec::<Value>::new());
+    fs::write(root.join("Game.uproject"), r#"{"EngineAssociation":"5.5"}"#).unwrap();
+    let hits = check();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["rule_id"], "unreal/cpp-check-side-effect");
+    assert_eq!(
+        hits[0]["location"]["line_col"],
+        serde_json::json!({"line":3,"column":9})
+    );
+    assert_eq!(hits, check());
+    assert_eq!(fs::read(file).unwrap(), source.as_bytes());
+}
