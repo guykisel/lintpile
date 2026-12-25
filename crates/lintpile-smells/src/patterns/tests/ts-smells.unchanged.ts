@@ -87,3 +87,12 @@ function defaults(logger = console) {
   // ruleid: smells/ts-console-log
   console.log("global");
 }
+
+// ruleid: smells/ts-console-log
+console.log /*gap*/ <string>(value);
+// ok: smells/ts-console-log
+console.log`tag`;
+// ruleid: smells/ts-tautological-assert
+expect<number>(n).toEqual /*gap*/ (n);
+// ok: smells/ts-tautological-assert
+expect(n).toBe /*gap*/ (n, extra);

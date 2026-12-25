@@ -389,16 +389,19 @@ fn xml_error_span(text: &str, pos: roxmltree::TextPos) -> Span {
     // lintpile-ignore-next-line[project/physical-line-syntax]: Translate an XML parser row and column into a byte span.
     for (current_line, raw_line) in (1u32..).zip(text.split_inclusive('\n')) {
         if current_line == pos.row {
-            let col_bytes = raw_line
+            let Some((column, ch)) = raw_line
                 .char_indices()
                 .nth(pos.col.saturating_sub(1) as usize)
-                .map_or(0, |(i, _)| i);
-            let start = (offset + col_bytes).min(text.len());
-            return Span::new(start, (start + 1).min(text.len()));
+            else {
+                let end = offset + raw_line.len();
+                return Span::new(end, end);
+            };
+            let start = offset + column;
+            return Span::new(start, start + ch.len_utf8());
         }
         offset += raw_line.len();
     }
-    Span::new(0, 0)
+    Span::new(text.len(), text.len())
 }
 
 #[cfg(test)]
@@ -511,6 +514,14 @@ mod tests {
         assert!(ids.contains(&RULE_BG_CYCLE), "ids={ids:?}");
         assert!(ids.contains(&RULE_BG_DUPLICATE_NODE), "ids={ids:?}");
         assert!(ids.contains(&RULE_BG_UNDEFINED_REF), "ids={ids:?}");
+    }
+
+    #[test]
+    fn xml_error_at_eof_stays_at_eof() {
+        for (text, row, col) in [("é", 1, 2), ("é\n", 2, 1), ("", 1, 1)] {
+            let span = xml_error_span(text, roxmltree::TextPos { row, col });
+            assert_eq!(span, Span::new(text.len(), text.len()));
+        }
     }
 
     #[test]

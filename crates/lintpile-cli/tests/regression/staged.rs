@@ -121,3 +121,63 @@ fn staged_policy_and_extends_ignore_checkout_edits_and_preserve_index() {
     assert_eq!(fs::read_to_string(parent).unwrap(), excluded);
     assert_eq!(fs::read(index).unwrap(), before);
 }
+
+#[test]
+fn staged_gitlinks_cannot_be_hidden_by_diff_preferences() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let child = root.join("Tools");
+    fs::create_dir(&child).unwrap();
+    let tools = init_git(&child);
+    let commit = [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "snapshot",
+    ];
+    tools(&commit);
+    fs::write(
+        root.join(".gitmodules"),
+        "[submodule \"Tools\"]\npath = Tools\nurl = ../Tools\n",
+    )
+    .unwrap();
+    git(&["config", "diff.ignoreSubmodules", "all"]);
+    git(&["add", "lintpile.toml", ".gitmodules", "Tools"]);
+    let rejects_link = || {
+        let result = super::command(root)
+            .args(["check", "--staged"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&result.stderr)
+            .contains("unsupported staged file mode 160000 for Tools"));
+    };
+    rejects_link();
+    git(&commit);
+
+    // A dirty checkout alone must not change the proposed commit.
+    fs::write(child.join("dirty.py"), "breakpoint()\n").unwrap();
+    let check = ["check", "--staged", "--format", "json"];
+    let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
+    assert_eq!(report["metrics"]["files_scanned"], 0);
+    tools(&["add", "dirty.py"]);
+    tools(&commit);
+    git(&["add", "Tools"]);
+    rejects_link();
+    git(&["config", "--unset", "diff.ignoreSubmodules"]);
+    git(&["config", "submodule.Tools.ignore", "all"]);
+    fs::write(root.join("regular.py"), "pass\n").unwrap();
+    git(&["add", "regular.py"]);
+    rejects_link();
+
+    git(&["update-index", "--force-remove", "Tools"]);
+    let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
+    assert_eq!(report["metrics"]["files_scanned"], 1);
+}

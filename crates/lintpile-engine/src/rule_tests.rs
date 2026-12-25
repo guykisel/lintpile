@@ -155,7 +155,7 @@ fn run_single_fixture(
 
     let effective_cfg = apply_fixture_targets(config, &text);
     let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes);
-    let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg);
+    let actual_by_line = collect_actual_rules_by_line(&ctx, linters, &effective_cfg, report);
     verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
 
     verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
@@ -256,14 +256,34 @@ fn apply_fixture_targets(base: &LintpileConfig, text: &str) -> LintpileConfig {
     cfg
 }
 
+fn invalid_text_span(
+    ctx: &FileContext,
+    location: &lintpile_core::Location,
+) -> Option<lintpile_core::Span> {
+    let text = ctx.text()?;
+    let span = location.span?;
+    (location.path == ctx.rel_path && text.get(span.start..span.end).is_none()).then_some(span)
+}
+
 fn collect_actual_rules_by_line(
     ctx: &FileContext,
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
+    report: &mut RuleTestReport,
 ) -> BTreeMap<usize, BTreeSet<String>> {
     let mut actual_by_line: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     for linter in linters {
         for diag in linter.check_file(ctx, config) {
+            if let Some(span) = invalid_text_span(ctx, &diag.location) {
+                report.failures.push(RuleTestFailure {
+                    fixture: ctx.rel_path.clone(),
+                    line: diag.location.line_col.map(|lc| lc.line),
+                    message: format!(
+                        "{} emitted an invalid UTF-8 byte range {}..{}",
+                        diag.rule_id, span.start, span.end
+                    ),
+                });
+            }
             let line = diag.location.line_col.map_or(1, |lc| lc.line);
             actual_by_line.entry(line).or_default().insert(diag.rule_id);
         }
@@ -471,4 +491,30 @@ fn is_rule_fixture_file(path: &Path) -> bool {
         || ext.eq_ignore_ascii_case("yml")
         || name.contains(".fixed.")
         || name.contains(".unchanged."))
+}
+
+#[test]
+fn fixture_spans_must_slice_their_own_text() {
+    use lintpile_core::{Location, Span};
+    let context = |bytes| FileContext::from_bytes("a.py".into(), "a.py".into(), bytes);
+    let text = context("é".as_bytes().to_vec());
+    let location = |path: &str, a, b| Location::file(path).with_span(Span::new(a, b), None);
+    for (start, end) in [(0, 1), (1, 2), (0, 3)] {
+        assert_eq!(
+            invalid_text_span(&text, &location("a.py", start, end)),
+            Some(Span::new(start, end))
+        );
+    }
+    for loc in [
+        location("a.py", 0, 2),
+        location("a.py", 2, 2),
+        location("b.py", 0, 1),
+        Location::file("a.py"),
+    ] {
+        assert_eq!(invalid_text_span(&text, &loc), None);
+    }
+    assert_eq!(
+        invalid_text_span(&context(vec![0xff]), &location("a.py", 0, 1)),
+        None
+    );
 }

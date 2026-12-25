@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
@@ -155,8 +155,8 @@ pub(crate) fn converge_with_baseline(
     let _span = info_span!("lintpile::autofix_converge", path = %rel_path).entered();
     let cap = max_passes.max(1);
     let mut current = initial_bytes;
-    let mut seen_hashes = HashSet::new();
-    seen_hashes.insert(blake3::hash(&current));
+    let mut seen_hashes = HashMap::from([(blake3::hash(&current), 0)]);
+    let mut trace = PassTrace::default();
 
     let mut result = FileConvergenceResult {
         final_bytes: Vec::new(),
@@ -208,12 +208,10 @@ pub(crate) fn converge_with_baseline(
         result.passes = pass;
         result.edits_applied += applied;
         result.changed = true;
-        if !seen_hashes.insert(blake3::hash(&next)) {
+        trace.record(pass, &plan.rules);
+        if let Some(previous) = seen_hashes.insert(blake3::hash(&next), pass) {
             result.oscillated = true;
-            plan.refuse(
-                FixReason::Oscillation,
-                "Rewrite repeats an earlier file state",
-            );
+            plan.refuse(FixReason::Oscillation, &trace.oscillation(previous));
             break;
         }
         debug!(path = %rel_path, pass, applied, "autofix pass applied edits");
@@ -227,6 +225,51 @@ pub(crate) fn converge_with_baseline(
     }
     result.final_bytes = current;
     result
+}
+
+/// Keep the normal CLI pass window even when a library caller sets a larger cap.
+#[derive(Default)]
+struct PassTrace(VecDeque<(usize, String)>);
+
+impl PassTrace {
+    fn record(&mut self, pass: usize, rules: &[String]) {
+        if self.0.len() == DEFAULT_MAX_FIX_PASSES {
+            self.0.pop_front();
+        }
+        // Keep the refusal readable when a pass selects many project-defined rules.
+        let mut entry = format!("{pass}: ");
+        for (index, rule) in rules.iter().enumerate() {
+            if index > 0 {
+                entry.push_str(", ");
+            }
+            if entry.len() + rule.len() > 256 {
+                entry.push_str("...");
+                break;
+            }
+            entry.push_str(rule);
+        }
+        self.0.push_back((pass, entry));
+    }
+
+    fn oscillation(&self, previous: usize) -> String {
+        let state = if previous == 0 {
+            "initial state".to_owned()
+        } else {
+            format!("state after pass {previous}")
+        };
+        let mut message = format!("Rewrite returns to {state}; selected rules by pass: ");
+        if self.0.front().is_some_and(|(pass, _)| *pass > previous + 1) {
+            message.push_str("...; ");
+        }
+        let entries: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(pass, _)| *pass > previous)
+            .map(|(_, entry)| entry.as_str())
+            .collect();
+        message.push_str(&entries.join("; "));
+        message
+    }
 }
 
 struct PassPlan<'a> {
@@ -301,6 +344,27 @@ fn valid_edit_range(span: lintpile_core::Span, len: usize, text: Option<&str>) -
         && text.is_none_or(|s| s.get(span.start..span.end).is_some())
 }
 
+/// Compare the spliced bytes of a validated, sorted group without copying the file.
+fn preserves_bytes(original: &[u8], group: &[TextEdit]) -> bool {
+    let Some(first) = group.first() else {
+        return true;
+    };
+    let mut remaining = &original[first.span.start..];
+    let mut cursor = first.span.start;
+    for edit in group {
+        let gap = &original[cursor..edit.span.start];
+        let Some(rest) = remaining
+            .strip_prefix(gap)
+            .and_then(|bytes| bytes.strip_prefix(edit.replacement.as_bytes()))
+        else {
+            return false;
+        };
+        remaining = rest;
+        cursor = edit.span.end;
+    }
+    remaining.len() == original.len() - cursor
+}
+
 /// Reject malformed groups. Defer a whole competing fix to the next pass.
 fn select_groups(
     ctx: &FileContext,
@@ -332,6 +396,10 @@ fn select_groups(
                 "Edits within a single fix overlap",
             );
             return None;
+        }
+        // A no-op must not defer a real fix and then end the pass as converged.
+        if preserves_bytes(&ctx.bytes, &group) {
+            continue;
         }
         if group.iter().any(|e| {
             let span = e.span;
@@ -389,6 +457,33 @@ mod proptests {
             span: Span::new(a.min(b), a.max(b)),
             replacement: repl,
         })
+    }
+
+    #[test]
+    fn oscillation_trace_bounds_long_histories_and_rule_lists() {
+        let mut trace = PassTrace::default();
+        for pass in 1..=DEFAULT_MAX_FIX_PASSES + 1 {
+            trace.record(pass, &["demo".into(), "x".repeat(300)]);
+        }
+        let message = trace.oscillation(0);
+        assert!(message.contains("by pass: ...; 2: demo, ..."));
+        assert!(!message.contains("xxx"));
+    }
+
+    #[test]
+    fn only_byte_changing_groups_reserve_spans() {
+        let ctx = FileContext::from_bytes("x".into(), "x".into(), b"abcd".to_vec());
+        let edit = |a, b, text: &str| TextEdit {
+            span: Span::new(a, b),
+            replacement: text.into(),
+        };
+        let real = vec![edit(0, 1, "X")];
+        // Even a deletion and reinsertion can leave the whole group unchanged.
+        let same = vec![edit(0, 1, ""), edit(1, 1, "a")];
+        assert_eq!(select_groups(&ctx, [same, real.clone()]).unwrap(), real);
+        let mixed = vec![edit(0, 1, "a"), edit(3, 4, "Y")];
+        assert_eq!(select_groups(&ctx, [mixed.clone(), real]).unwrap(), mixed);
+        assert!(select_groups(&ctx, [vec![edit(0, 2, "ab"), edit(1, 2, "b")]]).is_none());
     }
 
     #[test]
@@ -489,6 +584,7 @@ mod proptests {
                 DEFAULT_MAX_FIX_PASSES,
             );
             prop_assert!(second.converged);
+            prop_assert_eq!(second.passes, 0);
             prop_assert_eq!(second.edits_applied, 0);
             prop_assert_eq!(second.final_bytes, first.final_bytes);
         }

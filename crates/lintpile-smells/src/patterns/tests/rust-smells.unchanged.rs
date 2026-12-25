@@ -45,3 +45,10 @@ fn contains_value(values: &[u32], needle: u32) {
     // ok: smells/rust-manual-contains
     // values.iter().any(|value| *value == needle)
 }
+
+fn layout() {
+    // ruleid: smells/rust-dbg-macro
+    dbg! /*gap*/ [value];
+    // ok: smells/rust-dbg-macro
+    other::dbg! /*gap*/ (value);
+}

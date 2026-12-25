@@ -51,9 +51,22 @@ language: Cpp
 severity: warning
 message: Synchronous `LoadObject`/`StaticLoadObject` inside `Tick` causes frame hitches
 rule:
-  any:
-    - pattern: StaticLoadObject($$$)
-    - pattern: LoadObject<$T>($$$)
+  kind: call_expression
+  has:
+    field: function
+    any:
+      - kind: identifier
+        regex: '^StaticLoadObject$'
+      - kind: template_function
+        all:
+          - has:
+              field: name
+              regex: '^LoadObject$'
+          - has:
+              field: arguments
+              pattern:
+                context: 'LoadObject<$T>()'
+                selector: template_argument_list
   inside:
     field: body
     kind: function_definition

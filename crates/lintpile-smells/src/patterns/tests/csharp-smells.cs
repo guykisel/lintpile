@@ -86,3 +86,12 @@ public class BuildToolExample {
         Assert.AreEqual(a, b);
     }
 }
+
+class Layouts {
+    void Test() {
+        // ruleid: smells/csharp-tautological-assert
+        Assert.AreEqual /*gap*/ (a, a);
+        // ok: smells/csharp-tautological-assert
+        Assert.AreEqual /*gap*/ (a, a, delta);
+    }
+}
