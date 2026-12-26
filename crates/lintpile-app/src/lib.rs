@@ -22,7 +22,7 @@ use lintpile_engine::{Engine, RunOptions};
 use lintpile_output::render_report;
 use lintpile_telemetry::init_tracing;
 use lintpile_telemetry::Enforcement;
-use lintpile_vcs::{detect_provider, ChangeScope};
+use lintpile_vcs::detect_provider;
 
 /// Metadata describing an umbrella or standalone lintpile CLI binary.
 #[derive(Debug, Clone, Copy)]
@@ -81,11 +81,7 @@ impl RuleOptions {
         }
         for file in &self.rule {
             let path = cwd.join(file);
-            if !path.is_file()
-                || !path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-                })
-            {
+            if !path.is_file() || !lintpile_core::rule_sources::is_yaml(path.as_std_path()) {
                 bail!("--rule: expected an existing .yaml or .yml file: '{file}'");
             }
             yaml.rule_dirs.push(path);
@@ -252,6 +248,10 @@ struct CheckArgs {
     #[command(flatten)]
     scope: SharedScopeArgs,
 
+    /// Check local files opened in one pending Perforce changelist (number or default).
+    #[arg(long, value_name = "N|default", conflicts_with_all = ["changed", "staged", "since", "paths"])]
+    changelist: Option<String>,
+
     /// Output format (`human`, `agent`, `sarif`, `json`, `github`).
     #[arg(short, long)]
     format: Option<CliFormat>,
@@ -374,7 +374,8 @@ where
         }
     };
 
-    match dispatch(cli, &build_linters) {
+    let result = dispatch(cli, &build_linters);
+    match result {
         Ok(code) => code,
         Err(err) => {
             eprintln!("{} error: {err:#}", spec.name);
@@ -716,7 +717,7 @@ where
         vcs,
         engine,
         submission,
-    } = prepare_run_context(cwd, options, &args.scope, build_linters)?;
+    } = prepare_run_context(cwd, options, &args.scope, !args.no_cache, build_linters)?;
 
     let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
     let baseline_root = if args.baseline.is_some() {
@@ -742,8 +743,8 @@ where
 
     let options = RunOptions {
         submission,
+        change_scope: args.scope.change_scope(args.changelist),
         paths: args.scope.paths,
-        change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
         baseline,
         no_cache: args.no_cache,
         record_provenance: args.write_baseline.is_some(),
@@ -857,13 +858,13 @@ where
         vcs,
         engine,
         submission,
-    } = prepare_run_context(cwd, options, &args.scope, build_linters)?;
+    } = prepare_run_context(cwd, options, &args.scope, false, build_linters)?;
 
     let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
     let options = RunOptions {
         submission,
+        change_scope: args.scope.change_scope(None),
         paths: args.scope.paths,
-        change_scope: resolve_change_scope(args.scope.changed, args.scope.staged, args.scope.since),
         baseline: cfg
             .workspace
             .baseline
@@ -986,14 +987,4 @@ fn load_base_config(
         .map_or_else(|| cwd.to_path_buf(), Utf8Path::to_path_buf);
     options.apply(cwd, &mut cfg)?;
     Ok((cfg, root))
-}
-
-fn resolve_change_scope(changed: bool, staged: bool, since: Option<String>) -> Option<ChangeScope> {
-    if changed {
-        Some(ChangeScope::WorkingTree)
-    } else if staged {
-        Some(ChangeScope::Staged)
-    } else {
-        since.map(ChangeScope::SinceRef)
-    }
 }

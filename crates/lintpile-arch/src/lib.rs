@@ -198,6 +198,10 @@ impl Linter for ArchLinter {
         diags
     }
 
+    fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+        config.linters.arch.enabled && self.is_workspace_manifest(path)
+    }
+
     fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
         path.file_name().is_some_and(|name| {
             name == "Cargo.toml"
@@ -689,10 +693,10 @@ fn build_set(patterns: &[String]) -> Option<GlobSet> {
 }
 
 fn path_matches(norm_path: &str, includes: &[String], excludes: &[String]) -> bool {
-    if let Some(ex) = build_set(excludes) {
-        if ex.is_match(norm_path) {
-            return false;
-        }
+    if let Some(ex) = build_set(excludes)
+        && ex.is_match(norm_path)
+    {
+        return false;
     }
     if let Some(inc) = build_set(includes) {
         return inc.is_match(norm_path);
@@ -706,6 +710,15 @@ mod tests {
     use lintpile_test_support::workspace;
 
     use super::*;
+
+    #[test]
+    fn disabled_architecture_does_not_request_graph_inputs() {
+        let mut cfg = LintpileConfig::default();
+        let path = camino::Utf8Path::new("A.asmdef");
+        assert!(ArchLinter.needs_workspace_manifest(path, &cfg));
+        cfg.linters.arch.enabled = false;
+        assert!(!ArchLinter.needs_workspace_manifest(path, &cfg));
+    }
 
     #[test]
     fn every_graph_reader_requires_the_complete_manifest() {
