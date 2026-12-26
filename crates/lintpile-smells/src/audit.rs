@@ -1,5 +1,5 @@
 use super::{
-    detect_ast_lang, run_single_yaml_rule, CompiledYamlRule, FileContext, LanguageExt,
+    detect_ast_lang, scan::run_single_yaml_rule, CompiledYamlRule, FileContext, LanguageExt,
     LintpileConfig, SmellsLinter,
 };
 use lintpile_core::RuleAudit;

@@ -6,6 +6,7 @@ mod godot;
 mod identifiers;
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
+mod scan;
 mod schema_paths;
 mod state_keys;
 pub use godot::GodotLinter;
@@ -29,7 +30,7 @@ use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     collect_files_recursive, targets_satisfy, Confidence, Diagnostic, FileContext, FixSafety, Hint,
-    Linter, LintpileConfig, Location, PathFilter, RuleCategory, RuleMetadata, Severity, Span,
+    Linter, LintpileConfig, PathFilter, RuleCategory, RuleMetadata, Severity, Span,
     WorkspaceContext, YamlLinterConfig,
 };
 use serde::Deserialize;
@@ -699,54 +700,16 @@ impl SmellsLinter {
             let spans = comments.get_or_init(|| collect_syntax_spans(root.clone(), false));
             placeholder::check_comments(ctx, text, spans, &mut diagnostics);
         }
-        for compiled in matching_rules {
-            run_single_yaml_rule(ctx, &root, compiled, &comments, &mut diagnostics);
+        // The unfiltered fixture audit also serves as an independent traversal oracle.
+        if use_prefilter && matching_rules.len() > 1 {
+            scan::run_yaml_rules(ctx, &root, &matching_rules, &comments, &mut diagnostics);
+        } else {
+            for compiled in matching_rules {
+                scan::run_single_yaml_rule(ctx, &root, compiled, &comments, &mut diagnostics);
+            }
         }
 
         diagnostics
-    }
-}
-
-fn run_single_yaml_rule(
-    ctx: &FileContext,
-    root: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
-    compiled: &CompiledYamlRule,
-    comments: &OnceCell<Vec<Span>>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let rule = &compiled.config;
-    let _rspan = tracing::debug_span!("lintpile::yaml_rule", rule = %rule.id).entered();
-    let severity = map_sg_severity(&rule.severity);
-    let category = compiled.ext.category.unwrap_or(RuleCategory::Smell);
-    let confidence = compiled.ext.confidence.unwrap_or(Confidence::High);
-
-    for matched in root.find_all(&rule.matcher) {
-        let range = matched.range();
-        let span = Span::new(range.start, range.end);
-        let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-
-        let mut diag = Diagnostic::new(
-            rule.id.clone(),
-            LINTER_NAME,
-            severity,
-            rule.get_message(&matched),
-            loc,
-        )
-        .with_category(category)
-        .with_confidence(confidence);
-
-        if let Some(snippet) = ctx.snippet(span) {
-            diag = diag.with_context_fingerprint(snippet);
-        }
-        if let Some(fix) = fix::build_yaml_fix(compiled, &matched, comments) {
-            diag = diag.with_fix(fix);
-        }
-        if let Some(hint) = &compiled.ext.hint {
-            diag = diag.with_hint(hint.clone());
-        } else if let Some(note) = &rule.note {
-            diag = diag.with_hint(Hint::new(note.clone()));
-        }
-        diagnostics.push(diag);
     }
 }
 
