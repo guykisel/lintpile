@@ -30,6 +30,7 @@
         },
         "files": {
           "check_case_collisions": true,
+          "check_nfc_collisions": false,
           "check_unexpected_executable": true,
           "check_utf8": true,
           "enabled": true,
@@ -268,6 +269,11 @@
       "properties": {
         "check_case_collisions": {
           "default": true,
+          "type": "boolean"
+        },
+        "check_nfc_collisions": {
+          "description": "Compare selected paths under Unicode NFC for targets that normalize names.",
+          "default": false,
           "type": "boolean"
         },
         "check_unexpected_executable": {
@@ -517,6 +523,7 @@
         "files": {
           "default": {
             "check_case_collisions": true,
+            "check_nfc_collisions": false,
             "check_unexpected_executable": true,
             "check_utf8": true,
             "enabled": true,

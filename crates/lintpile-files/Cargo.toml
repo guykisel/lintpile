@@ -23,3 +23,4 @@ lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
 serde_json.workspace = true
 typed-path.workspace = true
+unicode-normalization.workspace = true

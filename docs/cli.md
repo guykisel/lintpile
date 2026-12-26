@@ -26,6 +26,10 @@ exclude = [".git/**", "target/**", "node_modules/**", "dist/**"]
 
 Omit `dist/**` when auditing shipped artifacts. The directory name alone does not prove its contents are generated.
 
+### Asset names in normalized packages
+
+If your packaging or extraction step normalizes names to Unicode NFC, set `check_nfc_collisions = true` under `[linters.files]` (off by default). `files/cross-platform-path` then reports selected paths that would become identical, such as `Café.png` and the same name spelled with `e` followed by U+0301. This does not fold case or remove accents. With `check_case_collisions` also enabled, each already-reported case group contributes one representative. Nothing is renamed. Run a full scan before packaging: a scoped scan cannot see an unselected partner.
+
 ### Absolute paths in examples
 
 `files/no-absolute-paths` reports hints instead of errors in Markdown, `*.test.*` and `*.spec.*` files (one final extension), and directories matching `docs`, `test`, `tests`, `*.Tests`, `fixtures`, `__tests__` or `__fixtures__` (case insensitive). The umbrella build with the `yaml` feature also reports paths in parsed comments, Rust `#[cfg(test)]` modules and Rust `#[test]` functions as hints. It does not evaluate arbitrary conditional expressions. If a line has both an example and a live path, the live path wins. Without a grammar (including the standalone files binary), comment-like text gets no special treatment. Tests can still depend on local paths. To enforce the rule everywhere, set `"files/no-absolute-paths" = "error"` under `[rules]`.
