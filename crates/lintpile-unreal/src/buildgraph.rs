@@ -28,6 +28,7 @@ struct GraphNodeInfo {
     requires: Vec<String>,
 }
 
+// rule-source: unreal/buildgraph-xml-error parse
 pub fn check_buildgraph_file(ctx: &FileContext, cfg: &UnrealLinterConfig) -> Vec<Diagnostic> {
     let Some(text) = SourceKind::Xml.text(ctx, cfg) else {
         return Vec::new();
@@ -116,6 +117,7 @@ fn graph_elements<'a, 'input: 'a>(
         })
 }
 
+// rule-source: unreal/buildgraph-duplicate-node unique
 fn collect_graph_entities(
     ctx: &FileContext,
     root: Node<'_, '_>,
@@ -253,6 +255,7 @@ fn build_dependency_graph(
 }
 
 #[allow(clippy::too_many_arguments)]
+// rule-source: unreal/buildgraph-undefined-ref lookup
 fn add_requirement_edges(
     ctx: &FileContext,
     src_idx: usize,
@@ -321,6 +324,7 @@ fn emit_undefined_ref(
     );
 }
 
+// rule-source: unreal/buildgraph-cycle tarjan
 fn detect_graph_cycles(
     ctx: &FileContext,
     graph: &DiGraph<usize, ()>,

@@ -116,6 +116,7 @@ pub fn check_file_and_config_smells(
         .is_some_and(|e| e.eq_ignore_ascii_case("md"));
 
     if !is_lock_or_doc {
+        // rule-source: smells/file-too-large limit
         let line_count = text.lines().count();
         if line_count > cfg.max_file_lines {
             diags.push(
@@ -145,6 +146,7 @@ pub fn check_file_and_config_smells(
     // 2. Overly complex JSON/YAML/TOML config files
     if let Some(ext) = ctx.extension() {
         let ext_lower = ext.to_ascii_lowercase();
+        // rule-source: smells/complex-config metric
         let metrics = match ext_lower.as_str() {
             "json" => serde_json::from_str::<serde_json::Value>(text)
                 .ok()
@@ -354,6 +356,7 @@ fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)>
 }
 
 /// Probe a bounded set of edits per declaration instead of comparing all pairs.
+// rule-source: smells/similar-function-names edits
 fn check_similar_names(
     ctx: &FileContext,
     names: &BTreeMap<String, Span>,
@@ -425,6 +428,7 @@ fn is_chained_else_if(node: &Node<'_, StrDoc<SupportLang>>) -> bool {
 }
 
 /// Computes Sonar-style nesting-weighted Cognitive Complexity for a function AST subtree.
+// rule-source: smells/cognitive-complexity metric
 fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     let mut score = 0usize;
     let mut pending = vec![(node.clone(), 0)];
@@ -480,6 +484,7 @@ fn compute_cognitive_complexity(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     score
 }
 
+// rule-source: smells/god-class metric
 fn count_direct_methods(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     let mut count = 0usize;
     for child in node.children() {
@@ -496,6 +501,7 @@ fn count_direct_methods(node: &Node<'_, StrDoc<SupportLang>>) -> usize {
     count
 }
 
+// rule-source: smells/stringly-typed-branching tree
 fn collect_string_comparisons_in_chain(
     node: &Node<'_, StrDoc<SupportLang>>,
     out: &mut dispatch::Counts,

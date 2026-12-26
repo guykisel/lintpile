@@ -72,6 +72,7 @@ fn rule_meta(
 }
 
 impl Linter for FilesLinter {
+    // rule-source: files/lost-symlink metadata
     fn check_replaced_symlink(
         &self,
         path: &camino::Utf8Path,
@@ -251,6 +252,7 @@ impl FilesLinter {
         // Path portability and metadata checks apply to all files (binary, large, and text alike).
         check_path_portability(ctx, cfg.max_path_length, &mut diags);
 
+        // rule-source: files/max-file-size limit
         if let Some(limit) = cfg.max_file_size_bytes {
             if ctx.metadata.size > limit {
                 diags.push(
@@ -276,6 +278,7 @@ impl FilesLinter {
             }
         }
 
+        // rule-source: files/no-unexpected-executable metadata
         if cfg.check_unexpected_executable && ctx.metadata.is_executable {
             if let Some(ext) = ctx.extension() {
                 if matches!(
@@ -387,6 +390,7 @@ fn is_dangerous_bidi_or_tag(ch: char) -> Option<&'static str> {
     }
 }
 
+// rule-source: files/no-bidi-trojan-source scan
 fn check_bidi_and_tag_chars(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     let Some(text) = ctx.text() else { return };
     for (idx, ch) in text.char_indices() {
@@ -414,6 +418,7 @@ fn check_bidi_and_tag_chars(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     }
 }
 
+// rule-source: files/no-merge-conflicts scan
 fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     let Some(text) = ctx.text() else { return };
     let mut offset = 0usize;
@@ -456,6 +461,7 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
 
 // Any path, even source code, may be consumed as exact bytes. A file-local
 // check cannot establish that BOM, newline or whitespace edits are harmless.
+// rule-source: files/no-bom bytes
 fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     if ctx.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let span = Span::new(0, 3);
@@ -540,6 +546,7 @@ fn is_utf16_unreal_localization(ctx: &FileContext) -> bool {
         && (root["Children"].is_array() || root["Subnamespaces"].is_array())
 }
 
+// rule-source: files/utf8-encoding bytes
 fn check_non_utf8(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     let mut detector = chardetng::EncodingDetector::new();
     detector.feed(&ctx.bytes, true);
@@ -569,6 +576,7 @@ fn check_non_utf8(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     );
 }
 
+// rule-source: files/line-endings scan
 fn check_line_endings(ctx: &FileContext, expected: LineEndingStyle, diags: &mut Vec<Diagnostic>) {
     let Some(text) = ctx.text() else { return };
     let edits = match expected {
@@ -637,6 +645,7 @@ fn collect_non_crlf_edits(bytes: &[u8]) -> Vec<TextEdit> {
     edits
 }
 
+// rule-source: files/final-newline scan
 fn check_final_newline(ctx: &FileContext, style: LineEndingStyle, diags: &mut Vec<Diagnostic>) {
     let Some(text) = ctx.text() else { return };
     if text.is_empty() || text.ends_with('\n') {
@@ -669,6 +678,7 @@ fn check_final_newline(ctx: &FileContext, style: LineEndingStyle, diags: &mut Ve
     );
 }
 
+// rule-source: files/no-trailing-whitespace scan
 fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     // Markdown uses two trailing spaces for explicit line breaks; skip `.md` files.
     if ctx
@@ -710,6 +720,7 @@ fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     }
 }
 
+// rule-source: files/cross-platform-path paths
 fn check_path_portability(ctx: &FileContext, max_path_length: usize, diags: &mut Vec<Diagnostic>) {
     let rel = ctx.rel_path.as_str();
     if rel.len() > max_path_length {

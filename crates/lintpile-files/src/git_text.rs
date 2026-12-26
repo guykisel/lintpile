@@ -26,6 +26,7 @@ pub(super) fn rule(config: &LintpileConfig) -> Option<lintpile_core::rule::GitTe
         })
 }
 
+// rule-source: files/git-text-png bytes
 fn check(file: &GitTextFile) -> Option<Diagnostic> {
     // Require the first chunk's length and type too. A normalized signature is
     // evidence of damage, not proof of which tool removed the carriage return.

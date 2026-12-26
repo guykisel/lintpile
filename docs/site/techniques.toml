@@ -1,0 +1,88 @@
+# Short explanations for the searchable technique links on rule cards.
+[ast-grep]
+name = "AST patterns (ast-grep)"
+text = "Parse source code into a syntax tree and match the shapes and relationships described by a YAML rule. A matching call need not execute or resolve to the expected function."
+
+[tree]
+name = "Syntax tree traversal"
+text = "Walk parsed nodes and inspect their structure, such as the parent of a field declaration. Written syntax alone cannot establish runtime behavior."
+
+[imports]
+name = "Literal and Rust path matching"
+text = "Literal mode looks for configured text on lines that are not comment lines. Rust path mode matches written path components, including grouped imports. It does not resolve aliases or expand macros."
+
+[edges]
+name = "Dependency boundaries"
+text = "Read direct dependencies from manifests and compare each edge with the project's allowed boundaries. A declared edge does not prove that code runs."
+
+[tarjan]
+name = "Tarjan’s strongly connected components (SCC)"
+text = "A depth-first search groups nodes that can all reach one another. In a dependency graph, a group with multiple members contains a cycle. The group alone does not give the order of the edges."
+
+[walk]
+name = "Parent chain traversal"
+text = "Follow each effective parent link. Revisiting a name on the current path identifies a cycle; two chains sharing a parent do not form a cycle."
+
+[lakos]
+name = "Lakos NCCD"
+text = "From each module, use breadth-first search to count reachable modules, including itself. Divide the total by the corresponding total for a balanced binary tree of the same size. This measures coupling, not elapsed build time."
+
+[martin]
+name = "Martin instability"
+text = "Divide outgoing dependencies by the sum of incoming and outgoing dependencies. Compare scores at the ends of a dependency. An isolated module scores zero here. This is not a measure of how often files change."
+
+[edits]
+name = "Bounded spelling edits"
+text = "Generate nearby names by dropping a letter or swapping adjacent letters, then look them up in a set. A close spelling suggests a possible typo, not an automatic rename."
+
+[winnowing]
+name = "Winnowing"
+text = "Hash overlapping groups of normalized tokens and keep selected minima from sliding windows. Shared fingerprints identify possible duplication without comparing every pair of files."
+
+[lookup]
+name = "Reference lookup"
+text = "Compare references with the available declarations or providers. For example, a valid string can still name an action missing from a JSON catalog. Results depend on the inventory being complete."
+
+[validate]
+name = "Input validation"
+text = "Check that the input has the required fields, identities and relationships before relying on it. Missing evidence is different from a broken reference."
+
+[trace]
+name = "Execution path inspection"
+text = "Follow the recorded calls from a Tick event in an exported graph. Stop at unsupported steps rather than assuming an unknown call returns immediately. This does not measure frame time."
+
+[header]
+name = "Binary header parsing"
+text = "Read a bounded prefix of an Unreal package and inspect its header and import data. This does not load the asset or validate its full contents."
+
+[bytes]
+name = "Byte inspection"
+text = "Inspect the stored bytes for a signature or a valid encoding. A filename extension alone cannot establish what bytes a file contains."
+
+[metadata]
+name = "File metadata checks"
+text = "Inspect file properties such as permissions or symbolic link status. These can change even when the text of a file stays the same."
+
+[paths]
+name = "Path analysis"
+text = "Inspect path components for portability problems such as machine-specific locations or names that are invalid on another platform."
+
+[limit]
+name = "Size threshold"
+text = "Measure a quantity such as file bytes or lines and compare it with a configured budget. Exceeding the budget does not by itself establish a bug."
+
+[metric]
+name = "Structural metrics"
+text = "Count features of a parsed structure, such as nested branches or methods in a class. These counts are proxies for complexity, not measures of correctness."
+
+[parse]
+name = "Format parsing"
+text = "Interpret the syntax of a file or field using its format's rules. A parse error is different from a well-formed value that references a missing object."
+
+[scan]
+name = "Text scanning"
+text = "Inspect characters, lines or selected text regions for specific patterns. For example, a merge marker can be recognized without compiling the file."
+
+[unique]
+name = "Duplicate detection"
+text = "Track names already seen in the relevant scope and flag a repeat when the format requires uniqueness. The same name in a different scope need not conflict."

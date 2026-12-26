@@ -67,7 +67,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.tag }}
         run: |
-          python3 -B docs/site/build.py stable/target/debug/lintpile "$VERSION" target/site
+          python3 -B docs/site/build.py stable/target/debug/lintpile "$VERSION" target/site --source stable
           if [[ "$VERSION" == preview ]]; then
             git -C stable rev-parse HEAD > target/site/preview-revision.txt
           fi

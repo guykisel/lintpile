@@ -75,6 +75,7 @@ fn inventory(ids: &[String], kind: &str) -> Result<(), String> {
     Ok(())
 }
 
+// rule-source: unreal/launch-snapshot-invalid validate
 fn validate(s: &Snapshot) -> Result<(), String> {
     let plan = &s.plan;
     if s.version != LAUNCH_VERSION
@@ -117,6 +118,7 @@ fn diagnostic(ctx: &FileContext, id: &str, severity: Severity, message: String) 
     .with_confidence(Confidence::High)
 }
 
+// rule-source: unreal/launch-reference lookup
 fn inspect(
     requested: &str,
     resolved: Option<&str>,
