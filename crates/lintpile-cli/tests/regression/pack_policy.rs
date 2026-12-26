@@ -119,3 +119,77 @@ fn disabled_yaml_skips_optional_files_but_rejects_explicit_requests() {
     fs::write(&config, policy.replace("false", "true")).unwrap();
     assert!(run(root, &["rules", "--strict-rule-ids"], 0).contains("test/demo"));
 }
+
+#[cfg(feature = "arch")]
+#[test]
+fn repository_forbids_direct_filesystem_access_throughout_smells() {
+    let dir = project();
+    let root = dir.path();
+    let policy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lintpile.toml");
+    fs::copy(policy, root.join("lintpile.toml")).unwrap();
+    let src = root.join("crates/lintpile-smells/src");
+    fs::create_dir_all(src.join("nested")).unwrap();
+    for path in ["lib.rs", "nested/check.rs", "rule_sources.rs"] {
+        fs::write(
+            src.join(path),
+            "fn load() { let _ = std::fs::read(\"sample\"); }\n",
+        )
+        .unwrap();
+    }
+    fs::write(src.join("nested/quiet.rs"), "// std::fs::read is not a snapshot read\nfn load(ctx: &WorkspaceContext) { let _ = ctx.fs.read_bytes(path); }\n").unwrap();
+    let report: Value = serde_json::from_str(&run(
+        root,
+        &["check", "--shadow", "--no-cache", "--format", "json"],
+        0,
+    ))
+    .unwrap();
+    let paths: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["rule_id"] == "arch/forbidden-import")
+        .map(|d| d["location"]["path"].as_str().unwrap().replace('\\', "/"))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "crates/lintpile-smells/src/lib.rs",
+            "crates/lintpile-smells/src/nested/check.rs",
+            "crates/lintpile-smells/src/rule_sources.rs"
+        ]
+    );
+}
+
+#[test]
+fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("lintpile.toml"), "[policy]\nfail_on_categories=[]\n[linters.yaml]\nuse_builtins=false\nrule_dirs=['z','a.YmL']\n").unwrap();
+    fs::create_dir_all(root.join("z/nested")).unwrap();
+    fs::write(
+        root.join("z/nested/base.YaML"),
+        rule("demo", "old()", "pass"),
+    )
+    .unwrap();
+    fs::write(root.join("z/ignore.yaml.inc"), "id: [").unwrap();
+    fs::write(root.join("case.py"), "trace()\n").unwrap();
+    let file = root.join("a.YmL");
+    fs::write(&file, rule("demo", "trace()", "pass")).unwrap();
+    let explain: Value =
+        serde_json::from_str(&run(root, &["explain", "test/demo", "--format", "json"], 0)).unwrap();
+    assert_eq!(
+        explain["origins"],
+        serde_json::json!(["z/nested/base.YaML", "a.YmL"])
+    );
+    run(root, &["check", "--rule", "a.YmL", "case.py"], 1);
+    rejected(
+        root,
+        &["rules", "--rule", "z/ignore.yaml.inc"],
+        "expected an existing",
+    );
+    git(&["add", "lintpile.toml", "case.py", "z", "a.YmL"]);
+    fs::write(file, rule("demo", "other()", "pass")).unwrap();
+    run(root, &["check", "case.py"], 0);
+    assert!(run(root, &["check", "--staged"], 1).contains("test/demo"));
+}

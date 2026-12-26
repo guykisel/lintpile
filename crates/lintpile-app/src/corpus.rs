@@ -227,10 +227,10 @@ pub fn run_corpus(
     }
 
     if let Some(out) = snapshot_out {
-        if let Some(parent) = out.parent() {
-            if !parent.as_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = out.parent()
+            && !parent.as_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         let snap = CorpusSnapshot { targets: results };
         fs::write(out, format!("{}\n", serde_json::to_string_pretty(&snap)?))?;

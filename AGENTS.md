@@ -27,9 +27,10 @@ skill loader is required to read them.
 ## Encode invariants in types
 
 - Parse external strings at the boundary. For a closed vocabulary, match the
-  enum exhaustively like [Severity](crates/lintpile-core/src/diagnostic.rs).
+  enum exhaustively like [version operators](crates/lintpile-core/src/version.rs).
   Keep unknown input handling in the parser and extensible keys open.
-- Preserve validation across calls with private, checked types. Distinguish
+- Preserve validation across calls with private, checked types like
+  [submission paths](crates/lintpile-vcs/src/submission/paths.rs). Distinguish
   same-shaped arguments when swapping them would change the meaning.
 - Keep independent switches independent. Use variants carrying their own data
   for mutually exclusive states. If skipping a step is invalid, consider making

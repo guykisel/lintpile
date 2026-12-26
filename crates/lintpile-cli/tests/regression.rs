@@ -27,8 +27,11 @@ fn fixture_command(root: &Path, program: &str) -> Command {
         .env_remove("LINTPILE_CONFIG")
         .env_remove("LINTPILE_RULE_DIRS");
     for (name, _) in std::env::vars_os() {
-        let key = name.to_string_lossy().to_ascii_uppercase();
-        if key.starts_with("GIT_") {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
             command.env_remove(name);
         }
     }
@@ -838,36 +841,8 @@ mod pack_policy;
 mod rule_overrides;
 
 #[cfg(feature = "arch")]
-#[test]
-fn build_cs_boundaries_only_report_live_dependency_literals() {
-    let dir = project();
-    let root = dir.path();
-    fs::write(
-        root.join("lintpile.toml"),
-        "[[linters.arch.boundaries]]\nfrom='Game'\nforbid=['UnrealEd']\n",
-    )
-    .unwrap();
-    let path = root.join("Game.Build.cs");
-    let call = r#"PrivateDependencyModuleNames.Add("UnrealEd");"#;
-    let check = |text: &str, code| {
-        fs::write(&path, text).unwrap();
-        let output = run(
-            root,
-            &["check", "--no-cache", "--format", "agent", "Game.Build.cs"],
-            code,
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), text);
-        serde_json::from_str::<Value>(&output).unwrap()["findings"].clone()
-    };
-    let quiet =
-        format!("// {call}\n/* {call} */\nif (false) {{ {call} }}\n#if false\n{call}\n#endif\n");
-    assert_eq!(check(&quiet, 0), serde_json::json!([]));
-    let result = check(&format!("{quiet}{call}\n"), 1);
-    assert_eq!(result.as_array().unwrap().len(), 1);
-    assert_eq!(result[0]["rule_id"], "arch/forbidden-dependency");
-    assert_eq!(result[0]["line"], 7);
-    assert_eq!(result[0]["file"], "Game.Build.cs");
-}
+#[path = "regression/arch.rs"]
+mod arch;
 
 #[test]
 fn python_self_comparison_is_advisory_even_for_a_named_nan() {

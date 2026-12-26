@@ -6,6 +6,8 @@ The most useful report explains what a change made harder. For example, a UI edi
 
 The [architecture pack](../crates/lintpile-arch/src/lib.rs) checks direct forbidden dependencies, scoped forbidden imports, cycles, normalized cumulative component dependency and dependency stability. The last two are structural indicators. They cannot tell whether a particular feature is easy to change. See the [workspace policy](../lintpile.toml) for working examples.
 
+For build dependencies, [compare recorded reuse with clean builds](build-cache-trials.md) after changing a tool or profile. This requires an explicit trial, not just the source of a build script.
+
 The following cases use uncached checks against synthetic Build.cs files. Shared always declares a private dependency on UnrealEd. The policy forbids Game from depending on UnrealEd. Each row replaces the entire Game file. These are extraction probes, not compilable modules. Only architecture results are shown.
 
 | Game declaration | Observed exit and result | Interpretation |
@@ -19,11 +21,25 @@ The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# synta
 
 Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/lintpile-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 
+The graph applies `workspace.max_text_read_bytes` to Cargo, Unity and Unreal manifests, including unchanged inputs. A file exactly at the limit is eligible. A larger file contributes no edges, not even those visible in a valid prefix. Check [source coverage](cli.md) before treating silence as success. Cycles and boundary violations supported by the remaining edges can still report, but graph-wide coupling and stability metrics are withheld when a required manifest exceeds the limit. The limit governs text analysis, not Git's temporary snapshot size or the total memory used by a scan.
+
 With a valid [Unity target](architecture.md#project-discovery), the module graph skips `.asmdef` files below folders ending in `~` under the project root's `Assets/` and `Packages/`. [Unity ignores these folders during import](https://docs.unity3d.com/6000.0/Documentation/Manual/SpecialFolders.html#hidden-assets). `Source~/` is ignored, but `Source~Copy/` and `Editor/` are not. Without a Unity target, architecture checks treat assembly definitions as ordinary manifests. This filter does not exclude files from text rules or resolve player-specific assembly constraints.
 
 Coverage still depends on the checkout, filters and parser. Unreal public, private and dynamically loaded names collapse into one set. Unity assembly references are read verbatim without resolving GUIDs. Cargo skips optional dependencies and merges build dependencies with ordinary dependencies. Renames and target tables need resolution. Treat unresolved references and missing inputs as unknowns.
 
 For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
+
+### Generated manifests in a cycle
+
+Keep imported assembly definitions in discovery even if a generator owns them. For example, generated A references generated B, B references editable C, and C references A. To check C locally without running file rules or fixes on A and B, select C:
+
+```console
+lintpile check Assets/Runtime/Editable.asmdef --format json
+```
+
+The [three-member regression](../crates/lintpile-cli/tests/regression/staged.rs) counts one scanned file and reports the same cycle as the full check. A remains the primary location because the group is sorted by assembly name. Read **all** related locations: C comes after B. Group membership does not identify the edge to change. If generated output needs correction, change the generator or its inputs.
+
+Also run `lintpile check --staged` for a Git submission. A change to A alone can close the cycle. Staged checks use the index for all three manifests and can report file warnings on A because it is now selected. Do not drop generated changes or filter out findings by primary path alone. A workspace exclusion removes graph evidence, switching off a rule affects editable files too, and a baseline can hide the entire cycle. None of these controls identifies who owns the output.
 
 ## First three checks to build
 

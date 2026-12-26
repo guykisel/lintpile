@@ -87,7 +87,6 @@ fn run_suite(
 
         let mut fixtures = Vec::new();
         collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
-        fixtures.sort();
         for abs_std in fixtures {
             let Ok(abs_path) = Utf8PathBuf::from_path_buf(abs_std) else {
                 continue;
@@ -522,12 +521,7 @@ fn is_rule_fixture_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    !(ext.eq_ignore_ascii_case("yaml")
-        || ext.eq_ignore_ascii_case("yml")
+    !(lintpile_core::rule_sources::is_yaml(path)
         || name.contains(".fixed.")
         || name.contains(".unchanged."))
 }
