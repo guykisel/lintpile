@@ -187,10 +187,15 @@ impl Snapshot {
                 "{}:{} defines {} as ECC_GameTraceChannel{} ({})",
                 self.plan.header, alias.line, alias.name, alias.slot, actual.name
             );
-            if actual.slot != expected.slot {
+            if alias.slot != expected.slot {
+                let route = if c.channel.eq_ignore_ascii_case(&expected.name) {
+                    expected.name.clone()
+                } else {
+                    format!("{} -> {}", c.channel, expected.name)
+                };
                 out.push(format!(
-                    "{source}; {} CollisionProfile.DefaultChannelResponses maps {} to ECC_GameTraceChannel{}",
-                    self.platform, expected.name, expected.slot
+                    "{source}; {} CollisionProfile.DefaultChannelResponses maps {route} to ECC_GameTraceChannel{}",
+                    self.platform, expected.slot
                 ));
                 continue;
             }
@@ -301,6 +306,17 @@ mod tests {
         assert_eq!(run(&d), Vec::<String>::new());
         d["aliases"] = json!([]);
         d["plan"]["contracts"][0]["channel"] = json!("Weapon");
+        assert_eq!(run(&d), Vec::<String>::new());
+    }
+    #[test]
+    fn redirected_swap_reports_both_names_but_not_a_second_hop() {
+        let mut d = sample();
+        d["plan"]["contracts"][0]["channel"] = json!("Legacy");
+        d["redirects"] = json!([{"old":"Legacy","new":"Weapon"},{"old":"Older","new":"Legacy"}]);
+        let out = run(&d);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].contains("Legacy -> Weapon to ECC_GameTraceChannel2"));
+        d["plan"]["contracts"][0]["channel"] = json!("Older");
         assert_eq!(run(&d), Vec::<String>::new());
     }
     #[test]
