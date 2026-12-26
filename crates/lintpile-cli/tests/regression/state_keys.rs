@@ -28,6 +28,20 @@ fn hits(root: &Path, args: &[&str]) -> Vec<Value> {
         .collect()
 }
 
+fn commit_fixture(git: &impl Fn(&[&str])) {
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+}
+
 #[test]
 fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
     let dir = project();
@@ -60,17 +74,7 @@ fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
         "dialogue.js",
         "providers.py",
     ]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-    ]);
+    commit_fixture(&git);
     fs::write(root.join("dialogue.js"), format!("{READ}// staged\n")).expect("write fixture");
     git(&["add", "dialogue.js"]);
     fs::write(
@@ -204,6 +208,61 @@ fn state_keys_require_opt_in_and_a_unique_close_spelling() {
     ] {
         fs::write(&reader, format!("has_flag('{key}');\n")).expect("read distinct key");
         assert_eq!(hits(root, &[]), Vec::<Value>::new(), "{key}");
+    }
+}
+
+#[test]
+fn state_keys_keep_each_writer_file_in_scope_regardless_of_source_order() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let write = "controls.add(\"jump_heavy\")\n";
+    let exact = "controls.add(\"jump_haevy\")\n";
+    let b = root.join("b.py");
+    fs::write(root.join("a.py"), write.repeat(3)).unwrap();
+    fs::write(root.join("r.js"), "controls.press(\"jump_haevy\");\n").unwrap();
+    fs::write(root.join("other.py"), "# unrelated\n").unwrap();
+    let mut reference = None;
+    for writers in [r#""a.py", "b.py""#, r#""b.py", "a.py""#] {
+        fs::write(
+            root.join("lintpile.toml"),
+            format!(
+                r#"[linters.state_keys.game]
+sources = [{writers}, "r.js", "other.py"]
+readers = ["controls.press"]
+writers = ["controls.add"]
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(&b, format!("{write}{exact}")).unwrap();
+        git(&["add", "lintpile.toml", "a.py", "b.py", "r.js", "other.py"]);
+        commit_fixture(&git);
+        fs::write(&b, write).unwrap();
+        git(&["add", "b.py"]);
+        let full = hits(root, &["--no-cache"]);
+        assert_eq!(full.len(), 1);
+        for path in ["b.py", "a.py", "r.js", "--staged"] {
+            assert_eq!(hits(root, &[path]), full, "{writers}: {path}");
+        }
+        assert_eq!(hits(root, &["other.py"]), Vec::<Value>::new());
+        assert_eq!(full, *reference.get_or_insert_with(|| full.clone()));
+        let related = full[0]["related"].as_array().unwrap();
+        assert_eq!(related.len(), 2);
+        for (item, path) in related.iter().zip(["a.py", "b.py"]) {
+            assert_eq!(item["location"]["path"], path);
+            assert_eq!(
+                item["location"]["span"]["start"],
+                write.find("jump_heavy").unwrap()
+            );
+        }
+        fs::write(&b, format!("{write}{exact}# restored\n")).unwrap();
+        assert_eq!(hits(root, &[]), Vec::<Value>::new());
+        assert_eq!(hits(root, &["--staged"]), full);
+        git(&["add", "b.py"]);
+        assert_eq!(hits(root, &["--staged"]), Vec::<Value>::new());
+        fs::write(&b, format!("{write}controls.add(\"jump_haevyy\")\n")).unwrap();
+        assert_eq!(hits(root, &[]), Vec::<Value>::new());
     }
 }
 

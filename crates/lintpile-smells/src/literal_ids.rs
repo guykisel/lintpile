@@ -62,9 +62,9 @@ pub(super) fn matches_api(function: &Node<'_, StrDoc<SupportLang>>, api: &str) -
     matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
 }
 
-pub(super) fn candidates<'a>(
+pub(super) fn candidates<'a, W>(
     reads: &'a BTreeMap<String, Vec<Location>>,
-    writes: &'a BTreeMap<String, Location>,
+    writes: &'a BTreeMap<String, W>,
 ) -> BTreeMap<&'a str, BTreeSet<&'a str>> {
     let mut candidates = BTreeMap::<&str, BTreeSet<&str>>::new();
     for read in reads.keys() {
