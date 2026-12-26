@@ -24,6 +24,14 @@ Give priority to missed failures and to proven checks that can reach an underser
 
 Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
 
+## Accelerate Lintpile's own development
+
+When choosing between worthwhile issues, favor work that helps contributors deliver and verify many future changes. Run Lintpile on its own code, configuration, documentation and build scripts. Look for repeated manual steps and mistakes that reach review despite passing tests.
+
+Judge the benefit by the time from reproducing a failure to verifying the correction. For example, showing which findings changed on a pinned project can save more review time than a faster scan that still leaves contributors comparing reports by hand.
+
+Pair tooling improvements with real checks. A clean run on Lintpile tells us little about an Unreal rule if the repository never exercises it. Try the same workflow on a representative game project and use the results to improve the rule.
+
 ## Make the next check easier to build
 
 During every change and review, look for pieces worth reusing or extracting. This applies to rules, bug fixes, tests, tooling and infrastructure alike. Ask what the next contributor could **compose instead of rediscovering**. A single caller can justify a private helper if it isolates a tricky decision, makes an invariant explicit or lets us verify the answer independently.
