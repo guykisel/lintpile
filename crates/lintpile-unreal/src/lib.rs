@@ -5,9 +5,10 @@
 //! - `BuildGraph` XML semantic DAG & `#Tag` validator (`roxmltree` + `petgraph`)
 //! - Unreal C++ GC, `UPROPERTY`/`TObjectPtr`, Incremental Cook & Shipping `check()` checks
 //! - Pure-Rust header-only `.uasset` / `.umap` static package & reference-cycle analyzer
-//! - Optional Blueprint Tick paths, cue providers, redirector chains, launch references and Enhanced Input contracts from versioned Unreal editor snapshots
+//! - Optional Blueprint Tick paths, cue providers, collision contracts, redirector chains, launch references and Enhanced Input contracts from versioned Unreal editor snapshots
 
 pub mod buildgraph;
+mod collision;
 pub mod cpp;
 mod cues;
 pub mod ini;
@@ -57,6 +58,7 @@ enum SourceKind {
     Input,
     Launch,
     Cues,
+    Collision,
     Redirectors,
     Tick(widget::Owner),
     Xml,
@@ -71,6 +73,8 @@ impl SourceKind {
             Some(Self::Launch)
         } else if path.ends_with(".unreal-cues.json") {
             Some(Self::Cues)
+        } else if path.ends_with(".unreal-collision.json") {
+            Some(Self::Collision)
         } else if path.ends_with(".unreal-redirectors.json") {
             Some(Self::Redirectors)
         } else {
@@ -96,7 +100,12 @@ impl SourceKind {
     fn enabled(self, cfg: &lintpile_core::UnrealLinterConfig) -> bool {
         match self {
             Self::Ini => cfg.check_ini,
-            Self::Input | Self::Launch | Self::Cues | Self::Redirectors | Self::Tick(_) => true,
+            Self::Input
+            | Self::Launch
+            | Self::Cues
+            | Self::Collision
+            | Self::Redirectors
+            | Self::Tick(_) => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
         }
@@ -228,6 +237,24 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "ini", "redirects"],
+            ),
+            rule_meta(
+                collision::INVALID,
+                "Valid Unreal collision snapshot",
+                "Rejects ambiguous or inconsistent *.unreal-collision.json contracts and evidence.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "collision"],
+            ),
+            rule_meta(
+                collision::CONTRACT,
+                "Check custom collision channel contracts",
+                "Compare direct C++ aliases and requested profile responses with resolved editor channels.",
+                Severity::Warning,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "collision"],
             ),
             rule_meta(
                 redirectors::INVALID,
@@ -488,6 +515,9 @@ impl Linter for UnrealLinter {
         let cfg = &config.linters.unreal;
         if !cfg.enabled {
             return Vec::new();
+        }
+        if let Some(text) = SourceKind::Collision.text(ctx, cfg) {
+            return collision::check(ctx, text);
         }
         if let Some(text) = SourceKind::Redirectors.text(ctx, cfg) {
             return redirectors::check(ctx, text);
