@@ -68,6 +68,8 @@ run = [
   { task = "check" },
   { task = "test" },
   { task = "test-rules" },
+  { task = "test-rule-quality" },
+  { task = "lint-rules" },
   { task = "check-python" },
   "python -B scripts/integration_release_tag.py",
   { task = "lint" },
