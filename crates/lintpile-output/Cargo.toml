@@ -14,6 +14,7 @@ owo-colors.workspace = true
 serde.workspace = true
 serde-sarif.workspace = true
 serde_json.workspace = true
+unicode-width.workspace = true
 lintpile-core.workspace = true
 lintpile-telemetry.workspace = true
 
