@@ -176,6 +176,7 @@ impl<'a> PackageReader<'a> {
 }
 
 /// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
+// rule-source: unreal/uasset-invalid-header header
 pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
     if bytes.len() < 4 {
         return Err(HeaderParseError::TooShort);
@@ -518,6 +519,7 @@ fn inspect_single_asset(
     cfg: &UnrealLinterConfig,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    // rule-source: unreal/uasset-object-redirector header
     if cfg.forbid_object_redirectors && header.has_object_redirector {
         diagnostics.push(
             Diagnostic::new(
@@ -535,6 +537,7 @@ fn inspect_single_asset(
         );
     }
 
+    // rule-source: unreal/uasset-excessive-hard-refs header
     let game_imports: Vec<&String> = header
         .imported_packages
         .iter()
@@ -561,6 +564,7 @@ fn inspect_single_asset(
         );
     }
 
+    // rule-source: unreal/uasset-editor-only-ref header
     if cfg.report_editor_imports && !is_editor_content_path(rel_path) {
         let editor_deps: Vec<&str> = header
             .imported_packages
@@ -590,6 +594,7 @@ fn inspect_single_asset(
     }
 }
 
+// rule-source: unreal/uasset-circular-reference tarjan
 fn detect_uasset_cycles(
     pkg_to_rel: &HashMap<String, String>,
     pkg_imports: &HashMap<String, BTreeSet<String>>,

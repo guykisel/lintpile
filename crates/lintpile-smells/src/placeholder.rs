@@ -170,6 +170,7 @@ pub(super) fn fallback_comments(ctx: &FileContext, text: &str, diags: &mut Vec<D
     }
 }
 
+// rule-source: smells/ai-placeholder-comment scan
 fn check_marker(ctx: &FileContext, line: &str, offset: usize, diags: &mut Vec<Diagnostic>) {
     if !line.contains("...") {
         return;

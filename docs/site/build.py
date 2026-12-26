@@ -7,15 +7,48 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
+from urllib.parse import quote
 
 SITE = Path(__file__).resolve().parent
 REPO = "https://github.com/guykisel/lintpile"
 esc = html.escape
 
 
-def rule_card(rule):
+def description(text):
+    # Only single-backtick spans. Escape both code and prose, never raw HTML.
+    return re.sub(r"(?<!`)`([^`\r\n]+)`(?!`)", r"<code>\1</code>", esc(text))
+
+
+def source_index(checkout):
+    # Use the documented CLI's Git tree, not the checkout providing the site template.
+    def git(*args):
+        return subprocess.check_output(["git", "-C", checkout, *args], encoding="utf-8")
+
+    revision = git("rev-parse", "HEAD").strip()
+    sources = {}
+    for glob, marker in [("*.rs", "^[[:space:]]*// rule-source: "), ("*patterns/*.yaml", "^id: ")]:
+        matches = git("grep", "--no-color", "--no-column", "-n", "-e", marker, revision, "--", f"crates/*/src/{glob}")
+        for line in matches.splitlines():
+            _, path, number, text = line.split(":", 3)
+            value = text.split(":", 1)[1].strip()
+            if path.endswith(".yaml"):
+                rule_id, method = value, "ast-grep"
+            else:
+                rule_id, method = value.split()
+            if rule_id in sources:
+                raise ValueError(f"Duplicate rule source: {rule_id}")
+            sources[rule_id] = (f"{REPO}/blob/{revision}/{quote(path)}#L{int(number)}", method)
+    return sources
+
+
+def rule_card(rule, sources, methods):
     name = esc(rule["id"])
+    if rule["id"] not in sources:
+        raise ValueError(f"Missing rule source: {name}. See docs/development.md")
+    source, method = sources[rule["id"]]
+    technique = esc(methods[method]["name"])
     severity = esc(rule["default_severity"])
     labels = [rule["category"], rule["confidence"] + " confidence", *rule["tags"]]
     if rule["fixable"]:
@@ -23,7 +56,10 @@ def rule_card(rule):
     return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}">
     <summary><span><code>{name}</code><strong>{esc(rule['name'])}</strong></span>
     <small class="{severity}">{severity}</small></summary>
-    <p>{esc(rule['description'])}</p><p class="labels">{esc(' · '.join(labels))}</p>
+    <p>{description(rule['description'])}</p>
+    <p class="labels">{esc(' · '.join(dict.fromkeys(labels)))}</p>
+    <a class="technique" href="#tech-{esc(method)}">{technique}</a>
+    <a href="{esc(source)}">Rule source ↗</a>
     <a href="#rule-{name}">Permalink</a></details>"""
 
 
@@ -46,7 +82,7 @@ def config_sections(schema):
                f'<dl>{"".join(fields)}</dl></details>')
 
 
-def build(binary, tag, out):
+def build(binary, tag, out, checkout):
     preview = tag == "preview"
     if not preview and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("Expected a stable tag")
@@ -71,6 +107,16 @@ def build(binary, tag, out):
                 help_blocks.append(f'<details id="cmd-{cmd}"><summary><code>lintpile {cmd}</code>'
                                    f'</summary><pre>{esc(cli(cmd, "--help"))}</pre></details>')
 
+    sources = source_index(checkout)
+    methods = tomllib.loads((SITE / "techniques.toml").read_text(encoding="utf-8"))
+    cards = [rule_card(rule, sources, methods) for rule in sorted(rules, key=lambda r: r["id"])]
+    used = {sources[rule["id"]][1] for rule in rules}
+    glossary = [
+        f'<details id="tech-{esc(key)}"><summary>{esc(method["name"])}</summary>'
+        f'<p>{esc(method["text"])}</p></details>'
+        for key, method in sorted(methods.items(), key=lambda item: item[1]["name"])
+        if key in used
+    ]
     packs = sorted({r["linter"] for r in rules})
     values = {
         "tag": "source preview" if preview else tag, "repo": REPO, "count": str(len(rules)),
@@ -80,7 +126,7 @@ def build(binary, tag, out):
         "setup": ("Build the current CLI from source. The v0.1.0 binaries predate the rename." if preview
                   else "Extract the archive for Windows, Linux or macOS and add the executable to your PATH."),
         "options": "".join(f'<option>{esc(p)}</option>' for p in packs),
-        "rules": "\n".join(map(rule_card, sorted(rules, key=lambda r: r["id"]))),
+        "rules": "\n".join(cards), "techniques": "\n".join(glossary),
         "config": "\n".join(config_sections(schema)), "commands": "\n".join(help_blocks),
     }
     out.mkdir(parents=True, exist_ok=True)
@@ -100,5 +146,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("tag")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--source", type=Path, default=SITE.parents[1], help="CLI Git checkout")
     args = parser.parse_args()
-    build(args.binary, args.tag, args.output)
+    build(args.binary, args.tag, args.output, args.source)

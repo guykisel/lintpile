@@ -62,6 +62,7 @@ fn valid_row(row: &Mapping) -> bool {
             .all(|v| !v.trim().is_empty())
 }
 
+// rule-source: unreal/input-snapshot-invalid validate
 fn validate(snapshot: &Snapshot) -> Result<(), &'static str> {
     let plan = &snapshot.plan;
     if snapshot.version != INPUT_CONTRACT_VERSION
@@ -98,6 +99,7 @@ fn validate(snapshot: &Snapshot) -> Result<(), &'static str> {
     Ok(())
 }
 
+// rule-source: unreal/input-action-unmapped lookup
 fn analyze(ctx: &FileContext, text: &str) -> Result<Vec<Diagnostic>, String> {
     let snapshot: Snapshot = serde_json::from_str(text).map_err(|e| e.to_string())?;
     validate(&snapshot)?;

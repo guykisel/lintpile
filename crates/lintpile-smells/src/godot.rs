@@ -152,6 +152,7 @@ impl Linter for GodotLinter {
     }
 }
 
+// rule-source: godot/missing-signal-handler lookup
 fn report(
     out: &mut Vec<Diagnostic>,
     (scene, index): (&str, &LineIndex),

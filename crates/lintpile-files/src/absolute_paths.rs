@@ -74,6 +74,7 @@ fn path_message(ctx: &FileContext, matched: &str, in_example: bool, example_file
     }
 }
 
+// rule-source: files/no-absolute-paths paths
 pub(super) fn check_absolute_paths(
     ctx: &FileContext,
     diags: &mut Vec<Diagnostic>,

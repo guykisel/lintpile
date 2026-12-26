@@ -171,6 +171,7 @@ impl Inputs<'_> {
             return;
         }
         let mut writes = BTreeMap::new();
+        // rule-source: identifiers/incomplete validate
         let definitions = self.extract(&catalog.path, |text| extract::data(text, catalog));
         if !definitions.is_some_and(|rows| {
             rows.into_iter()
@@ -220,6 +221,7 @@ impl Inputs<'_> {
                 );
             }
         }
+        // rule-source: identifiers/unknown lookup
         let external: BTreeSet<_> = spec.external_ids.iter().collect();
         reads.retain(|id, _| !writes.contains_key(id) && !external.contains(id));
         if reads.is_empty() {

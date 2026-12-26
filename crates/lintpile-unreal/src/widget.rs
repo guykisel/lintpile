@@ -77,6 +77,9 @@ impl TickPath {
     }
 }
 
+// rule-source: unreal/actor-snapshot-invalid validate
+// rule-source: unreal/component-snapshot-invalid validate
+// rule-source: unreal/widget-snapshot-invalid validate
 fn valid(snapshot: &Snapshot, kind: Owner) -> bool {
     let ((Owner::Actor, Some(paths), None, None)
     | (Owner::Widget, None, Some(paths), None)
@@ -123,6 +126,7 @@ fn query_cost(reference: &str) -> Option<&'static str> {
     }
 }
 
+// rule-source: unreal/tick-actor-query trace
 fn inspect(ctx: &FileContext, graph: &TickPath, kind: Owner, out: &mut Vec<Diagnostic>) {
     use std::fmt::Write;
     let event = match kind {
@@ -154,6 +158,7 @@ fn inspect(ctx: &FileContext, graph: &TickPath, kind: Owner, out: &mut Vec<Diagn
         }
         // Never assume an arbitrary call returns synchronously. The editor
         // adapter already stops at non-call nodes, including macros and guards.
+        // rule-source: unreal/widget-tick-default-write trace
         let value = match call.reference.as_str() {
             "TextBlock.SetText" => Some("InText"),
             "SizeBox.SetWidthOverride" => Some("InWidthOverride"),
