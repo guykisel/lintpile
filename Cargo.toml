@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/lintpile-core",
+    "crates/lintpile-test-support",
     "crates/lintpile-vcs",
     "crates/lintpile-telemetry",
     "crates/lintpile-output",
@@ -17,7 +18,7 @@ members = [
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.lints.rust]
@@ -28,6 +29,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+wildcard_enum_match_arm = "deny"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
@@ -86,6 +92,7 @@ tracing = "0.1"
 tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
+lintpile-test-support = { path = "crates/lintpile-test-support" }
 lintpile-core = { version = "0.1.0", path = "crates/lintpile-core" }
 lintpile-vcs = { version = "0.1.0", path = "crates/lintpile-vcs" }
 lintpile-telemetry = { version = "0.1.0", path = "crates/lintpile-telemetry" }

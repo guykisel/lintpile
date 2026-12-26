@@ -463,9 +463,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use lintpile_core::{FileMetadata, MemoryReadOnlyFs, WorkspaceFileSummary};
+    use lintpile_test_support::workspace;
 
     use super::*;
 
@@ -501,39 +499,10 @@ fn process_beta(values: &[i32]) -> i32 {
     total
 }
 ";
-        let mut mem = MemoryReadOnlyFs::new();
-        mem.insert(
-            "src/a.rs",
-            block_a.as_bytes().to_vec(),
-            FileMetadata::default(),
-        );
-        mem.insert(
-            "src/b.rs",
-            block_b.as_bytes().to_vec(),
-            FileMetadata::default(),
-        );
-
-        let ws = WorkspaceContext {
-            root: Utf8PathBuf::from("."),
-            files: vec![
-                WorkspaceFileSummary {
-                    abs_path: Utf8PathBuf::from("src/a.rs"),
-                    rel_path: Utf8PathBuf::from("src/a.rs"),
-                    is_binary: false,
-                    size: block_a.len(),
-                    metadata: FileMetadata::default(),
-                },
-                WorkspaceFileSummary {
-                    abs_path: Utf8PathBuf::from("src/b.rs"),
-                    rel_path: Utf8PathBuf::from("src/b.rs"),
-                    is_binary: false,
-                    size: block_b.len(),
-                    metadata: FileMetadata::default(),
-                },
-            ],
-            fs: Arc::new(mem),
-        };
-
+        let ws = workspace([
+            ("src/a.rs", block_a.as_bytes().to_vec()),
+            ("src/b.rs", block_b.as_bytes().to_vec()),
+        ]);
         let cfg = StructuralSmellsConfig {
             clone_min_tokens: 25,
             ..StructuralSmellsConfig::default()
@@ -548,37 +517,10 @@ fn process_beta(values: &[i32]) -> i32 {
     fn ignores_pure_literal_constant_arrays() {
         let arr_a = "const A: &[&str] = &[\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\"];\n";
         let arr_b = "const B: &[&str] = &[\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"0\", \"x\", \"y\"];\n";
-        let mut mem = MemoryReadOnlyFs::new();
-        mem.insert(
-            "src/a.rs",
-            arr_a.as_bytes().to_vec(),
-            FileMetadata::default(),
-        );
-        mem.insert(
-            "src/b.rs",
-            arr_b.as_bytes().to_vec(),
-            FileMetadata::default(),
-        );
-        let ws = WorkspaceContext {
-            root: Utf8PathBuf::from("."),
-            files: vec![
-                WorkspaceFileSummary {
-                    abs_path: Utf8PathBuf::from("src/a.rs"),
-                    rel_path: Utf8PathBuf::from("src/a.rs"),
-                    is_binary: false,
-                    size: arr_a.len(),
-                    metadata: FileMetadata::default(),
-                },
-                WorkspaceFileSummary {
-                    abs_path: Utf8PathBuf::from("src/b.rs"),
-                    rel_path: Utf8PathBuf::from("src/b.rs"),
-                    is_binary: false,
-                    size: arr_b.len(),
-                    metadata: FileMetadata::default(),
-                },
-            ],
-            fs: Arc::new(mem),
-        };
+        let ws = workspace([
+            ("src/a.rs", arr_a.as_bytes().to_vec()),
+            ("src/b.rs", arr_b.as_bytes().to_vec()),
+        ]);
         let cfg = StructuralSmellsConfig {
             clone_min_tokens: 15,
             ..StructuralSmellsConfig::default()

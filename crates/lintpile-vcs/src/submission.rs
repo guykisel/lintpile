@@ -1,5 +1,6 @@
 //! Immutable proposed inputs. A local path listing alone cannot construct this type.
 mod attributes;
+mod batch;
 mod paths;
 
 use paths::{PathMap, SubmissionPath};
@@ -161,7 +162,11 @@ impl Submission {
                             camino::Utf8Component::Normal(name) => rel.push(name),
                             camino::Utf8Component::CurDir => (),
                             camino::Utf8Component::ParentDir if rel.pop() => (),
-                            _ => anyhow::bail!("configuration outside submission: {path}"),
+                            camino::Utf8Component::Prefix(_)
+                            | camino::Utf8Component::RootDir
+                            | camino::Utf8Component::ParentDir => {
+                                anyhow::bail!("configuration outside submission: {path}")
+                            }
                         }
                     }
                     let bytes = self
@@ -341,6 +346,7 @@ impl Submission {
         let prefix = project.strip_prefix(&self.root)?;
         let dir = tempfile::tempdir()?;
         let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+        let mut requests = Vec::new();
         for path in paths {
             validate(path)?;
             let blob = self
@@ -351,7 +357,7 @@ impl Submission {
             std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
             match blob {
                 Blob::Git { mode, oid } => {
-                    super::copy_index_blob(&self.root, &root, path, mode, oid)?;
+                    requests.push((oid.as_str(), (path, mode.as_str())));
                 }
                 Blob::Bytes(bytes) => {
                     use std::io::Write;
@@ -359,6 +365,7 @@ impl Submission {
                 }
             }
         }
+        batch::copy(&self.root, &root, requests)?;
         Ok(Snapshot {
             _dir: Arc::new(dir),
             root,

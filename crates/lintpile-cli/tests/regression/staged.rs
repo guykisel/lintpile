@@ -38,6 +38,37 @@ fn check_staged_reads_index_including_snippets() {
 }
 
 #[test]
+fn staged_batch_keeps_repeated_blobs_at_distinct_paths_after_binary_and_empty_files() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join(".gitattributes"), "* -text\n").unwrap();
+    fs::write(root.join("a.bin"), [0, 10, 255, 13].repeat(32_768)).unwrap();
+    fs::write(root.join("b.txt"), []).unwrap();
+    let paths = ["c one.py", "d.py"];
+    for path in paths {
+        fs::write(root.join(path), "breakpoint()\n").unwrap();
+    }
+    git(&["add", "."]);
+    let index = root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    for path in paths {
+        fs::write(root.join(path), "pass\n").unwrap();
+    }
+    let report = run(root, &["check", "--staged", "--format", "agent"], 1);
+    let json: Value = serde_json::from_str(&report).unwrap();
+    let hits: Vec<_> = json["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|hit| hit["snippet"] == "breakpoint()")
+        .map(|hit| hit["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(hits, paths, "{report}");
+    assert_eq!(fs::read(index).unwrap(), before);
+}
+
+#[test]
 fn staged_case_move_deletion_and_policy_inputs_use_proposed_bytes() {
     let dir = project();
     let root = dir.path();

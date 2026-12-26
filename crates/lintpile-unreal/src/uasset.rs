@@ -268,22 +268,23 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         imported_packages: BTreeSet::new(),
         has_object_redirector: false,
     };
-    if import_count > 0 && header.names.len() == name_count {
-        if let Some(rows) = import_rows(&header, bytes) {
-            for row in rows {
-                // Only the shared prefix contains the fields inspected here.
-                let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
-                record_import_entry(
-                    &header.names,
-                    entry.class_package.index,
-                    entry.class_name.index,
-                    entry.object_name.index,
-                    &mut header.imported_packages,
-                    &mut header.has_object_redirector,
-                );
-            }
-            header.import_table_complete = true;
+    if import_count > 0
+        && header.names.len() == name_count
+        && let Some(rows) = import_rows(&header, bytes)
+    {
+        for row in rows {
+            // Only the shared prefix contains the fields inspected here.
+            let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
+            record_import_entry(
+                &header.names,
+                entry.class_package.index,
+                entry.class_name.index,
+                entry.object_name.index,
+                &mut header.imported_packages,
+                &mut header.has_object_redirector,
+            );
         }
+        header.import_table_complete = true;
     }
     Ok(header)
 }
@@ -405,10 +406,10 @@ fn record_import_entry(
         *has_redirector = true;
     }
     for idx in [class_pkg_idx, obj_name_idx] {
-        if let Some(name) = lookup_name(names, idx) {
-            if name.starts_with('/') {
-                imported_packages.insert(name.to_string());
-            }
+        if let Some(name) = lookup_name(names, idx)
+            && name.starts_with('/')
+        {
+            imported_packages.insert(name.to_string());
         }
     }
 }
@@ -668,12 +669,8 @@ mod kani_proofs {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use camino::Utf8PathBuf;
-    use lintpile_core::{
-        FileMetadata, MemoryReadOnlyFs, UnrealLinterConfig, WorkspaceContext, WorkspaceFileSummary,
-    };
+    use lintpile_core::UnrealLinterConfig;
+    use lintpile_test_support::workspace;
     use proptest::prelude::*;
 
     use super::*;
@@ -900,8 +897,6 @@ mod tests {
 
     #[test]
     fn parses_ue5_uasset_and_detects_redirector_editor_ref_and_cycle() {
-        let mut mem_fs = MemoryReadOnlyFs::new();
-
         let asset_a = build_synthetic_ue5_uasset(
             "/Game/Characters/BP_Hero",
             &[
@@ -919,33 +914,11 @@ mod tests {
         );
         let corrupt = vec![0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00];
 
-        let entries = [
+        let ws = workspace([
             ("Content/Characters/BP_Hero.uasset", asset_a),
             ("Content/Weapons/BP_Rifle.uasset", asset_b),
             ("Content/Broken.uasset", corrupt),
-        ];
-
-        let mut summaries = Vec::new();
-        for (path, bytes) in entries {
-            let meta = FileMetadata {
-                size: bytes.len() as u64,
-                ..FileMetadata::default()
-            };
-            mem_fs.insert(path, bytes.clone(), meta.clone());
-            summaries.push(WorkspaceFileSummary {
-                abs_path: Utf8PathBuf::from(path),
-                rel_path: Utf8PathBuf::from(path),
-                is_binary: true,
-                size: bytes.len(),
-                metadata: meta,
-            });
-        }
-
-        let ws = WorkspaceContext {
-            root: Utf8PathBuf::from("."),
-            files: summaries,
-            fs: Arc::new(mem_fs),
-        };
+        ]);
         let diags = check_uasset_workspace(&ws, &UnrealLinterConfig::default());
         let ids: Vec<&str> = diags.iter().map(|d| d.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_UASSET_OBJECT_REDIRECTOR), "ids={ids:?}");
