@@ -49,6 +49,35 @@ Designate a small subset of modules such as combat maths, inventory pricing or r
 
 Make the test promise measurable. Compare expected suites with discovery and execution reports for the same target, revision and configuration. Distinguish a missing report, zero discovered cases, all skipped, failures and a passing suite. A green process exit can coexist with zero executed tests. Run a small offline test target to verify isolation. Keep real engine integration tests in their own lane.
 
+#### Replay a validation step (experiment)
+
+The [offline replay](../experiments/validation_coverage.py) compares a local Git
+diff with a saved GitHub Actions jobs inventory. It models a small part of
+Lintpile's own CI, not a built-in check or a reason to skip work. For example,
+this push changed a PowerShell fixture and Rust code. With the commits locally
+available, run from the checkout root in Bash:
+
+```bash
+set -o pipefail
+head=$(git rev-parse ff23c5f^{commit})
+base=$(git rev-parse "$head^")
+gh api --paginate --slurp repos/guykisel/lintpile/actions/runs/51856903498/attempts/1/jobs |
+  python -B experiments/validation_coverage.py "$base" "$head" 51856903498 1
+```
+
+Expect five successful steps: workspace and fixture tests on each of two
+platforms, plus release signature verification on Linux only. The accompanying
+Markdown edit is outside the policy. A fixture under a pack's `tests/` is data
+even when its extension is `.rs`. Renames contribute both old and new paths.
+
+Use a trusted base/head pair and the matching final attempt for this policy.
+The jobs response cannot verify the base, the policy revision or individual
+test counts. A missing or ambiguous step is unknown. A skipped step in a
+successful job is distinct from a failed step or a job stopped by another
+failure. Exit 2 means the replay could not use the evidence (including partial
+pages or a different attempt); exit 0 means a report was produced, not that
+all validation passed. Never treat unmapped paths as covered.
+
 ### 3. Can we deliver the product without the development checkout?
 
 Before cooking, compare declared startup maps, localization catalogs, configuration files, native libraries and required chunks with staging rules. Model base install, optional DLC, remote bundles and server targets separately. A required file excluded by an exact rule can fail early. Dynamic paths with incomplete evidence need review.
