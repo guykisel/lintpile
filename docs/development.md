@@ -76,6 +76,10 @@ Review [layer boundaries](architecture.md) manually for optional, renamed and ta
 3. Wire it as an optional Cargo feature in `crates/lintpile-cli/Cargo.toml` and `crates/lintpile-cli/src/main.rs`.
 4. Add unit tests, `proptest` invariants, and layer boundary entries in `lintpile.toml`.
 
+## Publishing the rule catalog
+
+GitHub Pages [generates the catalog](site/build.py) from `lintpile rules --format json`. Change the rule itself, not a separate list. The [Pages workflow](../.github/workflows/pages.yml) rebuilds on site edits and checks for updates every four hours. During the source preview, it compares the published `preview-revision.txt` with the current commit on `main`. Once a branded stable release is available, the reference follows the latest release tag instead.
+
 ## Contributor guides
 
 - [Contributing and reporting problems](../CONTRIBUTING.md)
