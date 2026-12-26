@@ -12,6 +12,7 @@ Rust tracks stable with components listed in the [toolchain configuration](../ru
 
 Corpus, schema and feature checks are separate. Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Use `mise` to reproduce the development environment.
 
+- **[Disposable Perforce server](perforce-lab.md)** — Run `mise run p4-setup` once, then `mise run p4-lab` for a scratch shell or `mise run p4-test` for end-to-end checks. Optional; not part of `verify`.
 - **Python utilities** — Run `mise run check-python` for lint, format, type and unit checks. Follow the [tooling policy](../CONTRIBUTING.md#choosing-and-testing-tools) when adding automation.
 - **Typecheck**: `mise run check` (`cargo check --workspace --all-targets`)
 - **Unit + Property (`proptest`) + Snapshot (`insta`) Tests**: `mise run test` (`cargo nextest run --locked --workspace --profile lintpile`). The [local profile](../.config/nextest.toml) reports tests still running after 15 seconds and stops a test after five minutes. For intentional long runs, omit `--profile lintpile` to use nextest defaults. GitHub CI uses `cargo test` including doc tests, not this profile.
