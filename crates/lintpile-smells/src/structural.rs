@@ -160,9 +160,10 @@ pub fn check_file_and_config_smells(
             _ => None,
         };
 
-        if let Some((max_depth, total_keys)) = metrics {
-            if max_depth > cfg.max_config_depth || total_keys > cfg.max_config_keys {
-                diags.push(
+        if let Some((max_depth, total_keys)) = metrics
+            && (max_depth > cfg.max_config_depth || total_keys > cfg.max_config_keys)
+        {
+            diags.push(
                     Diagnostic::new(
                         RULE_COMPLEX_CONFIG,
                         LINTER_NAME,
@@ -183,7 +184,6 @@ pub fn check_file_and_config_smells(
                             ]),
                     ),
                 );
-            }
         }
     }
 }

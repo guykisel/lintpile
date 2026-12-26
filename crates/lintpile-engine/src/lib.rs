@@ -168,9 +168,11 @@ impl Engine {
                 owned = vcs.submission()?;
                 &owned
             };
-            let view = submission.materialize(root, &filter, |path| {
-                self.linters.iter().any(|l| l.is_workspace_manifest(path))
-            })?;
+            let graphs = self
+                .linters
+                .iter()
+                .map(|linter| move |path: &Utf8Path| linter.needs_workspace_manifest(path, config));
+            let view = submission.materialize_graphs(root, &filter, graphs)?;
             staged_diagnostics = self.staged_checks(submission, root, &filter, &view, config)?;
             Some(view)
         } else {
@@ -214,10 +216,10 @@ impl Engine {
             })
             .collect::<Result<_>>()?;
 
-        if let Some(cache) = cache {
-            if let Ok(updated_cache) = cache.next.into_inner() {
-                updated_cache.save(&cache_path);
-            }
+        if let Some(cache) = cache
+            && let Ok(updated_cache) = cache.next.into_inner()
+        {
+            updated_cache.save(&cache_path);
         }
 
         metrics.source_coverage = self.source_coverage(&file_outputs, config);
@@ -289,17 +291,17 @@ impl Engine {
         let byte_len = bytes.len();
         let content_hash = cache::DiskCache::file_fingerprint(&bytes, &metadata);
 
-        if let Some(cache) = cache {
-            if let Some(hit) = lookup_cache_hit(
+        if let Some(cache) = cache
+            && let Some(hit) = lookup_cache_hit(
                 abs_path,
                 rel_path,
                 &content_hash,
                 &metadata,
                 cache,
                 file_start,
-            ) {
-                return Ok(hit);
-            }
+            )
+        {
+            return Ok(hit);
         }
 
         let mut ctx = FileContext::from_bytes_with_meta(
@@ -330,17 +332,17 @@ impl Engine {
             size: byte_len,
             metadata,
         };
-        if let Some(cache) = cache {
-            if let Ok(mut guard) = cache.next.lock() {
-                guard.insert(
-                    rel_path,
-                    content_hash.clone(),
-                    &summary,
-                    text_state,
-                    kept.clone(),
-                    suppressed_count,
-                );
-            }
+        if let Some(cache) = cache
+            && let Ok(mut guard) = cache.next.lock()
+        {
+            guard.insert(
+                rel_path,
+                content_hash.clone(),
+                &summary,
+                text_state,
+                kept.clone(),
+                suppressed_count,
+            );
         }
 
         Ok(FileAnalysisOutput {
