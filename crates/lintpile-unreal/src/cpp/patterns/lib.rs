@@ -7,3 +7,6 @@ pub const RULE_FILES: &[(&str, &str)] = &[
         include_str!("unimplemented.yaml"),
     ),
 ];
+
+/// Embedded utility, not a standalone rule document.
+pub const TICK_CALL: &str = include_str!("tick-call.yaml.inc");

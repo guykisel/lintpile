@@ -1,0 +1,120 @@
+use crate::{FileContext, Linter, LintpileConfig, SmellsLinter};
+
+const RULE: &str = r"
+id: project/tick-flush
+language: Cpp
+severity: warning
+message: Review this flush
+rule:
+  matches:
+    lintpile-unreal-tick-call:
+      CALLEE: {regex: '^FlushAsyncLoading$'}
+lintpile:
+  triggers: [FlushAsyncLoading]
+";
+
+#[test]
+fn tick_calls_reuse_execution_and_qualification_boundaries() {
+    let source = r"void A::Tick(float dt) {
+ FlushAsyncLoading();
+ :: /* gap */ FlushAsyncLoading();
+ [] { FlushAsyncLoading(); }();
+ auto saved = [] { FlushAsyncLoading(); };
+ (void)noexcept(FlushAsyncLoading());
+ (void)sizeof(FlushAsyncLoading());
+ using X = decltype(FlushAsyncLoading());
+ (void)requires { FlushAsyncLoading(); };
+ ns::FlushAsyncLoading();
+ ::ns::FlushAsyncLoading();
+ obj.FlushAsyncLoading();
+ FlushAsyncLoadingLater();
+ struct Helper { void Other() { FlushAsyncLoading(); } };
+}
+struct Foo { void TickComponent(float dt) { FlushAsyncLoading(); } };
+void Other(int Tick) { FlushAsyncLoading(); }
+";
+    let rules = SmellsLinter::from_yaml_str(RULE).unwrap();
+    let ctx = FileContext::from_bytes("a.cpp".into(), "a.cpp".into(), source.as_bytes().to_vec());
+    for prefilter in [true, false] {
+        let hits = rules.evaluate(&ctx, &LintpileConfig::default(), prefilter);
+        let calls: Vec<_> = hits
+            .iter()
+            .map(|hit| {
+                let span = hit.location.span.unwrap();
+                (
+                    hit.location.line_col.unwrap().line,
+                    &source[span.start..span.end],
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (2, "FlushAsyncLoading()"),
+                (3, ":: /* gap */ FlushAsyncLoading()"),
+                (4, "FlushAsyncLoading()"),
+                (16, "FlushAsyncLoading()")
+            ]
+        );
+    }
+}
+
+#[test]
+fn tick_utility_is_cpp_only_and_cannot_be_shadowed() {
+    let other = RULE
+        .replace("Cpp", "JavaScript")
+        .replace("tick-flush", "other");
+    for invalid in [
+        format!("{RULE}\n---\n{other}"),
+        RULE.replace("CALLEE:", "NAME:"),
+        format!("{RULE}\nutils:\n  lintpile-unreal-tick-call: {{kind: identifier}}"),
+    ] {
+        assert!(SmellsLinter::from_yaml_str(&invalid).is_err());
+    }
+}
+
+#[test]
+fn tick_utility_exports_callers_captures_to_messages_and_fixes() {
+    let yaml = RULE
+        .replace("regex: '^FlushAsyncLoading$'", "pattern: $NAME")
+        .replace("Review this flush", "Review $NAME")
+        + "fix: 'defer($NAME)'\n";
+    let linter = SmellsLinter::from_yaml_str(&yaml).unwrap();
+    let ctx = FileContext::from_bytes(
+        "a.cpp".into(),
+        "a.cpp".into(),
+        b"void Tick() { ::FlushAsyncLoading(); obj.FlushAsyncLoading(); ns::FlushAsyncLoading(); }"
+            .to_vec(),
+    );
+    let hits = linter.check_file(&ctx, &LintpileConfig::default());
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message, "Review FlushAsyncLoading");
+    assert_eq!(
+        hits[0].fix.as_ref().unwrap().edits[0].replacement,
+        "defer(FlushAsyncLoading)"
+    );
+}
+
+#[test]
+fn audit_recompiles_branches_with_the_same_utility() {
+    let yaml = r"
+id: project/branches
+language: Cpp
+message: Check call
+severity: warning
+rule:
+  any:
+    - pattern: Other()
+    - matches:
+        lintpile-unreal-tick-call:
+          CALLEE: {regex: '^FlushAsyncLoading$'}
+";
+    let rules = SmellsLinter::from_yaml_str(yaml).unwrap();
+    let ctx = FileContext::from_bytes(
+        "a.cpp".into(),
+        "a.cpp".into(),
+        b"void Tick() {\n Other();\n FlushAsyncLoading();\n}".to_vec(),
+    );
+    let audits = rules.audit_rules(&[(ctx, LintpileConfig::default())]);
+    assert_eq!(audits[0].branch_losses.len(), 2);
+}

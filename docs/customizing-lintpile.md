@@ -44,6 +44,27 @@ rule_dirs = ["rules", "dialogue-rules"]
 
 This loads patterns for supported languages. It does not install a parser or join facts across files.
 
+### Reuse Unreal Tick call matching
+
+For example, to review a project-specific flush in a frame callback, supply a callee matcher rather than copying the [built-in loader rule](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml). This is an example rule, not a default finding:
+
+```yaml
+id: project/tick-flush
+language: Cpp
+severity: warning
+message: Review this flush
+rule:
+  matches:
+    lintpile-unreal-tick-call:
+      CALLEE: {regex: '^FlushAsyncLoading$'}
+lintpile:
+  triggers: [FlushAsyncLoading]
+```
+
+The [utility](../crates/lintpile-unreal/src/cpp/patterns/tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name is reserved in C++ rules.
+
+Test `::FlushAsyncLoading()` against `Other::FlushAsyncLoading()`, a stored lambda and `sizeof(FlushAsyncLoading())`. Only the first should match. This is a syntax check: it doesn't resolve an unqualified name, prove a function overrides an engine method or measure a frame hitch. See the [scope and capture tests](../crates/lintpile-smells/src/utilities/tests.rs).
+
 ### Closed identifier catalogs
 
 Use `[linters.identifiers.NAME]` when your project can enumerate **every** valid ID for a namespace. For example, `actions.json` contains `{"actions":[{"name":"jump_heavy"}]}`, `bindings.toml` sets `action = "jump_haevy"` and `player.py` calls `input.press("jump_heavy")` at module level. Add this to `lintpile.toml`:
