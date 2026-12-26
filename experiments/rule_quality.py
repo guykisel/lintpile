@@ -352,6 +352,14 @@ def trigger_cost(root):
         trace = root / f"{variant}.json"
         actual = findings(root, "sources", trace)
         events = json.loads(trace.read_text(encoding="utf-8"))
+        # With both triggers removed every file has at least two eligible rules.
+        # Findings alone cannot detect reverting to one traversal per rule.
+        if variant == "unfiltered":
+            walks = sum(
+                e.get("ph") == "B" and e.get("name") == "lintpile::yaml_scan" for e in events
+            )
+            if walks != expected:
+                raise ValueError(("shared YAML walks", walks, expected))
         if baseline is not None and actual != baseline:
             raise ValueError("Trigger change altered the findings")
         baseline = actual
