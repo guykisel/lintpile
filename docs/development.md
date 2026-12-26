@@ -6,7 +6,7 @@ Apply the [project principles](principles.md) during design, implementation and 
 
 Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](benchmarking.md) for sample setup and text checks.
 
-Run `mise run verify` and `mise run lint-rules` before submitting changes. Use `mise run quick` for typechecking and formatting. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
+Run `mise run verify` before submitting changes. It includes `mise run test-rules` (fixture behavior), `mise run test-rule-quality` (seeded mutations and trigger probes) and `mise run lint-rules` (definition and fixture audit). Run any of these separately for faster feedback. Use `mise run quick` for typechecking and formatting. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
 
 Rust tracks stable with components listed in the [toolchain configuration](../rust-toolchain.toml). Run `mise exec -- hk validate` to check [hook configuration](../hk.pkl). Installing local Git hooks is optional with `mise exec -- hk install`. Pre-commit runs in check-only mode. Downstream users can consume the [pre-commit manifest](../.pre-commit-hooks.yaml) with an installed executable.
 
