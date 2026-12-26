@@ -727,6 +727,8 @@ net.AllowCheats=0
 
     #[test]
     fn header_recovery_uses_the_outer_brackets_and_keeps_quoted_slashes() {
+        // Outside quotes a backslash cannot hide the start of a comment.
+        assert_eq!(section_header(r"[Folder\// note]"), None);
         assert_eq!(section_header(r#"["a\"//b"] // note"#), Some(r#""a\"//b""#));
         let parsed = parse_unreal_ini(
             "[Game]\n[CoreRedirects]junk\nA=1\n[CoreRedirects][Game]\nB=2\n[\"a//b\"] // note\nC=3\n",
