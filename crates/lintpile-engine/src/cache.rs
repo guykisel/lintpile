@@ -132,10 +132,10 @@ impl DiskCache {
     }
 
     pub fn save(&self, path: &Utf8Path) {
-        if let Some(parent) = path.parent() {
-            if !parent.as_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_str().is_empty()
+        {
+            let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string(self) {
             let _ = fs::write(path, json);

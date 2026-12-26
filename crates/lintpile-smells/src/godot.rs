@@ -305,13 +305,12 @@ fn parse(scene: &str) -> Option<Vec<Binding<'_>>> {
     // Group by script so several receivers using one script only read it once.
     let mut grouped = BTreeMap::new();
     for connection in handlers {
-        if let Some(Some(value)) = nodes.paths.get(connection.target) {
-            if let Some(id) = value
+        if let Some(Some(value)) = nodes.paths.get(connection.target)
+            && let Some(id) = value
                 .strip_prefix("ExtResource(\"")
                 .and_then(|s| s.strip_suffix("\")"))
-            {
-                grouped.entry(id).or_insert_with(Vec::new).push(connection);
-            }
+        {
+            grouped.entry(id).or_insert_with(Vec::new).push(connection);
         }
     }
     Some(
@@ -357,16 +356,16 @@ impl<'a> Nodes<'a> {
             }
         } else if line.starts_with("[node ") {
             self.node(line)?;
-        } else if let Some(value) = line.strip_prefix("script = ") {
-            if let Some(path) = &self.current {
-                let slot = self.paths.get_mut(path)?;
-                if slot.is_some() {
-                    return None;
-                }
-                // Retain an unsupported attachment as an occupied slot, not
-                // an invitation to infer a script from a second assignment.
-                *slot = Some(value);
+        } else if let Some(value) = line.strip_prefix("script = ")
+            && let Some(path) = &self.current
+        {
+            let slot = self.paths.get_mut(path)?;
+            if slot.is_some() {
+                return None;
             }
+            // Retain an unsupported attachment as an occupied slot, not
+            // an invitation to infer a script from a second assignment.
+            *slot = Some(value);
         }
         Some(())
     }

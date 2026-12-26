@@ -257,9 +257,10 @@ impl FilesLinter {
         check_path_portability(ctx, cfg.max_path_length, &mut diags);
 
         // rule-source: files/max-file-size limit
-        if let Some(limit) = cfg.max_file_size_bytes {
-            if ctx.metadata.size > limit {
-                diags.push(
+        if let Some(limit) = cfg.max_file_size_bytes
+            && ctx.metadata.size > limit
+        {
+            diags.push(
                     Diagnostic::new(
                         RULE_MAX_FILE_SIZE,
                         LINTER_NAME,
@@ -279,29 +280,28 @@ impl FilesLinter {
                             ]),
                     ),
                 );
-            }
         }
 
         // rule-source: files/no-unexpected-executable metadata
-        if cfg.check_unexpected_executable && ctx.metadata.is_executable {
-            if let Some(ext) = ctx.extension() {
-                if matches!(
-                    FileKind::from_extension(ext),
-                    Some(FileKind::Text | FileKind::Asset)
-                ) {
-                    diags.push(
-                        Diagnostic::new(
-                            RULE_NO_UNEXPECTED_EXECUTABLE,
-                            LINTER_NAME,
-                            Severity::Warning,
-                            format!("non-script file `.{ext}` has executable permission bit set"),
-                            Location::file(ctx.rel_path.clone()),
-                        )
-                        .with_category(RuleCategory::Hygiene)
-                        .with_hint(Hint::new("Clear the executable bit (`chmod -x <file>`).")),
-                    );
-                }
-            }
+        if cfg.check_unexpected_executable
+            && ctx.metadata.is_executable
+            && let Some(ext) = ctx.extension()
+            && matches!(
+                FileKind::from_extension(ext),
+                Some(FileKind::Text | FileKind::Asset)
+            )
+        {
+            diags.push(
+                Diagnostic::new(
+                    RULE_NO_UNEXPECTED_EXECUTABLE,
+                    LINTER_NAME,
+                    Severity::Warning,
+                    format!("non-script file `.{ext}` has executable permission bit set"),
+                    Location::file(ctx.rel_path.clone()),
+                )
+                .with_category(RuleCategory::Hygiene)
+                .with_hint(Hint::new("Clear the executable bit (`chmod -x <file>`).")),
+            );
         }
 
         if ctx.is_binary {
