@@ -50,10 +50,8 @@ id: unreal/cpp-tick-synchronous-load
 language: Cpp
 severity: warning
 message: Synchronous `LoadObject`/`StaticLoadObject` inside `Tick` causes frame hitches
-rule:
-  kind: call_expression
-  has:
-    field: function
+utils:
+  loader:
     any:
       - kind: identifier
         regex: '^StaticLoadObject$'
@@ -67,6 +65,17 @@ rule:
               pattern:
                 context: 'LoadObject<$T>()'
                 selector: template_argument_list
+rule:
+  kind: call_expression
+  has:
+    field: function
+    any:
+      - matches: loader
+      - kind: qualified_identifier
+        regex: '^::'
+        has:
+          field: name
+          matches: loader
   inside:
     field: body
     kind: function_definition
