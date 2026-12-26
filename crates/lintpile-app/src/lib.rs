@@ -717,7 +717,7 @@ where
         vcs,
         engine,
         submission,
-    } = prepare_run_context(cwd, options, &args.scope, build_linters)?;
+    } = prepare_run_context(cwd, options, &args.scope, !args.no_cache, build_linters)?;
 
     let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
     let baseline_root = if args.baseline.is_some() {
@@ -858,7 +858,7 @@ where
         vcs,
         engine,
         submission,
-    } = prepare_run_context(cwd, options, &args.scope, build_linters)?;
+    } = prepare_run_context(cwd, options, &args.scope, false, build_linters)?;
 
     let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
     let options = RunOptions {

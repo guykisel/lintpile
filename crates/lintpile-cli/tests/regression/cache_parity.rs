@@ -212,3 +212,37 @@ fn text_spans_select_complete_characters_across_packs() {
         }
     }
 }
+
+#[test]
+fn only_cache_eligible_checks_prefetch_the_executable() {
+    let dir = super::project();
+    let root = dir.path();
+    let git = super::init_git(root);
+    fs::write(root.join("main.py"), "pass\n").unwrap();
+    git(&["add", "main.py", "lintpile.toml"]);
+    let outside = tempdir().unwrap();
+    let trace = outside.path().join("trace.json");
+    let check = |args: &[&str], expected| {
+        let output = command(root)
+            .env("LINTPILE_LOG", "info")
+            .env("RAYON_NUM_THREADS", "1")
+            .arg("--trace-perf")
+            .arg(&trace)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let events: Vec<Value> = serde_json::from_slice(&fs::read(&trace).unwrap()).unwrap();
+        let spans = events
+            .iter()
+            .filter(|event| event["ph"] == "B" && event["name"] == "lintpile::executable_prefetch")
+            .count();
+        assert_eq!(spans, expected, "{args:?}");
+    };
+    check(&["check", "main.py"], 1);
+    check(&["check", "--no-cache", "main.py"], 0);
+    check(&["check", "--config", "lintpile.toml", "--staged"], 0);
+    check(&["fix", "--dry-run", "main.py"], 0);
+    fs::write(root.join("lintpile.toml"), "[workspace]\ncache=false\n").unwrap();
+    check(&["check", "main.py"], 0);
+}

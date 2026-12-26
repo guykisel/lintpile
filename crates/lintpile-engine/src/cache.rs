@@ -25,10 +25,26 @@ fn running_executable() -> io::Result<blake3::Hash> {
     executable_digest(path)
 }
 
+// A process may run multiple checks. Never re-read a replacement between them.
+static IMAGE: OnceLock<io::Result<blake3::Hash>> = OnceLock::new();
+
+/// Overlap the first cache-enabled CLI check's image read with loading linters.
+/// Only the read uses a Rayon worker. The caller retains its thread and errors.
+pub fn with_executable_prefetch<T>(load: impl FnOnce() -> T) -> T {
+    if IMAGE.get().is_some() {
+        return load();
+    }
+    rayon::in_place_scope(|scope| {
+        scope.spawn(|_| {
+            let _span = tracing::info_span!("lintpile::executable_prefetch").entered();
+            IMAGE.get_or_init(running_executable);
+        });
+        load()
+    })
+}
+
 /// Without an executable identity, callers must bypass both cache reads and writes.
 pub fn analysis_key(config: &LintpileConfig, linters: &[Box<dyn Linter>]) -> Option<String> {
-    // A process may run multiple checks. Never re-read a replacement between them.
-    static IMAGE: OnceLock<io::Result<blake3::Hash>> = OnceLock::new();
     key_for_image(config, linters, IMAGE.get_or_init(running_executable))
 }
 
@@ -194,6 +210,22 @@ fn default_cache_dir() -> Utf8PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefetch_joins_before_return_and_preserves_loader_errors() {
+        let mut calls = 0;
+        let thread = std::thread::current().id();
+        for expected in 1..=2 {
+            let result: Result<(), _> = with_executable_prefetch(|| {
+                assert_eq!(thread, std::thread::current().id());
+                calls += 1;
+                Err("invalid rule")
+            });
+            assert_eq!(calls, expected);
+            assert_eq!(result, Err("invalid rule"));
+            assert!(IMAGE.get().is_some());
+        }
+    }
 
     #[test]
     fn executable_identity_tracks_bytes_even_when_metadata_matches() {
