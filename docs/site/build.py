@@ -23,7 +23,7 @@ def rule_card(rule):
     return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}">
     <summary><span><code>{name}</code><strong>{esc(rule['name'])}</strong></span>
     <small class="{severity}">{severity}</small></summary>
-    <p>{esc(rule['description'])}</p><p class="labels">{esc(' Â· '.join(labels))}</p>
+    <p>{esc(rule['description'])}</p><p class="labels">{esc(' · '.join(labels))}</p>
     <a href="#rule-{name}">Permalink</a></details>"""
 
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Lintpile {{tag}} documentation. Browse {{count}} lint rules, command options and configuration settings.">
+  <meta name="description" content="Lintpile is an experimental linter for code, configuration files and game assets. Browse {{count}} rules, CLI options and settings for the {{tag}}.">
   <title>Lintpile {{tag}} · CLI documentation</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="search.js"></script>
@@ -21,27 +21,40 @@
 <main id="main">
   <section class="intro">
     <div><span class="eyebrow">Documentation &nbsp; / &nbsp; {{tag}}</span>
-      <h1>Check your code<br>with Lintpile.</h1>
-      <p>Find issues in source files, project structure and Unreal assets. Run one portable CLI locally, in CI or from a coding agent.</p>
+      <h1>Lintpile</h1>
+      <p>An experimental command-line linter for source code, configuration files and game assets. Lintpile explores what you can check before a build, without starting a game engine.</p>
       <a class="primary" href="{{repo}}{{download}}">{{action}}</a>
-      <a class="guide" href="{{repo}}/blob/{{ref}}/docs/rule-authoring.md">Write a rule ↗</a>
+      <a class="guide" href="{{repo}}/blob/{{ref}}/README.md#quick-start">Try the Unity example ↗</a>
     </div>
     <aside>
       <div class="terminal">
-        <div class="bar"><span aria-hidden="true">● ● ●</span> Quick start</div>
-        <pre><span># From the root of your project</span>
-<b>$</b> lintpile check
-<b>$</b> lintpile check --format agent
+        <div class="bar"><span aria-hidden="true">● ● ●</span> Example · input bindings</div>
+        <pre><b>$</b> lintpile check
 
-<span># Preview fixes before writing</span>
-<b>$</b> lintpile fix --dry-run</pre>
+<span>bindings.toml:1</span>
+action = "jump_haevy"
+
+<b>warning[identifiers/unknown]</b>
+Did you mean "jump_heavy"?</pre>
       </div>
-      <p>{{setup}} Built-in rules work offline.</p>
+      <p>The TOML is valid. The action name is missing from the project’s <a href="{{repo}}/blob/{{ref}}/docs/customizing-lintpile.md#closed-identifier-catalogs">configured JSON catalog</a>.</p>
     </aside>
+  </section>
+  <section id="examples">
+    <h2>What can it catch?</h2>
+    <div class="examples">
+      <article><h3><a href="#rule-unreal/cpp-tick-synchronous-load">A load inside Tick</a></h3>
+        <p>A syntax rule flags synchronous loads in Unreal Engine 5 frame updates. Use a profiler to see whether a call slows a frame.</p></article>
+      <article><h3><a href="#rule-identifiers/unknown">A broken reference</a></h3>
+        <p>Rename an action in a catalog and Lintpile can flag references in unchanged bindings or scripts, even when you check only the catalog.</p></article>
+      <article><h3><a href="#rule-unreal/uasset-invalid-header">A damaged asset header</a></h3>
+        <p>Lintpile reads Unreal package headers without loading the full asset. A valid header doesn’t guarantee the asset will load.</p></article>
+    </div>
+    <p>{{setup}} Run <code>lintpile check</code> in your project. <a href="{{repo}}/blob/{{ref}}/docs/cli.md">CLI guide ↗</a></p>
   </section>
   <section id="rules">
     <div class="heading"><h2>Rule catalog</h2><a href="rules.json">Rules JSON ↗</a></div>
-    <p>Expand a rule to see what it checks. Run <code>lintpile explain &lt;rule-id&gt;</code> for more guidance.</p>
+    <p>Expand a rule to see what it checks. Run <code>lintpile explain &lt;rule-id&gt;</code> for more guidance. <a href="{{repo}}/blob/{{ref}}/docs/rule-authoring.md">Write a rule ↗</a></p>
     <form hidden role="search" id="filters">
       <input type="search" id="query" placeholder="Search rules, tags or descriptions" aria-label="Search rules">
       <select id="pack" aria-label="Rule pack"><option value="">All packs</option>{{options}}</select>
