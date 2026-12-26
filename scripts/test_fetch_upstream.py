@@ -93,25 +93,28 @@ checksum="{sha}"
     def test_refuse_without_publishing(self):
         self.args.limit = 1
         self.args.download_public = fetch.run(self.args)["lock"]
-        for status, size, chunks, expected in [
-            (302, 12, [], "failed"),
-            (200, None, [], "failed"),
-            (200, 12, [b"x", b""], "failed"),
-            (200, 12, [b"! " * 6], "checksum"),
-            (200, fetch.MIB + 1, [], "budget"),
-            (200, 12, [TimeoutError()], "budget"),
-        ]:
+        for case, (status, size, chunks, expected) in enumerate(
+            [
+                (302, 12, [], "failed"),
+                (200, None, [], "failed"),
+                (200, 12, [b"x", b""], "failed"),
+                (200, 12, [b"! " * 6], "checksum"),
+                (200, fetch.MIB + 1, [], "budget"),
+                (200, 12, [TimeoutError()], "budget"),
+            ]
+        ):
             with self.subTest(status=status, size=size, expected=expected):
+                self.args.cache = self.cache / str(case)
                 self.response.status = status
                 self.response.length = size
                 self.response.read1.side_effect = chunks
                 self.assertEqual(self.statuses(), [expected])
-                self.assertFalse(self.cache.exists())
+                self.assertFalse(self.args.cache.exists())
 
     def test_interrupted_body_reserves_its_declared_size(self):
         self.args.download_public = fetch.run(self.args)["lock"]
         self.response.length = fetch.MIB
-        self.response.read1.side_effect = [b"partial", b""]
+        self.response.read1.side_effect = [b"partial", b"", b""]
         self.assertEqual(self.statuses(), ["failed", "budget"])
         self.assertEqual(self.response.read1.call_count, 2)
         self.assertFalse(self.cache.exists())
