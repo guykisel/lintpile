@@ -179,12 +179,29 @@ These are observations under Lintpile's repository policy. Upstream fixtures can
 
 ## Reproducible comparison
 
-Run these PowerShell commands from the same checkout and keep the baseline across revisions.
+Build the base and candidate from separate clean source roots with separate Cargo target directories. Copying executables after two successful builds is not enough: [a shared target returned the base executable twice](https://github.com/guykisel/lintpile/issues/550). Keep the toolchain, features and profile fixed. No shared cache cleanup is needed.
+
+Run this PowerShell block once in each checkout, in the same shell. After the first run, set `$base = $cli`. After the second, set `$candidate = $cli`. Omit `.exe` on Unix.
 
 ```powershell
-$baseline = Join-Path ([IO.Path]::GetTempPath()) "lintpile-before.json"
-mise exec -- cargo run --release --locked -p lintpile-cli -- corpus --only ripgrep --snapshot $baseline
-mise exec -- cargo run --release --locked -p lintpile-cli -- corpus --only ripgrep --compare $baseline
+$out = Join-Path $PWD "target/compare-$([guid]::NewGuid())"
+mise exec -- cargo build --release --locked -p lintpile-cli --target-dir $out
+if ($LASTEXITCODE) { throw 'Build failed' }
+$cli = Join-Path $out 'release/lintpile.exe'
+git rev-parse HEAD
+Get-FileHash -LiteralPath $cli | Format-List Path, Hash
+```
+
+Record each revision, absolute executable path and SHA-256 alongside its results. When behavior should differ, first run both binaries on a small input that distinguishes them. For [the Unreal Tick fix](https://github.com/guykisel/lintpile/pull/551), use a separate sample with built-in rules and Unreal 5.5. Inside `Tick`, both versions should flag `(void)LoadObject<UObject>(nullptr, path);` but only the base should flag `(void)sizeof(LoadObject<UObject>(nullptr, path));`. Stop if the expected difference is missing. Identical binaries can be valid for documentation-only changes.
+
+Run both from the same trusted directory containing `corpus/manifest.toml`, with the same configuration. Check for local rule overrides that could mask embedded changes. Keep snapshots outside scanned roots.
+
+```powershell
+$baseline = Join-Path ([IO.Path]::GetTempPath()) "lintpile-$([guid]::NewGuid()).json"
+& $base corpus --only ripgrep --snapshot $baseline
+if ($LASTEXITCODE) { throw 'Baseline failed' }
+& $candidate corpus --only ripgrep --compare $baseline
+if ($LASTEXITCODE) { throw 'Comparison failed' }
 ```
 
 The runner performs a dry-run fix pass. Snapshots include counts by rule and severity, elapsed time and convergence. Comparison prints the total diagnostic delta. Review individual findings separately. A flat total can conceal both additions and removals.
