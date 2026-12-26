@@ -117,6 +117,10 @@ run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats"
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"
 run = "cargo run --quiet --locked -p lintpile-cli -- corpus --only lintpile-self --only unreal-lyra --only unreal-lyra-source --only unreal-lyra-ue6"
 
+[tasks.fetch-upstream]
+description = "Preview locked crates.io archives or explicitly download public sources"
+run = "python -B scripts/fetch_upstream.py"
+
 [tasks.corpus-upstream]
 description = "Scan cached Cargo dependency sources separately from project checks"
 run = ["cargo build --quiet --locked -p lintpile-cli", "python -B scripts/upstream_corpus.py"]

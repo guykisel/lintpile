@@ -51,6 +51,23 @@ Each target gets an isolated root with only regular `.rs` sources and an empty t
 
 JSON indexes and parents are zero-based positions in the lock's `package` array (`-1` for the tool). Compare `identity` per target on the same lock and pins: it hashes sorted full diagnostic record hashes including duplicates. Use `--reports NEW_DIR` outside the repository to retain private `<index>.json` reports; treat their contents as untrusted. Findings do not fail the task or establish upstream defects. Missing, unsupported, mismatched, failed, partial, empty or budget-limited scans exit nonzero; `omitted` counts unattempted targets within the selected depth. An invalid lock or stale tool pin is an input error, not a clean run.
 
+### Prepare missing public crates (optional)
+
+For your own trusted Cargo workspace, `cargo fetch --locked` may already have populated Cargo's cache. Cargo fetch and vendor need a manifest and can contact other sources. For a **trusted public lockfile only**, run this separate task from Lintpile. Use a dedicated private directory outside both projects, not Cargo's live registry.
+
+```sh
+mise run fetch-upstream --lock ../game/Cargo.lock --cache ~/.lintpile-corpus/crates
+# Review the indexed packages and replace SHA256 with the preview's lock value.
+mise run fetch-upstream --lock ../game/Cargo.lock --cache ~/.lintpile-corpus/crates --download-public SHA256
+mise run corpus-upstream --lock ../game/Cargo.lock --cache ~/.lintpile-corpus/crates
+```
+
+The preview reads local files only. Confirming the lock authorizes sending missing crates.io names and versions to `static.crates.io` over HTTPS. The digest catches a changed lock; it cannot establish that names are public. Do not confirm a private or unreviewed lock. No alternate hosts, Git dependencies, redirects, credentials, builds or extraction. Scanning never invokes this step.
+
+Match `--depth` and `--limit` to your scan (defaults 1 and 64). Fetch starts at the beginning; increase the limit for a longer prefix. Verified files cost no requests. Default `--max-mib 64` bounds total declared response body bytes; unknown sizes and individual archives over the scanner's 8 MiB cap are refused. `--seconds 120` is checked between operations, not a hard deadline on blocking I/O. Rerun after interruption. Only checksum-matching files are published, using a hard link on a filesystem that supports it. Existing files are never replaced.
+
+JSON uses the same lock indices as the scanner. Exit 1 means incomplete coverage (including `missing` on preview, `unsupported` sources and `omitted` targets). `conflict` means inspect the local entry or use a fresh directory. `checksum` means the response did not match the lock. `failed` includes transfer and filesystem errors. Exit 2 means check the arguments, lock or confirmation.
+
 ### Resume a scan or reuse package results
 
 ```sh
