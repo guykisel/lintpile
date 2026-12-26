@@ -137,28 +137,26 @@ pub(super) fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
         return project;
     }
     project.unreal(root);
-    if let Some(text) = read_small(&root.join("ProjectSettings/ProjectVersion.txt")) {
-        if let Some(version) = text
+    if let Some(text) = read_small(&root.join("ProjectSettings/ProjectVersion.txt"))
+        && let Some(version) = text
             .lines()
             .find_map(|line| line.strip_prefix("m_EditorVersion:"))
             .and_then(lintpile_core::version::unity_release)
-        {
-            project
-                .detected_targets
-                .insert("unity".into(), version.to_owned());
-        }
+    {
+        project
+            .detected_targets
+            .insert("unity".into(), version.to_owned());
     }
-    if let Some(text) = read_small(&root.join("project.godot")) {
-        if let Some(version) = text
+    if let Some(text) = read_small(&root.join("project.godot"))
+        && let Some(version) = text
             .lines()
             .find_map(|line| {
                 line.trim()
                     .strip_prefix("config/features=PackedStringArray(\"")
             })
             .and_then(|value| numeric_version(value.split_once('"')?.0))
-        {
-            project.detected_targets.insert("godot".into(), version);
-        }
+    {
+        project.detected_targets.insert("godot".into(), version);
     }
     for (key, version) in &project.detected_targets {
         if !config

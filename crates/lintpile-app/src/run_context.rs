@@ -4,7 +4,7 @@ use anyhow::{bail, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{Linter, LintpileConfig, VcsSetting};
 use lintpile_engine::Engine;
-use lintpile_vcs::detect_provider;
+use lintpile_vcs::{detect_provider, ChangeScope};
 
 fn proposed_policy(
     input: &lintpile_vcs::Submission,
@@ -32,9 +32,7 @@ fn proposed_policy(
             cfg.workspace.baseline.as_deref() == Some(*p)
                 || (yaml.enabled
                     && yaml.rule_dirs.iter().any(|dir| p.starts_with(dir))
-                    && p.extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-                    }))
+                    && lintpile_core::rule_sources::is_yaml(p.as_std_path()))
                 || (cfg.workspace.detect_targets && context::is_input(p))
         });
     input.extract(project, selected)
@@ -115,4 +113,18 @@ where
         engine,
         submission: None,
     })
+}
+
+impl SharedScopeArgs {
+    pub(super) fn change_scope(&self, changelist: Option<String>) -> Option<ChangeScope> {
+        if let Some(cl) = changelist {
+            Some(ChangeScope::PendingChangelist(cl))
+        } else if self.changed {
+            Some(ChangeScope::WorkingTree)
+        } else if self.staged {
+            Some(ChangeScope::Staged)
+        } else {
+            self.since.clone().map(ChangeScope::SinceRef)
+        }
+    }
 }
