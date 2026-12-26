@@ -33,8 +33,16 @@ jobs:
           # a source preview until a branded stable release is available.
           if [[ "$tag" == v0.1.0 ]]; then tag=preview; fi
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            live=$(curl --max-time 20 -fsS https://guykisel.github.io/lintpile/version.txt || true)
-            if [[ "$live" == "$tag" ]]; then exit 0; fi
+            # The preview label stays the same when the CLI gains new rules.
+            marker=version.txt
+            expected=$tag
+            if [[ "$tag" == preview ]]; then
+              marker=preview-revision.txt
+              expected=$GITHUB_SHA
+            fi
+            if live=$(curl --max-time 20 -fsS "https://guykisel.github.io/lintpile/$marker") && [[ "$live" == "$expected" ]]; then
+              exit 0
+            fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -58,7 +66,11 @@ jobs:
       - name: Generate documentation
         env:
           VERSION: ${{ needs.version.outputs.tag }}
-        run: python3 -B docs/site/build.py stable/target/debug/lintpile "$VERSION" target/site
+        run: |
+          python3 -B docs/site/build.py stable/target/debug/lintpile "$VERSION" target/site
+          if [[ "$VERSION" == preview ]]; then
+            git -C stable rev-parse HEAD > target/site/preview-revision.txt
+          fi
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         if: github.ref == 'refs/heads/main'
         with:
