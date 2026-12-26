@@ -50,22 +50,24 @@ pub(super) fn check_workspace_symlinks(ctx: &WorkspaceContext, diags: &mut Vec<D
             );
             continue;
         }
-        if let Some(resolved) = f.rel_path.parent().map(|p| p.join(target)) {
-            if !ctx.fs.exists(&resolved) {
-                diags.push(
-                    Diagnostic::new(
-                        RULE_VALID_SYMLINKS,
-                        LINTER_NAME,
-                        Severity::Error,
-                        format!("broken symlink target `{target}` (resolved `{resolved}` does not exist)"),
-                        Location::file(f.rel_path.clone()),
-                    )
-                    .with_category(RuleCategory::Correctness)
-                    .with_hint(Hint::new(
-                        "Fix the symlink target or delete the dangling symlink.",
-                    )),
-                );
-            }
+        if let Some(resolved) = f.rel_path.parent().map(|p| p.join(target))
+            && !ctx.fs.exists(&resolved)
+        {
+            diags.push(
+                Diagnostic::new(
+                    RULE_VALID_SYMLINKS,
+                    LINTER_NAME,
+                    Severity::Error,
+                    format!(
+                        "broken symlink target `{target}` (resolved `{resolved}` does not exist)"
+                    ),
+                    Location::file(f.rel_path.clone()),
+                )
+                .with_category(RuleCategory::Correctness)
+                .with_hint(Hint::new(
+                    "Fix the symlink target or delete the dangling symlink.",
+                )),
+            );
         }
     }
 }

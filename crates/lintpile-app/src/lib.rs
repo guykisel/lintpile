@@ -378,7 +378,8 @@ where
         }
     };
 
-    match dispatch(cli, &build_linters) {
+    let result = dispatch(cli, &build_linters);
+    match result {
         Ok(code) => code,
         Err(err) => {
             eprintln!("{} error: {err:#}", spec.name);

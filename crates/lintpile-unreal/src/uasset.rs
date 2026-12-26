@@ -268,22 +268,23 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         imported_packages: BTreeSet::new(),
         has_object_redirector: false,
     };
-    if import_count > 0 && header.names.len() == name_count {
-        if let Some(rows) = import_rows(&header, bytes) {
-            for row in rows {
-                // Only the shared prefix contains the fields inspected here.
-                let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
-                record_import_entry(
-                    &header.names,
-                    entry.class_package.index,
-                    entry.class_name.index,
-                    entry.object_name.index,
-                    &mut header.imported_packages,
-                    &mut header.has_object_redirector,
-                );
-            }
-            header.import_table_complete = true;
+    if import_count > 0
+        && header.names.len() == name_count
+        && let Some(rows) = import_rows(&header, bytes)
+    {
+        for row in rows {
+            // Only the shared prefix contains the fields inspected here.
+            let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
+            record_import_entry(
+                &header.names,
+                entry.class_package.index,
+                entry.class_name.index,
+                entry.object_name.index,
+                &mut header.imported_packages,
+                &mut header.has_object_redirector,
+            );
         }
+        header.import_table_complete = true;
     }
     Ok(header)
 }
@@ -405,10 +406,10 @@ fn record_import_entry(
         *has_redirector = true;
     }
     for idx in [class_pkg_idx, obj_name_idx] {
-        if let Some(name) = lookup_name(names, idx) {
-            if name.starts_with('/') {
-                imported_packages.insert(name.to_string());
-            }
+        if let Some(name) = lookup_name(names, idx)
+            && name.starts_with('/')
+        {
+            imported_packages.insert(name.to_string());
         }
     }
 }
