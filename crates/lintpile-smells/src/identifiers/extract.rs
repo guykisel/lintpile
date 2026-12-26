@@ -4,7 +4,7 @@ use camino::Utf8Path;
 use lintpile_core::{config::IdentifierField, Span};
 
 use crate::{
-    literal_ids::{literal, matches_api},
+    literal_ids::{first_argument, matches_api, FirstArgument},
     node_has_error,
     schema_paths::object,
 };
@@ -101,18 +101,8 @@ pub(super) fn calls(text: &str, path: &Utf8Path, function: &str) -> Option<Value
         {
             continue;
         }
-        let Some(arg) = call.field("arguments").and_then(|args| {
-            args.children()
-                .find(|n| n.is_named() && n.kind() != "comment")
-        }) else {
-            continue;
-        };
-        if arg.kind() == "string" && literal(&arg.text()) {
-            let range = arg.range();
-            values.push((
-                text[range.start + 1..range.end - 1].to_owned(),
-                Span::new(range.start, range.end),
-            ));
+        if let FirstArgument::Plain { token, content } = first_argument(&call) {
+            values.push((text[content.start..content.end].to_owned(), token));
         }
     }
     Some(values)

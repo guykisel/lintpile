@@ -1,6 +1,6 @@
 # Quality and release checks
 
-Run from the project root. Record command status and identify skipped checks explicitly.
+Run `mise run verify` from the project root. It includes the code, rule and rule quality tasks below. The author review and change-specific checks remain separate. Record command status and identify skipped checks explicitly.
 
 Apply the [product requirements](requirements-review.md) to each claimed capability. Compare coverage, canonical findings and policy outcomes independently. Exclude volatile timing and machine-specific paths. Preserve diagnostic identity across cached, uncached, local and CI runs on equivalent inputs.
 

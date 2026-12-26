@@ -7,6 +7,7 @@ skill loader is required to read them.
 
 ## Making changes
 
+- On every change and review, [look for reusable pieces](docs/principles.md#make-the-next-check-easier-to-build), including in tests and tooling. Check the [capability inventory](docs/architecture.md#capability-inventory). A private helper can be worth testing in isolation even with one caller.
 - For substantive recommendations and design choices, follow the
   [research and evaluation workflow](docs/research-workflow.md). Check prior
   work, challenge the proposed approach with a counterexample and record

@@ -88,6 +88,22 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 
 If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.
 
+### Compose and test a local fact
+
+A helper can earn its place with one rule if it makes a tricky question easy to test. Keep it private to its pack. Return evidence from the supplied input, not a severity or a decision to report. For example:
+
+| Question | Combine these pieces | Counterexample |
+| --- | --- | --- |
+| Which operands does this guard compare? | [Dispatch](../crates/lintpile-smells/src/structural/dispatch.rs): `unwrapped` → `binary` → `collect` | `a == b == c` isn't a single binary comparison. Four alternatives in one guard aren't four branches. |
+| What did this script pass to a configured API? | [Literal IDs](../crates/lintpile-smells/src/literal_ids.rs): `matches_api` on the callee → `first_argument` on the call | `press(key, 'jump')` supplies no plain first string. Never search later arguments for one. |
+| Where is the mutation inside an Unreal assertion? | [C++ checks](../crates/lintpile-unreal/src/cpp/mod.rs): `argument` → `mutation` → `assertion` diagnostic | Constructing a lambda can evaluate its captures without executing its body. Don't walk every descendant. |
+| Which names could explain a typo? | [CLI suggestions](../crates/lintpile-app/src/suggestion.rs) use `strsim` for Damerau–Levenshtein distance. [Game ID candidates](../crates/lintpile-smells/src/literal_ids.rs) probe bounded letter edits in both directions and keep ties. See the [text library review](text-library-review.md). | A near match isn't an identity. Don't silently resolve `chapter_01` to `chapter_02` or select the first of two equally plausible keys. |
+| How can two paths through a YAML rule recognize the same loader? | [Tick rule](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml): define `utils.loader` once, use `matches: loader` for bare and explicitly global names | `Other::StaticLoadObject` isn't a global call. Utilities here are local to one rule document, not native callbacks. |
+
+For the script example, test the helper on a parsed call before testing a rule. In `press('jump')`, the token occupies bytes `[6, 12)` and its content `[7, 11)`. `press()` returns `Absent`; an expression or escaped string returns `Other`. The [unit test](../crates/lintpile-smells/src/literal_ids.rs) checks both ranges after comments, multibyte text and CRLF in Python and JavaScript.
+
+Then verify the consumers independently. [Identifier references](../crates/lintpile-cli/tests/regression/identifiers.rs) highlight the quoted token in a top-level call. [State keys](../crates/lintpile-cli/tests/regression/state_keys.rs) highlight just the content and abstain from inferring a missing writer if a configured writer uses a dynamic key. Neither scope nor completeness belongs in the argument helper.
+
 ## Source import boundaries
 
 `[[linters.arch.forbidden_imports]]` defaults to `mode = "literal"`: the
