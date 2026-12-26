@@ -289,6 +289,8 @@ pub struct FilesLinterConfig {
     pub check_utf8: bool,
     pub forbid_absolute_paths: bool,
     pub check_case_collisions: bool,
+    /// Compare selected paths under Unicode NFC for targets that normalize names.
+    pub check_nfc_collisions: bool,
     pub forbid_broken_symlinks: bool,
     /// Detect Unicode `BiDi` Trojan Source (CVE-2021-42574) and invisible Unicode Tag prompt injections.
     pub forbid_bidi_trojan_source: bool,
@@ -312,6 +314,7 @@ impl Default for FilesLinterConfig {
             check_utf8: true,
             forbid_absolute_paths: true,
             check_case_collisions: true,
+            check_nfc_collisions: false,
             forbid_broken_symlinks: true,
             forbid_bidi_trojan_source: true,
             forbid_merge_conflicts: true,

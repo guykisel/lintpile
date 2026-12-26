@@ -2,6 +2,7 @@ mod absolute_paths;
 use absolute_paths::check_absolute_paths;
 mod file_kind;
 mod git_text;
+mod nfc;
 mod symlinks;
 
 use file_kind::FileKind;
@@ -162,7 +163,7 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_CROSS_PLATFORM_PATH,
                 "Cross-platform safe file paths",
-                "Checks for Windows-illegal filename characters, reserved names, excessive path length, and case-insensitive path collisions.",
+                "Checks for Windows-illegal filename characters, reserved names, excessive path length, case-insensitive path collisions, and opt-in Unicode NFC collisions.",
                 Severity::Error,
                 RuleCategory::Hygiene,
                 false,
@@ -231,6 +232,9 @@ impl Linter for FilesLinter {
         }
         if cfg.check_case_collisions {
             check_workspace_case_collisions(ctx, &mut diags);
+        }
+        if cfg.check_nfc_collisions {
+            nfc::check_collisions(ctx, cfg.check_case_collisions, &mut diags);
         }
         diags
     }
@@ -335,12 +339,15 @@ impl FilesLinter {
     }
 }
 
+fn case_key(path: &camino::Utf8Path) -> String {
+    path.as_str().replace('\\', "/").to_lowercase()
+}
+
 fn check_workspace_case_collisions(ctx: &WorkspaceContext, diags: &mut Vec<Diagnostic>) {
     let mut by_lower: BTreeMap<String, Vec<&camino::Utf8Path>> = BTreeMap::new();
     for f in &ctx.files {
-        let normalized = f.rel_path.as_str().replace('\\', "/").to_lowercase();
         by_lower
-            .entry(normalized)
+            .entry(case_key(&f.rel_path))
             .or_default()
             .push(f.rel_path.as_path());
     }
