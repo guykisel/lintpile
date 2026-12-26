@@ -9,6 +9,28 @@ Prioritize failures that cost a game team a build, a cook, a playtest or a relea
 3. **Review content quality and cost.** Ask artists about texture imports, redundant bundles and shader variants, localization teams about missing [font fallback](https://github.com/guykisel/lintpile/issues/229), and audio teams about missing [bank media](https://github.com/guykisel/lintpile/issues/230). Compare against actual platform and locale requirements, not universal budgets.
 4. **Expand general coverage where it transfers.** Prefer a concrete game tool, CI job or delivery failure over a language popularity ranking. Reuse a specialist parser or consumer report before implementing another validator.
 
+## Check a loose asset ZIP before shipping
+
+For a localization or art pack, compare the **final** ZIP to a separate, reviewed policy per target. Do not generate approval from the staging directory, export filters or archive itself. For example, save this as `base.toml`:
+
+```toml
+target = "windows-base"
+required = ["Game/base.txt"]
+optional = ["Game/logo.png"]
+```
+
+Run the [standalone check](../scripts/verify_release_inventory.py) with Python 3.11 or newer. Supply the intended target and lowercase SHA-256 from the trusted packaging job. Keep the file immutable and publish only the same digest. Do not compute the expected digest from whatever file happens to be present at verification time.
+
+```sh
+python scripts/verify_release_inventory.py base.toml build.zip --target windows-base --sha256 "$BUILD_SHA256"
+```
+
+Only exit **0** approves paths. A missing required path or any unlisted file gives **1**, even if counts agree. For example, `Game/bonus.txt` fails here but can be optional in a separately reviewed deluxe policy. Exit **2** means unverified, including the wrong digest, an invalid policy or an unsupported archive. Treat any other failure as unverified too. Logs give counts, not filenames.
+
+- Use exactly the three keys above, at least one required file and disjoint lists of literal, case-sensitive paths. No globs. Use `/` and ASCII letters, digits, `_`, `-` and interior dots, up to 255 characters per path. Avoid device names, duplicate entries, case aliases and file/directory collisions.
+- Use stored or deflated files with `.txt`, `.json`, `.csv`, `.png`, `.jpg`, `.wav` or `.ogg` extensions. Only parent directory records are allowed. Limit the pack to 10,000 entries and 512 MiB expanded. Use trusted build outputs, not hostile ZIPs.
+- This checks the ZIP inventory as read by Python and tests member CRCs without extracting. It does not inspect asset semantics, detect disguised containers or approve file contents. For opaque bundles use a separate engine inventory tied to the final artifact. This script is not part of `lintpile check`.
+
 ## Candidate surfaces
 
 Look across the boundary where a producer and consumer disagree. The [discovery issue](https://github.com/guykisel/lintpile/issues/231) groups the longer list and related experiments. A format here is a lead, not a commitment to a new pack.
