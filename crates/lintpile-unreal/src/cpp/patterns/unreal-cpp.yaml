@@ -73,6 +73,15 @@ rule:
     stopBy:
       any:
         - kind: function_definition
+        - kind: sizeof_expression
+        - kind: decltype
+        - kind: requires_expression
+        # The C++ grammar parses noexcept(expr) as a call.
+        - kind: call_expression
+          has:
+            field: function
+            kind: identifier
+            regex: '^noexcept$'
         - kind: lambda_expression
           not:
             inside:
