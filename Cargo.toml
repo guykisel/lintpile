@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/lintpile-core",
+    "crates/lintpile-test-support",
     "crates/lintpile-vcs",
     "crates/lintpile-telemetry",
     "crates/lintpile-output",
@@ -86,6 +87,7 @@ tracing = "0.1"
 tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
+lintpile-test-support = { path = "crates/lintpile-test-support" }
 lintpile-core = { version = "0.1.0", path = "crates/lintpile-core" }
 lintpile-vcs = { version = "0.1.0", path = "crates/lintpile-vcs" }
 lintpile-telemetry = { version = "0.1.0", path = "crates/lintpile-telemetry" }
