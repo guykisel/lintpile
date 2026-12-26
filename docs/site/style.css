@@ -27,6 +27,9 @@ nav a { color: var(--dim) }
 .brand { color: var(--ink); font-size: 1.35rem; letter-spacing: -.04em; gap: .5rem; font-weight: 780; margin-right: auto }
 svg { color: var(--accent) }
 section { padding: 3rem 0; border-bottom: 1px solid var(--line) }
+.examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.6rem; margin: 1.75rem 0 }
+.examples h3 { margin: 0; font-size: 1.1rem }
+.examples p { margin: .4rem 0 0 }
 .intro { display: grid; grid-template-columns: 1.1fr 1fr; gap: 6%; align-items: center; padding: 4rem 0 }
 h1,h2 { letter-spacing: -.05em; margin: 0; line-height: 1.08 }
 h1 { font-size: clamp(2.5rem,5.5vw,4.25rem); margin: 1rem 0 }
@@ -44,6 +47,7 @@ aside p { font-size: .91rem; margin: 1rem 0 0 !important }
 .bar span,.terminal b { color: #76e0bb }
 pre,code,dt { font-family: ui-monospace,Consolas,monospace; font-size: .92em }
 pre { padding: 1.5rem; margin: 0; overflow: auto; line-height: 1.8 }
+.terminal pre { white-space: pre-wrap; overflow-wrap: anywhere }
 pre span { color: #acc7c8 }
 .heading,footer,summary { justify-content: space-between }
 .heading { flex-wrap: wrap }

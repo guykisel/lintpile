@@ -2,11 +2,17 @@
 
 Lintpile is an **experimental command-line linter** for source code, configuration files and game assets.
 
-The project explores different ways to catch problems before a build. Some checks match patterns in code. Others inspect asset headers or trace dependencies between modules.
+The project explores what a linter can catch before a build. Like [ESLint](https://eslint.org/), Lintpile uses syntax trees to match code patterns. It combines [ast-grep](https://ast-grep.github.io/) rules with checks that read configuration files, follow dependencies and inspect binary assets.
 
 Coverage varies by language and engine. Expect false positives and missed issues. A clean scan doesn’t replace a build or tests.
 
 [Documentation](https://guykisel.github.io/lintpile/) · [Rule catalog](https://guykisel.github.io/lintpile/#rules) · [Project principles](docs/principles.md)
+
+## How Lintpile compares
+
+- **Match code in context.** A text search for `LoadObject` finds calls and comments alike. For Unreal Engine 5 projects, Lintpile’s [synchronous load rule](crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml) flags calls inside `Tick` but skips comments and calls inside `sizeof`. Use a profiler to measure the impact on frame time.
+- **Check references across files.** A TOML parser accepts `action = "jump_haevy"` as a valid string. Lintpile can compare it with a [JSON catalog of actions](docs/customizing-lintpile.md#closed-identifier-catalogs) and suggest `jump_heavy`. If you rename an action in the catalog, Lintpile can flag broken references in files you didn’t edit.
+- **Inspect engine files directly.** Lintpile can [read Unreal package headers](docs/benchmarking.md#unreal-package-versions) to spot a truncated `.uasset` without opening the editor. A header check can’t tell you whether the whole asset will load.
 
 ## Quick start
 
@@ -14,7 +20,7 @@ Run `lintpile check` from a project directory. It reports findings without editi
 
 ### Catch an editor dependency before shipping
 
-This example flags a Unity runtime assembly that depends on an editor assembly. It reads the assembly definition directly, so you don't need Unity.
+Unity’s [Project Auditor](docs/project-auditor.md) inspects compiled code and imported assets. Lintpile can flag a runtime assembly’s dependency on an editor assembly using just the `.asmdef` file and a project rule. No Unity installation is required.
 
 In an empty directory outside the Lintpile checkout, save these two files as UTF-8 with LF line endings:
 
