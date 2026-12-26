@@ -1,5 +1,6 @@
 //! End-to-end contracts for the default umbrella binary.
 #![cfg(all(feature = "files", feature = "yaml"))]
+#![expect(clippy::expect_used, reason = "fixture setup failures need context")]
 
 use std::fs;
 use std::path::Path;
@@ -26,11 +27,8 @@ fn fixture_command(root: &Path, program: &str) -> Command {
         .env_remove("LINTPILE_CONFIG")
         .env_remove("LINTPILE_RULE_DIRS");
     for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("GIT_")
-        {
+        let key = name.to_string_lossy().to_ascii_uppercase();
+        if key.starts_with("GIT_") {
             command.env_remove(name);
         }
     }

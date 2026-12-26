@@ -542,7 +542,10 @@ fn json_complexity(v: &serde_json::Value) -> (usize, usize) {
             }
             (max_d, keys)
         }
-        _ => (0, 0),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => (0, 0),
     }
 }
 
@@ -568,7 +571,11 @@ fn toml_complexity(v: &toml::Value) -> (usize, usize) {
             }
             (max_d, keys)
         }
-        _ => (0, 0),
+        toml::Value::String(_)
+        | toml::Value::Integer(_)
+        | toml::Value::Float(_)
+        | toml::Value::Boolean(_)
+        | toml::Value::Datetime(_) => (0, 0),
     }
 }
 
@@ -594,7 +601,11 @@ fn yaml_complexity(v: &serde_yaml::Value) -> (usize, usize) {
             }
             (max_d, keys)
         }
-        _ => (0, 0),
+        serde_yaml::Value::Null
+        | serde_yaml::Value::Bool(_)
+        | serde_yaml::Value::Number(_)
+        | serde_yaml::Value::String(_)
+        | serde_yaml::Value::Tagged(_) => (0, 0),
     }
 }
 
