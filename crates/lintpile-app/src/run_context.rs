@@ -32,9 +32,7 @@ fn proposed_policy(
             cfg.workspace.baseline.as_deref() == Some(*p)
                 || (yaml.enabled
                     && yaml.rule_dirs.iter().any(|dir| p.starts_with(dir))
-                    && p.extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-                    }))
+                    && lintpile_core::rule_sources::is_yaml(p.as_std_path()))
                 || (cfg.workspace.detect_targets && context::is_input(p))
         });
     input.extract(project, selected)
