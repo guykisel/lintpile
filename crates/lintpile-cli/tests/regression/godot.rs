@@ -110,7 +110,7 @@ fn godot_stale_binding_tracks_the_receiver_across_scopes() {
     fs::write(&scene, SCENE.replace("pause_pressed", "pause_clicked")).unwrap();
     git(&["add", "menu.tscn"]);
     fs::write(&scene, SCENE).unwrap();
-    assert!(findings(root, &["--staged"]).is_empty());
+    assert_eq!(findings(root, &["--staged"]), Vec::<Value>::new());
     git(&["add", "menu.tscn"]);
     assert_eq!(findings(root, &["--staged"]), hits);
 }
