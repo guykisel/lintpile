@@ -53,9 +53,11 @@ pub struct ParsedIni {
 }
 
 /// Parses an Unreal Engine `.ini` document preserving exact byte spans.
+/// Only named sections contribute entries. An empty header ends the prior
+/// section; an unclosed header reports an error without changing section.
 pub fn parse_unreal_ini(text: &str) -> ParsedIni {
     let mut parsed = ParsedIni::default();
-    let mut current_section: Option<String> = None;
+    let mut current_section = None;
     // Preserve source byte offsets even when the first line starts with a BOM.
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut offset = text.len() - body.len();
@@ -72,11 +74,11 @@ pub fn parse_unreal_ini(text: &str) -> ParsedIni {
 }
 
 // rule-source: unreal/ini-syntax-error parse
-fn parse_ini_line(
-    line: &str,
+fn parse_ini_line<'a>(
+    line: &'a str,
     line_start: usize,
     line_len: usize,
-    current_section: &mut Option<String>,
+    current_section: &mut Option<&'a str>,
     parsed: &mut ParsedIni,
 ) {
     let trimmed = line.trim();
@@ -90,13 +92,14 @@ fn parse_ini_line(
     if trimmed.starts_with('[') {
         if let Some(end_bracket) = trimmed.find(']') {
             let section_name = trimmed[1..end_bracket].trim();
+            // A closed header changes section even when its name is empty.
+            // None means no header yet; an unclosed line leaves the state alone.
+            *current_section = Some(section_name);
             if section_name.is_empty() {
                 parsed.errors.push(IniSyntaxError {
                     message: "Empty INI section header `[]`".to_string(),
                     span,
                 });
-            } else {
-                *current_section = Some(section_name.to_string());
             }
         } else {
             parsed.errors.push(IniSyntaxError {
@@ -115,7 +118,7 @@ fn parse_ini_line(
         return;
     };
 
-    let Some(section) = current_section.clone() else {
+    let Some(section) = *current_section else {
         parsed.errors.push(IniSyntaxError {
             message: format!(
                 "INI key `{}` appears before any `[Section]` header",
@@ -135,8 +138,12 @@ fn parse_ini_line(
         return;
     }
 
+    // Keep local syntax errors, but do not supply unnamed entries to rules.
+    if section.is_empty() {
+        return;
+    }
     parsed.entries.push(IniEntry {
-        section,
+        section: section.to_owned(),
         op,
         key: key_name.to_string(),
         value: raw_val.trim().to_string(),
@@ -489,6 +496,73 @@ mod tests {
             ctx.snippet(span),
             Some("+GameplayTagRedirects=(OldTagName=\"Bad\")")
         );
+    }
+
+    #[test]
+    fn unnamed_entries_keep_syntax_checks_without_orphan_errors() {
+        let source = "Before=1\r\n[]\r\nK=1\r\nK=2\r\n=bad\r\n[Game]\r\nK=3\r\n";
+        let parsed = parse_unreal_ini(source);
+        let errors: Vec<_> = parsed
+            .errors
+            .iter()
+            .map(|e| &source[e.span.start..e.span.end])
+            .collect();
+        assert_eq!(errors, ["Before=1", "[]", "=bad"]);
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].section, "Game");
+        assert_eq!(parsed.entries[0].value, "3");
+    }
+
+    #[test]
+    fn empty_headers_end_named_sections_but_unclosed_headers_do_not() {
+        for (header, retains_section) in [
+            ("[]", false),
+            ("[  ]", false),
+            ("[Game", true),
+            ("Oops", true),
+        ] {
+            let source = format!(
+                "[ConsoleVariables]\nOld=1\n{header}\nK=1\n+r.ForceDebugViewModes=1\n\
+                 [ConsoleVariables]\nK=2\nK=3\nOld=2\n+r.ForceDebugViewModes=true\n\
+                 [CoreRedirects]\n{header}\n+ClassRedirects=(OldName=Maybe)\n\
+                 [CoreRedirects]\n+ClassRedirects=(OldName=Bad)\n"
+            );
+            let path = "Config/DefaultEngine.ini";
+            let ctx = FileContext::from_bytes(path.into(), path.into(), source.into_bytes());
+            let hits = check_ini_file(&ctx, &UnrealLinterConfig::default());
+            let mut actual: Vec<_> = hits
+                .iter()
+                .map(|hit| {
+                    let line = hit.location.line_col.unwrap().line;
+                    let first = hit
+                        .related
+                        .first()
+                        .map(|r| r.location.line_col.unwrap().line);
+                    (line, hit.rule_id.as_str(), first)
+                })
+                .collect();
+            actual.sort_unstable();
+            let mut expected = vec![(3, RULE_INI_SYNTAX_ERROR, None)];
+            if retains_section {
+                expected.push((5, RULE_INI_DEV_CVAR, None));
+                expected.push((7, RULE_INI_DUPLICATE_KEY, Some(4)));
+            }
+            expected.extend([
+                (
+                    8,
+                    RULE_INI_DUPLICATE_KEY,
+                    Some(if retains_section { 4 } else { 7 }),
+                ),
+                (9, RULE_INI_DUPLICATE_KEY, Some(2)),
+                (10, RULE_INI_DEV_CVAR, None),
+                (12, RULE_INI_SYNTAX_ERROR, None),
+            ]);
+            if retains_section {
+                expected.push((13, RULE_INI_INVALID_REDIRECTOR, None));
+            }
+            expected.push((15, RULE_INI_INVALID_REDIRECTOR, None));
+            assert_eq!(actual, expected, "{header}");
+        }
     }
 
     #[test]
