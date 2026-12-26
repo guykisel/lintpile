@@ -666,6 +666,15 @@ mod tests {
     }
 
     #[test]
+    fn loader_prefilter_requires_both_a_loader_and_a_possible_root() {
+        assert!(!may_have_loader_path("FindObject<T>(nullptr, path);"));
+        assert!(!may_have_loader_path(r#"Log("/Game/A");"#));
+        assert!(may_have_loader_path(
+            r#"FindObject<T>(nullptr, "/Ga" "me/A");"#
+        ));
+    }
+
+    #[test]
     fn loader_joins_only_literal_parts_of_the_selected_path() {
         for (path, game) in [
             (r#"L"/Ga" L"me/A""#, true),
