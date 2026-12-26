@@ -28,7 +28,7 @@ run = "cargo check --locked --workspace --all-targets"
 
 [tasks.test]
 description = "Run workspace unit, property, and snapshot tests with cargo-nextest"
-run = "cargo nextest run --locked --workspace"
+run = "cargo nextest run --locked --workspace --profile lintpile"
 
 [tasks.test-rules]
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
@@ -41,6 +41,18 @@ run = "cargo run --quiet --locked -p lintpile-cli -- lint-rules crates/lintpile-
 [tasks.test-rule-quality]
 description = "Verify seeded mutations, loader syntax and trigger evaluation counts"
 run = ["cargo build --locked -q -p lintpile-cli", "python experiments/rule_quality.py"]
+
+[tasks.p4-setup]
+description = "Fetch and verify pinned Perforce client and server for local testing"
+run = "python -B experiments/perforce_lab.py setup"
+
+[tasks.p4-lab]
+description = "Open a temporary Perforce workspace shell; exit discards all data"
+run = ["cargo build --locked -q -p lintpile-cli", "python -B experiments/perforce_lab.py shell"]
+
+[tasks.p4-test]
+description = "Exercise CLI scopes against a fresh loopback Perforce server"
+run = ["cargo build --locked -q -p lintpile-cli", "python -B experiments/perforce_smoke.py"]
 
 [tasks.probe-unity]
 description = "Exercise experimental C# symbol and callback checks on synthetic controls"

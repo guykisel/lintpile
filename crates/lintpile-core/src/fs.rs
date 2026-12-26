@@ -220,15 +220,15 @@ impl PathFilter {
 
     pub fn matches(&self, rel_path: &Utf8Path) -> bool {
         let normalized = rel_path.as_str().replace('\\', "/");
-        if let Some(ex) = &self.exclude {
-            if ex.is_match(&normalized) {
-                return false;
-            }
+        if let Some(ex) = &self.exclude
+            && ex.is_match(&normalized)
+        {
+            return false;
         }
-        if let Some(inc) = &self.include {
-            if !inc.is_match(&normalized) {
-                return false;
-            }
+        if let Some(inc) = &self.include
+            && !inc.is_match(&normalized)
+        {
+            return false;
         }
         true
     }
@@ -245,16 +245,27 @@ fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>> {
     Ok(Some(builder.build()?))
 }
 
-/// Recursively collects files under `dir` matching `predicate`, sorted deterministically.
+/// Append matching files in sorted order without reordering previous layers.
 pub fn collect_files_recursive<F>(dir: &Path, predicate: &F, out: &mut Vec<PathBuf>) -> Result<()>
 where
     F: Fn(&Path) -> bool,
 {
+    let start = out.len();
+    collect_matching(dir, predicate, out)?;
+    out[start..].sort();
+    Ok(())
+}
+
+fn collect_matching(
+    dir: &Path,
+    predicate: &impl Fn(&Path) -> bool,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         if path.is_dir() {
-            collect_files_recursive(&path, predicate, out)?;
+            collect_matching(&path, predicate, out)?;
         } else if predicate(&path) {
             out.push(path);
         }
