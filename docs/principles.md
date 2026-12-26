@@ -34,6 +34,8 @@ Turn useful research into tools other contributors can use. Before implementing 
 
 Look for repeated vocabulary as well as repeated code. If several places branch on the same closed set of strings, consider parsing once into an existing enum or defining a local one. Use a constant for a single shared spelling. Keep open-ended project names as data and preserve the distinction between unknown values and missing input.
 
+Look for magic numbers, repeated patterns and other literals. Name a meaningful limit even if used once, give its units and explain why it applies. Share a value when its uses should change together: the [Tick matcher](../crates/lintpile-unreal/src/cpp/patterns/tick-call.yaml.inc) uses one name pattern for qualified and unqualified callbacks. Equal values alone aren't enough. The clone scanner's byte limit and the Unreal asset header budget can change independently.
+
 When a failure exposes a recurring question, look for another check that already answers it. A load during Tick and a mutation inside an assertion both depend on **when an expression runs**. Compare the answers on the same small examples before sharing code. Keep the consequences and advice specific to each rule.
 
 Use Lintpile on its own source, rules and fixtures. A suspicious match or a passing test suggests what to try next. Challenge it with a valid lookalike and independent evidence, even when two checks agree. Keep the smallest regression that would catch the mistake. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).

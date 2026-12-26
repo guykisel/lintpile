@@ -41,14 +41,16 @@ rule:
           - any:
               - kind: identifier
               - kind: field_identifier
-            regex: "^(Tick|TickComponent)$"
+            matches: tick-name
           - kind: qualified_identifier
             has:
               field: name
               stopBy: end
               kind: identifier
-              regex: "^(Tick|TickComponent)$"
+              matches: tick-name
 utils:
+  tick-name:
+    regex: "^(Tick|TickComponent)$"
   direct-name:
     matches: CALLEE
     any:
