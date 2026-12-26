@@ -51,6 +51,11 @@ const HARDCODED_LOADER_CALLS: &[&str] = &[
     "FClassFinder",
 ];
 
+// A split "/Ga" "me/" still starts one literal with a slash.
+fn may_have_loader_path(text: &str) -> bool {
+    text.contains("\"/") && HARDCODED_LOADER_CALLS.iter().any(|s| text.contains(s))
+}
+
 /// Returns true if the file is a C++ file containing Unreal markers (or in an Unreal target repo).
 pub fn is_unreal_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> bool {
     if crate::SourceKind::from_path(&ctx.rel_path) != Some(crate::SourceKind::Cpp) {
@@ -68,7 +73,7 @@ pub fn is_unreal_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> bool {
         .targets
         .keys()
         .any(|k| k.eq_ignore_ascii_case("unreal"))
-        && (text.contains("check") || text.contains("std") || text.contains("/Game/"))
+        && (text.contains("check") || text.contains("std") || may_have_loader_path(text))
 }
 
 pub fn check_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
@@ -287,8 +292,7 @@ fn check_syntax(
     config: &LintpileConfig,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let loaders =
-        text.contains("/Game/") && HARDCODED_LOADER_CALLS.iter().any(|s| text.contains(s));
+    let loaders = may_have_loader_path(text);
     let assertions = text.contains("check");
     let containers = text.contains("std") && STL_CONTAINERS.iter().any(|s| text.contains(s));
     let reflected = has_reflection(text, &config.linters.unreal);
@@ -441,10 +445,45 @@ fn is_game_literal(node: tree_sitter::Node<'_>, text: &str) -> bool {
         };
         node = inner;
     }
-    node.kind() == "string_literal"
-        && text[node.byte_range()]
+    literal_starts_with(node, text, "/Game/")
+}
+
+// Match a source prefix across ordinary C++ literals, not an evaluated value.
+// Stop at the first unknown token; never skip a macro to find a later slash.
+fn literal_starts_with(node: tree_sitter::Node<'_>, text: &str, prefix: &str) -> bool {
+    if node.kind() != "concatenated_string" {
+        return node.kind() == "string_literal"
+            && text[node.byte_range()]
+                .split_once('"')
+                .is_some_and(|(_, s)| s.starts_with(prefix));
+    }
+
+    // Consume only the required prefix, without allocating a joined path or
+    // treating macro identifiers, escapes or raw strings as decoded text.
+    let mut remaining = prefix;
+    let mut cursor = node.walk();
+    for part in node
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() != "comment")
+    {
+        if part.kind() != "string_literal" {
+            return false;
+        }
+        let Some(body) = text[part.byte_range()]
             .split_once('"')
-            .is_some_and(|(_, s)| s.starts_with("/Game/"))
+            .and_then(|(_, s)| s.strip_suffix('"'))
+        else {
+            return false;
+        };
+        if body.starts_with(remaining) {
+            return true;
+        }
+        let Some(rest) = remaining.strip_prefix(body) else {
+            return false;
+        };
+        remaining = rest;
+    }
+    false
 }
 
 fn is_unreal_uobject_type_name(token: &str) -> bool {
@@ -624,6 +663,45 @@ mod tests {
         assert_eq!(check("test.txt", &config), 0);
         config.linters.unreal.check_cpp_cook = false;
         assert_eq!(check("test.cpp", &config), 0);
+    }
+
+    #[test]
+    fn loader_prefilter_requires_both_a_loader_and_a_possible_root() {
+        assert!(!may_have_loader_path("FindObject<T>(nullptr, path);"));
+        assert!(!may_have_loader_path(r#"Log("/Game/A");"#));
+        assert!(may_have_loader_path(
+            r#"FindObject<T>(nullptr, "/Ga" "me/A");"#
+        ));
+    }
+
+    #[test]
+    fn loader_joins_only_literal_parts_of_the_selected_path() {
+        for (path, game) in [
+            (r#"L"/Ga" L"me/A""#, true),
+            (r#""/" "G" "a" "m" "e" "/" "A""#, true),
+            (r#"L"/Game/" L"A""#, true),
+            (r#"L"" /* gap */ L"/Game/A""#, true),
+            (r#"TEXT(("/G" "ame/A"))"#, true),
+            (r#"L"/Engine" L"/Game/A""#, false),
+            (r#"L"/Engine/A", L"/Game/A""#, false),
+            (r#"L"\0" L"/Game/A""#, false),
+            (r#"L"/Ga" L"meplay/A""#, false),
+            (r#"ROOT L"/Game/A""#, false),
+            (r#"L"/Ga" ROOT L"me/A""#, false),
+            (r#"L"/Ga" L"me""#, false),
+        ] {
+            let call = format!("FindObject<T>(nullptr, {path})");
+            let expected = if game {
+                vec![(RULE_CPP_HARDCODED_GAME_PATH.to_owned(), call.clone())]
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                syntax_hits(&format!("void F() {{ {call}; }}")),
+                expected,
+                "{path}"
+            );
+        }
     }
 
     #[test]
