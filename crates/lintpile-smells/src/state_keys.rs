@@ -115,7 +115,8 @@ impl Linter for StateKeysLinter {
 #[derive(Default)]
 struct Facts {
     reads: BTreeMap<String, Vec<Location>>,
-    writes: BTreeMap<String, Location>,
+    // Match spellings once, but keep every writer file for scoped checks.
+    writes: BTreeMap<String, BTreeMap<Utf8PathBuf, Location>>,
 }
 
 impl Facts {
@@ -165,7 +166,11 @@ impl Facts {
                     .push(location.clone());
             }
             if writer {
-                self.writes.entry(key.to_owned()).or_insert(location);
+                self.writes
+                    .entry(key.to_owned())
+                    .or_default()
+                    .entry(path.to_owned())
+                    .or_insert(location);
             }
         }
         true
@@ -185,19 +190,18 @@ impl Facts {
                 continue;
             };
             for location in &self.reads[read] {
-                out.push(
-                    Diagnostic::new(
-                        ID,
-                        NAME,
-                        Severity::Warning,
-                        format!(
-                            "No declared writer for `{read}` in `{name}`. Did you mean `{write}`?"
-                        ),
-                        location.clone(),
-                    )
-                    .with_confidence(Confidence::Medium)
-                    .with_related(self.writes[*write].clone(), "Similar key written here"),
-                );
+                let mut issue = Diagnostic::new(
+                    ID,
+                    NAME,
+                    Severity::Warning,
+                    format!("No declared writer for `{read}` in `{name}`. Did you mean `{write}`?"),
+                    location.clone(),
+                )
+                .with_confidence(Confidence::Medium);
+                for source in self.writes[*write].values() {
+                    issue = issue.with_related(source.clone(), "Similar key written here");
+                }
+                out.push(issue);
             }
         }
     }
