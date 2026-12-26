@@ -381,6 +381,7 @@ fn scan_identifier(trimmed: &str, bytes: &[u8], start: usize, line: usize) -> (u
 ///
 /// Only shingles containing at least 3 control-flow keywords are indexed so declarative
 /// data arrays, struct literals, and metadata tables never trigger false-positive clones.
+// rule-source: smells/duplicate-code-clone winnowing
 fn winnow_fingerprints(tokens: &[Token], k: usize, window: usize) -> Vec<(u64, usize)> {
     const BASE: u64 = 1_000_003;
     const MIN_CONTROL_FLOW_PER_SHINGLE: usize = 3;

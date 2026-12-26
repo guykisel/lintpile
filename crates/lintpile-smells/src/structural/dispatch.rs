@@ -97,6 +97,37 @@ mod tests {
     use crate::SmellsLinter;
     use lintpile_core::{FileContext, Linter, LintpileConfig, Span};
 
+    #[test]
+    fn binary_returns_only_the_immediate_operands() {
+        use super::{binary, SupportLang};
+        use ast_grep_language::LanguageExt;
+
+        for (source, expected) in [
+            ("((a) == (\n# note\n '雪'))", Some(("a", "==", "'雪'"))),
+            ("(a == b or b == c)", Some(("a == b", "or", "b == c"))),
+            ("a == b == c", None),
+            ("f(a == b)", None),
+            ("(a == b, c)", None),
+        ] {
+            let tree = SupportLang::Python.ast_grep(source);
+            let root = tree.root();
+            assert!(!crate::node_has_error(&root));
+            let expr = root.child(0).unwrap().child(0).unwrap();
+            let actual = binary(expr).map(|(l, op, r)| {
+                (
+                    l.text().into_owned(),
+                    op.text().into_owned(),
+                    r.text().into_owned(),
+                )
+            });
+            assert_eq!(
+                actual,
+                expected.map(|(l, op, r)| (l.to_owned(), op.to_owned(), r.to_owned())),
+                "{source}"
+            );
+        }
+    }
+
     fn check(ext: &str, condition: &str, count: usize, expected: bool) {
         let chain = (0..count)
             .map(|i| {

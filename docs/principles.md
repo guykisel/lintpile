@@ -24,7 +24,27 @@ Give priority to missed failures and to proven checks that can reach an underser
 
 Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
 
+## Accelerate Lintpile's own development
+
+When choosing between worthwhile issues, favor work that helps contributors deliver and verify many future changes. Run Lintpile on its own code, configuration, documentation and build scripts. Look for repeated manual steps and mistakes that reach review despite passing tests.
+
+Judge the benefit by the time from reproducing a failure to verifying the correction. For example, showing which findings changed on a pinned project can save more review time than a faster scan that still leaves contributors comparing reports by hand.
+
+Pair tooling improvements with real checks. A clean run on Lintpile tells us little about an Unreal rule if the repository never exercises it. Try the same workflow on a representative game project and use the results to improve the rule.
+
 ## Make the next check easier to build
+
+During every change and review, look for pieces worth reusing or extracting. This applies to rules, bug fixes, tests, tooling and infrastructure alike. Ask what the next contributor could **compose instead of rediscovering**. A single caller can justify a private helper if it isolates a tricky decision, makes an invariant explicit or lets us verify the answer independently.
+
+Judge the result by what the next change requires someone to know, implement and test, not by lines removed. Repeated fixes, complex branches and similar code are clues, not quotas. Prefer a small local function or type over a new public interface. If abstraction would hide important differences, share examples instead. When you extract something useful, make it [easy to find and test](architecture.md#compose-and-test-a-local-fact). Record worthwhile work outside the current scope for follow-up rather than expanding every patch.
+
+Turn useful research into tools other contributors can use. Before implementing an algorithm, check [existing capabilities](architecture.md#capability-inventory) and maintained libraries against the task and its counterexamples. Reuse a good implementation. If the gap is specific to Lintpile, isolate that part and document its limits. For example, a library can measure string distance, but only the caller knows which names are valid for this target.
+
+Look for repeated vocabulary as well as repeated code. If several places branch on the same closed set of strings, consider parsing once into an existing enum or defining a local one. Use a constant for a single shared spelling. Keep open-ended project names as data and preserve the distinction between unknown values and missing input.
+
+Look for magic numbers, repeated patterns and other literals. Name a meaningful limit even if used once, give its units and explain why it applies. Share a value when its uses should change together: the [Tick matcher](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) uses one name pattern for qualified and unqualified callbacks. Equal values alone aren't enough. The clone scanner's byte limit and the Unreal asset header budget can change independently.
+
+Keep rule crates independent. Don't add a dependency from one rule crate to another. If several packs need the same analysis, promote the tested primitive to a focused, rule-free utility module or crate. Keep the dependency one-way and keep pack-specific reporting and policy in each caller. See the [current boundaries](architecture.md#boundaries).
 
 When a failure exposes a recurring question, look for another check that already answers it. A load during Tick and a mutation inside an assertion both depend on **when an expression runs**. Compare the answers on the same small examples before sharing code. Keep the consequences and advice specific to each rule.
 

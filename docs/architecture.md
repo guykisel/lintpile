@@ -66,6 +66,8 @@ See [architecture checks for game projects](architecture-checks.md) for measured
 
 [Core](../crates/lintpile-core/src/lib.rs) has no Lintpile dependencies. Native pack code reads only the supplied contexts. [YAML loading](../crates/lintpile-smells/src/lib.rs) reads rule definitions at construction. The [engine](../crates/lintpile-engine/src/lib.rs) owns file writes. An optional standalone binary may depend on the app. Check new edges in [workspace policy](../lintpile.toml) and inspect optional, renamed and target-specific dependencies manually.
 
+The [workspace policy](../lintpile.toml) forbids direct dependencies among the four native rule packs. The existing `lintpile-smells` dependency on the `lintpile-unreal-patterns` data package supplies YAML rules, not a shared utility layer. Don't extend this exception to share analysis. A helper used by several YAML rules can stay private to their runner. If another pack needs it, extract the common operation without pulling in rule registration or optional parsers for unrelated packs.
+
 Fixes are validated per file. See [quality standards](quality-standards.md) for the write contract and [decisions](decisions.md) for design rationale.
 
 ## Capability inventory
@@ -87,6 +89,22 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Rule and fixture review | [Audit](../crates/lintpile-smells/src/audit.rs), [fixture runner](../crates/lintpile-engine/src/rule_tests.rs) | Inline fixtures exercise file rules. Use workspace tests for joins and CLI tests for selection or writes |
 
 If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.
+
+### Compose and test a local fact
+
+A helper can earn its place with one rule if it makes a tricky question easy to test. Keep it private to its pack. Return evidence from the supplied input, not a severity or a decision to report. For example:
+
+| Question | Combine these pieces | Counterexample |
+| --- | --- | --- |
+| Which operands does this guard compare? | [Dispatch](../crates/lintpile-smells/src/structural/dispatch.rs): `unwrapped` → `binary` → `collect` | `a == b == c` isn't a single binary comparison. Four alternatives in one guard aren't four branches. |
+| What did this script pass to a configured API? | [Literal IDs](../crates/lintpile-smells/src/literal_ids.rs): `matches_api` on the callee → `first_argument` on the call | `press(key, 'jump')` supplies no plain first string. Never search later arguments for one. |
+| Where is the mutation inside an Unreal assertion? | [C++ checks](../crates/lintpile-unreal/src/cpp/mod.rs): `argument` → `mutation` → `assertion` diagnostic | Constructing a lambda can evaluate its captures without executing its body. Don't walk every descendant. |
+| Which names could explain a typo? | [CLI suggestions](../crates/lintpile-app/src/suggestion.rs) use `strsim` for Damerau–Levenshtein distance. [Game ID candidates](../crates/lintpile-smells/src/literal_ids.rs) probe bounded letter edits in both directions and keep ties. See the [text library review](text-library-review.md). | A near match isn't an identity. Don't silently resolve `chapter_01` to `chapter_02` or select the first of two equally plausible keys. |
+| How can a project rule reuse Tick scope? | Pass a local callee matcher to the [embedded C++ utility](customizing-lintpile.md#reuse-unreal-tick-call-matching), as the [loader rule](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml) does. | `Other::StaticLoadObject` isn't a global call. The shared matcher handles qualification and scope, not symbol resolution. |
+
+For the script example, test the helper on a parsed call before testing a rule. In `press('jump')`, the token occupies bytes `[6, 12)` and its content `[7, 11)`. `press()` returns `Absent`; an expression or escaped string returns `Other`. The [unit test](../crates/lintpile-smells/src/literal_ids.rs) checks both ranges after comments, multibyte text and CRLF in Python and JavaScript.
+
+Then verify the consumers independently. [Identifier references](../crates/lintpile-cli/tests/regression/identifiers.rs) highlight the quoted token in a top-level call. [State keys](../crates/lintpile-cli/tests/regression/state_keys.rs) highlight just the content and abstain from inferring a missing writer if a configured writer uses a dynamic key. Neither scope nor completeness belongs in the argument helper.
 
 ## Source import boundaries
 

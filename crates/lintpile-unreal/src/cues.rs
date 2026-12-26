@@ -44,6 +44,7 @@ fn cue(tag: &str) -> bool {
     tag.starts_with("GameplayCue.") && tag.split('.').all(|s| !s.trim().is_empty())
 }
 
+// rule-source: unreal/cue-snapshot-invalid validate
 fn validate(s: &Snapshot) -> Result<(), String> {
     if s.version != CUE_VERSION
         || !super::object_path(&s.manager)
@@ -95,6 +96,7 @@ fn under_root(path: &str, root: &str) -> bool {
         && path.as_bytes().get(root.len()) == Some(&b'/')
 }
 
+// rule-source: unreal/cue-provider lookup
 fn mismatch(s: &Snapshot, req: &Requirement) -> Option<String> {
     let actual = s.routes.get(&req.tag)?.as_deref();
     if actual.is_some_and(|p| p.eq_ignore_ascii_case(&req.notify)) {

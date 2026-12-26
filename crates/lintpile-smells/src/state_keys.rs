@@ -1,13 +1,15 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{candidates, literal, matches_api, read, valid_name, valid_path};
+use crate::literal_ids::{
+    candidates, first_argument, matches_api, read, valid_name, valid_path, FirstArgument,
+};
 use anyhow::{ensure, Result};
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
-    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
+    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, WorkspaceContext,
 };
 
 const NAME: &str = "state-keys";
@@ -140,17 +142,12 @@ impl Facts {
             if !writer && !reader {
                 continue;
             }
-            let arg = node.field("arguments").and_then(|args| {
-                args.children()
-                    .find(|c| c.is_named() && c.kind() != "comment")
-            });
-            let Some(arg) = arg.filter(|a| a.kind() == "string" && literal(&a.text())) else {
+            let FirstArgument::Plain { content: span, .. } = first_argument(&node) else {
                 if writer {
                     return false;
                 }
                 continue;
             };
-            let span = Span::new(arg.range().start + 1, arg.range().end - 1);
             let key = &text[span.start..span.end];
             if !(8..=64).contains(&key.len())
                 || !key
@@ -174,6 +171,7 @@ impl Facts {
         true
     }
 
+    // rule-source: state-keys/possible-typo edits
     fn report(self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
         let candidates = candidates(&self.reads, &self.writes);
         for (read, matches) in candidates {

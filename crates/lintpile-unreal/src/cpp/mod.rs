@@ -159,6 +159,7 @@ fn location(ctx: &FileContext, node: tree_sitter::Node<'_>) -> Location {
     Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start))
 }
 
+// rule-source: unreal/cpp-stl-uobject-container tree
 fn container(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
     let ty = node.child_by_field_name("type")?;
     if ty.kind() != "qualified_identifier"
@@ -260,6 +261,7 @@ fn recovered_lambda_call(error: tree_sitter::Node<'_>) -> bool {
             .eq([".", "operator_name", "operator", "()"])
 }
 
+// rule-source: unreal/cpp-check-side-effect tree
 fn assertion(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
     let function = node.child_by_field_name("function")?;
     if function.kind() != "identifier" {
@@ -359,6 +361,7 @@ fn parse_cpp(text: &str) -> Option<tree_sitter::Tree> {
     parser.parse(text, None)
 }
 
+// rule-source: unreal/cpp-hardcoded-game-path tree
 fn loader(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
     let arg = loader_argument(node, text)?;
     is_game_literal(arg,text).then(|| Diagnostic::new(
