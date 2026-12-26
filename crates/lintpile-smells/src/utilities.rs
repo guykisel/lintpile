@@ -13,7 +13,7 @@ pub(super) struct Utilities {
 
 impl Utilities {
     pub(super) fn embedded(inputs: &mut blake3::Hasher) -> Result<Self> {
-        let source = lintpile_unreal_patterns::TICK_CALL;
+        let source = include_str!("utilities/unreal-tick-call.yaml.inc");
         inputs.update(blake3::hash(source.as_bytes()).as_bytes());
         let utility: SerializableGlobalRule<SupportLang> = ast_grep_config::from_str(source)?;
         ensure!(utility.language == SupportLang::Cpp, "expected C++ utility");

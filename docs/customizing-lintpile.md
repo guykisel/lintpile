@@ -61,7 +61,7 @@ lintpile:
   triggers: [FlushAsyncLoading]
 ```
 
-The [utility](../crates/lintpile-unreal/src/cpp/patterns/tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name is reserved in C++ rules.
+The [utility](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name is reserved in C++ rules.
 
 Test `::FlushAsyncLoading()` against `Other::FlushAsyncLoading()`, a stored lambda and `sizeof(FlushAsyncLoading())`. Only the first should match. This is a syntax check: it doesn't resolve an unqualified name, prove a function overrides an engine method or measure a frame hitch. See the [scope and capture tests](../crates/lintpile-smells/src/utilities/tests.rs).
 
