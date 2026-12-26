@@ -245,7 +245,7 @@ writers = ["controls.add"]
         for path in ["b.py", "a.py", "r.js", "--staged"] {
             assert_eq!(hits(root, &[path]), full, "{writers}: {path}");
         }
-        assert!(hits(root, &["other.py"]).is_empty());
+        assert_eq!(hits(root, &["other.py"]), Vec::<Value>::new());
         assert_eq!(full, *reference.get_or_insert_with(|| full.clone()));
         let related = full[0]["related"].as_array().unwrap();
         assert_eq!(related.len(), 2);
@@ -257,12 +257,12 @@ writers = ["controls.add"]
             );
         }
         fs::write(&b, format!("{write}{exact}# restored\n")).unwrap();
-        assert!(hits(root, &[]).is_empty());
+        assert_eq!(hits(root, &[]), Vec::<Value>::new());
         assert_eq!(hits(root, &["--staged"]), full);
         git(&["add", "b.py"]);
-        assert!(hits(root, &["--staged"]).is_empty());
+        assert_eq!(hits(root, &["--staged"]), Vec::<Value>::new());
         fs::write(&b, format!("{write}controls.add(\"jump_haevyy\")\n")).unwrap();
-        assert!(hits(root, &[]).is_empty());
+        assert_eq!(hits(root, &[]), Vec::<Value>::new());
     }
 }
 
