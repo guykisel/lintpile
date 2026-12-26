@@ -27,6 +27,27 @@ void Namespace::Actor::Tick(float dt) {
     StaticLoadObject(nullptr);
 }
 
+void AGlobal::Tick(float dt) {
+    // ruleid: unreal/cpp-tick-synchronous-load
+    ::LoadObject<UObject>(nullptr, path);
+    // ruleid: unreal/cpp-tick-synchronous-load
+    :: /* gap */ StaticLoadObject(cls, nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    ns::LoadObject<UObject>(nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    ns::StaticLoadObject(cls, nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    ::ns::LoadObject<UObject>(nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    obj.StaticLoadObject(cls, nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    ::LoadObject<A, B>(nullptr, path);
+    // ok: unreal/cpp-tick-synchronous-load
+    Register([] { ::LoadObject<UObject>(nullptr, path); });
+    // ok: unreal/cpp-tick-synchronous-load
+    (void)sizeof(::StaticLoadObject(cls, nullptr, path));
+}
+
 void AInspection::Tick(float dt) {
     // ok: unreal/cpp-tick-synchronous-load
     (void)sizeof(LoadObject<UObject>(nullptr, path));
