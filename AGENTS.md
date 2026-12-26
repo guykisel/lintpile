@@ -7,6 +7,7 @@ skill loader is required to read them.
 
 ## Making changes
 
+- When choosing what to work on next, [favor changes that speed up future work](docs/principles.md#accelerate-lintpiles-own-development). Look for recurring obstacles to writing, testing and dogfooding checks across projects.
 - On every change and review, [look for reusable pieces](docs/principles.md#make-the-next-check-easier-to-build), including in tests and tooling. Check the [capability inventory](docs/architecture.md#capability-inventory). A private helper can be worth testing in isolation even with one caller.
 - For substantive recommendations and design choices, follow the
   [research and evaluation workflow](docs/research-workflow.md). Check prior
