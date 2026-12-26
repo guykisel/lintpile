@@ -689,10 +689,10 @@ fn build_set(patterns: &[String]) -> Option<GlobSet> {
 }
 
 fn path_matches(norm_path: &str, includes: &[String], excludes: &[String]) -> bool {
-    if let Some(ex) = build_set(excludes) {
-        if ex.is_match(norm_path) {
-            return false;
-        }
+    if let Some(ex) = build_set(excludes)
+        && ex.is_match(norm_path)
+    {
+        return false;
     }
     if let Some(inc) = build_set(includes) {
         return inc.is_match(norm_path);

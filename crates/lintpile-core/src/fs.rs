@@ -220,15 +220,15 @@ impl PathFilter {
 
     pub fn matches(&self, rel_path: &Utf8Path) -> bool {
         let normalized = rel_path.as_str().replace('\\', "/");
-        if let Some(ex) = &self.exclude {
-            if ex.is_match(&normalized) {
-                return false;
-            }
+        if let Some(ex) = &self.exclude
+            && ex.is_match(&normalized)
+        {
+            return false;
         }
-        if let Some(inc) = &self.include {
-            if !inc.is_match(&normalized) {
-                return false;
-            }
+        if let Some(inc) = &self.include
+            && !inc.is_match(&normalized)
+        {
+            return false;
         }
         true
     }

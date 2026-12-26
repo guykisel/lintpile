@@ -156,10 +156,10 @@ pub fn init_tracing(verbose: bool, trace_perf_path: Option<&Utf8Path>) -> Result
         .with_target(false);
 
     if let Some(path) = trace_perf_path {
-        if let Some(parent) = path.parent() {
-            if !parent.as_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
         }
         let (chrome_layer, guard) = ChromeLayerBuilder::new()
             .file(path.as_std_path())

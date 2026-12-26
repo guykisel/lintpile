@@ -130,18 +130,19 @@ fn inspect_predicates(node: &Value, info: &mut RuleAudit) {
             if let Some(inverse) = arm
                 .get("not")
                 .filter(|_| arm.as_mapping().is_some_and(|m| m.len() == 1))
+                && arms.contains(inverse)
             {
-                if arms.contains(inverse) {
-                    let effect = if key == "any" {
-                        "universal"
-                    } else {
-                        "contradictory"
-                    };
-                    info.warnings.push((
-                        "complement",
-                        format!("Review potentially {effect} {key} containing a predicate and its negation"),
-                    ));
-                }
+                let effect = if key == "any" {
+                    "universal"
+                } else {
+                    "contradictory"
+                };
+                info.warnings.push((
+                    "complement",
+                    format!(
+                        "Review potentially {effect} {key} containing a predicate and its negation"
+                    ),
+                ));
             }
             inspect_predicates(arm, info);
         }
