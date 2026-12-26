@@ -30,3 +30,4 @@ lintpile-core.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+lintpile-test-support.workspace = true
