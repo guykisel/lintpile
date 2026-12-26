@@ -54,14 +54,19 @@ Did you mean "jump_heavy"?</pre>
   </section>
   <section id="rules">
     <div class="heading"><h2>Rule catalog</h2><a href="rules.json">Rules JSON ↗</a></div>
-    <p>Expand a rule to see what it checks. Run <code>lintpile explain &lt;rule-id&gt;</code> for more guidance. <a href="{{repo}}/blob/{{ref}}/docs/rule-authoring.md">Write a rule ↗</a></p>
+    <p>Expand a rule for its source and <a href="#techniques">analysis technique</a>. Run <code>lintpile explain &lt;rule-id&gt;</code> for more guidance. <a href="{{repo}}/blob/{{ref}}/docs/rule-authoring.md">Write a rule ↗</a></p>
     <form hidden role="search" id="filters">
-      <input type="search" id="query" placeholder="Search rules, tags or descriptions" aria-label="Search rules">
+      <input type="search" id="query" placeholder="Search rules, tags or techniques" aria-label="Search rules">
       <select id="pack" aria-label="Rule pack"><option value="">All packs</option>{{options}}</select>
       <button type="reset">Reset</button>
     </form>
     <p id="count" aria-live="polite">{{count}} rules</p>
     <div class="list">{{rules}}</div>
+  </section>
+  <section id="techniques">
+    <h2>Analysis techniques</h2>
+    <p>Search the <a href="#rules">rule catalog</a> by technique name, for example <code>Tarjan</code> or <code>Winnowing</code>.</p>
+    <div class="list">{{techniques}}</div>
   </section>
   <section id="cli">
     <h2>Command reference</h2>

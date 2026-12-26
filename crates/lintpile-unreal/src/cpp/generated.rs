@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 use crate::{LINTER_NAME, RULE_CPP_GENERATED_INCLUDE_ORDER};
 
+// rule-source: unreal/cpp-generated-include-order tree
 pub(super) fn check(ctx: &FileContext, text: &str, root: Node<'_>, out: &mut Vec<Diagnostic>) {
     let Some(stem) = ctx.rel_path.file_stem() else {
         return;

@@ -171,6 +171,7 @@ impl Facts {
         true
     }
 
+    // rule-source: state-keys/possible-typo edits
     fn report(self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
         let candidates = candidates(&self.reads, &self.writes);
         for (read, matches) in candidates {

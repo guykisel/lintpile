@@ -198,10 +198,12 @@ pub(super) fn check(
         };
         let span = Span::new(field.start_byte(), field.end_byte());
         match markers.get(&field.start_byte()) {
+            // rule-source: unreal/cpp-transient-gc-note tree
             Some(Annotation::Property { transient: true }) => {
                 emit_transient_gc_note(ctx, span, name, out);
             }
             Some(Annotation::Property { transient: false }) => (),
+            // rule-source: unreal/cpp-raw-uobject-member tree
             _ if name != "TObjectPtr" => {
                 emit_raw_uobject_member(ctx, span, name, recommend, out);
             }

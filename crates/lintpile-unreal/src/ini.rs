@@ -71,6 +71,7 @@ pub fn parse_unreal_ini(text: &str) -> ParsedIni {
     parsed
 }
 
+// rule-source: unreal/ini-syntax-error parse
 fn parse_ini_line(
     line: &str,
     line_start: usize,
@@ -233,6 +234,7 @@ pub(crate) fn check_ini_for_target(
 
 // A resolved profile has at most one parent. Remove visited edges so even a
 // long shared ancestry is walked once, without recursion or invented SCC edges.
+// rule-source: unreal/device-profile-cycle walk
 fn check_profiles(ctx: &FileContext, entries: &[IniEntry], out: &mut Vec<Diagnostic>) {
     let mut edges = std::collections::BTreeMap::new();
     for entry in entries {
@@ -305,6 +307,7 @@ fn is_list_entry(localization: bool, section: &str, key: &str) -> bool {
         )
 }
 
+// rule-source: unreal/ini-duplicate-key unique
 fn check_duplicate_keys(
     ctx: &FileContext,
     entries: &[IniEntry],
@@ -363,6 +366,7 @@ fn check_duplicate_keys(
     }
 }
 
+// rule-source: unreal/ini-dev-cvar-in-config scan
 fn check_shipping_cvars(
     ctx: &FileContext,
     cfg: &UnrealLinterConfig,
@@ -429,6 +433,7 @@ fn is_truthy_cvar_value(val: &str) -> bool {
 
 mod redirects;
 
+// rule-source: unreal/ini-invalid-redirector parse
 fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut Vec<Diagnostic>) {
     for entry in entries {
         if entry.op == IniOp::Clear || !redirects::is_redirect_setting(&entry.section, &entry.key) {

@@ -148,6 +148,7 @@ impl Linter for ArchLinter {
         }
 
         let mut diags = Vec::new();
+        // rule-source: arch/forbidden-import imports
         let (literal, paths): (Vec<_>, Vec<_>) = matching_rules
             .into_iter()
             .partition(|r| r.mode == ImportMode::Literal);
@@ -264,6 +265,7 @@ fn import_diagnostic(
     diag
 }
 
+// rule-source: arch/forbidden-dependency edges
 fn check_dependency_boundaries(
     modules: &BTreeMap<String, ModuleDepInfo>,
     boundaries: &[lintpile_core::DependencyBoundary],
@@ -337,6 +339,7 @@ fn build_module_graph(
     (graph, nodes)
 }
 
+// rule-source: arch/no-circular-dependencies tarjan
 fn check_dependency_cycles(
     graph: &DiGraph<String, ()>,
     modules: &BTreeMap<String, ModuleDepInfo>,
@@ -467,6 +470,7 @@ fn check_martin_stability(
 /// `CCD` = sum over all nodes `v` of `|Reachable(v)|` (including `v` itself).
 /// `NCCD` = `CCD / CCD_balanced_binary_tree(N)`.
 #[allow(clippy::cast_precision_loss)]
+// rule-source: arch/high-coupling-nccd lakos
 pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
     let n = graph.node_count();
     if n == 0 {
@@ -510,6 +514,7 @@ fn balanced_binary_tree_ccd(n: usize) -> f64 {
 
 /// Computes Robert C. Martin's Instability `I = Ce / (Ca + Ce)` per node.
 #[allow(clippy::cast_precision_loss)]
+// rule-source: arch/unstable-dependency martin
 pub fn compute_martin_instability(graph: &DiGraph<String, ()>) -> BTreeMap<NodeIndex, f64> {
     let mut out = BTreeMap::new();
     for node in graph.node_indices() {

@@ -28,6 +28,7 @@ pub(super) fn replacement(path: &camino::Utf8Path) -> Diagnostic {
     .with_hint(Hint::new("Check the staged file type. If unintended, restore the link or stage the actual file contents instead."))
 }
 
+// rule-source: files/valid-symlinks metadata
 pub(super) fn check_workspace_symlinks(ctx: &WorkspaceContext, diags: &mut Vec<Diagnostic>) {
     for f in ctx.files.iter().filter(|f| f.metadata.is_symlink) {
         let Some(target) = &f.metadata.symlink_target else {

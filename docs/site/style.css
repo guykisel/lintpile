@@ -70,6 +70,9 @@ small { margin-left: auto; font: .8rem ui-monospace,monospace; color: var(--dim)
 details p,dl { margin: 1rem 1.25rem; white-space: pre-wrap }
 .labels,details a,footer { font-size: .88rem }
 details a { margin: 0 1.25rem 1rem; display: inline-block }
+.rule p code { background: var(--wash); color: var(--ink); padding: .1rem .25rem; border-radius: .25rem }
+.rule .technique { border-radius: 1rem; background: var(--wash); padding: .2rem .7rem }
+.rule a + a { margin-left: 0 }
 dt { font-weight: bold }
 dd { margin: .2rem 0 1rem; color: var(--dim) }
 footer { padding: 2rem 0 }
