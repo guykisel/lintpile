@@ -32,6 +32,8 @@ Judge the result by what the next change requires someone to know, implement and
 
 Turn useful research into tools other contributors can use. Before implementing an algorithm, check [existing capabilities](architecture.md#capability-inventory) and maintained libraries against the task and its counterexamples. Reuse a good implementation. If the gap is specific to Lintpile, isolate that part and document its limits. For example, a library can measure string distance, but only the caller knows which names are valid for this target.
 
+Look for repeated vocabulary as well as repeated code. If several places branch on the same closed set of strings, consider parsing once into an existing enum or defining a local one. Use a constant for a single shared spelling. Keep open-ended project names as data and preserve the distinction between unknown values and missing input.
+
 When a failure exposes a recurring question, look for another check that already answers it. A load during Tick and a mutation inside an assertion both depend on **when an expression runs**. Compare the answers on the same small examples before sharing code. Keep the consequences and advice specific to each rule.
 
 Use Lintpile on its own source, rules and fixtures. A suspicious match or a passing test suggests what to try next. Challenge it with a valid lookalike and independent evidence, even when two checks agree. Keep the smallest regression that would catch the mistake. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).
