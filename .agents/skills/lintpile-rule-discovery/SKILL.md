@@ -9,6 +9,8 @@ Look for project-owned checks at a pinned revision. [Inventory nested configs](.
 
 Trace a [failure](../../../docs/failure-catalog.md) to its earliest observable cause. Compare [sibling rules](../../../docs/rule-transfer.md) and [review existing coverage](../../../docs/rule-portfolio.md#review-a-deployed-rule) before adding a variant.
 
+For historical bugs, [compare symptom searches with first-party investigations](../../../docs/upstream-replay.md#find-a-replay-candidate). Search by the cause, not just the symptom. Keep a useful replay test or debugging technique even if the analyzer cannot see the trigger.
+
 Before proposing a built-in, identify the shared contract and another independent project that could use it. For a failure specific to one game, keep the game as evidence and [recommend a downstream rule](../../../docs/customizing-lintpile.md#choose-the-extension-point). Do not generalize by renaming game-specific syntax.
 
 Map the [affected stack](../../../docs/tech-stack-coverage.md) and compare [check families and techniques](../../../docs/analysis-techniques.md). Include adjacent producers and consumers, not only the file where the failure appeared.
