@@ -204,13 +204,12 @@ impl Snapshot {
                     .profiles
                     .iter()
                     .find(|p| p.name.eq_ignore_ascii_case(&want.name))
+                    && found.response != want.response
                 {
-                    if found.response != want.response {
-                        out.push(format!(
-                            "{source}; {} CollisionProfile.Profiles[{}] responds {}, expected {}",
-                            self.platform, found.name, found.response, want.response
-                        ));
-                    }
+                    out.push(format!(
+                        "{source}; {} CollisionProfile.Profiles[{}] responds {}, expected {}",
+                        self.platform, found.name, found.response, want.response
+                    ));
                 }
             }
         }
