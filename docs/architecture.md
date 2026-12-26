@@ -66,6 +66,8 @@ See [architecture checks for game projects](architecture-checks.md) for measured
 
 [Core](../crates/lintpile-core/src/lib.rs) has no Lintpile dependencies. Native pack code reads only the supplied contexts. [YAML loading](../crates/lintpile-smells/src/lib.rs) reads rule definitions at construction. The [engine](../crates/lintpile-engine/src/lib.rs) owns file writes. An optional standalone binary may depend on the app. Check new edges in [workspace policy](../lintpile.toml) and inspect optional, renamed and target-specific dependencies manually.
 
+The [workspace policy](../lintpile.toml) forbids direct dependencies among the four native rule packs. The existing `lintpile-smells` dependency on the `lintpile-unreal-patterns` data package supplies YAML rules, not a shared utility layer. Don't extend this exception to share analysis. A helper used by several YAML rules can stay private to their runner. If another pack needs it, extract the common operation without pulling in rule registration or optional parsers for unrelated packs.
+
 Fixes are validated per file. See [quality standards](quality-standards.md) for the write contract and [decisions](decisions.md) for design rationale.
 
 ## Capability inventory
@@ -98,7 +100,7 @@ A helper can earn its place with one rule if it makes a tricky question easy to 
 | What did this script pass to a configured API? | [Literal IDs](../crates/lintpile-smells/src/literal_ids.rs): `matches_api` on the callee → `first_argument` on the call | `press(key, 'jump')` supplies no plain first string. Never search later arguments for one. |
 | Where is the mutation inside an Unreal assertion? | [C++ checks](../crates/lintpile-unreal/src/cpp/mod.rs): `argument` → `mutation` → `assertion` diagnostic | Constructing a lambda can evaluate its captures without executing its body. Don't walk every descendant. |
 | Which names could explain a typo? | [CLI suggestions](../crates/lintpile-app/src/suggestion.rs) use `strsim` for Damerau–Levenshtein distance. [Game ID candidates](../crates/lintpile-smells/src/literal_ids.rs) probe bounded letter edits in both directions and keep ties. See the [text library review](text-library-review.md). | A near match isn't an identity. Don't silently resolve `chapter_01` to `chapter_02` or select the first of two equally plausible keys. |
-| How can two paths through a YAML rule recognize the same loader? | [Tick rule](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml): define `utils.loader` once, use `matches: loader` for bare and explicitly global names | `Other::StaticLoadObject` isn't a global call. Utilities here are local to one rule document, not native callbacks. |
+| How can a project rule reuse Tick scope? | Pass a local callee matcher to the [embedded C++ utility](customizing-lintpile.md#reuse-unreal-tick-call-matching), as the [loader rule](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml) does. | `Other::StaticLoadObject` isn't a global call. The shared matcher handles qualification and scope, not symbol resolution. |
 
 For the script example, test the helper on a parsed call before testing a rule. In `press('jump')`, the token occupies bytes `[6, 12)` and its content `[7, 11)`. `press()` returns `Absent`; an expression or escaped string returns `Other`. The [unit test](../crates/lintpile-smells/src/literal_ids.rs) checks both ranges after comments, multibyte text and CRLF in Python and JavaScript.
 

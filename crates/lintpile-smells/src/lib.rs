@@ -14,6 +14,8 @@ pub mod clones;
 mod patterns;
 mod placeholder;
 pub mod structural;
+mod utilities;
+use utilities::Utilities;
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -21,7 +23,7 @@ use std::fs;
 
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
-use ast_grep_config::{from_yaml_string, GlobalRules, RuleConfig, Severity as SgSeverity};
+use ast_grep_config::{from_multiple, RuleConfig, SerializableRuleConfig, Severity as SgSeverity};
 use ast_grep_core::Language;
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -303,10 +305,10 @@ impl SmellsLinter {
                 "required YAML rule directory '{dir}' must be in rule_dirs with YAML enabled"
             );
         }
-        let globals = GlobalRules::default();
+        let mut inputs = blake3::Hasher::new();
+        let globals = Utilities::embedded(&mut inputs)?;
         let mut by_id: BTreeMap<String, CompiledYamlRule> = BTreeMap::new();
 
-        let mut inputs = blake3::Hasher::new();
         if config.use_builtins {
             for (name, content) in patterns::RULE_FILES
                 .iter()
@@ -396,16 +398,21 @@ impl SmellsLinter {
 
     /// Compiles YAML rules directly from an in-memory string (handy for unit tests).
     pub fn from_yaml_str(yaml: &str) -> Result<Self> {
-        let globals = GlobalRules::default();
+        let mut inputs = blake3::Hasher::new();
+        let globals = Utilities::embedded(&mut inputs)?;
         let rules = parse_yaml_rule_file(yaml, &globals)?;
         Ok(Self {
             rules,
-            source_hash: blake3::hash(yaml.as_bytes()).to_hex().to_string(),
+            source_hash: inputs
+                .update(yaml.as_bytes())
+                .finalize()
+                .to_hex()
+                .to_string(),
         })
     }
 }
 
-fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<CompiledYamlRule>> {
+fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYamlRule>> {
     let mut ext_by_id = std::collections::HashMap::new();
     let mut cleaned_docs = Vec::new();
 
@@ -445,11 +452,12 @@ fn parse_yaml_rule_file(raw: &str, globals: &GlobalRules) -> Result<Vec<Compiled
     }
 
     let cleaned_yaml = cleaned_docs.join("\n---\n");
-    let sg_rules = from_yaml_string::<SupportLang>(&cleaned_yaml, globals)
+    let sg_rules = from_multiple::<SerializableRuleConfig<SupportLang>>(&cleaned_yaml)
         .map_err(|e| anyhow::anyhow!("ast-grep YAML rule error: {e:?}"))?;
 
     let mut out = Vec::with_capacity(sg_rules.len());
-    for cfg in sg_rules {
+    for rule in sg_rules {
+        let cfg = globals.compile(rule)?;
         let (env, definition) = ext_by_id.remove(&cfg.id).unwrap_or_default();
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.lintpile.unwrap_or_default();
