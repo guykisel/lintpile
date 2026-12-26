@@ -861,12 +861,17 @@ lintpile:
 
     #[test]
     fn threshold_config_keys_excludes_equality() {
-        assert_threshold(
-            "config.json",
-            r#"{"x":1,"y":2}"#,
-            r#"{"x":1,"y":2,"z":3}"#,
-            "smells/complex-config",
-        );
+        for (path, at_limit, over_limit) in [
+            ("config.json", r#"{"x":1,"y":2}"#, r#"{"x":1,"y":2,"z":3}"#),
+            (
+                "config.toml",
+                "items = [{x = 1}]",
+                "items = [{x = 1, y = 2}]",
+            ),
+            ("config.yaml", "items: [{x: 1}]", "items: [{x: 1, y: 2}]"),
+        ] {
+            assert_threshold(path, at_limit, over_limit, "smells/complex-config");
+        }
     }
 
     #[test]

@@ -161,7 +161,11 @@ impl Submission {
                             camino::Utf8Component::Normal(name) => rel.push(name),
                             camino::Utf8Component::CurDir => (),
                             camino::Utf8Component::ParentDir if rel.pop() => (),
-                            _ => anyhow::bail!("configuration outside submission: {path}"),
+                            camino::Utf8Component::Prefix(_)
+                            | camino::Utf8Component::RootDir
+                            | camino::Utf8Component::ParentDir => {
+                                anyhow::bail!("configuration outside submission: {path}")
+                            }
                         }
                     }
                     let bytes = self
