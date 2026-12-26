@@ -232,6 +232,29 @@ fn mutation<'a>(condition: tree_sitter::Node<'a>, text: &str) -> Option<tree_sit
     None
 }
 
+// tree-sitter-cpp recovers literal.operator()() as a call on the literal
+// with an ERROR containing just ".operator()" before the argument list.
+// In that one shape mutation() already walks the correct direct callee.
+fn recovered_lambda_call(error: tree_sitter::Node<'_>) -> bool {
+    let Some(call) = error.parent() else {
+        return false;
+    };
+    let Some(function) = call.child_by_field_name("function") else {
+        return false;
+    };
+    call.kind() == "call_expression"
+        && function.end_byte() <= error.start_byte()
+        && strip_parentheses(function).is_some_and(|n| n.kind() == "lambda_expression")
+        && call
+            .child_by_field_name("arguments")
+            .is_some_and(|args| error.end_byte() <= args.start_byte())
+        && nodes(error)
+            .skip(1)
+            .map(|n| n.kind())
+            .filter(|kind| *kind != "comment")
+            .eq([".", "operator_name", "operator", "()"])
+}
+
 fn assertion(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Option<Diagnostic> {
     let function = node.child_by_field_name("function")?;
     if function.kind() != "identifier" {
@@ -244,7 +267,9 @@ fn assertion(ctx: &FileContext, text: &str, node: tree_sitter::Node<'_>) -> Opti
         _ => return None,
     };
     let args = node.child_by_field_name("arguments")?;
-    if args.has_error() {
+    if args.has_error()
+        && nodes(args).any(|n| n.is_missing() || (n.is_error() && !recovered_lambda_call(n)))
+    {
         return None;
     }
     let site = mutation(argument(args, 0)?, text)?;
@@ -490,6 +515,24 @@ mod tests {
         for (expr, expected) in [
             ("[&] { return ++Count; }()", Some("++Count")),
             ("([&] { return Count += 2; })()", Some("Count += 2")),
+            ("[&] { return ++Count; }.operator()()", Some("++Count")),
+            (
+                "(([&] { return Count++; })).operator /* gap */ ()()",
+                Some("Count++"),
+            ),
+            (
+                "[&](int n) { return n; }.operator()(++Count)",
+                Some("++Count"),
+            ),
+            (
+                "Queue([&] { return [&] { return ++Count; }.operator()(); })",
+                None,
+            ),
+            ("noexcept([&] { return ++Count; }.operator()())", None),
+            ("Make([&] { return ++Count; }).operator()()", None),
+            ("[&] { return ++Count; }.operator+()", None),
+            ("[&] { return ++Count; }.operator()(1 + )", None),
+            ("[&] { return ++Count; }->operator()()", None),
             ("Queue([n = ++Count] { return n; })", Some("++Count")),
             ("Queue([n = Count] { return n; })", None),
             (
