@@ -89,12 +89,12 @@ In the other direction, a YAML rule that matches a loader inside Tick can answer
 
 The probe traces twenty synthetic Rust files. Nineteen have neither macro. One contains a comment between dbg and its exclamation mark and also uses todo. The shipped triggers use the identifier names alone. The probe removes them in the reference copy and compares the full agent findings. Both rules produce one finding each.
 
-| YAML rule targeting Rust | Matcher invocations before | After |
+| YAML rule targeting Rust | Eligible files before | After |
 |---|---:|---:|
 | smells/rust-dbg-macro | 20 | 1 |
 | smells/rust-todo-macro | 20 | 1 |
 
-The trace counts calls to the [per-rule evaluator](../crates/lintpile-smells/src/lib.rs). Measure elapsed time separately.
+The [YAML scanner](../crates/lintpile-smells/src/scan.rs) traces each selected rule once per file, either as a single walk or as an entry in the shared index. With both triggers removed, the probe also requires one shared walk per file. Measure elapsed time separately.
 
 ### Local release comparison
 

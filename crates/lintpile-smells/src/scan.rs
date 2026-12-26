@@ -30,6 +30,9 @@ pub(super) fn run_yaml_rules(
             run_single_yaml_rule(ctx, root, rule, comments, &mut hits[index]);
             continue;
         };
+        // Count rule selection separately from time spent in the shared walk.
+        let _index =
+            tracing::debug_span!("lintpile::yaml_rule_index", rule = %rule.config.id).entered();
         for kind in &kinds {
             if kind >= by_kind.len() {
                 by_kind.resize_with(kind + 1, Vec::new);
