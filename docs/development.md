@@ -6,9 +6,11 @@ Apply the [project principles](principles.md) during design, implementation and 
 
 Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](benchmarking.md) for sample setup and text checks.
 
-Run `mise run verify` for the standard checks. Corpus, schema and feature checks are separate.
+Run `mise run verify` and `mise run lint-rules` before submitting changes. Use `mise run quick` for typechecking and formatting. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
 
-Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Use `mise` to reproduce the development environment.
+Rust tracks stable with components listed in the [toolchain configuration](../rust-toolchain.toml). Run `mise exec -- hk validate` to check [hook configuration](../hk.pkl). Installing local Git hooks is optional with `mise exec -- hk install`. Pre-commit runs in check-only mode. Downstream users can consume the [pre-commit manifest](../.pre-commit-hooks.yaml) with an installed executable.
+
+Corpus, schema and feature checks are separate. Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Use `mise` to reproduce the development environment.
 
 - **Python utilities** — Run `mise run check-python` for lint, format, type and unit checks. Follow the [tooling policy](../CONTRIBUTING.md#choosing-and-testing-tools) when adding automation.
 - **Typecheck**: `mise run check` (`cargo check --workspace --all-targets`)
@@ -73,3 +75,26 @@ Review [layer boundaries](architecture.md) manually for optional, renamed and ta
 2. Add optional `standalone = ["dep:lintpile-app"]` feature and `[[bin]] name = "lintpile-<name>"` (15-line `src/main.rs`) for a standalone workspace build. Review [publication prerequisites](vendoring-and-distribution.md) separately.
 3. Wire it as an optional Cargo feature in `crates/lintpile-cli/Cargo.toml` and `crates/lintpile-cli/src/main.rs`.
 4. Add unit tests, `proptest` invariants, and layer boundary entries in `lintpile.toml`.
+
+## Contributor guides
+
+- [Contributing and reporting problems](../CONTRIBUTING.md)
+- [Product requirements and acceptance cases](requirements-review.md)
+- [Ratchet down existing findings and gate new ones](ratcheting.md)
+- [FASTBuild and GameMaker research](game-dsls.md)
+- [Customize Lintpile with a working example](customizing-lintpile.md) and [extension options](extending-lintpile.md)
+- [Check C# and Python projects for personal data in telemetry](telemetry-research.md#checking-game-telemetry-for-personal-data)
+- [Studio extension design](studio-extensions.md) and [shared framework decisions](decisions.md)
+- [Rule authoring](rule-authoring.md)
+- [Game development priorities and scope](game-analysis.md) and [verification limits for checks and fixes](analysis-assurance.md)
+- [Failure catalog and investigation workflow](failure-catalog.md) and [transferring rules between stacks](rule-transfer.md)
+- [Analysis techniques registry](analysis-techniques.md) and [tech stacks and coverage matrix](tech-stack-coverage.md)
+- [Quality standards](quality-standards.md) and [benchmarking](benchmarking.md)
+- [Dogfood rule research and counterexamples](dogfood-research.md)
+- [Known-problem corpus](benchmarking.md#known-problem-corpus) with upstream fixtures, paired exercises and solutions, and Unreal project source
+- [Sync and scan a repository](benchmarking.md#scan-any-git-repository) with `mise run scan-repo pre-commit/identify`
+- [Game and asset samples](benchmarking.md#games-and-content-libraries) for Tiled, glTF, Defold, libGDX and LÖVE
+- [Unicode and string checks](benchmarking.md#unicode-and-string-checks) for byte spans, columns and snippets
+- [Roadmap](roadmap.md), [engineering decisions](decisions.md) and [historical audit](project-audit-2026-12-23.md)
+- [Prior art](prior-art-and-best-practices.md) and [research notes](research-landscape-and-theory.md)
+- [Text and search library review](text-library-review.md) and [game CI preflight](game-ci-research.md)
