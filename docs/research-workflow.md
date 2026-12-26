@@ -28,9 +28,12 @@ Mark a claim **reproduced** when a comparable check confirms it, **superseded** 
 ## Compare alternatives
 
 - Include the current approach as a baseline. Pick alternatives that test different assumptions. Compare them on the same inputs, failure modes, cost and deployment constraints.
+- Study the architecture even when the project uses another language or cannot ship with Lintpile. Trace one representative input through the domain types to the result. Where does the project apply version or policy decisions? Check a failure path and its tests. Can the caller distinguish missing evidence from a clean result? Compare the same path in Lintpile.
 - Inspect a pinned upstream revision. Follow the implementation into its tests, fixtures, failure handling, CI, tooling and maintenance practices. Link the relevant lines. Distinguish what documentation promises, what source shows and what you actually ran.
 - Follow a reference into another project, industry practice or a paper when it suggests a different experiment. Check whether its assumptions hold here. Assess use as a development tool separately from shipping a dependency. Include licensing, installation, offline operation and ongoing maintenance.
 - Stop a branch if it repeats existing evidence, has no plausible application or depends on unavailable data. Record why and what could reopen it. A source can be useful even when its implementation is unsuitable.
+
+For example, [Pylint’s walker](https://github.com/pylint-dev/pylint/blob/efec6cf5d6ee23019d941037dbb4badfe042cb96/pylint/utils/ast_walker.py#L37-L93) groups callbacks by node kind and calls them as it enters and leaves nodes. [Lintpile’s YAML scanner](../crates/lintpile-smells/src/scan.rs) shares a walk by node kind but buffers matches by rule. Suppose rules A and B both match nodes 1 and 2. Emitting each match immediately gives `A1 B1 A2 B2` instead of `A1 A2 B1 B2`. Compare diagnostic order and fixed bytes against independent walks, not just match counts.
 
 ## Try to disprove the claim
 
@@ -50,7 +53,7 @@ Record the revision, toolchain, platform, configuration, input, commands and obs
 | Field | What to capture |
 | --- | --- |
 | Question | Parent evidence, baseline, decision and reversal condition |
-| Comparison | Pinned sources, alternatives, limitations and costs |
+| Comparison | Pinned sources, what transfers, which assumptions break, alternatives and costs |
 | Experiment | Expected control and failure, environment, commands and observations |
 | Outcome | What changed, what failed and what remains unverified |
 | Follow-up | Existing or new record, next discriminating test and stopping condition |
