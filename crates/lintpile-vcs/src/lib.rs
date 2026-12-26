@@ -529,6 +529,28 @@ mod tests {
     }
 
     #[test]
+    fn proposed_policy_can_ascend_to_the_submission_root_but_not_beyond() -> Result<()> {
+        let root = Utf8Path::new("workspace");
+        let project = root.join("Game");
+        let load = |parent: &str| {
+            let policy = format!("extends = ['{parent}/base.toml']");
+            let proposed = Manifest::from([
+                ("Game/lintpile.toml".into(), policy.into_bytes()),
+                ("base.toml".into(), b"[targets]\nunreal = '5.4'".to_vec()),
+            ]);
+            Submission::from_manifests(root, Manifest::new(), proposed)?.config(&project)
+        };
+        let (cfg, dir) = load("..")?;
+        assert_eq!(dir, project);
+        assert_eq!(cfg.targets["unreal"], "5.4");
+        assert!(load("../..")
+            .unwrap_err()
+            .to_string()
+            .contains("outside submission"));
+        Ok(())
+    }
+
+    #[test]
     fn perforce_since_requires_an_exact_submission_before_accepting_empty_ranges() {
         let root = Utf8Path::new("workspace");
         for invalid in ["bad", "4294967295"] {
