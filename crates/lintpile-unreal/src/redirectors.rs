@@ -146,13 +146,13 @@ fn analyze(ctx: &FileContext, text: &str) -> Result<Vec<Diagnostic>, String> {
                 "{} -> {}: destination package absent from the covered loose content",
                 r.path, dest.path
             ));
-        } else if let Some(actual) = classes.get(&target) {
-            if !actual.eq_ignore_ascii_case(&dest.class) {
-                warn(format!(
-                    "{} -> {}: recorded class {} differs from registry class {actual}; verify class redirects",
-                    r.path, dest.path, dest.class
-                ));
-            }
+        } else if let Some(actual) = classes.get(&target)
+            && !actual.eq_ignore_ascii_case(&dest.class)
+        {
+            warn(format!(
+                "{} -> {}: recorded class {} differs from registry class {actual}; verify class redirects",
+                r.path, dest.path, dest.class
+            ));
         }
         edges.insert(r.path.to_ascii_lowercase(), (r.path.as_str(), target));
     }

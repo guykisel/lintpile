@@ -404,10 +404,10 @@ fn mapped_files(root: &Utf8Path, output: &str, pending: Option<&str>) -> Result<
             .next()
             .and_then(|s| s.strip_prefix(tag))
             .context("expected action for mapped p4 fstat record")?;
-        if let Some(cl) = pending {
-            if lines.next().and_then(|s| s.strip_prefix("... change ")) != Some(cl) {
-                bail!("expected changelist {cl} for {rel}");
-            }
+        if let Some(cl) = pending
+            && lines.next().and_then(|s| s.strip_prefix("... change ")) != Some(cl)
+        {
+            bail!("expected changelist {cl} for {rel}");
         }
         match action {
             "delete" | "move/delete" => {}
