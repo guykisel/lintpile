@@ -1,5 +1,7 @@
 # Contributing to Lintpile
 
+As you work, [look for reusable pieces](docs/principles.md#make-the-next-check-easier-to-build). What could the next contributor compose or test independently instead of solving the same problem again?
+
 Use the [project principles](docs/principles.md) when proposing, implementing or reviewing changes. Explain the gap you are addressing and which project contexts you tested.
 
 Lintpile is distributed under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at the recipient's option. Submit only material you can contribute under those terms.
