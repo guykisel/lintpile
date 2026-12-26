@@ -74,15 +74,15 @@ fn unquoted_root_end(text: &str) -> Option<usize> {
 
 fn candidate(line: &str, start: usize) -> &str {
     let rest = &line[start..];
-    if let Some(quote @ ('"' | '\'' | '`')) = line[..start].chars().next_back() {
-        if let Some((quoted, _)) = rest.split_once(quote) {
-            // Do not absorb command-line options into the displayed path.
-            let token = quoted
-                .split([';', '\r', '\n', '\t'])
-                .next()
-                .unwrap_or_default();
-            return token.split_once(" -").map_or(token, |(path, _)| path);
-        }
+    if let Some(quote @ ('"' | '\'' | '`')) = line[..start].chars().next_back()
+        && let Some((quoted, _)) = rest.split_once(quote)
+    {
+        // Do not absorb command-line options into the displayed path.
+        let token = quoted
+            .split([';', '\r', '\n', '\t'])
+            .next()
+            .unwrap_or_default();
+        return token.split_once(" -").map_or(token, |(path, _)| path);
     }
     let skip = unquoted_root_end(rest).unwrap_or(0);
     &rest[..skip + token_end(&rest[skip..])]

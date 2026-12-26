@@ -208,8 +208,7 @@ impl Facts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lintpile_core::{FileMetadata, MemoryReadOnlyFs, WorkspaceFileSummary};
-    use std::sync::Arc;
+    use lintpile_test_support::workspace;
 
     #[test]
     fn state_keys_require_complete_snapshot_bytes() -> Result<()> {
@@ -226,23 +225,7 @@ mod tests {
             },
         );
         let linter = StateKeysLinter::new(&cfg)?;
-        let metadata = FileMetadata {
-            size: source.len() as u64,
-            ..Default::default()
-        };
-        let mut fs = MemoryReadOnlyFs::new();
-        fs.insert(path, source.to_vec(), metadata.clone());
-        let mut ctx = WorkspaceContext {
-            root: ".".into(),
-            fs: Arc::new(fs),
-            files: vec![WorkspaceFileSummary {
-                abs_path: path.into(),
-                rel_path: path.into(),
-                size: source.len(),
-                metadata,
-                is_binary: false,
-            }],
-        };
+        let mut ctx = workspace([(path, source.to_vec())]);
         assert_eq!(linter.check_workspace(&ctx, &cfg).len(), 1);
         ctx.files[0].metadata.is_symlink = true;
         assert_eq!(linter.check_workspace(&ctx, &cfg).len(), 0);

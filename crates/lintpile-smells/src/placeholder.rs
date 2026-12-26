@@ -102,10 +102,10 @@ fn powershell_comments(text: &str) -> Option<Vec<Span>> {
         .set_language(&tree_sitter_powershell::LANGUAGE.into())
         .ok()?;
     let mut tree = parse_powershell(&mut parser, text.as_bytes())?;
-    if tree.root_node().has_error() {
-        if let Some(bytes) = retry_headers(text) {
-            tree = parse_powershell(&mut parser, &bytes)?;
-        }
+    if tree.root_node().has_error()
+        && let Some(bytes) = retry_headers(text)
+    {
+        tree = parse_powershell(&mut parser, &bytes)?;
     }
     let spans = comment_ranges(&tree);
     // 0.26.6 requires a statement and recovers a comment-only file as ERROR.
