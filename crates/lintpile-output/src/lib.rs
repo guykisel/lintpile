@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -11,6 +12,7 @@ use lintpile_telemetry::RunMetrics;
 use owo_colors::OwoColorize;
 use serde::Serialize;
 use serde_json::{json, Value};
+use unicode_width::UnicodeWidthStr;
 
 type SourceCache = BTreeMap<String, Option<(String, LineIndex)>>;
 
@@ -162,6 +164,15 @@ fn render_human_diagnostic<W: Write>(
     Ok(())
 }
 
+// Keep the source and the marker independent of terminal tab stops.
+fn expand_tabs(text: &str) -> Cow<'_, str> {
+    if text.contains('\t') {
+        Cow::Owned(text.replace('\t', "    "))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 fn render_source_snippet<W: Write>(
     w: &mut W,
     root: &Utf8Path,
@@ -172,6 +183,19 @@ fn render_source_snippet<W: Write>(
     let Some(line_str) = lookup_line_text(file_cache, root, &diag.location.path, lc.line) else {
         return Ok(());
     };
+    // Columns count scalar values, spans count bytes, but the marker occupies cells.
+    let start = line_str
+        .char_indices()
+        .nth(lc.column.saturating_sub(1))
+        .map_or(line_str.len(), |(offset, _)| offset);
+    let (prefix, rest) = line_str.split_at(start);
+    let caret_pad = " ".repeat(expand_tabs(prefix).width());
+    let caret_len = diag.location.span.map_or(1, |span| {
+        let bytes = span.end.saturating_sub(span.start).min(rest.len());
+        rest.get(..bytes)
+            .map_or(1, |text| expand_tabs(text).width().clamp(1, 40))
+    });
+    let line_str = expand_tabs(line_str);
     let gutter = format!("{:>4}", lc.line);
     writeln!(w, "     {}", "|".blue().bold())?;
     writeln!(
@@ -181,11 +205,6 @@ fn render_source_snippet<W: Write>(
         "|".blue().bold(),
         line_str
     )?;
-    let caret_pad = " ".repeat(lc.column.saturating_sub(1));
-    let caret_len = diag
-        .location
-        .span
-        .map_or(1, |s| s.end.saturating_sub(s.start).clamp(1, 40));
     writeln!(
         w,
         "     {} {}{}",
@@ -603,6 +622,53 @@ mod tests {
     use lintpile_core::{Hint, Location, Span};
 
     use super::*;
+
+    #[test]
+    fn human_snippets_use_display_cells() {
+        let long = "0123456789".repeat(5);
+        for (line, column, bytes, shown, padding, width) in [
+            ("abc", 2, 2, "abc", 1, 2),
+            ("界x", 2, 1, "界x", 2, 1),
+            ("é", 1, 2, "é", 0, 1),
+            ("e\u{301}界", 3, 3, "e\u{301}界", 1, 2),
+            ("\tx\t", 2, 2, "    x    ", 4, 5),
+            ("abc", 2, 9, "abc", 1, 2),
+            ("ab", 3, 0, "ab", 2, 1),
+            ("界", 1, 1, "界", 0, 1),
+            ("ab", usize::MAX, 1, "ab", 2, 1),
+            (long.as_str(), 1, 50, long.as_str(), 0, 40),
+        ] {
+            let path = "demo.txt";
+            let mut cache = SourceCache::from([(
+                path.to_owned(),
+                Some((line.to_owned(), LineIndex::new(line))),
+            )]);
+            let lc = LineCol { line: 1, column };
+            let start = line
+                .char_indices()
+                .nth(column - 1)
+                .map_or(line.len(), |(i, _)| i);
+            let diag = Diagnostic::new(
+                "test",
+                "test",
+                Severity::Warning,
+                "demo",
+                Location::file(path).with_span(Span::new(start, start + bytes), Some(lc)),
+            );
+            let mut output = Vec::new();
+            render_source_snippet(&mut output, Utf8Path::new("."), &diag, lc, &mut cache).unwrap();
+            let bar = "|".blue().bold().to_string();
+            let number = "   1".blue().bold().to_string();
+            let mark = "^".repeat(width).yellow().bold().to_string();
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                format!(
+                    "     {bar}\n{number} {bar} {shown}\n     {bar} {}{mark}\n",
+                    " ".repeat(padding)
+                )
+            );
+        }
+    }
 
     #[test]
     fn sarif_output_validates_against_schema_types() {
