@@ -122,7 +122,7 @@ fn disabled_yaml_skips_optional_files_but_rejects_explicit_requests() {
 
 #[cfg(feature = "arch")]
 #[test]
-fn repository_limits_direct_smells_filesystem_access_to_rule_loading() {
+fn repository_forbids_direct_filesystem_access_throughout_smells() {
     let dir = project();
     let root = dir.path();
     let policy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lintpile.toml");
@@ -154,7 +154,42 @@ fn repository_limits_direct_smells_filesystem_access_to_rule_loading() {
         paths,
         [
             "crates/lintpile-smells/src/lib.rs",
-            "crates/lintpile-smells/src/nested/check.rs"
+            "crates/lintpile-smells/src/nested/check.rs",
+            "crates/lintpile-smells/src/rule_sources.rs"
         ]
     );
+}
+
+#[test]
+fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("lintpile.toml"), "[policy]\nfail_on_categories=[]\n[linters.yaml]\nuse_builtins=false\nrule_dirs=['z','a.YmL']\n").unwrap();
+    fs::create_dir_all(root.join("z/nested")).unwrap();
+    fs::write(
+        root.join("z/nested/base.YaML"),
+        rule("demo", "old()", "pass"),
+    )
+    .unwrap();
+    fs::write(root.join("z/ignore.yaml.inc"), "id: [").unwrap();
+    fs::write(root.join("case.py"), "trace()\n").unwrap();
+    let file = root.join("a.YmL");
+    fs::write(&file, rule("demo", "trace()", "pass")).unwrap();
+    let explain: Value =
+        serde_json::from_str(&run(root, &["explain", "test/demo", "--format", "json"], 0)).unwrap();
+    assert_eq!(
+        explain["origins"],
+        serde_json::json!(["z/nested/base.YaML", "a.YmL"])
+    );
+    run(root, &["check", "--rule", "a.YmL", "case.py"], 1);
+    rejected(
+        root,
+        &["rules", "--rule", "z/ignore.yaml.inc"],
+        "expected an existing",
+    );
+    git(&["add", "lintpile.toml", "case.py", "z", "a.YmL"]);
+    fs::write(file, rule("demo", "other()", "pass")).unwrap();
+    run(root, &["check", "case.py"], 0);
+    assert!(run(root, &["check", "--staged"], 1).contains("test/demo"));
 }

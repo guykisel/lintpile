@@ -6,7 +6,6 @@ mod godot;
 mod identifiers;
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
-mod rule_sources;
 mod scan;
 mod schema_paths;
 mod state_keys;
@@ -298,12 +297,7 @@ impl SmellsLinter {
 
     /// Load layers in order, checking required packs before any cached results can be used.
     pub fn load_configured(root: &Utf8Path, config: &YamlLinterConfig) -> Result<Self> {
-        for dir in &config.required_rule_dirs {
-            anyhow::ensure!(
-                config.enabled && !dir.as_str().is_empty() && config.rule_dirs.contains(dir),
-                "required YAML rule directory '{dir}' must be in rule_dirs with YAML enabled"
-            );
-        }
+        let layers = lintpile_core::rule_sources::layers(root, config)?;
         let mut inputs = blake3::Hasher::new();
         let globals = Utilities::embedded(&mut inputs)?;
         let mut by_id: BTreeMap<String, CompiledYamlRule> = BTreeMap::new();
@@ -329,44 +323,35 @@ impl SmellsLinter {
             }
         }
 
-        for dir in &config.rule_dirs {
-            let abs_dir = if dir.is_absolute() {
-                dir.clone()
-            } else {
-                root.join(dir)
-            };
-            let required = config.required_rule_dirs.contains(dir);
+        for layer in layers {
+            let layer = layer?;
             let mut local_ids = std::collections::BTreeSet::new();
-            for file_path in rule_sources::paths(&abs_dir, dir, required)? {
-                let raw = rule_sources::read(&file_path)?;
-                inputs.update(blake3::hash(raw.as_bytes()).as_bytes());
-                let loaded = parse_yaml_rule_file(&raw, &globals).with_context(|| {
-                    format!("failed to parse YAML rule file `{}`", file_path.display())
+            for source in layer.sources() {
+                let source = source?;
+                inputs.update(blake3::hash(source.text.as_bytes()).as_bytes());
+                let loaded = parse_yaml_rule_file(&source.text, &globals).with_context(|| {
+                    format!("failed to parse YAML rule file `{}`", source.path.display())
                 })?;
                 for mut rule in loaded {
                     anyhow::ensure!(
                         local_ids.insert(rule.config.id.clone()),
-                        "duplicate rule ID '{}' in {abs_dir}",
-                        rule.config.id
+                        "duplicate rule ID '{}' in {}",
+                        rule.config.id,
+                        layer.path
                     );
                     if let Some(previous) = by_id.remove(&rule.config.id) {
                         rule.origins = previous.origins;
                         rule.changed_override =
                             previous.changed_override || previous.definition != rule.definition;
                     }
-                    rule.origins.push(
-                        file_path
-                            .strip_prefix(root.as_std_path())
-                            .unwrap_or(&file_path)
-                            .to_string_lossy()
-                            .replace('\\', "/"),
-                    );
+                    rule.origins.push(source.origin.clone());
                     by_id.insert(rule.config.id.clone(), rule);
                 }
             }
             anyhow::ensure!(
-                !required || !local_ids.is_empty(),
-                "required YAML rule directory '{dir}' contains no rules"
+                !layer.required || !local_ids.is_empty(),
+                "required YAML rule directory '{}' contains no rules",
+                layer.configured
             );
         }
 
@@ -876,12 +861,17 @@ lintpile:
 
     #[test]
     fn threshold_config_keys_excludes_equality() {
-        assert_threshold(
-            "config.json",
-            r#"{"x":1,"y":2}"#,
-            r#"{"x":1,"y":2,"z":3}"#,
-            "smells/complex-config",
-        );
+        for (path, at_limit, over_limit) in [
+            ("config.json", r#"{"x":1,"y":2}"#, r#"{"x":1,"y":2,"z":3}"#),
+            (
+                "config.toml",
+                "items = [{x = 1}]",
+                "items = [{x = 1, y = 2}]",
+            ),
+            ("config.yaml", "items: [{x: 1}]", "items: [{x: 1, y: 2}]"),
+        ] {
+            assert_threshold(path, at_limit, over_limit, "smells/complex-config");
+        }
     }
 
     #[test]

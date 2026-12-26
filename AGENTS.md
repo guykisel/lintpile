@@ -24,6 +24,21 @@ skill loader is required to read them.
   test exact bytes, refusal without modification, and a stable second run.
   Follow the [quality standards](docs/quality-standards.md).
 
+## Encode invariants in types
+
+- Parse external strings at the boundary. For a closed vocabulary, match the
+  enum exhaustively like [version operators](crates/lintpile-core/src/version.rs).
+  Keep unknown input handling in the parser and extensible keys open.
+- Preserve validation across calls with private, checked types like
+  [submission paths](crates/lintpile-vcs/src/submission/paths.rs). Distinguish
+  same-shaped arguments when swapping them would change the meaning.
+- Keep independent switches independent. Use variants carrying their own data
+  for mutually exclusive states. If skipping a step is invalid, consider making
+  the next operation consume the previous step’s result.
+- Reuse existing types. Test boundary refusals and accepted lookalikes. Don't
+  weaken checks to pass; keep necessary exceptions narrow, explain why and
+  prefer `#[expect(..., reason = "...")]` for a known lint.
+
 ## Investigating a failure
 
 Prioritize [game development failures](docs/game-analysis.md) and distinguish

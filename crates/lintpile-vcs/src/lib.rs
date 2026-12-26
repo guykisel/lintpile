@@ -377,10 +377,10 @@ fn mapped_files(root: &Utf8Path, output: &str, pending: Option<&str>) -> Result<
             .next()
             .and_then(|s| s.strip_prefix(tag))
             .context("expected action for mapped p4 fstat record")?;
-        if let Some(cl) = pending {
-            if lines.next().and_then(|s| s.strip_prefix("... change ")) != Some(cl) {
-                bail!("expected changelist {cl} for {rel}");
-            }
+        if let Some(cl) = pending
+            && lines.next().and_then(|s| s.strip_prefix("... change ")) != Some(cl)
+        {
+            bail!("expected changelist {cl} for {rel}");
         }
         match action {
             "delete" | "move/delete" => {}
@@ -589,6 +589,28 @@ mod tests {
             Manifest::from([("../escape".into(), vec![])])
         )
         .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn proposed_policy_can_ascend_to_the_submission_root_but_not_beyond() -> Result<()> {
+        let root = Utf8Path::new("workspace");
+        let project = root.join("Game");
+        let load = |parent: &str| {
+            let policy = format!("extends = ['{parent}/base.toml']");
+            let proposed = Manifest::from([
+                ("Game/lintpile.toml".into(), policy.into_bytes()),
+                ("base.toml".into(), b"[targets]\nunreal = '5.4'".to_vec()),
+            ]);
+            Submission::from_manifests(root, Manifest::new(), proposed)?.config(&project)
+        };
+        let (cfg, dir) = load("..")?;
+        assert_eq!(dir, project);
+        assert_eq!(cfg.targets["unreal"], "5.4");
+        assert!(load("../..")
+            .unwrap_err()
+            .to_string()
+            .contains("outside submission"));
         Ok(())
     }
 
