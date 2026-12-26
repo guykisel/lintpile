@@ -34,7 +34,11 @@ Unreal is a multi-language, multi-format ecosystem. Covering C++ alone misses ma
 | **Project descriptor** | `*.uproject` | Target version detection (`lintpile context`) | Partial | Plugin enable/disable validation, engine association mismatches |
 | **Shaders & materials** | `.usf`, `.ush`, `.hlsl` | Generic `files` only | Not covered | Include cycles, platform-specific intrinsics, material/shader permutation checks |
 | **Automation & tooling** | UAT/UBT C# scripts, Python editor scripts | Generic C#/Python smells only | Not covered | Build-script conventions, editor-only API leaks |
-| **Blueprints / data / loc** | Exported BP text, DataTables, `.po`/`.locres` | Package headers, not Blueprint logic or localization semantics | Not covered | Soft/hard reference hygiene, localization formatting/player text checks (see [player text review](player-text-review.md)) |
+| **Blueprint Tick paths** | Versioned `*.unreal-widget.json`, `*.unreal-actor.json`, `*.unreal-component.json` from the [editor exporter](../scripts/export_unreal_widget.py) | `unreal/tick-actor-query`, `unreal/widget-tick-default-write` | Partial | [Opt-in profiling hints](unreal-widget.md), not general graph analysis or measured frame cost |
+| **Other Unreal snapshots** | `*.unreal-input.json`, `*.unreal-launch.json`, `*.unreal-cues.json` | [Enhanced Input defaults](unreal-input.md), [launch references](unreal-launch.md), [Gameplay Cue providers](unreal-cues.md) | Partial | Checks depend on the exported mode or project configuration; asset presence alone is insufficient |
+| **Other Blueprint formats, data and localization** | Arbitrary Blueprint text, DataTables, `.po`/`.locres` | No dedicated semantic checks for these inputs | Not covered | Soft/hard reference hygiene, localization formatting/player text checks (see [player text review](player-text-review.md)) |
+
+Looking for `GameplayStatics.GetAllActorsOfClass` on Tick? [Export the Blueprint and check the snapshot](unreal-widget.md#export-from-ue-59). The query hint follows direct execution links from `Tick` on widgets or `ReceiveTick` on Actors and ActorComponents. Components must start with Tick enabled. Scanning a raw `.uasset` or `.umap` checks package metadata, not these execution paths.
 
 ## Unity
 
