@@ -36,6 +36,7 @@ pub fn with_executable_prefetch<T>(load: impl FnOnce() -> T) -> T {
     }
     rayon::in_place_scope(|scope| {
         scope.spawn(|_| {
+            let _span = tracing::info_span!("lintpile::executable_prefetch").entered();
             IMAGE.get_or_init(running_executable);
         });
         load()

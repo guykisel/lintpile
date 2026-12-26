@@ -10,6 +10,10 @@ The first cache-enabled check in a process streams the executable through BLAKE3
 
 [Two builds of the same native pack](https://github.com/guykisel/lintpile/issues/614) had different behavior but the same version, path, length and restored modification time. A manually bumped cache generation or a Git revision alone would miss uncommitted rebuilds like these. Hashing costs one full executable read per cache-using process and can invalidate results for unrelated binary changes. Linux reads `/proc/self/exe`; elsewhere the installation must keep the running executable at its reported path until the first cached check. External inputs such as local rules still need their own provider keys.
 
+For a cached CLI check, [rule loading](../crates/lintpile-app/src/run_context.rs) can overlap that read on an existing Rayon worker. The read finishes before setup returns, even on a rule error. The engine uses the same process-wide result when called directly. The CLI does not start this work for `--no-cache`, disabled caching, staged checks or fixes.
+
+For an editor launching a new process per save, compare `lintpile check --no-cache path/to/file` against a primed check of the same selection. A hit still needs executable and source fingerprints and disk cache I/O. On [small synthetic inputs](https://github.com/guykisel/lintpile/issues/639), rechecking a single file could be faster. Don't extrapolate that to an expensive rule or a whole project. Compare findings and measure untraced wall time from process launch, not just engine time: startup work now precedes the engine timer. Use [a trace](benchmarking.md) to inspect `lintpile::executable_prefetch` separately.
+
 ## Local cache experiment
 
 On Windows with rustc 1.100.1 and Python 3.12.9, build the debug CLI with `mise exec -- cargo build --locked -p lintpile-cli`. The checkout was based on `ec5e6b3` with pending context and corpus changes. These are correctness observations from one local checkout, with no timing claims.
