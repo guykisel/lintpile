@@ -18,7 +18,7 @@ If a matcher starts repeating scope analysis or needs control flow, extract the 
 
 ## Decide what to reuse
 
-For a substantial rule, name the fact you need and check the [capability inventory](architecture.md#capability-inventory) for a reader, context or test that supplies it. Which other check needs the same fact? What would make its decision wrong here? A sentence in the existing PR or research note is enough. For example:
+For a substantial rule, name the fact you need and check the [capability inventory](architecture.md#capability-inventory) for a reader, context or test that supplies it. Can you [isolate and test it](architecture.md#compose-and-test-a-local-fact) even if this is its first use? Which other check might need it? What would make its decision wrong here? A sentence in the existing PR or research note is enough. For example:
 
 - **Reuse:** Use the workspace snapshot to read a manifest. Opening the working file instead could mix an unstaged edit into an index check.
 - **Extract:** If two checks need the same bounded spelling edits, compare candidate pairs and exact diagnostics before and after extracting the edit generator. Keep reporting local: two declared names a letter apart can merit a sibling-name hint, but a read of a declared state key is not an unresolved read.

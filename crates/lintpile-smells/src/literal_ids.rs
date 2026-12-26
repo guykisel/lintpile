@@ -2,7 +2,7 @@
 use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::SupportLang;
 use camino::Utf8Path;
-use lintpile_core::{LintpileConfig, Location, WorkspaceContext, WorkspaceFileSummary};
+use lintpile_core::{LintpileConfig, Location, Span, WorkspaceContext, WorkspaceFileSummary};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
@@ -85,7 +85,33 @@ pub(super) fn candidates<'a>(
     candidates
 }
 
-pub(super) fn literal(text: &str) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FirstArgument {
+    Absent,
+    Other,
+    Plain { token: Span, content: Span },
+}
+
+/// Inspect a Python or JavaScript call without searching later arguments or
+/// decoding escapes. Callers own syntax recovery, scope and API selection.
+pub(super) fn first_argument(call: &Node<'_, StrDoc<SupportLang>>) -> FirstArgument {
+    let Some(arg) = call.field("arguments").and_then(|args| {
+        args.children()
+            .find(|n| n.is_named() && n.kind() != "comment")
+    }) else {
+        return FirstArgument::Absent;
+    };
+    if arg.kind() != "string" || !literal(&arg.text()) {
+        return FirstArgument::Other;
+    }
+    let range = arg.range();
+    FirstArgument::Plain {
+        token: Span::new(range.start, range.end),
+        content: Span::new(range.start + 1, range.end - 1),
+    }
+}
+
+fn literal(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() >= 2
         && matches!(bytes[0], b'\'' | b'"')
@@ -126,6 +152,43 @@ pub(super) fn valid_path(path: &str, extensions: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ast_grep_language::LanguageExt;
+
+    #[test]
+    fn first_argument_keeps_token_and_content_byte_ranges() {
+        use FirstArgument::{Absent, Other, Plain};
+
+        for (lang, comment) in [
+            (SupportLang::Python, "# note\r\n"),
+            (SupportLang::JavaScript, "/* note */"),
+        ] {
+            let prefix = format!("'é'\r\npress({comment}");
+            let start = prefix.len();
+            let plain = |end| Plain {
+                token: Span::new(start, end),
+                content: Span::new(start + 1, end - 1),
+            };
+            for (args, expected) in [
+                ("", Absent),
+                ("'', key", plain(start + 2)),
+                ("\"雪\", 'later'", plain(start + "\"雪\"".len())),
+                ("key, 'later'", Other),
+                ("lookup('nested')", Other),
+                (r"'a\nb'", Other),
+                ("'a' + 'b'", Other),
+            ] {
+                let source = format!("{prefix}{args})");
+                let tree = lang.ast_grep(&source);
+                let root = tree.root();
+                assert!(!crate::node_has_error(&root), "{source}");
+                let call = root
+                    .dfs()
+                    .find(|n| matches!(n.kind().as_ref(), "call" | "call_expression"))
+                    .unwrap();
+                assert_eq!(first_argument(&call), expected, "{source}");
+            }
+        }
+    }
 
     #[test]
     fn spelling_pairs_keep_both_directions_and_ties_for_callers() {
