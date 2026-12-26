@@ -849,6 +849,43 @@ lintpile:
         assert!(linter.rules().len() >= 15);
     }
 
+    fn assert_threshold(path: &str, at_limit: &str, over_limit: &str, rule: &str) {
+        let linter = SmellsLinter::from_yaml_str("").unwrap();
+        let mut cfg = LintpileConfig::default();
+        cfg.linters.yaml.smells.max_file_lines = 2;
+        cfg.linters.yaml.smells.max_config_keys = 2;
+        let check = |source: &str| {
+            let ctx = FileContext::from_bytes(path.into(), path.into(), source.as_bytes().to_vec());
+            linter.check_file(&ctx, &cfg)
+        };
+        assert!(check(at_limit).is_empty(), "{path} at the limit");
+        let hits = check(over_limit);
+        assert_eq!(hits.len(), 1, "{path} over the limit: {hits:?}");
+        assert_eq!(hits[0].rule_id, rule);
+        assert_eq!(hits[0].location.path, path);
+        assert!(hits[0].fix.is_none());
+    }
+
+    #[test]
+    fn threshold_file_lines_excludes_equality() {
+        assert_threshold(
+            "game.py",
+            "x = 1\ny = 2\n",
+            "x = 1\ny = 2\nz = 3\n",
+            "smells/file-too-large",
+        );
+    }
+
+    #[test]
+    fn threshold_config_keys_excludes_equality() {
+        assert_threshold(
+            "config.json",
+            r#"{"x":1,"y":2}"#,
+            r#"{"x":1,"y":2,"z":3}"#,
+            "smells/complex-config",
+        );
+    }
+
     #[test]
     fn detects_cognitive_complexity_and_stringly_typed_branching() {
         let src = r#"
