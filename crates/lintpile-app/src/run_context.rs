@@ -53,6 +53,7 @@ pub(super) fn prepare_run_context<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     scope: &SharedScopeArgs,
+    allow_cache: bool,
     build_linters: &F,
 ) -> Result<RunContext>
 where
@@ -99,7 +100,13 @@ where
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let vcs_setting = scope.vcs.map_or(cfg.workspace.vcs, Into::into);
     let vcs = detect_provider(&root, vcs_setting)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let load = || build_linters(&root, &cfg);
+    let linters = if allow_cache && !scope.staged && cfg.workspace.cache {
+        lintpile_engine::cache::with_executable_prefetch(load)
+    } else {
+        load()
+    }?;
+    let engine = Engine::new(linters);
     Ok(RunContext {
         policy: None,
         cfg,
