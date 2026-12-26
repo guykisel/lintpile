@@ -101,8 +101,18 @@ fn godot_stale_binding_tracks_the_receiver_across_scopes() {
     .unwrap();
     git(&["add", "receiver.gd"]);
     fs::write(&receiver, format!("{SCRIPT}{HANDLER}")).unwrap();
-    assert_eq!(findings(root, &["--staged"]).len(), 1);
+    assert_eq!(findings(root, &["--staged"]), hits);
     assert_eq!(findings(root, &[]), Vec::<Value>::new());
+
+    // The staged script blob stays fixed. Its identity alone cannot key the
+    // workspace result when the scene connection changes and changes back.
+    let scene = root.join("menu.tscn");
+    fs::write(&scene, SCENE.replace("pause_pressed", "pause_clicked")).unwrap();
+    git(&["add", "menu.tscn"]);
+    fs::write(&scene, SCENE).unwrap();
+    assert!(findings(root, &["--staged"]).is_empty());
+    git(&["add", "menu.tscn"]);
+    assert_eq!(findings(root, &["--staged"]), hits);
 }
 
 #[test]

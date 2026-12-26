@@ -233,33 +233,6 @@ impl VcsProvider for GitProvider {
     }
 }
 
-fn copy_index_blob(
-    git_root: &Utf8Path,
-    root: &Utf8Path,
-    path: &Utf8Path,
-    mode: &str,
-    oid: &str,
-) -> Result<()> {
-    anyhow::ensure!(
-        matches!(mode, "100644" | "100755"),
-        "unsupported staged file mode {mode} for {path}"
-    );
-    let dest = root.join(path);
-    let output = std::fs::File::create_new(&dest)?;
-    let status = Command::new("git")
-        .current_dir(git_root)
-        .args(["cat-file", "blob", oid])
-        .stdout(output)
-        .status()?;
-    anyhow::ensure!(status.success(), "could not read staged blob for {path}");
-    #[cfg(unix)]
-    if mode == "100755" {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
-}
-
 /// Perforce (Helix Core / `p4`) VCS provider.
 #[derive(Debug, Clone)]
 pub struct PerforceProvider {
