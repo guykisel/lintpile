@@ -27,6 +27,10 @@ pub(super) struct Exact {
 }
 
 impl Exact {
+    pub(super) fn covers(&self, id: &str) -> bool {
+        self.rules.contains_key(id)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.rules.is_empty() && self.malformed.is_empty()
     }

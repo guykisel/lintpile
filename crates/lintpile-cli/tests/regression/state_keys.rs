@@ -89,6 +89,35 @@ fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
 }
 
 #[test]
+fn incomplete_graph_preserves_findings_from_an_independent_namespace() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let expected = hits(root, &[]);
+    assert_eq!(expected.len(), 1);
+    let extra = r#"
+[linters.state_keys.inventory]
+sources = ["invalid.py", "binary.py", "dialogue.js"]
+writers = ["give"]
+readers = ["has_item"]
+"#;
+    fs::write(root.join("lintpile.toml"), format!("{CONFIG}{extra}")).unwrap();
+    fs::write(root.join("invalid.py"), b"#\xff\n").unwrap();
+    fs::write(root.join("binary.py"), b"#\0\n").unwrap();
+    let report: Value = serde_json::from_str(&run(
+        root,
+        &["check", "dialogue.js", "--shadow", "--format", "json"],
+        0,
+    ))
+    .unwrap();
+    let metrics = &report["metrics"];
+    assert_eq!(metrics["files_scanned"], 1);
+    assert_eq!(metrics["source_coverage"]["binary"], 1);
+    assert_eq!(metrics["source_coverage"]["invalid_utf8"], 1);
+    assert_eq!(report["diagnostics"], Value::Array(expected));
+}
+
+#[test]
 fn state_keys_do_not_guess_through_ambiguity_or_incomplete_sources() {
     let dir = project();
     let root = dir.path();

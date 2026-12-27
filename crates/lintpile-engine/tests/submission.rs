@@ -103,9 +103,33 @@ impl Linter for Catalog {
     fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
         matches!(path.extension(), Some("xml" | "json"))
     }
+    fn expects_source(&self, path: &Utf8Path, cfg: &LintpileConfig) -> bool {
+        self.needs_workspace_manifest(path, cfg) && path.extension() == Some("xml")
+    }
     fn needs_workspace_manifest(&self, path: &Utf8Path, cfg: &LintpileConfig) -> bool {
         cfg.targets.contains_key("catalog") && self.is_workspace_manifest(path)
     }
+}
+
+#[test]
+fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    let provider = FsProvider::new(root.clone());
+    let mut cfg = LintpileConfig::default();
+    cfg.targets.insert("catalog".into(), "1".into());
+    std::fs::write(root.join("selected.xml"), "<Build/>")?;
+    std::fs::write(root.join("shared.xml"), [0])?;
+    std::fs::write(root.join("metadata.json"), [0])?;
+    let options = RunOptions {
+        paths: vec!["selected.xml".into()],
+        ..Default::default()
+    };
+    let engine = Engine::new(vec![Box::new(Catalog), Box::new(Catalog)]);
+    let result = engine.run(&root, &cfg, &provider, &options)?;
+    assert_eq!(result.metrics.files_scanned, 1);
+    assert_eq!(result.metrics.source_coverage.binary, 1);
+    Ok(())
 }
 
 #[test]

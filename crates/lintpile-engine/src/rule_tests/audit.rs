@@ -1,3 +1,5 @@
+mod exclusions;
+
 use super::{
     companion_path, parse_expectations, run_suite, BTreeMap, FileContext, Linter, LintpileConfig,
     Result, RuleTestReport, Utf8Path,
@@ -76,17 +78,27 @@ pub fn audit_rule_dirs(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
 ) -> Result<AuditReport> {
+    audit(dirs, linters, config, false)
+}
+
+/// Run the normal audit and opt into bounded exclusion deletion probes.
+pub fn audit_with_exclusions(
+    dirs: &[impl AsRef<Utf8Path>],
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+) -> Result<AuditReport> {
+    audit(dirs, linters, config, true)
+}
+
+fn audit(
+    dirs: &[impl AsRef<Utf8Path>],
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+    probe_exclusions: bool,
+) -> Result<AuditReport> {
     let mut cases = Vec::new();
     let tests = run_suite(dirs, linters, config, Some(&mut cases))?;
-    // Eligibility and golden results are keyed by the pack-relative path.
-    let mut paths = std::collections::BTreeSet::new();
-    for (ctx, _) in &cases {
-        anyhow::ensure!(
-            paths.insert(&ctx.rel_path),
-            "duplicate fixture path across rule directories: {}",
-            ctx.rel_path
-        );
-    }
+    check_unique_paths(&cases)?;
     let mut report = AuditReport {
         schema: "lintpile.rule-audit.v1",
         fixtures: cases.len(),
@@ -143,6 +155,9 @@ pub fn audit_rule_dirs(
             &mut report,
         );
     }
+    if probe_exclusions && !report.failed() {
+        exclusions::inspect(&cases, linters, &definitions, &mut report);
+    }
     for (id, info) in definitions {
         report_branch_losses(&mut report, &info);
         if info.changed_override {
@@ -174,6 +189,19 @@ pub fn audit_rule_dirs(
         }
     }
     Ok(report)
+}
+
+fn check_unique_paths(cases: &[(FileContext, LintpileConfig)]) -> Result<()> {
+    // Eligibility and golden results are keyed by the pack-relative path.
+    let mut paths = std::collections::BTreeSet::new();
+    for (ctx, _) in cases {
+        anyhow::ensure!(
+            paths.insert(&ctx.rel_path),
+            "duplicate fixture path across rule directories: {}",
+            ctx.rel_path
+        );
+    }
+    Ok(())
 }
 
 fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {

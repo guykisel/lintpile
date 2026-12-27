@@ -205,19 +205,39 @@ fn long_dependency_paths_do_not_hide_included_python_sources() {
 }
 
 #[cfg(feature = "arch")]
+const EDGE: &str = "{\"name\":\"B\",\"references\":[\"A\"]}\n";
+
+#[cfg(feature = "arch")]
 #[test]
 fn graph_only_manifest_budget_tracks_the_selected_snapshot() {
+    graph_only_manifest(format!("{EDGE:>65}").as_bytes(), "over_limit");
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn graph_only_binary_manifest_tracks_the_selected_snapshot() {
+    graph_only_manifest(b"#\0\n", "binary");
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn graph_only_invalid_manifest_tracks_the_selected_snapshot() {
+    graph_only_manifest(b"#\xff\n", "invalid_utf8");
+}
+
+#[cfg(feature = "arch")]
+fn graph_only_manifest(unavailable: &[u8], reason: &str) {
     let dir = project();
     let root = dir.path();
     let git = super::init_git(root);
-    let config =
-        "[workspace]\nmax_text_read_bytes=64\ninclude=['*.asmdef']\n[linters.arch]\nenabled=true\n";
-    fs::write(root.join("lintpile.toml"), config).unwrap();
+    // Isolate coverage from files/utf8-encoding when B is selected directly.
+    let config = "[workspace]\nmax_text_read_bytes=64\ninclude=['*.asmdef']\n\
+                  [linters.files]\nenabled=false\n[linters.arch]\nenabled=true\n";
+    fs::write(root.join("lintpile.toml"), config).expect("enable architecture checks");
     let a = root.join("A.asmdef");
     let b = root.join("B.asmdef");
-    let edge = "{\"name\":\"B\",\"references\":[\"A\"]}\n";
-    fs::write(&a, "{\"name\":\"A\"}\n").unwrap();
-    fs::write(&b, format!("{edge:>65}")).unwrap();
+    fs::write(&a, "{\"name\":\"A\"}\n").expect("write original A");
+    fs::write(&b, unavailable).expect("write companion");
     git(&["add", "."]);
     git(&[
         "-c",
@@ -230,47 +250,63 @@ fn graph_only_manifest_budget_tracks_the_selected_snapshot() {
         "-qm",
         "fixture",
     ]);
-    fs::write(&a, "{\"name\":\"A\",\"references\":[\"B\"]}\n").unwrap();
+    fs::write(&a, "{\"name\":\"A\",\"references\":[\"B\"]}\n").expect("stage edge from A");
     git(&["add", "A.asmdef"]);
     let report = |args: &[&str], code| {
         let mut cmd = vec!["check", "--format", "agent"];
         cmd.extend_from_slice(args);
-        serde_json::from_str::<Value>(&run(root, &cmd, code)).unwrap()
+        serde_json::from_str::<Value>(&run(root, &cmd, code)).expect("decode agent report")
     };
     let incomplete = |out: Value, files| {
         assert_eq!(out["summary"]["status"], "incomplete", "{out}");
-        assert_eq!(out["summary"]["source_coverage"]["over_limit"], 1);
+        for key in ["over_limit", "binary", "invalid_utf8"] {
+            assert_eq!(
+                out["summary"]["source_coverage"][key],
+                usize::from(key == reason),
+                "{out}"
+            );
+        }
         assert_eq!(out["summary"]["files_scanned"], files);
         assert_eq!(out["findings"], serde_json::json!([]));
     };
     incomplete(report(&[], 0), 2);
+    incomplete(report(&["A.asmdef", "--no-cache"], 0), 1);
+    incomplete(report(&["--changed"], 0), 1);
     incomplete(report(&["A.asmdef"], 0), 1);
     incomplete(report(&["A.asmdef", "--require-source"], 1), 1);
     incomplete(report(&["B.asmdef", "--require-source"], 1), 1);
     let baseline = root.join("approved.json");
-    fs::write(&baseline, "original").unwrap();
+    fs::write(&baseline, "original").expect("seed baseline");
     run(
         root,
         &["check", "A.asmdef", "--write-baseline", "approved.json"],
         2,
     );
-    assert_eq!(fs::read(&baseline).unwrap(), b"original");
-    fs::write(&b, format!("{edge:>64}")).unwrap();
+    assert_eq!(
+        fs::read(&baseline).expect("read preserved baseline"),
+        b"original"
+    );
+    let cycle = format!("{EDGE:>64}");
+    fs::write(&b, &cycle).expect("complete cycle");
     let exact = report(&["A.asmdef", "--require-source"], 1);
     assert_eq!(exact["summary"]["status"], "violations");
     assert_eq!(
         exact["findings"][0]["rule_id"],
         "arch/no-circular-dependencies"
     );
-    fs::write(&b, "{\"name\":\"B\"}\n").unwrap();
+    assert_eq!(report(&["--no-cache"], 1)["findings"], exact["findings"]);
+    fs::write(&b, "{\"name\":\"B\"}\n").expect("break cycle");
     assert_eq!(report(&["A.asmdef"], 0)["summary"]["status"], "clean");
     incomplete(report(&["--staged", "--require-source"], 1), 1);
-    fs::write(&b, format!("{edge:>65}")).unwrap();
+    fs::write(&b, &cycle).expect("restore cycle");
+    assert_eq!(report(&["A.asmdef"], 1)["findings"], exact["findings"]);
+    fs::write(&b, unavailable).expect("restore unavailable B");
+    incomplete(report(&["A.asmdef"], 0), 1);
     fs::write(
         root.join("lintpile.toml"),
         config.replace("enabled=true", "enabled=false"),
     )
-    .unwrap();
+    .expect("disable architecture checks");
     assert_eq!(
         report(&["A.asmdef", "--require-source"], 0)["summary"]["status"],
         "clean"

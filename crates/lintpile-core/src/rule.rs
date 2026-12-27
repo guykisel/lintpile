@@ -50,14 +50,18 @@ impl FileContext {
         Self::from_bytes_with_meta(abs_path, rel_path, bytes, metadata)
     }
 
+    /// Apply the same content sniffing to selected files and graph companions.
+    pub fn is_binary_content(bytes: &[u8]) -> bool {
+        content_inspector::inspect(bytes).is_binary()
+    }
+
     pub fn from_bytes_with_meta(
         abs_path: Utf8PathBuf,
         rel_path: Utf8PathBuf,
         bytes: Vec<u8>,
         metadata: FileMetadata,
     ) -> Self {
-        let inspected = content_inspector::inspect(&bytes);
-        let is_binary = inspected.is_binary();
+        let is_binary = Self::is_binary_content(&bytes);
         let (text, line_index) = if is_binary {
             (None, None)
         } else {
@@ -125,25 +129,42 @@ pub struct WorkspaceContext {
 }
 
 impl WorkspaceContext {
-    /// Read a complete UTF-8 graph input, never a truncated prefix. Ask for
-    /// one extra byte to detect growth since the summary was collected.
+    /// Read a bounded source for classification or decoding. Request one
+    /// extra byte so a growing input cannot be mistaken for a complete file.
+    pub fn read_source_bytes(
+        &self,
+        file: &WorkspaceFileSummary,
+        config: &LintpileConfig,
+    ) -> anyhow::Result<Vec<u8>> {
+        use anyhow::{ensure, Context};
+        ensure!(
+            !file.metadata.is_symlink
+                && file.metadata.size <= config.workspace.max_text_read_bytes
+                && file.metadata.size == file.size as u64,
+            "unavailable graph input: {}",
+            file.rel_path
+        );
+        let limit = file.size.checked_add(1).context("graph input too large")?;
+        let bytes = self.fs.read_prefix(&file.rel_path, limit)?;
+        ensure!(
+            bytes.len() == file.size,
+            "graph input changed size: {}",
+            file.rel_path
+        );
+        Ok(bytes)
+    }
+
+    /// Read a complete UTF-8 graph input, never a truncated prefix.
     pub fn read_text(
         &self,
         file: &WorkspaceFileSummary,
         config: &LintpileConfig,
     ) -> Option<String> {
-        if file.is_binary
-            || file.metadata.is_symlink
-            || file.metadata.size > config.workspace.max_text_read_bytes
-            || file.metadata.size != file.size as u64
-        {
+        if file.is_binary {
             return None;
         }
-        let bytes = self
-            .fs
-            .read_prefix(&file.rel_path, file.size.checked_add(1)?)
-            .ok()?;
-        if bytes.len() != file.size || bytes.contains(&0) {
+        let bytes = self.read_source_bytes(file, config).ok()?;
+        if bytes.contains(&0) {
             return None;
         }
         String::from_utf8(bytes).ok()
@@ -184,9 +205,25 @@ pub struct GitTextFile {
     pub export_crlf: bool,
 }
 
+/// An opt-in authoring probe, never part of ordinary source checks.
+pub enum ExclusionProbe {
+    /// Recompiled effective rule after deleting one predicate.
+    Variant {
+        predicate: String,
+        linter: Box<dyn Linter>,
+    },
+    Invalid(String),
+    Budget(usize),
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
     fn audit_rules(&self, _fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
+        Vec::new()
+    }
+
+    /// Bounded, independent deletions for one eligible rule ID.
+    fn exclusion_probes(&self, _id: &str) -> Vec<ExclusionProbe> {
         Vec::new()
     }
 
