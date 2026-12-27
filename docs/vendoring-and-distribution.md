@@ -14,6 +14,20 @@ Packaging compares the extracted [quick start](release/README.md) shell block wi
 
 To rehearse, use **Actions → Release → Run workflow**. Download the `release-assets` artifact and check its contents. Manual runs never publish, even on a tag. To exercise the native packaging step locally, build the default release binary and run `mise exec -- python -B scripts/package_release.py` with Python 3.12 or newer.
 
+### Rehearse a project upgrade offline
+
+Keep the verified executable, configuration and rule packs together for each revision. Before switching, save local edits separately. In a copy of the project, run `lintpile rules --format json` and check a known violation and a quiet control with both builds. A successful `context` alone does not validate rules.
+
+Exit 2 is a load or execution failure, not a clean check. For a missing required directory, restore the expected pack at the configured path and retry. For `UndefinedUtil`, check the named utility against the installed build and the pack's requirements. Restore the compatible executable or roll back **both** program and policy to an approved pair. Reconcile newer edits first. Don't remove required checks to get a passing result. If the new policy is mandatory, stop until a compatible build is available.
+
+The [consumer rehearsal](../scripts/rehearse_upgrade.py) tests the [Tick utility](customizing-lintpile.md#reuse-unreal-tick-call-matching) boundary. Use trusted native executables from separate locked builds of `f4585704359e873e088926144d4a9478025c8ce0` (before support) and `fe182c69d00791dca7b9b099ba9a32c0d26ae148` (with support), or an equivalent pair. Build each with `mise exec -- cargo build --locked --offline -p lintpile-cli` after fetching dependencies. Record the SHA-256 of each build output before staging copies. Supply the staged paths and recorded hashes:
+
+```powershell
+mise exec -- python -B scripts/rehearse_upgrade.py --prior "$priorPath" $priorSha256 --candidate "$candidatePath" $candidateSha256
+```
+
+The script copies each build into a temporary installation, checks its digest before execution and runs against a separate disposable project. It checks compatible policy, a missing pack, binary-only rollback failure, paired recovery and retry. The pack remains on disk across rollback. This tests local binaries, not published installers or archive provenance.
+
 ### Publishing with optional SSH signing
 
 With `LINTPILE_RELEASE_SSH_KEY` unset or empty, the workflow accepts unsigned tags. From a clean checkout of a commit with successful main push CI, use the workspace version, for example `mise exec -- git tag -a v0.1.1 -m "Lintpile 0.1.1"` followed by `mise exec -- git push origin refs/tags/v0.1.1`.
