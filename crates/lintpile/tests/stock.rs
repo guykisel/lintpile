@@ -107,6 +107,35 @@ fn stock_check_returns_diagnostics_and_the_project_decision() -> Result<(), Erro
 #[test]
 fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> {
     use std::process::Command;
+
+    // Hooks can redirect both fixture setup and the in-process provider to the
+    // caller's index. Isolate the whole test without mutating shared process state.
+    let keys: Vec<_> = std::env::vars_os()
+        .map(|(key, _)| key)
+        .filter(|key| {
+            key.to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_")
+        })
+        .collect();
+    if !keys.is_empty() {
+        let mut child = Command::new(std::env::current_exe()?);
+        for key in keys {
+            child.env_remove(key);
+        }
+        let result = child
+            .args([
+                "--exact",
+                "staged_and_explicit_checks_use_different_saved_inputs",
+            ])
+            .output()?;
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+        return Ok(());
+    }
     let temp = tempfile::tempdir()?;
     let root = temp.path().to_str().unwrap();
     let git = |args: &[&str]| {
