@@ -12,19 +12,15 @@ skill loader is required to read them.
   is authorized, split independent questions or fixtures, agree on shared
   interfaces and check all intended changes together.
 - When choosing what to work on next, [favor changes that speed up future work](docs/principles.md#accelerate-lintpiles-own-development). Look for recurring obstacles to writing, testing and dogfooding checks across projects.
-- On every change and review, [look for reusable pieces](docs/principles.md#make-the-next-check-easier-to-build), including in tests and tooling. Check the [capability inventory](docs/architecture.md#capability-inventory). A private helper can be worth testing in isolation even with one caller.
+- Before adding an abstraction or algorithm, check the [capability inventory](docs/architecture.md#capability-inventory) for reusable code and test support.
 - For substantive recommendations and design choices, follow the
   [research and evaluation workflow](docs/research-workflow.md). Check prior
   work, challenge the proposed approach with a counterexample and record
   worthwhile follow-ups before handing off.
-- Use the repository's mise tasks from the checkout root. Run `mise run quick`
-  while iterating and `mise run verify` before submitting. Report any skipped
-  checks and platform limitations.
-- For configuration changes, run `mise run schema` and `mise run schema-check`.
-  For packaging or feature changes, run `mise run features`.
+- Follow the [verification table](docs/quality-standards.md) from the checkout root. Run `mise run quick` while iterating and `mise run verify` before submitting, plus applicable change-specific checks. Report gaps.
 - Respect [crate boundaries](docs/architecture.md). Rule packs read through the
   provided contexts. Keep filesystem access and writes out of rule logic.
-- Pair a failing example with a similar case that should stay quiet. For fixes,
+- For diagnostic changes, pair a failing example with a similar case that should stay quiet. For autofixes,
   test exact bytes, refusal without modification, and a stable second run.
   Follow the [quality standards](docs/quality-standards.md).
 

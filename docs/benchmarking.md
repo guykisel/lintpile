@@ -19,7 +19,9 @@ Review license, access, storage cost and configuration first. Keep sample code i
 
 For untrusted public repository discovery, start with the [metadata-only config inventory](config-inventory.md). It does not check out source or load project policy.
 
-## Scan any Git repository
+## Scan a trusted repository
+
+Only use `scan-repo` when you trust the sample configuration. The command loads project policy even in shadow mode. Check for environment overrides such as `LINTPILE_CONFIG` that could select a different workspace. For untrusted projects, use the [metadata-only inventory](config-inventory.md).
 
 From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
 
@@ -33,7 +35,7 @@ The [utility](../scripts/scan_repo.py) builds the local debug CLI and shallow-fe
 
 Snapshots live under `~/.lintpile-corpus/repos-v1`, separate from pinned samples. Repeated scans of a URL reuse one checkout. Run them sequentially. The utility refuses dirty checkouts, including untracked and ignored files. Git LFS objects and submodules are skipped.
 
-Lintpile runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode. Only scan repositories whose configuration you trust.
+Lintpile runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode.
 
 ## Cargo dependencies and developer tools
 
