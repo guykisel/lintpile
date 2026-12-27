@@ -21,7 +21,7 @@ For untrusted public repository discovery, start with the [metadata-only config 
 
 ## Scan a trusted repository
 
-Only use `scan-repo` when you trust the sample configuration. The command loads project policy even in shadow mode. Check for environment overrides such as `LINTPILE_CONFIG` that could select a different workspace. For untrusted projects, use the [metadata-only inventory](config-inventory.md).
+Only use `scan-repo` when you trust the sample configuration. The command loads project policy even in shadow mode.
 
 From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
 
