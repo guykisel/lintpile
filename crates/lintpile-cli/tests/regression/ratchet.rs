@@ -58,6 +58,45 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     }
 }
 
+// Requires a filesystem that preserves canonically equivalent names.
+#[cfg(all(feature = "files", any(windows, target_os = "linux")))]
+#[test]
+fn nfc_allowance_only_suppresses_the_reviewed_group() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.files]\ncheck_nfc_collisions=true\n",
+    )
+    .unwrap();
+    let art = root.join("Art");
+    fs::create_dir(&art).unwrap();
+    let a = art.join("e\u{301}n\u{303}.txt");
+    let b = art.join("e\u{301}ñ.txt");
+    let c = art.join("éñ.txt");
+    fs::write(a, "one\n").unwrap();
+    fs::write(&b, "two\n").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("approved.json");
+    let baseline = file.to_str().unwrap();
+    run(root, &["check", "--write-baseline", baseline], 1);
+    let filtered = ["check", "--baseline", baseline, "--format", "json"];
+    let visible = |others| {
+        let report: Value = serde_json::from_str(&run(root, &filtered, 1)).unwrap();
+        let hits = report["diagnostics"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["rule_id"], "files/cross-platform-path");
+        assert_eq!(hits[0]["related"].as_array().unwrap().len(), others);
+    };
+    run(root, &filtered, 0);
+    fs::write(&c, "three\n").unwrap();
+    visible(2);
+    fs::remove_file(&c).unwrap();
+    run(root, &filtered, 0);
+    fs::rename(b, c).unwrap();
+    visible(1);
+}
+
 #[test]
 fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     let dir = project();
