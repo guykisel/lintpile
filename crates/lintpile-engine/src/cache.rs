@@ -1,13 +1,59 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{Diagnostic, FileMetadata, Linter, LintpileConfig, WorkspaceFileSummary};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
-pub fn analysis_key(config: &LintpileConfig, linters: &[Box<dyn Linter>]) -> String {
+fn executable_digest(path: &Path) -> io::Result<blake3::Hash> {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(fs::File::open(path)?)?;
+    Ok(hasher.finalize())
+}
+
+fn running_executable() -> io::Result<blake3::Hash> {
+    // Follow the running image, not a newer installation at its former path.
+    #[cfg(target_os = "linux")]
+    let path = Path::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let path = &env::current_exe()?;
+    executable_digest(path)
+}
+
+// A process may run multiple checks. Never re-read a replacement between them.
+static IMAGE: OnceLock<io::Result<blake3::Hash>> = OnceLock::new();
+
+/// Overlap the first cache-enabled CLI check's image read with loading linters.
+/// Only the read uses a Rayon worker. The caller retains its thread and errors.
+pub fn with_executable_prefetch<T>(load: impl FnOnce() -> T) -> T {
+    if IMAGE.get().is_some() {
+        return load();
+    }
+    rayon::in_place_scope(|scope| {
+        scope.spawn(|_| {
+            let _span = tracing::info_span!("lintpile::executable_prefetch").entered();
+            IMAGE.get_or_init(running_executable);
+        });
+        load()
+    })
+}
+
+/// Without an executable identity, callers must bypass both cache reads and writes.
+pub fn analysis_key(config: &LintpileConfig, linters: &[Box<dyn Linter>]) -> Option<String> {
+    key_for_image(config, linters, IMAGE.get_or_init(running_executable))
+}
+
+fn key_for_image(
+    config: &LintpileConfig,
+    linters: &[Box<dyn Linter>],
+    image: &io::Result<blake3::Hash>,
+) -> Option<String> {
+    let digest = image.as_ref().ok()?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(config.cache_fingerprint().as_bytes());
     for linter in linters {
@@ -15,20 +61,29 @@ pub fn analysis_key(config: &LintpileConfig, linters: &[Box<dyn Linter>]) -> Str
             hasher.update(blake3::hash(input.as_bytes()).as_bytes());
         }
     }
-    // Local rebuilds often retain the same package version.
-    if let Ok(exe) = env::current_exe() {
-        hasher.update(exe.as_os_str().as_encoded_bytes());
-        if let Ok(meta) = exe.metadata() {
-            hasher.update(&meta.len().to_le_bytes());
-            if let Ok(time) = meta.modified().and_then(|t| {
-                t.duration_since(std::time::UNIX_EPOCH)
-                    .map_err(std::io::Error::other)
-            }) {
-                hasher.update(&time.as_nanos().to_le_bytes());
-            }
+    hasher.update(digest.as_bytes());
+    Some(hasher.finalize().to_hex().to_string())
+}
+
+pub(super) struct AnalysisCache {
+    pub loaded: DiskCache,
+    pub next: Mutex<DiskCache>,
+}
+
+impl AnalysisCache {
+    pub fn open(path: &Utf8Path, key: String, scoped: bool) -> Self {
+        let loaded = DiskCache::load(path, &key);
+        // Scoped checks must retain entries for files not in the selection.
+        let next = if scoped {
+            loaded.clone()
+        } else {
+            DiskCache::empty(key)
+        };
+        Self {
+            loaded,
+            next: Mutex::new(next),
         }
     }
-    hasher.finalize().to_hex().to_string()
 }
 
 const CACHE_SCHEMA_VERSION: u32 = 2;
@@ -93,10 +148,10 @@ impl DiskCache {
     }
 
     pub fn save(&self, path: &Utf8Path) {
-        if let Some(parent) = path.parent() {
-            if !parent.as_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_str().is_empty()
+        {
+            let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string(self) {
             let _ = fs::write(path, json);
@@ -150,4 +205,50 @@ fn default_cache_dir() -> Utf8PathBuf {
         .or_else(|_| env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
     Utf8PathBuf::from(base).join(".lintpile-cache")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefetch_joins_before_return_and_preserves_loader_errors() {
+        let mut calls = 0;
+        let thread = std::thread::current().id();
+        for expected in 1..=2 {
+            let result: Result<(), _> = with_executable_prefetch(|| {
+                assert_eq!(thread, std::thread::current().id());
+                calls += 1;
+                Err("invalid rule")
+            });
+            assert_eq!(calls, expected);
+            assert_eq!(result, Err("invalid rule"));
+            assert!(IMAGE.get().is_some());
+        }
+    }
+
+    #[test]
+    fn executable_identity_tracks_bytes_even_when_metadata_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tool");
+        let config = LintpileConfig::default();
+        let key = || key_for_image(&config, &[], &executable_digest(&path));
+        assert_eq!(key(), None);
+        let mut bytes = vec![0; 128 * 1024];
+        fs::write(&path, &bytes).unwrap();
+        let stamp = path.metadata().unwrap().modified().unwrap();
+        let first = key().unwrap();
+        assert_eq!(Some(&first), key().as_ref());
+
+        *bytes.last_mut().unwrap() = 1;
+        fs::write(&path, &bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert_eq!(stamp, path.metadata().unwrap().modified().unwrap());
+        assert_ne!(first, key().unwrap());
+    }
 }

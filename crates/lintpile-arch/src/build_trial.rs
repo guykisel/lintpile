@@ -91,10 +91,10 @@ impl Trial {
                 }
             }
             Decision::Hit { .. } | Decision::Skipped {} => {
-                if let Decision::Hit { seed_key, warm_key } = decision {
-                    if seed_key.trim().is_empty() || seed_key != warm_key {
-                        return Err("cache hit requires matching nonempty keys");
-                    }
+                if let Decision::Hit { seed_key, warm_key } = decision
+                    && (seed_key.trim().is_empty() || seed_key != warm_key)
+                {
+                    return Err("cache hit requires matching nonempty keys");
                 }
                 if warm.producer != seed.producer || warm.output != seed.output {
                     return Err("reuse does not match the seed producer and bytes");

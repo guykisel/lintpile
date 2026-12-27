@@ -3,6 +3,7 @@ pub mod config;
 pub mod diagnostic;
 pub mod fs;
 pub mod rule;
+pub mod rule_sources;
 pub mod suppression;
 pub mod version;
 

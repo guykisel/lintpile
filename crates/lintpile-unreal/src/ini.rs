@@ -1,6 +1,6 @@
 //! Span-preserving Unreal Engine dialect `.ini` parser and static rules.
 //!
-//! Supports Unreal's array mutation prefixes (`+`, `-`, `.`, `!`), `;` / `#` comments,
+//! Supports Unreal's array mutation prefixes (`+`, `-`, `.`, `!`), `;` / `#` / `//` comments,
 //! `[Section]` headers, duplicate plain-key shadowing detection, dev/cheat `CVar` leakage
 //! checks in `Default*.ini` / `Shipping*.ini`, and syntax checks for known redirect settings.
 
@@ -16,20 +16,8 @@ use crate::{
     RULE_INI_INVALID_REDIRECTOR, RULE_INI_SYNTAX_ERROR,
 };
 
-/// Array operator prefix in Unreal-dialect INI files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IniOp {
-    /// Plain assignment `Key=Value` (overwrites prior value in same section).
-    Set,
-    /// `+Key=Value` (add if unique).
-    AddUnique,
-    /// `.Key=Value` (add unconditionally).
-    AddAlways,
-    /// `-Key=Value` (remove matching value).
-    Remove,
-    /// `!Key=ClearArray` (clear array).
-    Clear,
-}
+use unreal_ini::section_header;
+pub use unreal_ini::IniOp;
 
 #[derive(Debug, Clone)]
 pub struct IniEntry {
@@ -52,139 +40,30 @@ pub struct ParsedIni {
     pub errors: Vec<IniSyntaxError>,
 }
 
-/// Parses an Unreal Engine `.ini` document preserving exact byte spans.
-/// Only named sections contribute entries. An empty header ends the prior
-/// section; an unclosed header reports an error without changing section.
-pub fn parse_unreal_ini(text: &str) -> ParsedIni {
-    let mut parsed = ParsedIni::default();
-    let mut current_section = None;
-    // Preserve source byte offsets even when the first line starts with a BOM.
-    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut offset = text.len() - body.len();
-
-    // lintpile-ignore-next-line[project/physical-line-syntax]: Each INI record is line-oriented.
-    for raw_line in body.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
-        let line_len = line.len();
-        parse_ini_line(line, offset, line_len, &mut current_section, &mut parsed);
-        offset += raw_line.len();
-    }
-
-    parsed
-}
-
-// The standard Unreal reader removes unquoted // comments before testing
-// the outer brackets. A `]` inside the name does not end the header early.
-fn section_header(line: &str) -> Option<&str> {
-    let mut rest = line.trim_start().strip_prefix('[')?;
-    let mut quoted = false;
-    let mut chars = rest.char_indices();
-    while let Some((at, ch)) = chars.next() {
-        match ch {
-            '"' => quoted = !quoted,
-            '\\' if quoted => {
-                chars.next();
-            }
-            '/' if !quoted && chars.as_str().starts_with('/') => {
-                rest = &rest[..at];
-                break;
-            }
-            _ => (),
-        }
-    }
-    rest.trim_end().strip_suffix(']')
-}
-
+/// Read ordered assignments with Lintpile source spans.
 // rule-source: unreal/ini-syntax-error parse
-fn parse_ini_line<'a>(
-    line: &'a str,
-    line_start: usize,
-    line_len: usize,
-    current_section: &mut Option<&'a str>,
-    parsed: &mut ParsedIni,
-) {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
-        return;
-    }
-
-    let leading = line.len().saturating_sub(line.trim_start().len());
-    let span = Span::new(line_start + leading, line_start + line_len);
-
-    if trimmed.starts_with('[') {
-        if let Some(section_name) = section_header(trimmed).map(str::trim) {
-            // A closed header changes section even when its name is empty.
-            // None means no header yet; an unclosed line leaves the state alone.
-            *current_section = Some(section_name);
-            if section_name.is_empty() {
-                parsed.errors.push(IniSyntaxError {
-                    message: "Empty INI section header `[]`".to_string(),
-                    span,
-                });
-            }
-        } else {
-            parsed.errors.push(IniSyntaxError {
-                message: if trimmed.contains(']') {
-                    "INI section header must end with `]` before any // comment"
-                } else {
-                    "Unclosed INI section header (missing `]`)"
-                }
-                .to_string(),
-                span,
-            });
-        }
-        return;
-    }
-
-    let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
-        parsed.errors.push(IniSyntaxError {
-            message: format!("Malformed INI line missing `=`: `{trimmed}`"),
-            span,
-        });
-        return;
-    };
-
-    let Some(section) = *current_section else {
-        parsed.errors.push(IniSyntaxError {
-            message: format!(
-                "INI key `{}` appears before any `[Section]` header",
-                raw_key.trim()
-            ),
-            span,
-        });
-        return;
-    };
-
-    let (op, key_name) = split_unreal_op(raw_key.trim());
-    if key_name.is_empty() {
-        parsed.errors.push(IniSyntaxError {
-            message: "INI entry has an empty key name".to_string(),
-            span,
-        });
-        return;
-    }
-
-    // Keep local syntax errors, but do not supply unnamed entries to rules.
-    if section.is_empty() {
-        return;
-    }
-    parsed.entries.push(IniEntry {
-        section: section.to_owned(),
-        op,
-        key: key_name.to_string(),
-        value: raw_val.trim().to_string(),
-        span,
-    });
-}
-
-fn split_unreal_op(raw_key: &str) -> (IniOp, &str) {
-    let mut chars = raw_key.chars();
-    match chars.next() {
-        Some('+') => (IniOp::AddUnique, chars.as_str().trim()),
-        Some('.') => (IniOp::AddAlways, chars.as_str().trim()),
-        Some('-') => (IniOp::Remove, chars.as_str().trim()),
-        Some('!') => (IniOp::Clear, chars.as_str().trim()),
-        _ => (IniOp::Set, raw_key),
+pub fn parse_unreal_ini(text: &str) -> ParsedIni {
+    let parsed = unreal_ini::parse_unreal_ini(text);
+    ParsedIni {
+        entries: parsed
+            .entries
+            .into_iter()
+            .map(|entry| IniEntry {
+                section: entry.section,
+                op: entry.op,
+                key: entry.key,
+                value: entry.value,
+                span: Span::new(entry.span.start, entry.span.end),
+            })
+            .collect(),
+        errors: parsed
+            .errors
+            .into_iter()
+            .map(|error| IniSyntaxError {
+                message: error.message,
+                span: Span::new(error.span.start, error.span.end),
+            })
+            .collect(),
     }
 }
 
@@ -524,6 +403,62 @@ mod tests {
             ctx.snippet(span),
             Some("+GameplayTagRedirects=(OldTagName=\"Bad\")")
         );
+    }
+
+    #[test]
+    fn full_line_comments_preserve_ordered_assignments_and_duplicate_evidence() {
+        for newline in ["\n", "\r\n"] {
+            let source = [
+                "\u{feff}// before the first section",
+                "  [Game] // settings",
+                "// note",
+                "// K=ignored",
+                "  // K=ignored again",
+                "; K=ignored",
+                "# K=ignored",
+                "K=\"https://example.org/é\"",
+                "\t// [Other]",
+                "K=last",
+            ]
+            .join(newline);
+            let parsed = parse_unreal_ini(&source);
+            assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+            let entries: Vec<_> = parsed
+                .entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.section.as_str(),
+                        e.key.as_str(),
+                        e.value.as_str(),
+                        &source[e.span.start..e.span.end],
+                    )
+                })
+                .collect();
+            assert_eq!(
+                entries,
+                [
+                    (
+                        "Game",
+                        "K",
+                        "\"https://example.org/é\"",
+                        "K=\"https://example.org/é\""
+                    ),
+                    ("Game", "K", "last", "K=last"),
+                ]
+            );
+            let path = "Config/DefaultEngine.ini";
+            let ctx = FileContext::from_bytes(path.into(), path.into(), source.as_bytes().to_vec());
+            let hits = check_ini_file(&ctx, &UnrealLinterConfig::default());
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].rule_id, RULE_INI_DUPLICATE_KEY);
+            assert_eq!(hits[0].location.span, Some(parsed.entries[1].span));
+            assert_eq!(hits[0].related.len(), 1);
+            assert_eq!(
+                hits[0].related[0].location.span,
+                Some(parsed.entries[0].span)
+            );
+        }
     }
 
     #[test]

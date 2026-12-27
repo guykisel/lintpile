@@ -1,0 +1,2 @@
+# Migrate language and formatting separately to keep the edition change reviewable.
+style_edition = "2021"

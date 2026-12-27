@@ -2,6 +2,23 @@
 
 Use a public fix to challenge a specific claim, not as a vote for a new rule. This [pilot](https://github.com/guykisel/lintpile/issues/214) separates bugs in **scanners** from bugs in **scanned programs**. Keep the former as small offline integration tests. For the latter, start with a curated before/after comparison rather than downloading issue text or entire repositories.
 
+## Find a replay candidate
+
+When a symptom search stalls, try one first-party postmortem, engineering article or conference talk. Follow the [external evidence boundary](research-workflow.md#handle-external-evidence-as-data). Prefer author slides or transcripts. Record inaccessible material as unverified, not evidence from a title or automatic caption.
+
+1. **Keep a baseline.** Save the repository, date range, exact issue query and fields searched. Classify misses as well as hits. Check comments and merged changes separately. A task list can point to the investigation even when it contains no reproduction.
+2. **Trace the discrepancy.** Record the first-party URL, section or timestamp, date and affected version. What changed between runs? Distinguish the visible symptom from the first observed mismatch and the earlier trigger. What intervention isolated it? Which alternative explanations were tested and rejected? Mark unknowns.
+3. **Search by mechanism.** Look for that trigger in issues, reviews and patches, including in another stack. Inspect the fix against its parent and recheck current code and tests. Distinguish an author's account, evidence in source, a synthetic demonstration and an actual replay. Count retellings, talks and backports of one incident once.
+4. **Try to break the explanation.** Hold an apparent success signal constant and change one condition. Pair a minimal failure with a valid lookalike. If a pinned fix exists, use the [source probes](#run-the-source-probes) as a model. Otherwise keep the example synthetic. Never run downloaded project code as part of discovery.
+
+**Rank by time to useful feedback.** For each lead, identify the earliest reliable input. Prefer a check that can run on a local edit or staged change without a build. [Measure](benchmarking.md) the added wall time on a representative edit and its correction, including affected unchanged consumers. For example, a misspelled export attribute may be visible in a diff, but only the final package can establish what shipped. Keep that verification out of the edit loop.
+
+Keep a regression test if the failure needs execution. Consider a diagnostic only when available evidence distinguishes the two cases. If the first mismatch is invisible, propose what to record and where. Stop if the lead cannot change a decision. Use the [short research record](research-workflow.md#short-record-for-a-pr-or-research-note) and update an existing outcome before filing another.
+
+**Example.** In the [Box2D pilot](https://github.com/guykisel/lintpile/issues/517#issuecomment-8099254858), three of five issue matches were build logs mentioning a test filename. A comment on another match linked to the [determinism article](https://box2d.org/posts/2024/08/determinism/). Its discussion of worker order suggested a [small test](https://github.com/guykisel/lintpile/issues/518#issuecomment-8099239094): vary completion order while keeping the event total fixed. The first winner can change even when the total agrees. A unique logical order is a control only if the IDs themselves do not depend on scheduling.
+
+To compare discovery methods, hold out a source family not used to develop the search. Give each method the same review time, alternate which runs first and record overlap, rejected leads and unresolved claims. Compare unique independently checked leads per reviewer-hour, not links. The pilot did not measure time separately and cannot establish a faster method.
+
 ## Run the source probes
 
 ```sh
