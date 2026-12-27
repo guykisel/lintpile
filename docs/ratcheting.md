@@ -44,6 +44,8 @@ This check is deliberately conservative. An ignored file and a legitimate deleti
 
 Case-insensitive path collisions use the primary path with `/` separators and the number of other paths. With the same files selected, full and staged scans can share an allowance. Replacing a related file without changing the primary or count can also reuse it. Review the related paths when renaming assets. Older Windows baselines that used `\` in nested collision messages may show the same collision as new. Rescan the trusted revision and review those allowances before updating the baseline. Root-level and existing slash-based fingerprints are unchanged.
 
+With `check_nfc_collisions` enabled, an allowance covers the original path spellings reported together, independent of their order. Adding or replacing a reported path makes the group visible again. When case checks are enabled, only one representative of each case group appears in the NFC finding. Older NFC fingerprints did not identify the related paths. Rescan the trusted revision and review these groups before renewing allowances; the old baseline alone cannot establish membership.
+
 [ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions) are a useful precedent for adopting stricter rules and retiring unused allowances.
 
 ## Review inline exceptions separately
