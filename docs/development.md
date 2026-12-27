@@ -29,6 +29,32 @@ After any code or rule change, verify **`mise run test`**, **`mise run test-rule
 
 After configuration changes, run `mise run schema` and `mise run schema-check`. For packaging or feature changes also run `mise run features`. The [roadmap](roadmap.md) tracks remaining validation work.
 
+## Check split Rust integration tests
+
+Before moving a test module, compare the files on disk with the declarations
+in the integration binaries. Cargo's test list alone cannot name an omitted
+file. From a trusted, complete checkout with Bash, try this opt-in
+[inventory](../crates/lintpile-arch/examples/test_inventory.rs):
+
+```sh
+mise exec -- cargo metadata --locked --no-deps --format-version 1 |
+  mise exec -- cargo run --locked -q -p lintpile-arch --example test_inventory -- lintpile-cli
+mise exec -- cargo test --locked -p lintpile-cli --tests -- --list
+mise exec -- cargo test --locked -p lintpile-arch --example test_inventory
+```
+
+Use fresh local metadata only: its manifest paths select the directories read.
+The trial counts direct routes from Cargo test targets to top-level
+`#[test]` functions in `tests/` files, not test executions. It follows
+`mod name;` and simple relative `#[path = "..."]` declarations.
+Check both routes before removing a duplicate. Exit 1 means at least one
+unregistered or multiply registered file. Exit 2 means unknown or incomplete,
+including feature-gated roots like the CLI's, nested module chains, inline
+modules and module-level macro calls. The CLI inventory should show a
+potential owner for each file even when the active configuration is unknown.
+Exit 0 covers only supported declarations, not custom harnesses, generated
+tests, files missing from the checkout or other Cargo feature combinations.
+
 ## Check the rule you just edited
 
 From the checkout root, use the default CLI for that worktree:
