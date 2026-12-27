@@ -69,7 +69,7 @@ jobs:
       - name: Check Unicode spans and snippets offline
         run: python -B scripts/check_text.py --smoke
       - name: Dogfood lintpile on itself
-        run: cargo run --quiet --locked -p lintpile-cli -- check --no-cache --stats
+        run: cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats
 
   dependencies:
     runs-on: ubuntu-latest

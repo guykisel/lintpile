@@ -1,0 +1,11 @@
+read = "bridge unlocked"
+
+[[choices]]
+target = "rope"
+hidden_by = "rope"
+requires = "rope"
+
+[[choices]]
+target = "ladder"
+hidden_by = "rope"
+requires = "ladder"

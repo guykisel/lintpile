@@ -1,0 +1,4 @@
+writes = ["bridge unloked"]
+[rewards]
+rope = "rope"
+ladder = "ladder"

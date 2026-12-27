@@ -126,3 +126,46 @@ fn build_trial_needs_reuse_and_changed_bytes() {
     fs::write(root.join("ordinary.json"), format!("{}\n", trial())).unwrap();
     run(root, &["check", "ordinary.json"], 0);
 }
+
+#[test]
+fn game_dependencies_resolve_only_within_their_domain() {
+    let dir = project();
+    let root = dir.path();
+    let files = |name: &str, dep: &str| {
+        [
+            (
+                format!("{name}.asmdef"),
+                json!({"name":name,"references":[dep]}).to_string(),
+            ),
+            (
+                format!("{name}.uplugin"),
+                json!({"Plugins":[{"Name":dep}]}).to_string(),
+            ),
+            (
+                format!("{name}.Build.cs"),
+                format!(r#"PrivateDependencyModuleNames.Add("{dep}");"#),
+            ),
+        ]
+    };
+    for (i, (a, source)) in files("A", "B").iter().enumerate() {
+        fs::write(root.join(a), source).unwrap();
+        for (j, (b, target)) in files("B", "A").iter().enumerate() {
+            fs::write(root.join(b), target).unwrap();
+            let output = run(root, &["check", "--shadow", "--format", "json", b], 0);
+            let report: Value = serde_json::from_str(&output).unwrap();
+            let hits: Vec<_> = report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["rule_id"] == "arch/no-circular-dependencies")
+                .collect();
+            assert_eq!(hits.len(), usize::from(i == j), "{a} / {b}");
+            if let Some(hit) = hits.first() {
+                assert_eq!(hit["location"]["path"], a.as_str());
+                assert_eq!(hit["related"][0]["location"]["path"], b.as_str());
+            }
+            fs::remove_file(root.join(b)).unwrap();
+        }
+        fs::remove_file(root.join(a)).unwrap();
+    }
+}

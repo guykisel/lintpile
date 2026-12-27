@@ -113,11 +113,18 @@ writers = ["save.flags.set"]
 
 - **Contract:** Give the complete set of project-relative `.py` and `.js` paths using `/`, not globs. Use ASCII identifiers for namespaces and function paths (`$` is also accepted in JavaScript names). Only the first positional argument of a direct call counts. Aliases, shadowed bindings, indexed access and calls returning receivers are not resolved. Do not rely on this check if those can supply keys.
 - **Evidence:** Keys are case-sensitive plain quoted strings of 8–64 ASCII letters, digits, spaces or `_:-.`. The rule suggests one unique written spelling differing by an interior letter insertion/deletion or adjacent letter swap. Each warning links the first write of that spelling in each file, so selecting any of those files includes the affected read. Repeated writes in one file do not add more links. The check never renames keys or proves a branch unreachable.
+- **Scope:** A VCS change to a declared source checks the entire state-key namespace. Removing the only exact write can expose a typo on an unchanged read. This can also show pre-existing warnings in that namespace. Explicit file paths still filter by read and suggested writer locations; use `--changed`, `--staged` or `--since` to review provider edits.
 - **Abstentions:** A missing, excluded, unreadable, oversized or malformed source, or a configured writer with a computed or escaped key, prevents a finding for that namespace. A computed read is ignored. A quiet scan does not prove that every key resolves. See [paired tests](../crates/lintpile-cli/tests/regression/state_keys.rs).
 
 ### Custom grammars and branch semantics
 
-For a bespoke dialogue format or checks that depend on branch behavior, use a [downstream native pack](#private-native-pack-or-upstream-contribution). Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
+If your dialogue tools can export facts, try the [stock CLI example](../examples/dialogue/README.md).
+It joins state reads with writes and compares sibling guards using a local YAML rule.
+The CLI reads the supplied facts, not the original game grammar. For diagnostics
+on the original bytes or checks that need a live parser, use a
+[downstream native pack](#private-native-pack-or-upstream-contribution).
+
+Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
 
 ### Example of downstream presentation
 
