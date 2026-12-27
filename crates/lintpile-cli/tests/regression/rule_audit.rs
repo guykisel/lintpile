@@ -14,6 +14,27 @@ fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn explain_preserves_status_when_the_reader_disconnects() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    for format in ["human", "json"] {
+        let args = ["explain", "test/demo", "--format", format];
+        let report = run(root, &args, 0);
+        assert!(report.contains("test/demo"));
+        assert!(report.contains("demo.yaml"));
+        assert!(closed_reader(root, &args, 0).is_empty());
+        let failure = closed_reader(root, &["explain", "test/absent", "--format", format], 2);
+        assert!(failure.contains("unknown rule `test/absent`"), "{failure}");
+    }
+}
+
+#[test]
 fn rule_reports_preserve_status_when_the_reader_disconnects() {
     let dir = project();
     let root = dir.path();
@@ -64,17 +85,18 @@ fn rule_audit_preserves_status_when_the_reader_disconnects() {
         }
     }
     #[cfg(any(windows, target_os = "linux"))]
-    for (cmd, report) in [
-        ("lint-rules", "rule audit"),
-        ("rules", "rule list"),
-        ("test-rules", "rule test summary"),
+    for (args, report) in [
+        (&["lint-rules"][..], "rule audit"),
+        (&["rules"], "rule list"),
+        (&["test-rules"], "rule test summary"),
+        (&["explain", "test/demo"], "rule explanation"),
     ] {
         // Unix stdout can silently discard writes to a bad descriptor. Force ENOSPC instead.
         #[cfg(target_os = "linux")]
         let sink = fs::File::options().write(true).open("/dev/full").unwrap();
         #[cfg(windows)]
         let sink = fs::File::open(&fixture).unwrap();
-        let output = command(root).arg(cmd).stdout(sink).output().unwrap();
+        let output = command(root).args(args).stdout(sink).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr)
             .contains(&format!("failed to write {report} to stdout")));
