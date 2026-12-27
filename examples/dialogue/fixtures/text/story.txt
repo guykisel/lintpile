@@ -1,0 +1,31 @@
+conversation supplies
+    choice
+        `Find a map`
+            goto map
+            to display
+                not map
+        `Read the map`
+            goto read
+            to display
+                has map
+                not read
+        `Find a compass`
+            goto compass
+            to display
+                "stock" <= 1
+                not map
+        `Use the compass`
+            goto use
+            to display
+                has compass
+                not use
+    label map
+    action
+        set map
+    label compass
+    action
+        set compass
+    label read
+    `You read the map.`
+    label use
+    `You use the compass.`

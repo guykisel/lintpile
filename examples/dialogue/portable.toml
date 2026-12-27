@@ -1,0 +1,6 @@
+[workspace]
+vcs = "none"
+cache_dir = ".cache"
+
+[linters.yaml]
+rule_dirs = ["gates", "spelling"]

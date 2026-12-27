@@ -19,7 +19,19 @@ If a downstream reader such as `head` closes the pipe early, `lint-rules`, `rule
 
 The JSON report uses `lintpile.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
 
-Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well. A passing `.fixed` companion with a proposed safe edit on a positive counts as golden evidence. It cannot establish which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
+Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well.
+
+A passing `.fixed` companion counts for a rule only when an annotated positive proposes a safe, valid edit group that changes the input bytes. For example, if one rule removes a log call and another normalizes `warn(7)` to `warn(0)`, starting with `warn(0)` earns transformation credit only for the log removal. Use `warn(7)` to test both. The audit compares each proposal with the original bytes. It cannot tell which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
+
+### Challenge a condition in the audit itself
+
+Changing `&&` to `||` can fail a test even when dropping just one requirement goes unnoticed. Preview a narrower mutation without editing the checkout:
+
+```sh
+mise exec -- ast-grep run --lang rust -p 'golden && safe_edit' -r 'golden' --json=compact crates/lintpile-engine/src/rule_tests/audit.rs
+```
+
+In a disposable copy, apply only that replacement and run `mise exec -- cargo test --locked -p lintpile-cli --test regression golden_credit_requires`. The mixed fixture should fail: a neighboring fix still changes the file, but the audit now gives an unchanged proposal credit too. Restore the condition and require the same test to pass.
 
 ### Challenge exclusions
 

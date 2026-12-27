@@ -188,7 +188,11 @@ fn audit(
             );
         }
         if registry.get(&id).is_some_and(|m| m.fixable) && !report.rules[&id].golden {
-            report.warn(&id,"untested-fix","Add a passing .fixed companion for a positive with a safe edit. Review unsafe edits separately");
+            report.warn(
+                &id,
+                "untested-fix",
+                "Add a passing .fixed example where this rule's safe fix changes bytes. Review unsafe edits separately",
+            );
         }
     }
     Ok(report)
@@ -251,9 +255,10 @@ fn check_controls(
     let mut hits = BTreeMap::new();
     for diag in linters.iter().flat_map(|l| l.check_file(ctx, cfg)) {
         let line = diag.location.line_col.map_or(1, |lc| lc.line);
-        let safe = diag
-            .fix
-            .is_some_and(|fix| fix.safety == FixSafety::Safe && !fix.edits.is_empty());
+        let safe = diag.fix.is_some_and(|mut fix| {
+            fix.safety == FixSafety::Safe
+                && crate::autofix::group_changes_bytes(ctx, &mut fix.edits) == Ok(true)
+        });
         *hits.entry((line, diag.rule_id)).or_insert(false) |= safe;
     }
     for (positive, controls) in [(true, expected.ruleid), (false, expected.ok)] {
