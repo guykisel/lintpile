@@ -206,9 +206,12 @@ class StackMergeTests(unittest.TestCase):
         ]:
             with self.subTest(status=status, details=details), self.assertRaises(SystemExit):
                 read.reset_mock()
-                read.side_effect = [self.pending] + [
-                    json.dumps(dict(status=status, details=self.details | details))
-                ] * 10
+                response = json.dumps(dict(status=status, details=self.details | details))
+                if status == "pending" and not details:
+                    read.side_effect = [self.pending] * 11
+                else:
+                    # A later success must not hide an invalid or changed request.
+                    read.side_effect = [self.pending, response, self.merged]
                 gate.merge_bottom("2", "head")
             self.assertEqual(sum("PUT" in c.args for c in read.call_args_list), 1)
 
