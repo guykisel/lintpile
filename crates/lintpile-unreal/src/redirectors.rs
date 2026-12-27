@@ -55,6 +55,7 @@ fn covered(path: &str, mounts: &BTreeSet<String>) -> bool {
         })
 }
 
+// rule-source: unreal/redirector-snapshot-invalid validate
 fn validated_missing(s: &Snapshot) -> Result<BTreeSet<String>, String> {
     let mounts: BTreeSet<_> = s
         .plan
@@ -121,6 +122,7 @@ fn diagnostic(ctx: &FileContext, id: &str, severity: Severity, msg: String) -> D
     .with_confidence(Confidence::High)
 }
 
+// rule-source: unreal/redirector-chain walk
 fn analyze(ctx: &FileContext, text: &str) -> Result<Vec<Diagnostic>, String> {
     let s: Snapshot = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let missing = validated_missing(&s)?;

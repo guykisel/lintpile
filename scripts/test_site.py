@@ -1,10 +1,14 @@
 """Rule cards should explain their evidence without interpreting arbitrary markup."""
 
+import os
 import runpy
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
-site = runpy.run_path(str(Path(__file__).resolve().parents[1] / "docs/site/build.py"))
+ROOT = Path(__file__).resolve().parents[1]
+site = runpy.run_path(str(ROOT / "docs/site/build.py"))
 description = site["description"]
 rule_card = site["rule_card"]
 
@@ -38,3 +42,16 @@ class RuleCardTests(unittest.TestCase):
         self.assertIn('href="#tech-walk">Parent chain traversal</a>', card)
         self.assertIn("Test <code>input</code>", card)
         self.assertEqual(rule["description"], "Test `input`")
+
+    def test_default_cli_preview_links_registered_rules_to_committed_sources(self):
+        # Refresh the default binary even if a reduced build ran most recently.
+        subprocess.run(
+            ["cargo", "build", "--locked", "--offline", "-q", "-p", "lintpile-cli"],
+            cwd=ROOT,
+            check=True,
+            timeout=300,
+        )
+        target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+        binary = target / "debug" / ("lintpile.exe" if os.name == "nt" else "lintpile")
+        with tempfile.TemporaryDirectory() as tmp:
+            site["build"](binary, "preview", Path(tmp), ROOT)
