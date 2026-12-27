@@ -17,6 +17,10 @@ All four packs are enabled in the default build. See [architecture](architecture
 
 Run `lintpile context` in the project root to see the host OS and architecture, selected VCS, engine evidence and effective targets as JSON. Explicit targets win. Set `workspace.detect_targets = false` to disable engine discovery, or set `workspace.vcs` independently. See [project discovery](architecture.md#project-discovery) and the [source samples](benchmarking.md#source-samples).
 
+`check` and `fix` resolve explicit relative files and directories from the directory where you run the CLI. For example, from `game/` under a project with `lintpile.toml`, `lintpile check -- ./level.py` selects `game/level.py`, even if the project root also has a `level.py`. A missing file is an error, not a reason to try the root copy. Reports still use project-relative names.
+
+Use `lintpile fix --diff -- .` to preview the current directory. Omitting paths and VCS options selects the whole project. If your script previously passed project-relative names from a subdirectory, run it from the project root or pass absolute paths. Selecting a parent configuration with `--config` does not change where relative file arguments start.
+
 For source-only checks of a built package, select the source roots (`lintpile check src plugins`) or add the known output directory to `workspace.exclude` in `lintpile.toml`. An explicit list replaces the defaults, so keep the other exclusions you need:
 
 ```toml
