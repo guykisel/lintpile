@@ -21,6 +21,26 @@ The JSON report uses `lintpile.rule-audit.v1`. Look up each finding's `rule_id` 
 
 Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well. A passing `.fixed` companion with a proposed safe edit on a positive counts as golden evidence. It cannot establish which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
 
+### Challenge exclusions
+
+Run `lintpile lint-rules --exclusions` to ask which inline assertions would catch a missing guard. For this repository:
+
+```sh
+lintpile lint-rules --exclusions crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules
+```
+
+After a passing fixture audit, the command recompiles up to 16 independent deletions per eligible effective YAML rule. It visits `rule`, local `utils` and `constraints`, following `all`, `any`, `not` and the relations `has`, `inside`, `precedes` and `follows`. It removes a `not` predicate (the whole arm for a standalone negation) or one list arm beneath a negation. Indices start at one. It does not expand references, shared utilities or `stopBy` predicates. Check origins and inactive controls first: shadowed definitions and rules without eligible fixtures are not tested.
+
+| Code under `rule-audit/` | Evidence |
+| --- | --- |
+| `exclusion-protected` | The named assertion would fail. An extra hit can break `ok`; a lost last hit can break `ruleid`. |
+| `exclusion-unasserted` | Primary spans changed but no inline assertion caught it. Separate same-line calls or use `lintpile-exact` to check spans and multiplicity. |
+| `exclusion-witness` | No primary span changed. Try a closer lookalike and check literal triggers. This does not prove redundancy. |
+| `exclusion-invalid` | The deletion did not compile, for example because it left an empty matcher. |
+| `exclusion-budget` | More candidates remain beyond the limit. |
+
+The report gives one example per changed deletion, preferring a failing assertion. It compares sorted primary byte spans on the original fixture text with normal gates and triggers, not messages, fixes, golden output or prefilter equivalence of variants. These advisories do not change exit status. Ordinary checks and the default audit do not run these probes.
+
 ### Reading branch warnings
 
 For each valid deletion, check whether a passing `ruleid` assertion would lose its last match for that rule on the target line in that fixture. One such assertion protects the alternative. Otherwise the audit gives one of these advisories.

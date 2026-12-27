@@ -184,9 +184,25 @@ pub struct GitTextFile {
     pub export_crlf: bool,
 }
 
+/// An opt-in authoring probe, never part of ordinary source checks.
+pub enum ExclusionProbe {
+    /// Recompiled effective rule after deleting one predicate.
+    Variant {
+        predicate: String,
+        linter: Box<dyn Linter>,
+    },
+    Invalid(String),
+    Budget(usize),
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
     fn audit_rules(&self, _fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
+        Vec::new()
+    }
+
+    /// Bounded, independent deletions for one eligible rule ID.
+    fn exclusion_probes(&self, _id: &str) -> Vec<ExclusionProbe> {
         Vec::new()
     }
 

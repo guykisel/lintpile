@@ -10,7 +10,7 @@ use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
 mod audit;
 mod exact;
-pub use audit::{audit_rule_dirs, audit_rules};
+pub use audit::{audit_rule_dirs, audit_rules, audit_with_exclusions};
 
 /// A single assertion failure discovered while running inline `ruleid:` / `ok:` or `.fixed` tests.
 #[derive(Debug, Clone)]
