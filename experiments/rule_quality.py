@@ -152,6 +152,54 @@ def boundary_checks(root):
     print("Evidence boundaries: state namespaces, writer order and deferred callbacks passed")
 
 
+def comment_reduction(root):
+    # The ok directive is itself a comment. It must not create the disagreement
+    # or stand in for the preceding comment that actually distinguishes the rules.
+    root.mkdir()
+    base = root / "any.yaml"
+    other = root / "approved.yaml"
+    body = """id: probe/log
+language: TypeScript
+severity: warning
+message: Unapproved log
+rule:
+  kind: expression_statement
+  regex: '^console[.]log'
+  not:
+    follows:
+      kind: comment
+"""
+    write(base, body)
+    write(other, body + "      regex: 'approved'\n")
+    source = root / "case.ts"
+    output = root / "out/case.ts"
+    output.parent.mkdir()
+    call = "console.log(1);\n"
+
+    def replay(prefix):
+        write(source, prefix + call)
+        return reduce_fixture(
+            source, 1 + prefix.count("\n"), "probe/log", "ok", (CLI, base), (CLI, other), output
+        )
+
+    for prefix, reason in [
+        ("", "Seed does not distinguish"),
+        ("// approved\n", "Seed does not distinguish"),
+        ("// \0\n", "Incomplete unannotated source scan"),
+    ]:
+        try:
+            replay(prefix)
+        except ValueError as error:
+            if not str(error).startswith(reason) or output.exists():
+                raise
+        else:
+            raise ValueError("The assertion created a disagreement on agreeing inputs")
+    removed = replay("other();\n// unrelated\n")
+    if removed != 1 or output.read_bytes() != f"// unrelated\n// ok: probe/log\n{call}".encode():
+        raise ValueError("Lost the comment needed on the unannotated line")
+    print("Comment reduction: agreeing seeds rejected, distinguishing comment preserved")
+
+
 def reduction(root):
     rule = "smells/ts-console-log"
     original = root / "rules/ai-smells/ts-smells.yaml"
@@ -501,5 +549,6 @@ if __name__ == "__main__":
             layout(project)
             mutations(project)
             reduction(project)
+            comment_reduction(project / "comments")
             loader(project)
             trigger_cost(project)
