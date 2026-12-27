@@ -340,10 +340,12 @@ fn direct_functions<'a, 'tree>(
     })
 }
 
+const SIBLING_NAME_BYTES: std::ops::RangeInclusive<usize> = 8..=64;
+
 fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
     let name = node.field("name")?;
     let text = name.text();
-    if !(8..=64).contains(&text.len())
+    if !SIBLING_NAME_BYTES.contains(&text.len())
         || !text.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
     {
         return None;
@@ -688,6 +690,32 @@ mod declaration_tests {
         let mut hits = Vec::new();
         check_cst_smells(&ctx, &SupportLang::Python.ast_grep(source), &cfg, &mut hits);
         hits
+    }
+
+    #[test]
+    fn sibling_names_must_both_qualify_before_comparing() {
+        for (length, expected) in [(7, false), (8, true), (64, true), (65, false)] {
+            let tail = "x".repeat(length - 2);
+            let source = format!("def qr{tail}(): pass\ndef rq{tail}(): pass\n");
+            let hits = check(&source);
+            if expected {
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].rule_id, RULE_SIMILAR_NAMES);
+                assert_eq!(hits[0].location.span, Some(Span::new(4, 4 + length)));
+            } else {
+                assert!(hits.is_empty(), "{source}");
+            }
+        }
+        for (left, right) in [
+            ("abcdefgh", "acdefgh"),
+            ("éabcdef", "ébacdef"),
+            ("level_01", "level_10"),
+        ] {
+            assert_eq!(
+                check(&format!("def {left}(): pass\ndef {right}(): pass\n")).len(),
+                0
+            );
+        }
     }
 
     #[test]
