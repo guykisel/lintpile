@@ -8,7 +8,7 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 
 ## Which change to pick next
 
-Keep write safety and incomplete results first: [competing writes](https://github.com/guykisel/lintpile/issues/99), [interruption](https://github.com/guykisel/lintpile/issues/177), [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73).
+Prioritize [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73). Preserve the [checkout refusal tests](https://github.com/guykisel/lintpile/pull/781) and [interruption test](quality-standards.md#what-qualifies-as-safe) when changing writes.
 Preserve the [explicit path fix](https://github.com/guykisel/lintpile/pull/776) when changing input selection. Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
 
 ## Make the next rule easier to verify
@@ -56,7 +56,7 @@ The CLI regression suite now covers debugger expressions, string whitespace, syn
 - [x] Compare full, explicit, cached, changed and staged architecture checks with unchanged dependencies. Document [staged input handling](architecture.md#execution).
 - [ ] Extend comment fixtures to the remaining grammars. Test staged mode errors and measure the cost of reading unchanged manifests. Check scoped coverage for case collisions, [clones](rule-testing-strategy.md#compare-clone-checks-across-scopes) and asset references.
 - [x] Preview validated fixes as a unified diff or agent report. Explain skipped, deferred and refused fixes.
-- [ ] Confirm interrupted checkout, read-only files and competing edits on both Linux and Windows. Exercise process termination during replacement separately.
+- [x] Check interrupted checkout, read-only files and competing edits on Linux and Windows. Separately kill a writer after temporary-file sync and before replacement. This does not cover a race between the final check and the rename.
 
 Exit when cached and uncached findings agree for identical inputs, scoped results match the corresponding projection of full analysis, missing required coverage is explicit and no refused file changes on disk.
 

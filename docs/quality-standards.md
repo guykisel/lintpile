@@ -58,6 +58,8 @@ The engine groups related edits, rejects malformed ranges and defers whole compe
 
 Writes use same-directory replacement and recheck content. A multi-file command can have already updated earlier files when a later file fails. Review changes in version control. Never stage or publish changes automatically.
 
+The [interruption test](../crates/lintpile-engine/src/fix_files.rs) kills a child process during checkout, after it syncs the temporary file but before it replaces the source. At this point the original bytes remain and the complete proposed bytes can survive in a separate file beside the source. A killed process cannot run normal cleanup. Inspect any leftover before removing it; do not assume every temporary file belongs to Lintpile. Preview the intended path again before retrying. This test does not cover a kill during the rename, power loss or writes racing the final content check.
+
 ## Diagnostic policy
 
 Use high confidence for directly demonstrated conditions. Prefer medium or low confidence for heuristic inference. Keep experimental rules advisory until reviewed on real examples. Check policy thresholds, category filters and shadow mode independently of the number of errors. Test the exit code, report and filesystem effects together.
