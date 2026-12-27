@@ -2,11 +2,15 @@ use super::{command, fs, project, rule, run, Value};
 
 fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
     // Close before spawn so even a one-line report hits the broken pipe.
-    let (reader, writer) = std::io::pipe().unwrap();
+    let (reader, writer) = std::io::pipe().expect("create stdout pipe");
     drop(reader);
-    let output = command(root).args(args).stdout(writer).output().unwrap();
+    let output = command(root)
+        .args(args)
+        .stdout(writer)
+        .output()
+        .expect("run with closed reader");
     assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
-    String::from_utf8(output.stderr).unwrap()
+    String::from_utf8(output.stderr).expect("UTF-8 stderr")
 }
 
 #[test]
@@ -20,7 +24,7 @@ fn rule_reports_preserve_status_when_the_reader_disconnects() {
     for format in ["human", "json"] {
         let args = ["rules", "--format", format];
         assert!(run(root, &args, 0).contains("test/demo"));
-        assert!(closed_reader(root, &args, 0).is_empty());
+        assert_eq!(closed_reader(root, &args, 0), "");
     }
     for (call, code) in [("trace()", 0), ("other()", 1)] {
         fs::write(&fixture, format!("# ruleid: test/demo\n{call}\n")).unwrap();
@@ -31,7 +35,7 @@ fn rule_reports_preserve_status_when_the_reader_disconnects() {
     }
     fs::write(definition, "not: [valid").unwrap();
     for cmd in ["rules", "test-rules"] {
-        assert!(!closed_reader(root, &[cmd], 2).is_empty());
+        assert_ne!(closed_reader(root, &[cmd], 2), "");
     }
 }
 
