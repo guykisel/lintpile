@@ -17,6 +17,8 @@ Test the boundary with synthetic instructions and terminal escapes in a title, c
 
 Start with the [research vocabulary](research/vocabulary.md) to connect a symptom to existing investigations and counterexamples. Write down the decision, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
 
+For historical failures, [trace an engineering account to a replay candidate](upstream-replay.md#find-a-replay-candidate). A failed hypothesis can suggest a useful control even when the original fix no longer applies.
+
 ## Recheck earlier results
 
 1. Identify the revision tested and the target revision. Check reachability with `git merge-base --is-ancestor <change> <target>`. Look for equivalent changes after a squash or backport, later reverts and newer tests or decisions that replace the original evidence.
