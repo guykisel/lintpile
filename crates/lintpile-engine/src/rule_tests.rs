@@ -284,15 +284,24 @@ fn collect_actual_rules_by_line(
     for linter in linters {
         for diag in linter.check_file(ctx, config) {
             exact.record(&ctx.rel_path, &diag);
-            if let Some(span) = invalid_text_span(ctx, &diag.location) {
+            let mut check_span = |location: &lintpile_core::Location, related: Option<usize>| {
+                let Some(span) = invalid_text_span(ctx, location) else {
+                    return;
+                };
+                let suffix =
+                    related.map_or_else(String::new, |n| format!(" at related location {n}"));
                 report.failures.push(RuleTestFailure {
                     fixture: ctx.rel_path.clone(),
-                    line: diag.location.line_col.map(|lc| lc.line),
+                    line: location.line_col.map(|lc| lc.line),
                     message: format!(
-                        "{} emitted an invalid UTF-8 byte range {}..{}",
+                        "{} emitted an invalid UTF-8 byte range {}..{}{suffix}",
                         diag.rule_id, span.start, span.end
                     ),
                 });
+            };
+            check_span(&diag.location, None);
+            for (index, related) in diag.related.iter().enumerate() {
+                check_span(&related.location, Some(index + 1));
             }
             let line = diag.location.line_col.map_or(1, |lc| lc.line);
             actual_by_line.entry(line).or_default().insert(diag.rule_id);
@@ -549,5 +558,60 @@ fn fixture_spans_must_slice_their_own_text() {
     assert_eq!(
         invalid_text_span(&context(vec![0xff]), &location("a.py", 0, 1)),
         None
+    );
+}
+
+#[test]
+fn exact_primary_does_not_hide_invalid_related_spans() {
+    use lintpile_core::{Diagnostic, Location, RuleMetadata, Severity, Span};
+
+    struct Sample(Diagnostic);
+    impl Linter for Sample {
+        fn name(&self) -> &'static str {
+            "sample"
+        }
+        fn rules(&self) -> Vec<RuleMetadata> {
+            Vec::new()
+        }
+        fn check_file(&self, _: &FileContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+            vec![self.0.clone()]
+        }
+    }
+
+    let text = "é x";
+    let ctx = FileContext::from_bytes("a.py".into(), "a.py".into(), text.as_bytes().to_vec());
+    let at = |start, end| Location::file("a.py").with_span(Span::new(start, end), None);
+    let run = |end| {
+        let other = Location::file("b.py").with_span(Span::new(0, 1), None);
+        let diag = Diagnostic::new("sample/x", "sample", Severity::Hint, "x", at(3, 4))
+            .with_related(at(0, 2), "first")
+            .with_related(at(0, end), "second")
+            .with_related(other, "other file")
+            .with_related(Location::file("a.py"), "file only")
+            .with_related(at(4, 4), "EOF");
+        let mut report = RuleTestReport::default();
+        let mut exact = exact::Exact::default();
+        exact.add(1, "sample/x 3..4", Some((text, 0)));
+        let actual = collect_actual_rules_by_line(
+            &ctx,
+            &[Box::new(Sample(diag))],
+            &LintpileConfig::default(),
+            &mut report,
+            &mut exact,
+        );
+        assert_eq!(
+            actual,
+            BTreeMap::from([(1, BTreeSet::from(["sample/x".into()]))])
+        );
+        exact.verify(&ctx.rel_path, &mut report);
+        report.failures
+    };
+    assert!(run(2).is_empty());
+    let failures = run(1);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].fixture, "a.py");
+    assert_eq!(
+        failures[0].message,
+        "sample/x emitted an invalid UTF-8 byte range 0..1 at related location 2"
     );
 }
