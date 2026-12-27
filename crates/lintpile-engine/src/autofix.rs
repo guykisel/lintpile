@@ -365,6 +365,33 @@ fn preserves_bytes(original: &[u8], group: &[TextEdit]) -> bool {
     remaining.len() == original.len() - cursor
 }
 
+/// Sort and validate a single fix before comparing its net effect on the input.
+/// This does not decide which of several competing fixes will be applied.
+pub(crate) fn group_changes_bytes(
+    ctx: &FileContext,
+    group: &mut [TextEdit],
+) -> Result<bool, (FixReason, &'static str)> {
+    group.sort_by_key(|e| e.span.start);
+    if group
+        .iter()
+        .any(|e| !valid_edit_range(e.span, ctx.bytes.len(), ctx.text()))
+    {
+        return Err((
+            FixReason::InvalidEdit,
+            "Invalid byte range or UTF-8 boundary",
+        ));
+    }
+    if group.windows(2).any(|pair| {
+        pair[0].span.end > pair[1].span.start || pair[0].span.start == pair[1].span.start
+    }) {
+        return Err((
+            FixReason::OverlappingEdits,
+            "Edits within a single fix overlap",
+        ));
+    }
+    Ok(!preserves_bytes(&ctx.bytes, group))
+}
+
 /// Reject malformed groups. Defer a whole competing fix to the next pass.
 fn select_groups(
     ctx: &FileContext,
@@ -373,33 +400,14 @@ fn select_groups(
 ) -> Option<Vec<TextEdit>> {
     let mut selected = BTreeMap::<usize, TextEdit>::new();
     for (rule, mut group) in groups {
-        group.sort_by_key(|e| e.span.start);
-        if group
-            .iter()
-            .any(|e| !valid_edit_range(e.span, ctx.bytes.len(), ctx.text()))
-        {
-            plan.record(
-                FixAction::Refused,
-                FixReason::InvalidEdit,
-                vec![rule],
-                "Invalid byte range or UTF-8 boundary",
-            );
-            return None;
-        }
-        if group.windows(2).any(|pair| {
-            pair[0].span.end > pair[1].span.start || pair[0].span.start == pair[1].span.start
-        }) {
-            plan.record(
-                FixAction::Refused,
-                FixReason::OverlappingEdits,
-                vec![rule],
-                "Edits within a single fix overlap",
-            );
-            return None;
-        }
-        // A no-op must not defer a real fix and then end the pass as converged.
-        if preserves_bytes(&ctx.bytes, &group) {
-            continue;
+        match group_changes_bytes(ctx, &mut group) {
+            Ok(true) => {}
+            // A no-op must not defer a real fix and then end the pass as converged.
+            Ok(false) => continue,
+            Err((reason, message)) => {
+                plan.record(FixAction::Refused, reason, vec![rule], message);
+                return None;
+            }
         }
         if group.iter().any(|e| {
             let span = e.span;
@@ -479,7 +487,7 @@ mod proptests {
         };
         let real = vec![edit(0, 1, "X")];
         // Even a deletion and reinsertion can leave the whole group unchanged.
-        let same = vec![edit(0, 1, ""), edit(1, 1, "a")];
+        let same = vec![edit(1, 1, "a"), edit(0, 1, "")];
         assert_eq!(select_groups(&ctx, [same, real.clone()]).unwrap(), real);
         let mixed = vec![edit(0, 1, "a"), edit(3, 4, "Y")];
         assert_eq!(select_groups(&ctx, [mixed.clone(), real]).unwrap(), mixed);
