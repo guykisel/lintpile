@@ -992,6 +992,6 @@ mod tests {
             id,
             collision(&["Source/Actor.h", "Source/actor.h", "Source/ACTOR.h"])
         );
-        assert!(check(&["Source/Actor.h", "Other/actor.h"]).is_empty());
+        assert_eq!(check(&["Source/Actor.h", "Other/actor.h"]), []);
     }
 }
