@@ -41,6 +41,15 @@ rule_dirs = ["crates/lintpile-smells/src/patterns", "crates/lintpile-unreal/src/
 enabled = true
 check_circular_dependencies = true
 
+# The extracted INI reader takes text. Its caller owns file access.
+[[linters.arch.forbidden_imports]]
+name = "no-direct-fs-in-unreal-ini"
+files = ["crates/unreal-ini/src/**"]
+mode = "rust-path"
+patterns = ["std::fs"]
+message = "The Unreal INI reader must not access the filesystem"
+hint = "Read the file in the caller and pass its text to the reader."
+
 # Enforce strict layered architecture across lintpile workspace crates
 [[linters.arch.boundaries]]
 from = "lintpile-core"
@@ -67,14 +76,18 @@ from = "lintpile-unreal"
 forbid = ["lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
-# Enforce pure rule crates: rules inspect FileContext / ReadOnlyFs instead of calling std::fs directly
+# Rule inputs must come from the analysis context, not the host.
 [[linters.arch.forbidden_imports]]
-name = "no-direct-fs-in-pure-rule-crates"
+name = "no-host-inputs-in-rule-crates"
 files = ["crates/lintpile-files/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**"]
 mode = "rust-path"
-patterns = ["std::fs"]
-message = "Pure linter crates must not call `std::fs` directly"
-hint = "Read file bytes/metadata from `FileContext` or workspace files via `WorkspaceContext.fs` (`ReadOnlyFs`)."
+patterns = [
+  "std::fs",
+  "std::env::var", "std::env::var_os", "std::env::vars", "std::env::vars_os",
+  "std::process::Command",
+]
+message = "Rule packs must not read host files or environment variables directly or launch subprocesses"
+hint = "Use FileContext or WorkspaceContext.fs for files. Pass other inputs through configuration."
 
 [output]
 format = "human"

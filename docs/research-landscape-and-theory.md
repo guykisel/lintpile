@@ -242,7 +242,7 @@ min_fail_confidence = "high"
 
 ### Core Extensibility Mechanisms
 1. **Language & Stack Version Predicates (`requires`)**: Any YAML or Rust rule can declare version gates (e.g., `python >= 3.8` for walrus `:=` hints, `cpp >= 20` for `std::span`/concepts, `unreal >= 5.0` for `TObjectPtr`, `unreal >= 5.4` for Incremental Cook, `unity < 2020.2` for `Camera.main`, `godot >= 4.0` for `@onready`).
-2. **No-Brittle-Regex Policy**: Structural YAML rules MUST prefer AST combinators (`kind`, `pattern`, `has`, `inside`, `all`/`any`/`not`) over `regex:` — reserving `regex:` strictly for matching inside string literals or identifier naming conventions.
+2. **Structural matching**: Follow the [rule guide](rule-authoring.md#structural-example) for syntax constraints and text refinements.
 3. **Composable Config Inheritance (`extends`) & Shadow Rollout (`--shadow`)**: Layer built-in presets, studio baselines, and per-plugin overrides, and roll out new rules in telemetry-only `--shadow` mode before enforcing.
 4. **Custom Fork Symbol Aliasing**: Engine linters read configurable macro, attribute, base-class, and module-classification lists rather than hardcoding upstream engine names.
 5. **Tiered Custom Rules**: Tier 1 (drop-in `.yaml`), Tier 2 (standalone `lintpile-*` Rust crates), Tier 3 (future WASM/WIT sandboxed plugins & `lintpile lsp` editor server).

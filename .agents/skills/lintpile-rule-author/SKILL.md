@@ -5,7 +5,11 @@ description: Use when adding or changing a lintpile YAML rule or native rule pac
 
 Check the [capability inventory](../../../docs/architecture.md#capability-inventory) for an existing context, reader or test harness. For substantial rules, [record what to reuse or keep local](../../../docs/rule-authoring.md#decide-what-to-reuse) and why.
 
-1. Read docs/rule-authoring.md and inspect a neighboring rule and its tests. Check for duplicate IDs. Prefer structural YAML for syntax, and native rules for workspace or semantic checks.
-2. Start with a failing ruleid fixture and nearby ok cases including strings, comments and lookalikes. Add a .fixed golden for edits and apply the lintpile-autofix-review workflow.
-3. Register new YAML files in BUILTIN_RULE_FILES. For a native pack, follow [the development guide](../../../docs/development.md#adding-rules-and-standalone-linters) for layering, CLI features and standalone packaging.
-4. Run mise run test-rules while iterating. Confirm the expected rule ID and span, then run mise run verify. Include mise run features for new packs.
+Read the [rule guide](../../../docs/rule-authoring.md), inspect a neighboring rule and check for duplicate IDs. Pair a failing example with a quiet lookalike. Choose the path that matches the check:
+
+- **Embedded YAML:** Register new files in the [smells](../../../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal](../../../crates/lintpile-unreal/src/cpp/patterns/lib.rs) registry.
+- **Project YAML:** Load from a [configured directory](../../../docs/rule-authoring.md#loading-extra-rules). Do not embed it.
+- **File checks:** Use `ruleid:` and `ok:` fixtures. Run `mise run test-rules` for repository fixtures and verify the intended span. For edits, check exact bytes with `.fixed` or `.unchanged` and follow [autofix review](../lintpile-autofix-review/SKILL.md).
+- **Workspace checks:** Use the [memory workspace](../../../docs/architecture.md#capability-inventory) to test related files together. Inline fixtures only run file checks.
+
+For a new native pack, follow the [pack setup](../../../docs/development.md#adding-rules-and-standalone-linters). Finish with the [verification table](../../../docs/quality-standards.md).

@@ -7,8 +7,7 @@
 use std::collections::HashMap;
 
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span,
-    UnrealLinterConfig,
+    Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, Span, UnrealLinterConfig,
 };
 
 use crate::{
@@ -248,10 +247,8 @@ fn check_duplicate_keys(
             if is_list_entry(localization, &map_key.0, &map_key.1) {
                 continue;
             }
-            let loc = Location::file(ctx.rel_path.clone())
-                .with_span(entry.span, ctx.line_col(entry.span.start));
-            let first_loc = Location::file(ctx.rel_path.clone())
-                .with_span(first_span, ctx.line_col(first_span.start));
+            let loc = ctx.location(entry.span);
+            let first_loc = ctx.location(first_span);
             diagnostics.push(
                 Diagnostic::new(
                     RULE_INI_DUPLICATE_KEY,
@@ -311,8 +308,7 @@ fn check_shipping_cvars(
         if !is_forbidden || !is_truthy_cvar_value(&entry.value) {
             continue;
         }
-        let loc = Location::file(ctx.rel_path.clone())
-            .with_span(entry.span, ctx.line_col(entry.span.start));
+        let loc = ctx.location(entry.span);
         diagnostics.push(
             Diagnostic::new(
                 RULE_INI_DEV_CVAR,
@@ -354,8 +350,7 @@ fn check_redirectors(ctx: &FileContext, entries: &[IniEntry], diagnostics: &mut 
             continue;
         }
         if let Some(reason) = redirects::redirect_error(&entry.key, &entry.value) {
-            let loc = Location::file(ctx.rel_path.clone())
-                .with_span(entry.span, ctx.line_col(entry.span.start));
+            let loc = ctx.location(entry.span);
             diagnostics.push(
                 Diagnostic::new(
                     RULE_INI_INVALID_REDIRECTOR,
