@@ -306,6 +306,70 @@ mod tests {
     }
 
     #[test]
+    fn killing_the_writer_before_replacement_preserves_the_source() -> Result<()> {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        const CHILD_ROOT: &str = "LINTPILE_TEST_KILL_WRITER_ROOT";
+        if let Some(dir) = std::env::var_os(CHILD_ROOT) {
+            let control = Utf8PathBuf::try_from(dir)?;
+            let root = control.join("project");
+            fs::create_dir(&root)?;
+            fs::File::create_new(root.join("main.py"))?.write_all(b"x = 1")?;
+            preview_then_apply(
+                &root,
+                |_| {
+                    // prepare_for_edit runs after sync_all, before persist. The parent
+                    // never writes to this pipe; losing the parent also unblocks us.
+                    fs::File::create_new(control.join("ready"))?;
+                    std::io::stdin().read_exact(&mut [0])?;
+                    anyhow::bail!("unexpected input from parent")
+                },
+                None,
+            );
+            anyhow::bail!("writer returned without being killed");
+        }
+
+        let dir = tempdir()?;
+        let control = Utf8Path::from_path(dir.path()).unwrap();
+        let ready = control.join("ready");
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "fix_files::tests::killing_the_writer_before_replacement_preserves_the_source",
+            ])
+            .env(CHILD_ROOT, control)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let start = Instant::now();
+        while !ready.try_exists()? {
+            if let Some(status) = child.try_wait()? {
+                anyhow::bail!("writer exited before checkout: {status}");
+            }
+            if start.elapsed() > Duration::from_secs(30) {
+                child.kill()?;
+                child.wait()?;
+                anyhow::bail!("writer never reached checkout");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        child.kill()?;
+        assert!(!child.wait()?.success());
+
+        let root = control.join("project");
+        assert_eq!(fs::read(root.join("main.py"))?, b"x = 1");
+        let entries = fs::read_dir(&root)?.collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(entries.len(), 2);
+        let leftover = entries.iter().find(|e| e.file_name() != "main.py").unwrap();
+        assert_eq!(fs::read(leftover.path())?, b"x = 1\n");
+        fs::remove_file(leftover.path())?;
+        // A new engine can preview and apply the same fix after the writer dies.
+        preview_then_apply(&root, |_| Ok(()), None);
+        Ok(())
+    }
+
+    #[test]
     fn checkout_must_leave_a_writable_file() {
         let dir = tempdir().unwrap();
         let root = Utf8Path::from_path(dir.path()).unwrap();
