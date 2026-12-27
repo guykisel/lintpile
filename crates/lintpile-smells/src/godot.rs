@@ -196,25 +196,24 @@ fn report(
 // Only ordinary engine bases without user-defined ancestors. Do not guess
 // about extension classes, replacement scripts or dynamic method providers.
 fn direct_script(code: &str) -> bool {
-    let first = code
+    // Consume at most one class_name before the base. Never search past
+    // another declaration (or into a multiline string) for an extends line.
+    let mut lines = code
         .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with('#'));
-    let Some(declaration) = first else {
-        return false;
+        .map(|line| line.split('#').next().unwrap_or_default().trim())
+        .filter(|line| !line.is_empty());
+    let mut declaration = || {
+        let mut words = lines.next()?.split_ascii_whitespace();
+        let pair = (words.next()?, words.next()?);
+        words.next().is_none().then_some(pair)
     };
-    let mut words = declaration
-        .split('#')
-        .next()
-        .unwrap_or_default()
-        .split_ascii_whitespace();
+    let base = match declaration() {
+        Some(("class_name", name)) if crate::literal_ids::valid_name(name, false) => declaration(),
+        first => first,
+    };
     matches!(
-        (words.next(), words.next(), words.next()),
-        (
-            Some("extends"),
-            Some("Node" | "Node2D" | "Node3D" | "Control"),
-            None
-        )
+        base,
+        Some(("extends", "Node" | "Node2D" | "Node3D" | "Control"))
     ) && !["set_script", "_get_method_list", "_has_method"]
         .iter()
         .any(|s| code.contains(s))
