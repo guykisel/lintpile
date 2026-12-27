@@ -200,9 +200,21 @@ fn direct_script(code: &str) -> bool {
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with('#'));
+    let Some(declaration) = first else {
+        return false;
+    };
+    let mut words = declaration
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .split_ascii_whitespace();
     matches!(
-        first,
-        Some("extends Node" | "extends Node2D" | "extends Node3D" | "extends Control")
+        (words.next(), words.next(), words.next()),
+        (
+            Some("extends"),
+            Some("Node" | "Node2D" | "Node3D" | "Control"),
+            None
+        )
     ) && !["set_script", "_get_method_list", "_has_method"]
         .iter()
         .any(|s| code.contains(s))

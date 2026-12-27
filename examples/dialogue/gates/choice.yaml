@@ -1,0 +1,8 @@
+id: dialogue/copied-guard
+language: Python
+severity: warning
+message: Check whether this option should hide on its own flag.
+rule:
+  pattern: pair(option($A, $A, $A, $A), option($B, $A, $B, $B))
+  not:
+    pattern: pair(option($X, $$$REST), option($X, $$$MORE))

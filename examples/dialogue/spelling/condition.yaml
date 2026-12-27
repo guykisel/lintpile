@@ -1,0 +1,6 @@
+id: dialogue/condition-key
+language: Python
+severity: warning
+message: Check the spelling against the only nearby writer.
+rule:
+  pattern: nearby($READ, $WRITE, False, False)

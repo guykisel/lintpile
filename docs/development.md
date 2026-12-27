@@ -13,7 +13,7 @@ Use these tasks for faster feedback or optional analysis:
 - **[Disposable Perforce server](perforce-lab.md)** — Run `mise run p4-setup` once, then `mise run p4-lab` for a scratch shell or `mise run p4-test` for end-to-end checks. Optional; not part of `verify`.
 - **Python utilities** — Run `mise run check-python` for lint, format, type and unit checks. Follow the [tooling policy](../CONTRIBUTING.md#choosing-and-testing-tools) when adding automation.
 - **Unit + Property (`proptest`) + Snapshot (`insta`) Tests**: `mise run test` (`cargo nextest run --locked --workspace --profile lintpile`). The [local profile](../.config/nextest.toml) reports tests still running after 15 seconds and stops a test after five minutes. For intentional long runs, omit `--profile lintpile` to use nextest defaults. GitHub CI uses `cargo test` including doc tests, not this profile.
-- **Self-Check (Dogfooding)**: `mise run vet` (runs `lintpile-files`, `lintpile-smells`, `lintpile-arch` and `lintpile-unreal` without the cache against this repository)
+- **Self-check**: `mise run vet` checks this repository without the cache. Like CI, it uses [`--require-source`](cli.md#source-coverage-and-ci) to fail on incomplete source coverage even when no findings block the check. This does not guarantee that every file parsed successfully.
 - **Structured self-check**: `mise exec -- cargo run --quiet -p lintpile-cli -- check --no-cache --format agent`
 - **Corpus Regression Check**: `mise run corpus` (or `--only ripgrep` / set `LINTPILE_LYRA_DIR` for Unreal Lyra)
 - **Optional analysis**: Run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. Fetch `origin/main` first if stale for the compatibility check.

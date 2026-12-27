@@ -340,3 +340,102 @@ other.flags.set('harbour_repaired');
         assert_eq!(hits(root, &["write.py"]), Vec::<Value>::new());
     }
 }
+
+#[test]
+fn removing_the_only_exact_provider_affects_unchanged_reads() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let expected = hits(root, &[]);
+    assert_eq!(expected.len(), 1);
+    let git = init_git(root);
+    let provider = root.join("providers.py");
+    let exact = "set_flag('harbour_repaired', True)\n";
+    fs::write(&provider, exact).unwrap();
+    git(&[
+        "add",
+        "providers.py",
+        "dialogue.js",
+        "quest.py",
+        "lintpile.toml",
+    ]);
+    commit_fixture(&git);
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
+    fs::write(&provider, "# retired\n").unwrap();
+    git(&["add", "providers.py"]);
+    fs::write(&provider, exact).unwrap();
+    assert_eq!(hits(root, &["--staged"]), expected);
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
+    commit_fixture(&git);
+    fs::write(&provider, "# retired\n").unwrap();
+    assert_eq!(hits(root, &["--since", "HEAD~1"]), expected);
+    // The same read participates in a second, unchanged namespace. Only
+    // the inventory with the edited provider should report on this change.
+    let second = r#"
+[linters.state_keys.second]
+sources=["quest.py", "dialogue.js"]
+writers=["set_flag"]
+readers=["has_flag"]
+"#;
+    fs::write(root.join("lintpile.toml"), format!("{CONFIG}{second}")).unwrap();
+    fs::write(&provider, exact).unwrap();
+    git(&["add", "providers.py", "lintpile.toml"]);
+    commit_fixture(&git);
+    fs::write(&provider, "# retired again\n").unwrap();
+    assert_eq!(hits(root, &[]).len(), 2);
+    assert_eq!(hits(root, &["--changed"]), expected);
+}
+
+#[test]
+fn grouped_script_apis_agree_across_inventory_and_catalog_checks() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("actions.json"),
+        r#"{"actions":[{"name":"harbor_repaired"}]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("read.py"), "flags.get('harbour_repaired')\n").unwrap();
+    for ext in ["py", "js"] {
+        let script = format!("writer.{ext}");
+        fs::write(
+            root.join("lintpile.toml"),
+            format!(
+                r#"[linters.state_keys.quest]
+sources=["read.py","{script}"]
+readers=["flags.get"]
+writers=["flags.set"]
+[linters.identifiers.actions]
+catalog={{path="actions.json", records="actions", field="name"}}
+calls=[{{path="{script}", function="flags.set"}}]
+"#
+            ),
+        )
+        .unwrap();
+        for (callee, matched) in [
+            ("flags.set", true),
+            ("(flags).set", true),
+            ("((flags.set))", true),
+            ("other.set", false),
+            ("(flags, other).set", false),
+            ("get_flags().set", false),
+        ] {
+            let source = format!("flags.set('harbor_repaired');\n{callee}('harbour_repaired')\n");
+            fs::write(root.join(&script), source).unwrap();
+            let output = run(root, &["check", "--shadow", "--format", "json"], 0);
+            let result: Value = serde_json::from_str(&output).unwrap();
+            let diagnostics = result["diagnostics"].as_array().unwrap();
+            let count = |id: &str| diagnostics.iter().filter(|d| d["rule_id"] == id).count();
+            assert_eq!(
+                count("state-keys/possible-typo"),
+                usize::from(!matched),
+                "{script}: {callee}"
+            );
+            assert_eq!(
+                count("identifiers/unknown"),
+                usize::from(matched),
+                "{script}: {callee}"
+            );
+        }
+    }
+}
