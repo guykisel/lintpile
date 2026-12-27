@@ -31,18 +31,8 @@ use crate::{
 pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
 pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
-// Legacy versions decrease as fields are added. UE4 and UE5 versions increase.
-const LEGACY_CUSTOM_VERSIONS: i32 = -2;
-const LEGACY_OPTIMIZED_CUSTOM_VERSIONS: i32 = -6;
-const LEGACY_HAS_UE5_VERSION: i32 = -8;
-const UE4_GATHERABLE_TEXT: i32 = 459;
-const UE4_NAME_HASHES: i32 = 504;
-const UE4_LOCALIZATION_ID: i32 = 516;
-const UE4_NON_OUTER_PACKAGE_IMPORT: i32 = 520;
-const UE5_OPTIONAL_RESOURCES: i32 = 1003;
-const UE5_SOFT_OBJECT_PATHS: i32 = 1008;
-const UE5_PACKAGE_SAVED_HASH: i32 = 1016;
-const NO_UE5_VERSION: i32 = 0;
+mod layout;
+use layout::{Legacy, PackageLayout, Ue4, Ue5};
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
 const MAX_NAME_COUNT: usize = 250_000;
@@ -191,29 +181,27 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     let mut cur = PackageReader::new(&bytes[4..], endian);
 
     let legacy_file_version = cur.read::<i32>("LegacyFileVersion")?;
-    if !(-16..0).contains(&legacy_file_version) {
-        return Err(HeaderParseError::UnsupportedLegacyVersion(
-            legacy_file_version,
-        ));
-    }
-
+    let legacy = Legacy::new(legacy_file_version).ok_or(
+        HeaderParseError::UnsupportedLegacyVersion(legacy_file_version),
+    )?;
     let _legacy_ue3 = cur.read::<i32>("LegacyUE3Version")?;
     let file_version_ue4 = cur.read::<i32>("FileVersionUE4")?;
-    let file_version_ue5 = if legacy_file_version <= LEGACY_HAS_UE5_VERSION {
+    let file_version_ue5 = if legacy.has_ue5_version() {
         cur.read::<i32>("FileVersionUE5")?
     } else {
-        NO_UE5_VERSION
+        0
     };
+    let layout = PackageLayout::new(Ue4(file_version_ue4), Ue5(file_version_ue5));
     let _file_version_licensee = cur.read::<i32>("FileVersionLicenseeUE4")?;
 
     // PACKAGE_SAVED_HASH moved TotalHeaderSize ahead of the custom versions.
-    let total_header_size = if file_version_ue5 >= UE5_PACKAGE_SAVED_HASH {
+    let total_header_size = if layout.has_saved_hash() {
         cur.read_bytes(20, "SavedHash")?;
         let size = cur.read::<i32>("TotalHeaderSize")?;
-        skip_custom_versions(&mut cur, legacy_file_version)?;
+        skip_custom_versions(&mut cur, legacy)?;
         size
     } else {
-        skip_custom_versions(&mut cur, legacy_file_version)?;
+        skip_custom_versions(&mut cur, legacy)?;
         cur.read::<i32>("TotalHeaderSize")?
     };
     let package_name = cur.read_fstring("PackageName")?;
@@ -222,17 +210,16 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     let name_count = read_bounded_count(&mut cur, "NameCount", MAX_NAME_COUNT)?;
     let name_offset = read_nonneg_offset(&mut cur, "NameOffset")?;
 
-    if file_version_ue5 >= UE5_SOFT_OBJECT_PATHS {
+    if layout.has_soft_object_paths() {
         let _soft_count = cur.read::<i32>("SoftObjectPathsCount")?;
         let _soft_offset = cur.read::<i32>("SoftObjectPathsOffset")?;
     }
 
-    let filter_editor_only = (package_flags & 0x8000_0000) != 0;
-    if !filter_editor_only && file_version_ue4 >= UE4_LOCALIZATION_ID {
+    if layout.has_localization_id(package_flags) {
         let _loc_id = cur.read_fstring("LocalizationId")?;
     }
 
-    if file_version_ue4 >= UE4_GATHERABLE_TEXT {
+    if layout.has_gatherable_text() {
         let _gather_count = cur.read::<i32>("GatherableTextDataCount")?;
         let _gather_offset = cur.read::<i32>("GatherableTextDataOffset")?;
     }
@@ -247,7 +234,7 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         endian,
         name_offset,
         name_count,
-        file_version_ue4 >= UE4_NAME_HASHES || file_version_ue5 > NO_UE5_VERSION,
+        layout.has_name_hashes(),
     );
 
     let mut header = UAssetHeader {
@@ -270,7 +257,7 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     };
     if import_count > 0
         && header.names.len() == name_count
-        && let Some(rows) = import_rows(&header, bytes)
+        && let Some(rows) = import_rows(&header, bytes, layout)
     {
         for row in rows {
             // Only the shared prefix contains the fields inspected here.
@@ -291,17 +278,12 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
 
 fn skip_custom_versions(
     cur: &mut PackageReader<'_>,
-    legacy_file_version: i32,
+    legacy: Legacy,
 ) -> Result<(), HeaderParseError> {
-    if legacy_file_version > LEGACY_CUSTOM_VERSIONS {
+    let Some(entry_size) = legacy.custom_version_size() else {
         return Ok(());
-    }
-    let count = read_bounded_count(cur, "CustomVersionCount", MAX_CUSTOM_VERSIONS)?;
-    let entry_size = if legacy_file_version <= LEGACY_OPTIMIZED_CUSTOM_VERSIONS {
-        20usize
-    } else {
-        16usize
     };
+    let count = read_bounded_count(cur, "CustomVersionCount", MAX_CUSTOM_VERSIONS)?;
     let total = count
         .checked_mul(entry_size)
         .ok_or(HeaderParseError::InvalidCount("CustomVersions"))?;
@@ -358,17 +340,12 @@ fn parse_name_map(
 }
 
 // FObjectImport serializes an extra FName and later a 32-bit optional flag.
-// Pin known file versions through UE 5.9; recheck the serializer before extending.
 fn import_rows<'a>(
     header: &UAssetHeader,
     bytes: &'a [u8],
+    layout: PackageLayout,
 ) -> Option<std::slice::ChunksExact<'a, u8>> {
-    let stride = match (header.file_version_ue4, header.file_version_ue5) {
-        (214..UE4_NON_OUTER_PACKAGE_IMPORT, 0) => 28,
-        (UE4_NON_OUTER_PACKAGE_IMPORT..=522, 0 | 1000..UE5_OPTIONAL_RESOURCES) => 36,
-        (UE4_NON_OUTER_PACKAGE_IMPORT..=522, UE5_OPTIONAL_RESOURCES..=1018) => 40,
-        _ => return None,
-    };
+    let stride = layout.import_stride()?;
     let start = header.import_offset;
     let end = start.checked_add(header.import_count.checked_mul(stride)?)?;
     if start == 0
@@ -702,11 +679,19 @@ mod tests {
         if ue5 != 0 {
             buf.extend_from_slice(&ue5.to_le_bytes());
         }
-        buf.extend_from_slice(&[0; 8]); // Licensee and custom version count
+        buf.extend_from_slice(&[0; 4]); // Licensee
+        if ue5 >= 1016 {
+            buf.extend_from_slice(&[0xff; 20]); // SavedHash
+        } else {
+            buf.extend_from_slice(&[0; 4]); // Custom version count
+        }
 
         let total_header_size_pos = buf.len();
         buf.extend_from_slice(&0i32.to_le_bytes()); // TotalHeaderSize placeholder
 
+        if ue5 >= 1016 {
+            buf.extend_from_slice(&[0; 4]); // Custom version count
+        }
         write_fstring(&mut buf, package_name);
         buf.extend_from_slice(&0u32.to_le_bytes()); // PackageFlags
 
@@ -863,6 +848,56 @@ mod tests {
             assert!(header.import_table_complete && header.has_object_redirector);
             let short = parse_uasset_header(&raw[..raw.len() - 1]).unwrap();
             assert!(!short.import_table_complete && short.imported_packages.is_empty());
+        }
+    }
+
+    #[test]
+    fn later_summary_fields_do_not_imply_a_known_import_width() {
+        for (ue5, known) in [(1018, true), (1019, false)] {
+            let bytes = build_asset(
+                "/Game/A",
+                &["ObjectRedirector", "/Game/B"],
+                &[(0, 1)],
+                522,
+                ue5,
+                40,
+            );
+            let header = parse_uasset_header(&bytes).unwrap();
+            assert_eq!(header.file_version_ue5, ue5);
+            assert_eq!(header.import_count, 1);
+            assert_eq!(header.import_table_complete, known);
+            assert_eq!(header.has_object_redirector, known);
+            assert_eq!(header.imported_packages.contains("/Game/B"), known);
+        }
+    }
+
+    #[test]
+    fn only_filter_editor_only_omits_the_localization_id() {
+        for (flags, localized) in [
+            (0_u32, true),
+            (0x40, true),
+            (0x8000_0000, false),
+            (0x8000_0040, false),
+        ] {
+            // UE4 summary without a UE5 version word. Pin a nonzero export count after the optional string.
+            let mut bytes = PACKAGE_FILE_TAG_LE.to_le_bytes().to_vec();
+            for word in [-7_i32, 0, 522, 0, 0, 512] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            write_fstring(&mut bytes, "/Game/A");
+            bytes.extend_from_slice(&flags.to_le_bytes());
+            bytes.extend_from_slice(&[0; 8]);
+            if localized {
+                write_fstring(&mut bytes, "en");
+            }
+            bytes.extend_from_slice(&[0; 8]);
+            bytes.extend_from_slice(&7_i32.to_le_bytes());
+            bytes.extend_from_slice(&[0; 12]);
+            let header = parse_uasset_header(&bytes).unwrap();
+            assert_eq!(header.package_flags, flags);
+            assert_eq!(header.file_version_ue5, 0);
+            assert_eq!(header.export_count, 7);
+            assert!(header.import_table_complete);
         }
     }
 
