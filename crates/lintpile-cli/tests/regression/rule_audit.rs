@@ -1,4 +1,56 @@
-use super::{fs, project, rule, run, Value};
+use super::{command, fs, project, rule, run, Value};
+
+#[test]
+fn rule_audit_preserves_status_when_the_reader_disconnects() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let definition = root.join("rules/demo.yaml");
+    fs::write(&definition, rule("demo", "trace()", "pass")).unwrap();
+    let fixture = root.join("rules/demo.py");
+    let disconnected = |format: &str, code| {
+        // Close before spawning so the result does not depend on pipe capacity or scheduling.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = command(root)
+            .args(["lint-rules", "--format", format])
+            .stdout(writer)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{format}: {output:?}");
+        assert_eq!(output.stderr.is_empty(), code != 2, "{output:?}");
+    };
+    for (id, code) in [("test/demo", 0), ("test/unknown", 1)] {
+        fs::write(&fixture, format!("# ruleid: {id}\ntrace()\n")).unwrap();
+        let human = run(root, &["lint-rules"], code);
+        assert!(human.ends_with(" findings\n"));
+        let json = run(root, &["lint-rules", "--format", "json"], code);
+        let report: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(report["fixtures"], 1);
+        assert_eq!(report["rules"]["test/demo"]["positive"], 1 - code);
+        for format in ["human", "json"] {
+            disconnected(format, code);
+        }
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        // Unix stdout can silently discard writes to a bad descriptor. Force ENOSPC instead.
+        #[cfg(target_os = "linux")]
+        let sink = fs::File::options().write(true).open("/dev/full").unwrap();
+        #[cfg(windows)]
+        let sink = fs::File::open(&fixture).unwrap();
+        let output = command(root)
+            .arg("lint-rules")
+            .stdout(sink)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("failed to write rule audit"));
+    }
+
+    fs::write(definition, "not: [valid").unwrap();
+    disconnected("human", 2);
+}
 
 #[test]
 fn rule_commands_combine_controls_across_pack_roots() {
