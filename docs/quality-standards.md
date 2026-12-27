@@ -1,18 +1,20 @@
 # Quality and release checks
 
-Run `mise run verify` from the project root. It includes the code, rule and rule quality tasks below. The author review and change-specific checks remain separate. Record command status and identify skipped checks explicitly.
+Run tasks from the checkout root with Python 3.11+ available. Report results, skipped checks and platform limits. A passing task in [verify](../mise.toml) counts for the same revision, inputs and environment. Repeat affected checks when those change.
 
-Apply the [product requirements](requirements-review.md) to each claimed capability. Compare coverage, canonical findings and policy outcomes independently. Exclude volatile timing and machine-specific paths. Preserve diagnostic identity across cached, uncached, local and CI runs on equivalent inputs.
-
-| Scope | Required evidence |
+| When | What to run or review |
 |---|---|
-| Code and rules | `mise run check`, `mise run test`, `mise run test-rules`, `mise run lint` and `mise run vet` |
-| Rule behavior and cost | `mise run lint-rules`, `mise run test-rule-quality` with Python 3.10+ and the [author review checklist](rule-audit.md#review-a-proposed-rule) |
-| Configuration | Regenerate with `mise run schema` and review the diff. `mise run schema-check` compares bytes without writing. |
+| While editing | `mise run quick` for type checking and formatting. Use [focused commands](development.md#check-the-rule-you-just-edited) for the change. |
+| Before submitting any change | `mise run verify` includes workspace checks and tests, `test-rules`, `test-rule-quality`, `lint-rules`, Python checks, release signature integration, lint and self-check. CI also runs Rust doc tests. |
+| Documentation | Check changed links and examples against their targets. No diagnostic fixture is needed for a wording correction. |
+| Rules | Complete the [author review](rule-audit.md#review-a-proposed-rule). Pair a finding with a quiet lookalike. For workspace checks use [workspace tests](rule-authoring.md#native-packs), not inline fixtures alone. |
+| Configuration schema | When changing `LintpileConfig` or schema generation, run `mise run schema`, review the diff and run `mise run schema-check` (the `checked_in_schema` regression also runs in workspace tests). For a sample setting alone, test the example against existing behavior. |
 | Features and packaging | `mise run features` plus each affected standalone build in [distribution](vendoring-and-distribution.md) |
-| Parsers and edits | Counterexamples, arbitrary inputs, UTF-8 boundary checks, a repeated run and bounded Kani proofs where practical |
+| Parsers and edits | Test counterexamples, arbitrary inputs, UTF-8 boundaries and repeat runs. Use property tests for general invariants and Kani where practical for a specific bounded claim. See [safe edits](#what-qualifies-as-safe) |
 | Behavior and performance | A pinned [corpus comparison](benchmarking.md) with human review of new and resolved findings |
 | Million-file scalability | Verify [discovery cost and diagnostic parity](large-workspaces.md#million-file-acceptance-tests) before claiming support. Record untested providers and incomplete coverage. |
+
+Apply the [product requirements](requirements-review.md) to each claimed capability. Compare coverage, canonical findings and policy outcomes independently. Exclude volatile timing and machine-specific paths. Preserve diagnostic identity across cached, uncached, local and CI runs on equivalent inputs.
 
 Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
 

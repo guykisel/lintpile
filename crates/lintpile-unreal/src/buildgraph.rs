@@ -9,8 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span,
-    UnrealLinterConfig,
+    Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, Span, UnrealLinterConfig,
 };
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -153,10 +152,8 @@ fn collect_graph_entities(
 
         if let Some(&prev_idx) = node_by_name.get(&key) {
             let prev_span = nodes[prev_idx].span;
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
-            let prev_loc = Location::file(ctx.rel_path.clone())
-                .with_span(prev_span, ctx.line_col(prev_span.start));
+            let loc = ctx.location(span);
+            let prev_loc = ctx.location(prev_span);
             diagnostics.push(
                 Diagnostic::new(
                     RULE_BG_DUPLICATE_NODE,
@@ -299,8 +296,7 @@ fn emit_undefined_ref(
     kind: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let loc =
-        Location::file(ctx.rel_path.clone()).with_span(info.span, ctx.line_col(info.span.start));
+    let loc = ctx.location(info.span);
     diagnostics.push(
         Diagnostic::new(
             RULE_BG_UNDEFINED_REF,
@@ -348,8 +344,7 @@ fn detect_graph_cycles(
             continue;
         };
         let first = &nodes[first_weight];
-        let loc = Location::file(ctx.rel_path.clone())
-            .with_span(first.span, ctx.line_col(first.span.start));
+        let loc = ctx.location(first.span);
         let _ = idx_map;
 
         diagnostics.push(

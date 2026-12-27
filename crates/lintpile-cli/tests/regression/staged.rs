@@ -1,3 +1,4 @@
+use super::registration::{catalog, registration};
 use super::{fs, init_git, project, run, Value};
 
 #[test]
@@ -318,6 +319,37 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
     assert_eq!(cycle(&["--staged"]), full);
 }
 
+#[test]
+fn staged_snapshot_failure_names_operation_and_preserves_input() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let path = root.join("tile.py");
+    fs::write(&path, "breakpoint()\n").unwrap();
+    git(&["add", "."]);
+    fs::write(&path, "pass\n").unwrap();
+    let args = ["check", "--staged", "--format", "json"];
+    // A regular file cannot hold the temporary snapshot, even as root.
+    let output = super::command(root)
+        .env("TMPDIR", &path)
+        .env("TMP", &path)
+        .env("TEMP", &path)
+        .args(args)
+        .output()
+        .expect("run staged check with unusable temporary directory");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.stdout, b"");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("extract staged policy: create snapshot directory:"),
+        "{error}"
+    );
+    assert!(error.contains("os error"), "{error}");
+    let report = run(root, &args, 1);
+    assert!(report.contains("smells/python-breakpoint"));
+    assert_eq!(fs::read(path).unwrap(), b"pass\n");
+}
+
 fn png_findings(root: &std::path::Path) -> Vec<Value> {
     let report: Value =
         serde_json::from_str(&run(root, &["check", "--staged", "--format", "json"], 0))
@@ -365,6 +397,7 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         fs::write(&attrs, format!("*.png {policy}\n")).unwrap();
         git(&["add", "Art/.gitattributes"]);
         fs::write(&attrs, "*.png -text\n").unwrap();
+        eprintln!("staged PNG policy: {policy}");
         let findings = png_findings(root);
         assert_eq!(findings.len(), usize::from(expected.is_some()), "{policy}");
         if let Some(word) = expected {
@@ -387,21 +420,14 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         "Art/.gitattributes",
         "Art/fresh.png",
     ]);
+    eprintln!("staged PNG policy: newly staged fresh.png");
     let findings = png_findings(root);
     assert_eq!(findings.len(), 1);
     // A staged-only diagnostic must also be discoverable in the CLI registry.
-    let rules: Vec<Value> =
-        serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).unwrap();
-    let registered: Vec<_> = rules
-        .iter()
-        .filter(|r| r["id"] == findings[0]["rule_id"])
-        .collect();
-    assert_eq!(registered.len(), 1, "expected one PNG rule registration");
-    for key in ["linter", "category", "confidence"] {
-        assert_eq!(registered[0][key], findings[0][key]);
-    }
-    assert_eq!(registered[0]["default_severity"], findings[0]["severity"]);
-    assert_eq!(registered[0]["fixable"], false);
+    let rules = catalog(root);
+    let rule = registration(&rules, &findings[0]);
+    assert_eq!(rule["default_severity"], findings[0]["severity"]);
+    assert_eq!(rule["fixable"], false);
     assert!(findings[0]["message"]
         .as_str()
         .unwrap()
@@ -514,17 +540,12 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
     assert_eq!(hits[0]["location"]["path"], "one tile.ref");
     assert_eq!(hits[1]["location"]["path"], "tool");
     assert_eq!(check(), hits);
-    let rules: Vec<Value> =
-        serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).unwrap();
-    let registered: Vec<_> = rules
-        .iter()
-        .filter(|r| r["id"] == hits[0]["rule_id"])
-        .collect();
-    assert_eq!(registered.len(), 1);
-    assert_eq!(registered[0]["fixable"], false);
+    let rules = catalog(root);
     for hit in hits {
+        let rule = registration(&rules, &hit);
+        assert_eq!(rule["fixable"], false);
         assert_eq!(hit["severity"], "warning");
-        assert_eq!(hit["severity"], registered[0]["default_severity"]);
+        assert_eq!(hit["severity"], rule["default_severity"]);
         assert_eq!(hit["category"], "correctness");
         assert!(hit["fix"].is_null());
     }

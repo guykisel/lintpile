@@ -974,3 +974,6 @@ mod suppression_diff;
 
 #[path = "regression/trace.rs"]
 mod trace;
+
+#[path = "regression/registration.rs"]
+mod registration;
