@@ -1,20 +1,20 @@
 //! Expand graph dependencies without changing the selected paths for file checks.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Diagnostic, FileMetadata, Linter, LintpileConfig, OsReadOnlyFs, PathFilter, WorkspaceContext,
-    WorkspaceFileSummary,
+    Diagnostic, FileContext, FileMetadata, Linter, LintpileConfig, OsReadOnlyFs, PathFilter,
+    WorkspaceContext, WorkspaceFileSummary,
 };
 use tracing::info_span;
 
-use crate::{discover_walk_target, Engine};
+use crate::{cache::TextState, discover_walk_target, Engine};
 
 impl Engine {
-    /// Returns the number of additional, distinct over-limit graph inputs.
+    /// Return one classification per distinct graph-only source.
     pub(super) fn run_workspace_checks(
         &self,
         root: &Utf8Path,
@@ -23,8 +23,8 @@ impl Engine {
         config: &LintpileConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<usize> {
-        let mut oversized = BTreeSet::new();
+    ) -> Result<BTreeMap<Utf8PathBuf, TextState>> {
+        let mut sources = BTreeMap::new();
         let _ws_span = info_span!("lintpile::workspace").entered();
         let ws_ctx = WorkspaceContext {
             root: root.to_path_buf(),
@@ -35,7 +35,7 @@ impl Engine {
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
             let ws_diags = if let Some(deleted) = scoped_deletions {
-                scoped_graph_checks(&ws_ctx, config, linter.as_ref(), deleted, &mut oversized)?
+                scoped_graph_checks(&ws_ctx, config, linter.as_ref(), deleted, &mut sources)?
             } else {
                 linter.check_workspace(&ws_ctx, config)
             };
@@ -49,7 +49,7 @@ impl Engine {
                 }
             }
         }
-        Ok(oversized.len())
+        Ok(sources)
     }
 }
 
@@ -59,7 +59,7 @@ fn scoped_graph_checks(
     config: &LintpileConfig,
     linter: &dyn Linter,
     deleted: &[Utf8PathBuf],
-    oversized: &mut BTreeSet<Utf8PathBuf>,
+    sources: &mut BTreeMap<Utf8PathBuf, TextState>,
 ) -> Result<Vec<Diagnostic>> {
     if !ctx
         .files
@@ -88,21 +88,22 @@ fn scoped_graph_checks(
             continue;
         }
         let metadata = FileMetadata::from_path(&abs_path)?;
-        // Selected files were counted earlier. A companion can be requested
-        // by several packs but still represents one gap, even after projection.
-        if !metadata.is_symlink
-            && metadata.size > config.workspace.max_text_read_bytes
-            && linter.expects_source(&rel_path, config)
-        {
-            oversized.insert(rel_path.clone());
-        }
-        files.push(WorkspaceFileSummary {
+        let mut file = WorkspaceFileSummary {
             abs_path,
             rel_path,
             size: usize::try_from(metadata.size)?,
             metadata,
             is_binary: false,
-        });
+        };
+        // Selected files were counted earlier. Several packs can need the same companion.
+        if !file.metadata.is_symlink && linter.expects_source(&file.rel_path, config) {
+            let state = match sources.entry(file.rel_path.clone()) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => *entry.insert(companion_state(ctx, &file, config)?),
+            };
+            file.is_binary = matches!(state, TextState::Binary | TextState::OverLimit);
+        }
+        files.push(file);
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let graph = WorkspaceContext {
@@ -120,4 +121,24 @@ fn scoped_graph_checks(
                 .any(|r| selected.contains(r.location.path.as_path()))
     });
     Ok(diagnostics)
+}
+
+/// Check the declared inventory, even if a rule stops at its first bad input.
+/// Keep only the classification, not a second copy of the graph in memory.
+fn companion_state(
+    ctx: &WorkspaceContext,
+    file: &WorkspaceFileSummary,
+    config: &LintpileConfig,
+) -> Result<TextState> {
+    if file.metadata.size > config.workspace.max_text_read_bytes {
+        return Ok(TextState::OverLimit);
+    }
+    let bytes = ctx.read_source_bytes(file, config)?;
+    Ok(if FileContext::is_binary_content(&bytes) {
+        TextState::Binary
+    } else if std::str::from_utf8(&bytes).is_err() {
+        TextState::InvalidUtf8
+    } else {
+        TextState::Available
+    })
 }

@@ -26,6 +26,17 @@ use tracing::{debug, info_span};
 use crate::autofix::{FixAction, FixNotice, DEFAULT_MAX_FIX_PASSES};
 use crate::cache::TextState;
 
+impl TextState {
+    fn record(self, coverage: &mut SourceCoverage) {
+        match self {
+            Self::Available => {}
+            Self::OverLimit => coverage.over_limit += 1,
+            Self::Binary => coverage.binary += 1,
+            Self::InvalidUtf8 => coverage.invalid_utf8 += 1,
+        }
+    }
+}
+
 /// Options controlling a single lintpile execution pass.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)]
@@ -235,7 +246,7 @@ impl Engine {
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
         all_diagnostics.extend(staged_diagnostics);
-        metrics.source_coverage.over_limit += self.run_workspace_checks(
+        let companions = self.run_workspace_checks(
             root,
             ws_summaries,
             scoped.then(|| {
@@ -247,6 +258,10 @@ impl Engine {
             &linter_timings,
             &mut all_diagnostics,
         )?;
+
+        for state in companions.into_values() {
+            state.record(&mut metrics.source_coverage);
+        }
 
         apply_baseline_and_sort(
             &mut all_diagnostics,
@@ -367,18 +382,13 @@ impl Engine {
             ..SourceCoverage::default()
         };
         for out in outputs {
-            let count = match out.text_state {
-                TextState::Available => continue,
-                TextState::OverLimit => &mut coverage.over_limit,
-                TextState::Binary => &mut coverage.binary,
-                TextState::InvalidUtf8 => &mut coverage.invalid_utf8,
-            };
-            if self
-                .linters
-                .iter()
-                .any(|linter| linter.expects_source(&out.summary.rel_path, config))
+            if out.text_state != TextState::Available
+                && self
+                    .linters
+                    .iter()
+                    .any(|linter| linter.expects_source(&out.summary.rel_path, config))
             {
-                *count += 1;
+                out.text_state.record(&mut coverage);
             }
         }
         coverage
