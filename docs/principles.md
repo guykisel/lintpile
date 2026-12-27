@@ -6,6 +6,14 @@ For example, if a build script names a missing input, show the reference and the
 
 Use these principles to choose work, design features and review changes. They describe the direction of the project. For current behavior see the [architecture](architecture.md). For evidence required to claim support see the [product requirements](requirements-review.md).
 
+## Use Lintpile as a research platform
+
+A useful check can start with a problem someone needs to fix today. An investigation can start with curiosity about how a program works or an idea borrowed from another field. You don't need to propose a feature. A counterexample, a smaller test case or a result that rules out an approach can answer the [research question](research-workflow.md#start-with-a-question).
+
+For example, a line can contain both `LoadObject<UTexture>(nullptr, TEXT("/Engine/A"))` and `Log("/Game/A")`. Which path is the loader argument? The [experiment](rule-testing-strategy.md#does-the-rule-belong-in-yaml-or-rust) compares a YAML pattern with the native check. Both correctly ignore the logged path. The pattern is useful as a comparison without becoming a second built-in rule.
+
+Keep exploratory tools and their dependencies out of ordinary scans. To propose a [supported change](quality-standards.md), show what someone can catch, understand or fix more easily than before. Test that benefit on representative inputs, including cases that should stay quiet, and weigh it against false alarms, runtime and maintenance.
+
 ## Learn from prior work
 
 Before relying on a past result, [recheck it against the target revision](research-workflow.md#recheck-earlier-results). Changes to the inputs can invalidate a comparison even when the implementation is unchanged.
@@ -98,4 +106,4 @@ For agent workflows, measure time from edit to verified resolution. Count human 
 
 When a recommendation establishes a reusable practice, update these principles or the relevant contributor guide in the same change without waiting for a separate documentation request. Explain when the practice applies and why. If Lintpile can detect violations reliably, add a focused rule with positive and negative examples.
 
-Identify the user benefit, the assumptions the change depends on and a realistic case where those assumptions differ. Test the combinations that could change the result. Document unsupported cases and record lasting trade-offs in [engineering decisions](decisions.md).
+For a product change, identify the user benefit, the assumptions the change depends on and a realistic case where those assumptions differ. Test the combinations that could change the result. Document unsupported cases and record lasting trade-offs in [engineering decisions](decisions.md).
