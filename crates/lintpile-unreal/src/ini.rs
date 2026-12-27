@@ -808,6 +808,26 @@ mod profile_tests {
     }
 
     #[test]
+    fn profile_cycles_require_a_resolved_file_without_syntax_errors() {
+        let resolved = "Handheld.resolved-deviceprofiles.ini";
+        let layer = "Config/DefaultDeviceProfiles.ini";
+        let cycle = "[A DeviceProfile]\nBaseProfileName=A";
+        let broken = format!("{cycle}\n[Broken\n");
+        let syntax = ["unreal/ini-syntax-error"];
+        for (path, text, expected) in [
+            (resolved, cycle, &["unreal/device-profile-cycle"][..]),
+            (layer, cycle, &[]),
+            (resolved, broken.as_str(), &syntax),
+            (layer, broken.as_str(), &syntax),
+        ] {
+            let ctx = FileContext::from_bytes(path.into(), path.into(), text.as_bytes().to_vec());
+            let found = check_ini_file(&ctx, &UnrealLinterConfig::default());
+            let ids: Vec<_> = found.iter().map(|d| d.rule_id.as_str()).collect();
+            assert_eq!(ids, expected, "{path}: {text:?}");
+        }
+    }
+
+    #[test]
     fn effective_device_profile_cycles() {
         let path = "Handheld.resolved-deviceprofiles.ini";
         let text = "[Child DeviceProfile]\nBaseProfileName=Portable\n[Handheld DeviceProfile]\nBaseProfileName=Portable\n[Portable DeviceProfile]\nBaseProfileName=\"Handheld\"\n";
@@ -827,9 +847,5 @@ mod profile_tests {
             assert_eq!(cycles(path, &quiet).len(), 0);
         }
         assert_eq!(cycles("Config/DefaultDeviceProfiles.ini", text).len(), 0);
-        assert_eq!(
-            cycles(path, "[A DeviceProfile]\nBaseProfileName=A").len(),
-            1
-        );
     }
 }

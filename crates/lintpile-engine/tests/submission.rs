@@ -123,12 +123,21 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
     std::fs::write(root.join("metadata.json"), [0])?;
     let options = RunOptions {
         paths: vec!["selected.xml".into()],
+        record_provenance: true,
         ..Default::default()
     };
     let engine = Engine::new(vec![Box::new(Catalog), Box::new(Catalog)]);
     let result = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(result.metrics.files_scanned, 1);
     assert_eq!(result.metrics.source_coverage.binary, 1);
+    // The selected file is readable, but the graph needs shared.xml too.
+    assert!(result.provenance.is_none());
+
+    std::fs::write(root.join("shared.xml"), "<Build/>")?;
+    let restored = engine.run(&root, &cfg, &provider, &options)?;
+    assert_eq!(restored.metrics.files_scanned, 1);
+    assert!(!restored.metrics.source_coverage.incomplete());
+    assert!(restored.provenance.is_some());
     Ok(())
 }
 
