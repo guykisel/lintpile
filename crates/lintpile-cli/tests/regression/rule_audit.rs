@@ -14,6 +14,72 @@ fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn studio_walkthrough_checks_registration_fixtures_and_enforcement() {
+    const ID: &str = "studio/explicit-cook-target";
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let studio = root.join("examples/studio");
+    for file in ["lintpile.toml", "studio-rules/cook.yaml", "tests/cook.py"] {
+        let dest = studio.join(file);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(repo.join("examples/studio").join(file), dest).unwrap();
+    }
+
+    // Compare the published commands as text. Only run reviewed arguments.
+    let guide = include_str!("../../../../docs/customizing-lintpile.md");
+    let (_, section) = guide.split_once("## Run a private rule").unwrap();
+    let (_, block) = section.split_once("```powershell").unwrap();
+    let (example, _) = block.split_once("```").unwrap();
+    let invoke = |args: &[&str], code| {
+        let mut argv = vec!["--config", "examples/studio/lintpile.toml"];
+        argv.extend_from_slice(args);
+        let line = format!(
+            "mise exec -- cargo run --locked -q -p lintpile-cli -- {}",
+            argv.join(" ")
+        );
+        assert!(
+            example.lines().any(|s| s == line),
+            "missing command: {line}"
+        );
+        run(root, &argv, code)
+    };
+    let registration: Value =
+        serde_json::from_str(&invoke(&["explain", ID, "--format", "json"], 0)).unwrap();
+    assert_eq!(registration["id"], ID);
+    assert_eq!(registration["linter"], "yaml");
+    assert_eq!(registration["effective_severity"], "error");
+    assert_eq!(registration["category"], "correctness");
+    assert_eq!(registration["confidence"], "high");
+
+    let summary = invoke(&["test-rules", "tests"], 0);
+    assert!(
+        summary.starts_with("Rule tests: 1 fixture(s), 3 assertion(s),")
+            && summary.ends_with(" 0 failure(s).\n"),
+        "{summary}"
+    );
+    let report: Value =
+        serde_json::from_str(&invoke(&["check", "--no-cache", "--format", "json"], 1)).unwrap();
+    let hits = report["diagnostics"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "{report}");
+    let hit = &hits[0];
+    assert_eq!(hit["rule_id"], ID);
+    assert!(hit["fix"].is_null());
+    let loc = &hit["location"];
+    assert_eq!(
+        loc["path"].as_str().unwrap().replace('\\', "/"),
+        "tests/cook.py"
+    );
+    assert_eq!(loc["line_col"], serde_json::json!({"line": 3, "column": 5}));
+    let source = fs::read_to_string(studio.join("tests/cook.py")).unwrap();
+    let span: lintpile_core::Span = serde_json::from_value(loc["span"].clone()).unwrap();
+    assert_eq!(&source[span.start..span.end], "cook_assets()");
+    let lines: Vec<_> = source.lines().map(str::trim).collect();
+    assert!(lines.contains(&"cook_assets(target)"));
+    assert!(lines.contains(&r#"description = "cook_assets()""#));
+}
+
+#[test]
 fn explain_preserves_status_when_the_reader_disconnects() {
     let dir = project();
     let root = dir.path();
@@ -104,6 +170,50 @@ fn rule_audit_preserves_status_when_the_reader_disconnects() {
 
     fs::write(definition, "not: [valid").unwrap();
     disconnected("human", 2);
+}
+
+#[test]
+fn rule_commands_reject_orphan_companions_in_their_own_pack() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "a/sub", "b/sub"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    let quiet = "# ok: test/demo\nother()\n";
+    fs::write(root.join("a/sub/game.v2.py"), quiet).unwrap();
+    fs::write(root.join("b/game.v2.py"), quiet).unwrap();
+    fs::write(
+        root.join("b/game.fixed.debug.py"),
+        "# ruleid: test/demo\ntrace()\n",
+    )
+    .unwrap();
+    let test = ["test-rules", "a", "b"];
+    let audit = ["lint-rules", "a", "b", "--format", "json"];
+    assert!(run(root, &test, 0).contains("3 fixture(s)"));
+    run(root, &audit, 0);
+
+    for kind in ["fixed", "unchanged"] {
+        let name = format!("game.v2.{kind}.py");
+        let path = root.join("b/sub").join(&name);
+        fs::write(&path, quiet).unwrap();
+        let output = command(root).args(test).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let json = run(root, &audit, 1);
+        assert!(json.contains("rule-audit/fixture"));
+        for report in [stderr, json] {
+            let normalized = report.replace("\\\\", "/").replace('\\', "/");
+            assert!(normalized.contains(&format!("sub/{name}")), "{normalized}");
+            assert!(normalized.contains("sub/game.v2.py"), "{normalized}");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), quiet);
+        fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]

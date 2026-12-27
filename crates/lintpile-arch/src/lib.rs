@@ -71,7 +71,7 @@ fn arch_meta(
 impl Linter for ArchLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         let cfg = &config.linters.arch;
-        if cfg.enabled && self.is_workspace_manifest(path) && !ignored_assembly(path, config) {
+        if self.needs_workspace_manifest(path, config) {
             return true;
         }
         if build_trial::applies(path) {
@@ -199,7 +199,9 @@ impl Linter for ArchLinter {
     }
 
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-        config.linters.arch.enabled && self.is_workspace_manifest(path)
+        config.linters.arch.enabled
+            && self.is_workspace_manifest(path)
+            && !ignored_assembly(path, config)
     }
 
     fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {

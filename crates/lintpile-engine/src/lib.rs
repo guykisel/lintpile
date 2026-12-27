@@ -27,11 +27,19 @@ use crate::autofix::{FixAction, FixNotice, DEFAULT_MAX_FIX_PASSES};
 use crate::cache::TextState;
 
 impl TextState {
+    fn decoded(text: &str) -> Self {
+        if text.as_bytes().contains(&0) {
+            Self::Utf8WithNul
+        } else {
+            Self::Available
+        }
+    }
+
     fn record(self, coverage: &mut SourceCoverage) {
         match self {
             Self::Available => {}
             Self::OverLimit => coverage.over_limit += 1,
-            Self::Binary => coverage.binary += 1,
+            Self::Binary | Self::Utf8WithNul => coverage.binary += 1,
             Self::InvalidUtf8 => coverage.invalid_utf8 += 1,
         }
     }
@@ -336,10 +344,9 @@ impl Engine {
             TextState::OverLimit
         } else if ctx.is_binary {
             TextState::Binary
-        } else if ctx.text.is_none() {
-            TextState::InvalidUtf8
         } else {
-            TextState::Available
+            ctx.text()
+                .map_or(TextState::InvalidUtf8, TextState::decoded)
         };
         let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
@@ -388,11 +395,13 @@ impl Engine {
             ..SourceCoverage::default()
         };
         for out in outputs {
+            let path = &out.summary.rel_path;
             if out.text_state != TextState::Available
-                && self
-                    .linters
-                    .iter()
-                    .any(|linter| linter.expects_source(&out.summary.rel_path, config))
+                && self.linters.iter().any(|linter| {
+                    linter.expects_source(path, config)
+                        && (out.text_state != TextState::Utf8WithNul
+                            || linter.needs_workspace_manifest(path, config))
+                })
             {
                 out.text_state.record(&mut coverage);
             }

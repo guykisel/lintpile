@@ -205,18 +205,56 @@ fn long_dependency_paths_do_not_hide_included_python_sources() {
 }
 
 #[cfg(feature = "arch")]
+const GRAPH_LIMIT: usize = 1100;
+
+#[cfg(feature = "arch")]
 const EDGE: &str = "{\"name\":\"B\",\"references\":[\"A\"]}\n";
 
 #[cfg(feature = "arch")]
 #[test]
 fn graph_only_manifest_budget_tracks_the_selected_snapshot() {
-    graph_only_manifest(format!("{EDGE:>65}").as_bytes(), "over_limit");
+    graph_only_manifest(
+        format!("{EDGE:>width$}", width = GRAPH_LIMIT + 1).as_bytes(),
+        "over_limit",
+    );
 }
 
 #[cfg(feature = "arch")]
 #[test]
 fn graph_only_binary_manifest_tracks_the_selected_snapshot() {
     graph_only_manifest(b"#\0\n", "binary");
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn graph_only_late_nul_tracks_the_selected_snapshot() {
+    let mut bytes = format!("{EDGE:>GRAPH_LIMIT$}").into_bytes();
+    bytes[1024] = 0;
+    graph_only_manifest(&bytes, "binary");
+}
+
+#[test]
+fn late_nul_does_not_hide_file_only_findings() {
+    let dir = project();
+    let root = dir.path();
+    let text = format!("breakpoint()\n#{}\0\n", " ".repeat(1024));
+    fs::write(root.join("check.py"), text).unwrap();
+    for hits in [0, 1] {
+        let report: Value = serde_json::from_str(&run(
+            root,
+            &["check", "check.py", "--format", "json", "--shadow"],
+            0,
+        ))
+        .unwrap();
+        assert_eq!(report["metrics"]["cache_hits"], hits);
+        assert_eq!(report["metrics"]["source_coverage"]["binary"], 0);
+        assert_eq!(report["metrics"]["files_skipped_binary"], 0);
+        assert!(report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["rule_id"] == "smells/python-breakpoint"));
+    }
 }
 
 #[cfg(feature = "arch")]
@@ -231,9 +269,9 @@ fn graph_only_manifest(unavailable: &[u8], reason: &str) {
     let root = dir.path();
     let git = super::init_git(root);
     // Isolate coverage from files/utf8-encoding when B is selected directly.
-    let config = "[workspace]\nmax_text_read_bytes=64\ninclude=['*.asmdef']\n\
-                  [linters.files]\nenabled=false\n[linters.arch]\nenabled=true\n";
-    fs::write(root.join("lintpile.toml"), config).expect("enable architecture checks");
+    let config = format!("[workspace]\ncache_dir='.cache'\nmax_text_read_bytes={GRAPH_LIMIT}\ninclude=['*.asmdef']\n\
+                  [linters.files]\nenabled=false\n[linters.arch]\nenabled=true\n");
+    fs::write(root.join("lintpile.toml"), &config).expect("enable architecture checks");
     let a = root.join("A.asmdef");
     let b = root.join("B.asmdef");
     fs::write(&a, "{\"name\":\"A\"}\n").expect("write original A");
@@ -270,6 +308,10 @@ fn graph_only_manifest(unavailable: &[u8], reason: &str) {
         assert_eq!(out["findings"], serde_json::json!([]));
     };
     incomplete(report(&[], 0), 2);
+    let warm: Value =
+        serde_json::from_str(&run(root, &["check", "--format", "json"], 0)).expect("warm report");
+    assert_eq!(warm["metrics"]["cache_hits"], 2);
+    assert_eq!(warm["metrics"]["source_coverage"][reason], 1);
     incomplete(report(&["A.asmdef", "--no-cache"], 0), 1);
     incomplete(report(&["--changed"], 0), 1);
     incomplete(report(&["A.asmdef"], 0), 1);
@@ -286,7 +328,7 @@ fn graph_only_manifest(unavailable: &[u8], reason: &str) {
         fs::read(&baseline).expect("read preserved baseline"),
         b"original"
     );
-    let cycle = format!("{EDGE:>64}");
+    let cycle = format!("{EDGE:>GRAPH_LIMIT$}");
     fs::write(&b, &cycle).expect("complete cycle");
     let exact = report(&["A.asmdef", "--require-source"], 1);
     assert_eq!(exact["summary"]["status"], "violations");

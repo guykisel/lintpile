@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -85,15 +84,23 @@ fn run_suite(
             "missing rule fixture directory {test_dir}"
         );
 
-        let mut fixtures = Vec::new();
-        collect_files_recursive(test_dir.as_std_path(), &is_rule_fixture_file, &mut fixtures)?;
-        for abs_std in fixtures {
-            let Ok(abs_path) = Utf8PathBuf::from_path_buf(abs_std) else {
+        let failures_before = report.failures.len();
+        let fixtures = fixture_inventory(test_dir)?;
+        for abs_path in &fixtures {
+            if let Some(input) = companion_input(abs_path) {
+                if fixtures.binary_search(&input).is_err() || companion_input(&input).is_some() {
+                    let input = input.strip_prefix(test_dir)?;
+                    report.failures.push(RuleTestFailure {
+                        fixture: abs_path.strip_prefix(test_dir)?.to_owned(),
+                        line: None,
+                        message: format!("Missing input fixture `{input}` for companion"),
+                    });
+                }
                 continue;
-            };
+            }
             run_single_fixture(
                 test_dir,
-                &abs_path,
+                abs_path,
                 linters,
                 config,
                 &registered,
@@ -103,7 +110,9 @@ fn run_suite(
         }
 
         anyhow::ensure!(
-            cases.is_some() || report.files_tested > before,
+            cases.is_some()
+                || report.files_tested > before
+                || report.failures.len() > failures_before,
             "no rule fixtures found in {test_dir}"
         );
     }
@@ -526,13 +535,51 @@ fn companion_path(fixture: &Utf8Path, kind: &str) -> Option<Utf8PathBuf> {
     Some(parent.join(format!("{stem}.{kind}.{ext}")))
 }
 
-fn is_rule_fixture_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    !(lintpile_core::rule_sources::is_yaml(path)
-        || name.contains(".fixed.")
-        || name.contains(".unchanged."))
+// The walker sorts paths and propagates traversal errors. Never infer missing
+// inputs from a partial listing.
+fn fixture_inventory(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+    let mut files = Vec::new();
+    collect_files_recursive(
+        dir.as_std_path(),
+        &|p| !lintpile_core::rule_sources::is_yaml(p),
+        &mut files,
+    )?;
+    files
+        .into_iter()
+        .map(|path| {
+            Utf8PathBuf::from_path_buf(path)
+                .map_err(|_| anyhow::anyhow!("Non-UTF-8 rule fixture path in {dir}"))
+        })
+        .collect()
+}
+
+fn companion_input(path: &Utf8Path) -> Option<Utf8PathBuf> {
+    let (stem, marker) = path.file_stem()?.rsplit_once('.')?;
+    if stem.is_empty() || !matches!(marker, "fixed" | "unchanged") {
+        return None;
+    }
+    Some(path.with_file_name(format!("{stem}.{}", path.extension()?)))
+}
+
+#[test]
+fn orphan_only_pack_reports_the_companion_but_unreadable_input_aborts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(dir.path()).unwrap();
+    let check = || run_inline_rule_tests(root, &[], &LintpileConfig::default());
+    fs::write(root.join("case.unchanged.py"), "pass").unwrap();
+    let report = check().unwrap();
+    assert_eq!(report.files_tested, 0);
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].fixture, "case.unchanged.py");
+    fs::write(root.join("case.py"), [0xff]).unwrap();
+    assert!(check().unwrap_err().to_string().contains("not valid UTF-8"));
+    fs::write(root.join("case.py"), "pass").unwrap();
+    assert!(check().unwrap().passed());
+    fs::write(root.join("case.unchanged.fixed.py"), "pass").unwrap();
+    assert_eq!(
+        check().unwrap().failures[0].fixture,
+        "case.unchanged.fixed.py"
+    );
 }
 
 #[test]
