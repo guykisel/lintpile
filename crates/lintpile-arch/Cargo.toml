@@ -16,6 +16,11 @@ name = "lintpile-arch"
 path = "src/main.rs"
 required-features = ["standalone"]
 
+# Exercise the inventory's own tests in cargo test --workspace.
+[[example]]
+name = "test_inventory"
+test = true
+
 [dependencies]
 camino.workspace = true
 globset.workspace = true

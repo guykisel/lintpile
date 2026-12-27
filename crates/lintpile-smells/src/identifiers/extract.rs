@@ -4,7 +4,7 @@ use camino::Utf8Path;
 use lintpile_core::{config::IdentifierField, Span};
 
 use crate::{
-    literal_ids::{first_argument, matches_api, script_language, FirstArgument},
+    literal_ids::{script_language, FirstArgument, ScriptCall},
     node_has_error,
     schema_paths::object,
 };
@@ -87,17 +87,13 @@ pub(super) fn calls(text: &str, path: &str, function: &str) -> Option<Values> {
         .children()
         .filter(|n| n.kind() == "expression_statement")
     {
-        let Some(call) = statement.child(0) else {
+        let Some(call) = statement.child(0).and_then(ScriptCall::from_node) else {
             continue;
         };
-        if !matches!(call.kind().as_ref(), "call" | "call_expression")
-            || !call
-                .field("function")
-                .is_some_and(|f| matches_api(&f, function))
-        {
+        if !call.matches_api(function) {
             continue;
         }
-        if let FirstArgument::Plain { token, content } = first_argument(&call) {
+        if let FirstArgument::Plain { token, content } = call.first_argument() {
             values.push((text[content.start..content.end].to_owned(), token));
         }
     }

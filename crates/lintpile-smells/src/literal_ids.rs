@@ -15,32 +15,6 @@ pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
         })
 }
 
-// Walk the parsed chain, not the source spelling: whitespace and comments
-// are immaterial, but calls, subscripts and extra qualifiers are not.
-pub(super) fn matches_api(function: &Node<'_, StrDoc<SupportLang>>, api: &str) -> bool {
-    let mut node = function.clone();
-    let mut path = api;
-    while let Some((prefix, name)) = path.rsplit_once('.') {
-        let field = match node.kind().as_ref() {
-            "member_expression" => "property",
-            "attribute" => "attribute",
-            _ => return false,
-        };
-        if node
-            .field(field)
-            .is_none_or(|property| property.text() != name)
-        {
-            return false;
-        }
-        let Some(object) = node.field("object") else {
-            return false;
-        };
-        node = object;
-        path = prefix;
-    }
-    matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
-}
-
 /// Return all nearby spellings, independent of the evidence stored for each key.
 pub(super) fn candidates<'a, R, W>(
     reads: &'a BTreeMap<String, R>,
@@ -72,22 +46,65 @@ pub(super) enum FirstArgument {
     Plain { token: Span, content: Span },
 }
 
-/// Inspect a Python or JavaScript call without searching later arguments or
-/// decoding escapes. Callers own syntax recovery, scope and API selection.
-pub(super) fn first_argument(call: &Node<'_, StrDoc<SupportLang>>) -> FirstArgument {
-    let Some(arg) = call.field("arguments").and_then(|args| {
-        args.children()
-            .find(|n| n.is_named() && n.kind() != "comment")
-    }) else {
-        return FirstArgument::Absent;
-    };
-    if arg.kind() != "string" || !literal(&arg.text()) {
-        return FirstArgument::Other;
+/// Borrow one Python or JavaScript call and its own callee. The caller
+/// chooses the traversal and handles syntax errors in the surrounding file.
+pub(super) struct ScriptCall<'tree> {
+    call: Node<'tree, StrDoc<SupportLang>>,
+    function: Node<'tree, StrDoc<SupportLang>>,
+}
+
+impl<'tree> ScriptCall<'tree> {
+    #[inline]
+    pub(super) fn from_node(call: Node<'tree, StrDoc<SupportLang>>) -> Option<Self> {
+        if !matches!(call.kind().as_ref(), "call" | "call_expression") {
+            return None;
+        }
+        let function = call.field("function")?;
+        Some(Self { call, function })
     }
-    let range = arg.range();
-    FirstArgument::Plain {
-        token: Span::new(range.start, range.end),
-        content: Span::new(range.start + 1, range.end - 1),
+
+    // Walk the parsed chain, not the source spelling: whitespace and comments
+    // are immaterial, but calls, subscripts and extra qualifiers are not.
+    pub(super) fn matches_api(&self, api: &str) -> bool {
+        let mut node = self.function.clone();
+        let mut path = api;
+        while let Some((prefix, name)) = path.rsplit_once('.') {
+            let field = match node.kind().as_ref() {
+                "member_expression" => "property",
+                "attribute" => "attribute",
+                _ => return false,
+            };
+            if node
+                .field(field)
+                .is_none_or(|property| property.text() != name)
+            {
+                return false;
+            }
+            let Some(object) = node.field("object") else {
+                return false;
+            };
+            node = object;
+            path = prefix;
+        }
+        matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
+    }
+
+    /// Never search later arguments or decode escapes.
+    pub(super) fn first_argument(&self) -> FirstArgument {
+        let Some(arg) = self.call.field("arguments").and_then(|args| {
+            args.children()
+                .find(|n| n.is_named() && n.kind() != "comment")
+        }) else {
+            return FirstArgument::Absent;
+        };
+        if arg.kind() != "string" || !literal(&arg.text()) {
+            return FirstArgument::Other;
+        }
+        let range = arg.range();
+        FirstArgument::Plain {
+            token: Span::new(range.start, range.end),
+            content: Span::new(range.start + 1, range.end - 1),
+        }
     }
 }
 
@@ -175,6 +192,28 @@ mod tests {
     }
 
     #[test]
+    fn script_calls_keep_callees_paired_with_their_own_arguments() {
+        for lang in [SupportLang::Python, SupportLang::JavaScript] {
+            let text = "pad.press\npad.press(other.press('jump'))\npad['press']('dash')\n";
+            let tree = lang.ast_grep(text);
+            let root = tree.root();
+            assert!(!crate::node_has_error(&root));
+            let calls: Vec<_> = root.dfs().filter_map(ScriptCall::from_node).collect();
+            assert_eq!(calls.len(), 3);
+            assert!(calls[0].matches_api("pad.press"));
+            assert!(!calls[0].matches_api("press"));
+            assert_eq!(calls[0].first_argument(), FirstArgument::Other);
+            assert!(!calls[1].matches_api("pad.press"));
+            assert!(calls[1].matches_api("other.press"));
+            let FirstArgument::Plain { content, .. } = calls[1].first_argument() else {
+                panic!("expected a literal on the inner call");
+            };
+            assert_eq!(&text[content.start..content.end], "jump");
+            assert!(!calls[2].matches_api("pad.press"));
+        }
+    }
+
+    #[test]
     fn first_argument_keeps_token_and_content_byte_ranges() {
         use FirstArgument::{Absent, Other, Plain};
 
@@ -201,11 +240,8 @@ mod tests {
                 let tree = lang.ast_grep(&source);
                 let root = tree.root();
                 assert!(!crate::node_has_error(&root), "{source}");
-                let call = root
-                    .dfs()
-                    .find(|n| matches!(n.kind().as_ref(), "call" | "call_expression"))
-                    .unwrap();
-                assert_eq!(first_argument(&call), expected, "{source}");
+                let call = root.dfs().find_map(ScriptCall::from_node).unwrap();
+                assert_eq!(call.first_argument(), expected, "{source}");
             }
         }
     }
