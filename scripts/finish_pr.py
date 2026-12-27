@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import re
 import subprocess
+import time
 
 REPO = "guykisel/lintpile"
 JOBS = {"dependencies", "check-and-test (ubuntu-latest)", "check-and-test (windows-latest)"}
@@ -15,6 +17,7 @@ query($number: Int!) {
   viewer { login }
   repository(owner: "guykisel", name: "lintpile") {
     pullRequest(number: $number) {
+      headRefOid baseRefOid stack { number baseRefName } stackEntry { position stack { number } }
       reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }
     }
   }
@@ -23,7 +26,7 @@ query($number: Int!) {
 
 
 def read(*args):
-    return subprocess.check_output(args, encoding="utf-8").strip()
+    return subprocess.check_output(args, encoding="utf-8", timeout=30).strip()
 
 
 def require(condition, reason):
@@ -71,7 +74,26 @@ def verify(pr, viewer, threads, branch, head, base):
     )
 
 
-def preflight(number, head, base):
+def verify_stack(pull, expected, head, base):
+    stack, entry = pull["stack"], pull["stackEntry"]
+    if expected is None:
+        require(
+            stack is None and entry is None, "Native stack: review bottom PR with --stack NUMBER"
+        )
+        return
+    require(
+        expected > 0
+        and stack == {"number": expected, "baseRefName": "main"}
+        and entry == {"position": 1, "stack": {"number": expected}},
+        "Expected the bottom PR of the reviewed stack on main",
+    )
+    require(
+        pull["headRefOid"] == head and pull["baseRefOid"] == base,
+        "Stack head or base changed. Recheck the diff and CI",
+    )
+
+
+def preflight(number, head, base, stack=None):
     require(not read("git", "status", "--porcelain"), "Dirty worktree")
     require(read("git", "rev-parse", "HEAD") == head, "Expected the full reviewed HEAD")
     branch = read("git", "branch", "--show-current")
@@ -83,21 +105,15 @@ def preflight(number, head, base):
     data = json.loads(
         read("gh", "api", "graphql", "-f", "query=" + REVIEWS, "-F", "number=" + number)
     )["data"]
-    threads = data["repository"]["pullRequest"]["reviewThreads"]
+    pull = data["repository"]["pullRequest"]
+    verify_stack(pull, stack, head, base)
+    threads = pull["reviewThreads"]
     pr = json.loads(read("gh", "pr", "view", number, "--repo", REPO, "--json", FIELDS))
     verify(pr, data["viewer"]["login"], threads, branch, head, base)
     return pr
 
 
-def finish(number, head, base, merge):
-    pr = preflight(number, head, base)
-    if not merge:
-        print(f"Preflight passed for #{number} at {head}")
-        return
-    if pr["isDraft"]:
-        subprocess.run(["gh", "pr", "ready", number, "--repo", REPO], check=True)
-        pr = preflight(number, head, base)
-    require(not pr["isDraft"], "Still a draft")
+def merge_single(number, head, pr):
     subprocess.run(
         [
             "gh",
@@ -116,10 +132,80 @@ def finish(number, head, base, merge):
         ],
         check=True,
     )
+
+
+def merge_bottom(number, head):
+    # The native stack API merges the requested PR AND all open layers below it.
+    # Never retry PUT: a timeout can leave a live merge on GitHub.
+    path = f"repos/{REPO}/pulls/{number}/merge-async"
+    api = ("gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10")
+    result = json.loads(
+        read(
+            *api,
+            "--method",
+            "PUT",
+            path,
+            "-f",
+            f"sha={head}",
+            "-f",
+            "merge_method=squash",
+            "-f",
+            "merge_action=default",
+        )
+    )
+    request = None
+    for _ in range(10):
+        if result["status"] != "pending":
+            break
+        details = result["details"]
+        uid = details["uuid"]
+        require(
+            re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uid)
+            and (request is None or request == uid)
+            and details["expected_head_sha"] == head
+            and details["merge_method"] == "squash"
+            and details["merge_action"] in ("default", "direct_merge"),
+            "Unexpected pending merge. Inspect GitHub before retrying",
+        )
+        request = uid
+        time.sleep(2)
+        result = json.loads(read(*api, f"{path}/{uid}"))
+    require(result["status"] == "merged", "Stack merge unconfirmed. Inspect GitHub before retrying")
+    sha = result["details"]["sha"]
+    require(re.fullmatch("[0-9a-f]{40}", sha), "Missing merge SHA")
+    return sha
+
+
+def confirm_squash(sha, head, base):
+    commit = json.loads(read("gh", "api", f"repos/{REPO}/git/commits/{sha}"))
+    require(
+        commit["sha"] == sha
+        and [p["sha"] for p in commit["parents"]] == [base]
+        and commit["tree"]["sha"] == read("git", "rev-parse", f"{head}^{{tree}}"),
+        "Unexpected squash parent or tree. Inspect GitHub",
+    )
+
+
+def finish(number, head, base, merge, stack=None):
+    pr = preflight(number, head, base, stack)
+    if not merge:
+        print(f"Preflight passed for #{number} at {head}")
+        return
+    if pr["isDraft"]:
+        subprocess.run(["gh", "pr", "ready", number, "--repo", REPO], check=True)
+        pr = preflight(number, head, base, stack)
+    require(not pr["isDraft"], "Still a draft")
+    if stack is not None:
+        sha = merge_bottom(number, head)
+    else:
+        merge_single(number, head, pr)
     result = json.loads(
         read("gh", "pr", "view", number, "--repo", REPO, "--json", "state,mergeCommit")
     )
     require(result["state"] == "MERGED", "Merge unconfirmed. Check GitHub")
+    if stack is not None:
+        require(result["mergeCommit"]["oid"] == sha, "Stack merge SHA mismatch")
+        confirm_squash(sha, head, base)
     print("Merged", result["mergeCommit"]["oid"])
 
 
@@ -131,5 +217,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--merge", action="store_true", help="Mark ready and squash-merge after checks"
     )
+    parser.add_argument("--stack", type=int, help="Expected native stack number (bottom PR only)")
     args = parser.parse_args()
-    finish(str(args.number), args.head, args.base, args.merge)
+    finish(str(args.number), args.head, args.base, args.merge, args.stack)
