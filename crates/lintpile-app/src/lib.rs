@@ -141,6 +141,9 @@ enum Commands {
     },
     /// Audit effective YAML rules and their inline fixture coverage.
     LintRules {
+        /// Challenge YAML exclusions against inline assertions (extra rule compilations).
+        #[arg(long)]
+        exclusions: bool,
         #[arg(default_value = "rules")]
         dirs: Vec<Utf8PathBuf>,
         #[arg(short, long, default_value = "human")]
@@ -416,11 +419,19 @@ where
         }
         Commands::TraceSummary { trace_file, format } => cmd_trace_summary(&trace_file, format),
         Commands::TestRules { dirs } => cmd_test_rules(&cwd, cfg_arg, &dirs, build_linters),
-        Commands::LintRules { dirs, format } => {
+        Commands::LintRules {
+            dirs,
+            format,
+            exclusions,
+        } => {
             let (cfg, root) = load_config_and_root(&cwd, cfg_arg)?;
             let linters = build_linters(&root, &cfg)?;
             let dirs = fixture_dirs(&root, &dirs);
-            let report = lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?;
+            let report = if exclusions {
+                lintpile_engine::rule_tests::audit_with_exclusions(&dirs, &linters, &cfg)?
+            } else {
+                lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?
+            };
             write_rule_report("rule audit", |out| {
                 match format {
                     SimpleFormat::Json => {
