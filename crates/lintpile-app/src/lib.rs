@@ -582,35 +582,38 @@ where
         .flat_map(|linter| linter.audit_rules(&[]))
         .find(|audit| audit.id == rule.id)
         .map_or_default(|audit| audit.origins);
-    match format {
-        SimpleFormat::Json => {
-            let mut report = serde_json::to_value(rule)?;
-            report["effective_severity"] = effective.into();
-            report["origins"] = serde_json::json!(origins);
-            println!("{}", serde_json::to_string_pretty(&report)?);
-        }
-        SimpleFormat::Human => {
-            println!("Rule:        {}", rule.id);
-            println!("Effective:   {effective}");
-            if let Some((winner, earlier)) = origins.split_last() {
-                println!("Source:      {winner}");
-                for origin in earlier {
-                    println!("Replaces:    {origin}");
+    write_rule_report("rule explanation", |out| {
+        match format {
+            SimpleFormat::Json => {
+                let mut report = serde_json::to_value(rule)?;
+                report["effective_severity"] = effective.into();
+                report["origins"] = serde_json::json!(origins);
+                writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+            }
+            SimpleFormat::Human => {
+                writeln!(out, "Rule:        {}", rule.id)?;
+                writeln!(out, "Effective:   {effective}")?;
+                if let Some((winner, earlier)) = origins.split_last() {
+                    writeln!(out, "Source:      {winner}")?;
+                    for origin in earlier {
+                        writeln!(out, "Replaces:    {origin}")?;
+                    }
+                }
+                writeln!(out, "Name:        {}", rule.name)?;
+                writeln!(out, "Linter:      {}", rule.linter)?;
+                writeln!(out, "Category:    {}", rule.category.as_str())?;
+                writeln!(out, "Confidence:  {}", rule.confidence.as_str())?;
+                writeln!(out, "Severity:    {}", rule.default_severity.as_str())?;
+                writeln!(out, "Fixable:     {}", rule.fixable)?;
+                writeln!(out, "Tags:        {}", rule.tags.join(", "))?;
+                writeln!(out, "Description: {}", rule.description)?;
+                if let Some(url) = &rule.docs_url {
+                    writeln!(out, "Docs:        {url}")?;
                 }
             }
-            println!("Name:        {}", rule.name);
-            println!("Linter:      {}", rule.linter);
-            println!("Category:    {}", rule.category.as_str());
-            println!("Confidence:  {}", rule.confidence.as_str());
-            println!("Severity:    {}", rule.default_severity.as_str());
-            println!("Fixable:     {}", rule.fixable);
-            println!("Tags:        {}", rule.tags.join(", "));
-            println!("Description: {}", rule.description);
-            if let Some(url) = &rule.docs_url {
-                println!("Docs:        {url}");
-            }
         }
-    }
+        Ok(())
+    })?;
     Ok(ExitCode::SUCCESS)
 }
 
