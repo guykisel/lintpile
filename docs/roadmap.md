@@ -8,25 +8,32 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 
 ## Which change to pick next
 
-Keep write safety and incomplete results first: [wrong-file selection](https://github.com/guykisel/lintpile/issues/681), [competing writes](https://github.com/guykisel/lintpile/issues/99), [interruption](https://github.com/guykisel/lintpile/issues/177), [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73).
-Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld. For independent work, prioritize obstacles that recur across rule changes:
+Keep write safety and incomplete results first: [competing writes](https://github.com/guykisel/lintpile/issues/99), [interruption](https://github.com/guykisel/lintpile/issues/177), [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73).
+Preserve the [explicit path fix](https://github.com/guykisel/lintpile/pull/776) when changing input selection. Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
 
-1. [Check the current build](development.md#check-the-rule-you-just-edited). Measure [time to the first correct finding](https://github.com/guykisel/lintpile/issues/578) separately from full verification, review and integration. Pair a project rule with a game fixture. Investigate [Windows commit retries](https://github.com/guykisel/lintpile/issues/690) before optimizing the scanner.
-2. Keep [rule packs independent](https://github.com/guykisel/lintpile/issues/583). Look for [changes that require unrelated edits](https://github.com/guykisel/lintpile/issues/452) before adding a shared registry. Check that each pack still works alone and that combined findings agree. Keep local test registration unless [repeated insertion conflicts](https://github.com/guykisel/lintpile/issues/732) justify a change. Verify [test inventory](https://github.com/guykisel/lintpile/issues/266) before and after.
-3. Challenge tests with [alternative deletion](https://github.com/guykisel/lintpile/issues/470) and the [bounded BuildGraph comparison](https://github.com/guykisel/lintpile/pull/740). Resolve unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs before expanding their claims.
+## Make the next rule easier to verify
+
+Start with a mistake Lintpile can catch in its own code. For example, [splitting expression text](rule-audit.md#does-the-rule-reparse-an-expression-it-already-has) can mistake a quoted `===` for an operator. Replay the failure and a lookalike that should stay quiet. Then check a [sibling rule](rule-validation.md#finding-valuable-sibling-rules) that didn't supply the original example.
+
+1. **Check that the test still runs.** [Seven new assertions](https://github.com/guykisel/lintpile/pull/764) protect [rule exclusions](https://github.com/guykisel/lintpile/issues/760). Next, [detect expected outputs left behind by a rename](https://github.com/guykisel/lintpile/issues/769). A passing suite can lose a preservation check without losing an inline assertion.
+2. **Check what the test can catch.** [Separate the C++ assertion examples](https://github.com/guykisel/lintpile/issues/770#issuecomment-8114548993) so an `EXPECT_EQ` call can't supply the file-wide trigger for `CHECK`. Remove one trigger or [alternative](https://github.com/guykisel/lintpile/issues/470) at a time. Before expanding the [rule audit](rule-audit.md#reading-branch-warnings), show which test fails when the rule misses a call.
+3. **Check where the rule runs.** Pair [native registration checks](https://github.com/guykisel/lintpile/pull/758) with [path tests](https://github.com/guykisel/lintpile/pull/766). The [extracted INI reader](https://github.com/guykisel/lintpile/issues/761) and the architecture pack both forbid direct filesystem reads. Only the pack should trigger the warning about scanning syntax line by line. When moving code, check each policy against the new path and an allowed neighbor. Compare rule IDs and locations, not just totals.
+4. **Share evidence before sharing decisions.** Keep [packs independent](https://github.com/guykisel/lintpile/issues/583). Try the [existing operations](architecture.md#capability-inventory) in one pack first. For example, [Git LFS validation](https://github.com/guykisel/lintpile/issues/356#issuecomment-8112785910) needs the effective filter before the PNG check reduces attributes to a text conversion decision. Keep extra reads local to the consumer that needs them. Check that each pack works alone and that combined findings agree.
+
+**Measure the next change.** [Check the current build](development.md#check-the-rule-you-just-edited) on a project rule and a game fixture. Compare [time to the first correct finding](https://github.com/guykisel/lintpile/issues/578) separately from full verification, review and integration. Record [edits outside the owning pack](https://github.com/guykisel/lintpile/issues/452) and repeated reads. Reject lost coverage. Keep the simpler implementation if sharing saves no work.
 
 ## Delivering changes together
 
-Use [one owner for the combined outcome](concurrent-changes.md), not one large PR.
-[Compare independent fixtures with solo work](https://github.com/guykisel/lintpile/issues/744)
-on a cross-engine change. Check the [whole dependency change](architecture-checks.md#checking-a-stack-of-assembly-changes)
-and [reviewed head and base](development.md#finishing-one-reviewed-pull-request)
-after restacking. Verify [issue effects](https://github.com/guykisel/lintpile/issues/738) separately.
+Check the proposed project state first. Keep snapshot selection separate from rule logic so the same check can run on a working tree, staged files or a combined candidate. Report missing inputs rather than treating them as a clean result. Leave merge decisions to the integration workflow.
 
-For faster integration, start with [Windows CI measurements](https://github.com/guykisel/lintpile/issues/743).
-Windows finished last in 12 sampled PR runs. Test line tables before adding
-a cache or changing job boundaries. Compare complete hosted jobs, including
-startup and cleanup, and keep the same diagnostics, targets and test coverage.
+- **Test the whole candidate.** Three [Unity assembly changes](architecture-checks.md#checking-a-stack-of-assembly-changes) can form a cycle even when every pair passes. Try a [camera example](https://github.com/guykisel/lintpile/issues/771): start with clip planes at 0.3 and 1000. One edit moves the near plane to 50, another brings the far plane to 10. Flag the reversed interval, but accept 2 and 10.
+- **Use history to explain a failure.** In a [fixture experiment](https://github.com/guykisel/lintpile/issues/772#issuecomment-8114549594), each edit kept one positive `ASSERT_EQ` example. Together they removed both. All 289 assertions still passed, even after deliberately disabling recognition of `ASSERT_EQ`. Compare the base, each change and the combined result only if that catches a missed problem or gives useful feedback earlier than checking the candidate alone. A disappearing warning can be an intended fix.
+
+Keep [one owner for the combined outcome](concurrent-changes.md). [Compare independent fixtures with solo work](https://github.com/guykisel/lintpile/issues/744) on a cross-engine change. After restacking, recheck the [reviewed head and base](development.md#finishing-one-reviewed-pull-request), the cumulative change and [issue effects](https://github.com/guykisel/lintpile/issues/738). Measure rework and time to verified integration before changing queue policy.
+
+Keep local test registration unless [repeated conflicts](https://github.com/guykisel/lintpile/issues/732) justify a change. Verify [test inventory](https://github.com/guykisel/lintpile/issues/266) before and after. Distinguish [commit retries](https://github.com/guykisel/lintpile/issues/690) from scanner cost.
+
+The [Windows CI trial](https://github.com/guykisel/lintpile/issues/743) now uses [line tables](https://github.com/guykisel/lintpile/pull/746). The [staged Git retry](https://github.com/guykisel/lintpile/issues/759) passed on the same commit. Exclude that retry from timing comparisons. Compare complete jobs with the same diagnostics, targets and test coverage before claiming a speedup.
 [Feature differences](https://github.com/guykisel/lintpile/issues/281) alone
 don't show that a dependency was rebuilt.
 
@@ -68,7 +75,7 @@ Use the [upstream fix replay pilot](upstream-replay.md) to distinguish missed ch
 - [ ] Compare declared and resolved Cargo graphs per feature set. Evaluate identifier similarity on labeled fixes before extending it across files.
 - [ ] Expand [CLI regressions](../crates/lintpile-cli/tests/regression.rs) to cover stable agent fields, SARIF consumer compatibility, non-ASCII columns and errors during discovery.
 - [ ] Keep bounded arbitrary inputs for binary parsers alongside structured package cases. Add configuration parser cases and retain minimized failures.
-- [ ] Measure each nightly proof and mutation run before setting budgets. Separate [unfinished symbolic unwinding](quality-standards.md#investigating-a-slow-proof) from solver time. Keep unwind checks enabled. Record which seeded mutations escaped and whether the failing assertion identifies the intended rule.
+- [ ] Keep the [bounded BuildGraph comparison](https://github.com/guykisel/lintpile/pull/740) separate from unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs. Measure each nightly proof and mutation run before setting budgets. Separate [unfinished symbolic unwinding](quality-standards.md#investigating-a-slow-proof) from solver time. Keep unwind checks enabled. Record which seeded mutations escaped and whether the failing assertion identifies the intended rule.
 - [ ] Compare a maintained YAML parser with the current loader across scalar, tag, alias and multi-document cases. Adopt it only after diagnostics and fixtures agree.
 
 Exit when clean Windows and Linux checkouts pass the [quality gates](quality-standards.md) and every behavior change has a regression case. Record native macOS results before claiming macOS host support. Test destination path policies independently of the host.
