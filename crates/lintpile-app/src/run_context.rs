@@ -98,6 +98,7 @@ where
         }
     }
     let (cfg, root) = load_config_and_root(cwd, options)?;
+    let root = scope.project_root(cwd, root)?;
     let vcs_setting = scope.vcs.map_or(cfg.workspace.vcs, Into::into);
     let vcs = detect_provider(&root, vcs_setting)?;
     let load = || build_linters(&root, &cfg);
@@ -117,7 +118,67 @@ where
     })
 }
 
+// Only collapse leading dot components against the known working directory.
+// Resolving `link/..` lexically or canonicalizing a final symlink could select
+// a different file. Leave inspection of the target itself to the engine.
+fn from_invocation_dir(mut cwd: &Utf8Path, path: &Utf8Path) -> Result<Utf8PathBuf> {
+    if path.is_absolute() {
+        return Ok(path.to_owned());
+    }
+    let mut rest = path.strip_prefix(".").unwrap_or(path);
+    while let Ok(tail) = rest.strip_prefix("..") {
+        cwd = cwd.parent().unwrap_or(cwd);
+        rest = tail;
+    }
+    // Windows rooted and drive-relative paths can replace the join base.
+    if rest.has_root()
+        || matches!(
+            rest.components().next(),
+            Some(camino::Utf8Component::Prefix(_))
+        )
+    {
+        bail!("expected an absolute or working-directory-relative path: {path}");
+    }
+    if rest.as_str().is_empty() {
+        return Ok(cwd.to_owned());
+    }
+    Ok(cwd.join(rest))
+}
+
+#[cfg(windows)]
+#[test]
+fn refuse_partially_qualified_windows_targets() {
+    let cwd = Utf8Path::new(r"C:\project\sub");
+    for path in [r"C:example.py", r"\example.py", r".\D:example.py"] {
+        assert!(from_invocation_dir(cwd, Utf8Path::new(path)).is_err());
+    }
+}
+
 impl SharedScopeArgs {
+    fn project_root(&self, cwd: &Utf8Path, root: Utf8PathBuf) -> Result<Utf8PathBuf> {
+        // With --config ../lintpile.toml the loader retains cwd/.. as the root.
+        // Use the same spelling as explicit targets so engine filters and reports
+        // still see project-relative paths.
+        if !self.paths.is_empty()
+            && self.change_scope(None).is_none()
+            && let Ok(relative) = root.strip_prefix(cwd)
+            && relative.starts_with("..")
+        {
+            return from_invocation_dir(cwd, relative);
+        }
+        Ok(root)
+    }
+
+    pub(super) fn invocation_paths(self, cwd: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+        if self.change_scope(None).is_some() {
+            return Ok(self.paths);
+        }
+        self.paths
+            .iter()
+            .map(|path| from_invocation_dir(cwd, path))
+            .collect()
+    }
+
     pub(super) fn change_scope(&self, changelist: Option<String>) -> Option<ChangeScope> {
         if let Some(cl) = changelist {
             Some(ChangeScope::PendingChangelist(cl))
