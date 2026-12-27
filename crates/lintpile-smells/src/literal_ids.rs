@@ -54,6 +54,7 @@ pub(super) struct ScriptCall<'tree> {
 }
 
 impl<'tree> ScriptCall<'tree> {
+    #[inline]
     pub(super) fn from_node(call: Node<'tree, StrDoc<SupportLang>>) -> Option<Self> {
         if !matches!(call.kind().as_ref(), "call" | "call_expression") {
             return None;
