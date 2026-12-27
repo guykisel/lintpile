@@ -262,6 +262,11 @@ fn human_check_explains_advisory_errors_without_changing_enforcement() {
     );
 
     fs::write(&script, "import pdb\npdb.set_trace()\n").unwrap();
+    fs::write(&config, "").unwrap();
+    let warning = check(&["--fail-on", "warning"], 0, "pass");
+    assert!(warning.contains("1 warning(s)"), "{warning}");
+    assert!(!warning.contains("Advisory errors"), "{warning}");
+
     fs::write(
         &config,
         "[policy]\nfail_on_categories = []\nmin_fail_confidence = 'medium'\n",
