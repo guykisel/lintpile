@@ -107,6 +107,50 @@ fn rule_audit_preserves_status_when_the_reader_disconnects() {
 }
 
 #[test]
+fn rule_commands_reject_orphan_companions_in_their_own_pack() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "a/sub", "b/sub"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    let quiet = "# ok: test/demo\nother()\n";
+    fs::write(root.join("a/sub/game.v2.py"), quiet).unwrap();
+    fs::write(root.join("b/game.v2.py"), quiet).unwrap();
+    fs::write(
+        root.join("b/game.fixed.debug.py"),
+        "# ruleid: test/demo\ntrace()\n",
+    )
+    .unwrap();
+    let test = ["test-rules", "a", "b"];
+    let audit = ["lint-rules", "a", "b", "--format", "json"];
+    assert!(run(root, &test, 0).contains("3 fixture(s)"));
+    run(root, &audit, 0);
+
+    for kind in ["fixed", "unchanged"] {
+        let name = format!("game.v2.{kind}.py");
+        let path = root.join("b/sub").join(&name);
+        fs::write(&path, quiet).unwrap();
+        let output = command(root).args(test).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let json = run(root, &audit, 1);
+        assert!(json.contains("rule-audit/fixture"));
+        for report in [stderr, json] {
+            let normalized = report.replace("\\\\", "/").replace('\\', "/");
+            assert!(normalized.contains(&format!("sub/{name}")), "{normalized}");
+            assert!(normalized.contains("sub/game.v2.py"), "{normalized}");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), quiet);
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn rule_commands_combine_controls_across_pack_roots() {
     let dir = project();
     let root = dir.path();
