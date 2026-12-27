@@ -1,9 +1,7 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{
-    candidates, first_argument, matches_api, script_language, valid_name, FirstArgument,
-};
+use crate::literal_ids::{candidates, script_language, valid_name, FirstArgument, ScriptCall};
 use anyhow::{ensure, Result};
 use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -140,18 +138,15 @@ impl Facts {
             if node.is_error() || node.is_missing() {
                 return false;
             }
-            if !matches!(node.kind().as_ref(), "call" | "call_expression") {
-                continue;
-            }
-            let Some(function) = node.field("function") else {
+            let Some(call) = ScriptCall::from_node(node) else {
                 continue;
             };
-            let writer = spec.writers.iter().any(|w| matches_api(&function, w));
-            let reader = spec.readers.iter().any(|r| matches_api(&function, r));
+            let writer = spec.writers.iter().any(|w| call.matches_api(w));
+            let reader = spec.readers.iter().any(|r| call.matches_api(r));
             if !writer && !reader {
                 continue;
             }
-            let FirstArgument::Plain { content: span, .. } = first_argument(&node) else {
+            let FirstArgument::Plain { content: span, .. } = call.first_argument() else {
                 if writer {
                     return false;
                 }
