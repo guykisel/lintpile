@@ -453,6 +453,67 @@ fn exclusion_probes_distinguish_assertions_from_changed_matches() {
 }
 
 #[test]
+fn exclusion_protection_maps_each_deletion_to_all_failing_controls() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml]\nuse_builtins = false\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/demo.yaml"),
+        "id: test/demo
+language: Python
+severity: warning
+message: demo
+rule:
+  pattern: trace($X)
+  not:
+    any:
+      - pattern: trace(0)
+      - pattern: trace(1)
+",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/a.py"),
+        "# ok: test/demo\ntrace(0)\n# ok: test/demo\ntrace(1)\ntrace(0)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/b.py"),
+        "# ok: test/demo\ntrace(0)\n# lintpile-exact: test/demo 0..8\ntrace(2)\ntrace(0)\n",
+    )
+    .unwrap();
+    let output = run(root, &["lint-rules", "--exclusions", "--format", "json"], 0);
+    let audit: Value = serde_json::from_str(&output).unwrap();
+    let mut rows = std::collections::BTreeMap::new();
+    for f in audit["findings"].as_array().unwrap() {
+        if f["code"] == "rule-audit/exclusion-protected" {
+            let evidence = &f["protection"];
+            let predicate = evidence["predicate"].as_str().expect("mutation identity");
+            assert!(rows.insert(predicate, &evidence["assertions"]).is_none());
+        }
+    }
+    let zero = serde_json::json!({"fixture":"a.py", "kind":"ok", "line":2});
+    let one = serde_json::json!({"fixture":"a.py", "kind":"ok", "line":4});
+    let other = serde_json::json!({"fixture":"b.py", "kind":"ok", "line":2});
+    let exact = serde_json::json!({"fixture":"b.py", "kind":"lintpile-exact"});
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows["rule.not"],
+        &serde_json::json!([zero, one, exact, other])
+    );
+    assert_eq!(
+        rows["rule.not.any[1]"],
+        &serde_json::json!([zero, exact, other])
+    );
+    assert_eq!(rows["rule.not.any[2]"], &serde_json::json!([one]));
+}
+
+#[test]
 fn exclusion_probes_bound_effective_rules_and_respect_eligibility() {
     let dir = project();
     let root = dir.path();
@@ -525,6 +586,8 @@ rule:
             .iter()
             .any(|f| f["code"] == "rule-audit/exclusion-protected"
                 && f["line"] == 2
+                && f["protection"]["assertions"]
+                    == serde_json::json!([{"fixture":"demo.py", "kind":"ruleid", "line":2}])
                 && f["message"].as_str().unwrap().contains(
                     "rule.not.not.any[1] changes matches (1 to 0). Protected by ruleid."
                 )),

@@ -353,12 +353,15 @@ fn check_workspace_case_collisions(ctx: &WorkspaceContext, diags: &mut Vec<Diagn
     }
     for paths in by_lower.values().filter(|p| p.len() > 1) {
         let primary = paths[0];
+        // The message also contributes to the fingerprint. Match the slash
+        // spelling used by Git without changing the reported locations.
+        let display_path = primary.as_str().replace('\\', "/");
         let mut diag = Diagnostic::new(
             RULE_CROSS_PLATFORM_PATH,
             LINTER_NAME,
             Severity::Error,
             format!(
-                "case-insensitive path collision detected (`{primary}` collides with {} other path(s))",
+                "case-insensitive path collision detected (`{display_path}` collides with {} other path(s))",
                 paths.len() - 1
             ),
             Location::file(primary),
@@ -374,7 +377,7 @@ fn check_workspace_case_collisions(ctx: &WorkspaceContext, diags: &mut Vec<Diagn
         for other in &paths[1..] {
             diag = diag.with_related(
                 Location::file(*other),
-                format!("collides with `{primary}` on case-insensitive filesystems"),
+                format!("collides with `{display_path}` on case-insensitive filesystems"),
             );
         }
         diags.push(diag);
@@ -958,28 +961,37 @@ mod tests {
 
     #[test]
     fn detects_case_collisions_across_workspace() {
-        let ws = WorkspaceContext::with_memory_fs(
-            Utf8PathBuf::from("."),
-            vec![
-                WorkspaceFileSummary {
-                    abs_path: Utf8PathBuf::from("Source/Actor.h"),
-                    rel_path: Utf8PathBuf::from("Source/Actor.h"),
+        let check = |paths: &[&str]| {
+            let files = paths
+                .iter()
+                .map(|&path| WorkspaceFileSummary {
+                    abs_path: path.into(),
+                    rel_path: path.into(),
                     is_binary: false,
                     size: 10,
                     metadata: FileMetadata::default(),
-                },
-                WorkspaceFileSummary {
-                    abs_path: Utf8PathBuf::from("Source/actor.h"),
-                    rel_path: Utf8PathBuf::from("Source/actor.h"),
-                    is_binary: false,
-                    size: 10,
-                    metadata: FileMetadata::default(),
-                },
-            ],
+                })
+                .collect();
+            let ws = WorkspaceContext::with_memory_fs(".".into(), files);
+            FilesLinter::new().check_workspace(&ws, &LintpileConfig::default())
+        };
+        let collision = |paths: &[&str]| {
+            let diags = check(paths);
+            assert_eq!(diags.len(), 1);
+            let diag = &diags[0];
+            assert_eq!(diag.rule_id, RULE_CROSS_PLATFORM_PATH);
+            assert_eq!(diag.location.path.as_str(), paths[0]);
+            assert_eq!(diag.related.len(), paths.len() - 1);
+            assert_eq!(diag.related[0].location.path.as_str(), paths[1]);
+            diag.fingerprint.clone()
+        };
+        let id = collision(&["Source/Actor.h", "Source/actor.h"]);
+        assert_eq!(id, collision(&[r"Source\Actor.h", r"Source\actor.h"]));
+        assert_ne!(id, collision(&["Other/Actor.h", "Other/actor.h"]));
+        assert_ne!(
+            id,
+            collision(&["Source/Actor.h", "Source/actor.h", "Source/ACTOR.h"])
         );
-        let diags = FilesLinter::new().check_workspace(&ws, &LintpileConfig::default());
-        assert_eq!(diags.len(), 1);
-        assert_eq!(diags[0].rule_id, RULE_CROSS_PLATFORM_PATH);
-        assert_eq!(diags[0].related.len(), 1);
+        assert_eq!(check(&["Source/Actor.h", "Other/actor.h"]), []);
     }
 }

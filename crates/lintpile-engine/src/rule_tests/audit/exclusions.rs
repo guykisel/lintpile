@@ -5,6 +5,21 @@ use super::{
     RuleAudit, Severity,
 };
 use lintpile_core::{rule::ExclusionProbe, Diagnostic};
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub(super) struct Protection {
+    predicate: String,
+    assertions: Vec<Assertion>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum Assertion {
+    Ok { fixture: String, line: usize },
+    Ruleid { fixture: String, line: usize },
+    LintpileExact { fixture: String },
+}
 
 type Hits = BTreeMap<usize, Vec<(usize, usize)>>;
 
@@ -78,6 +93,8 @@ pub(super) fn inspect(
 
 fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn Linter) -> Finding {
     let id = info.id.as_str();
+    let mut protected = None;
+    let mut assertions = Vec::new();
     let mut example = None;
     let empty = Hits::new();
     for case in cases {
@@ -95,6 +112,7 @@ fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn 
             record(&mut after, hit);
         }
         sort_spans(&mut after);
+        let mut exact = case.expected.exact.covers(id);
         for line in before
             .keys()
             .chain(after.keys().filter(|line| !before.contains_key(line)))
@@ -102,6 +120,11 @@ fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn 
             let old = before.get(line).map_or(&[][..], Vec::as_slice);
             let new = after.get(line).map_or(&[][..], Vec::as_slice);
             if old == new {
+                continue;
+            }
+            let start = assertions.len();
+            case.collect_controls(id, *line, old, new, &mut exact, &mut assertions);
+            if protected.is_some() {
                 continue;
             }
             let message = if old.len() == new.len() {
@@ -113,14 +136,17 @@ fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn 
                     new.len()
                 )
             };
-            if let Some(control) = witness(&case.expected, id, *line, old, new) {
-                return Finding::new(
-                    Severity::Hint,
-                    "exclusion-protected",
-                    Some(id),
-                    &format!("{message} Protected by {control}."),
-                )
-                .at(path, Some(*line));
+            if let Some(control) = assertions.get(start) {
+                protected = Some(
+                    Finding::new(
+                        Severity::Hint,
+                        "exclusion-protected",
+                        Some(id),
+                        &format!("{message} Protected by {}.", control.name()),
+                    )
+                    .at(path, Some(*line)),
+                );
+                continue;
             }
             example.get_or_insert_with(|| {
                 Finding::new(
@@ -132,6 +158,13 @@ fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn 
                 .at(path, Some(*line))
             });
         }
+    }
+    if let Some(mut finding) = protected {
+        finding.protection = Some(Protection {
+            predicate: predicate.to_owned(),
+            assertions,
+        });
+        return finding;
     }
     example.unwrap_or_else(|| {
         Finding::new(
@@ -145,25 +178,48 @@ fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn 
     })
 }
 
-fn witness(
-    expected: &FixtureExpectations,
-    id: &str,
-    line: usize,
-    old: &[(usize, usize)],
-    new: &[(usize, usize)],
-) -> Option<&'static str> {
-    if expected.exact.covers(id) {
-        Some("lintpile-exact")
-    } else if old.is_empty() && expected.ok.get(&line).is_some_and(|ids| ids.contains(id)) {
-        Some("ok")
-    } else if new.is_empty()
-        && expected
-            .ruleid
-            .get(&line)
-            .is_some_and(|ids| ids.contains(id))
-    {
-        Some("ruleid")
-    } else {
-        None
+impl Assertion {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Ok { .. } => "ok",
+            Self::Ruleid { .. } => "ruleid",
+            Self::LintpileExact { .. } => "lintpile-exact",
+        }
+    }
+}
+
+impl Case<'_> {
+    fn collect_controls(
+        &self,
+        id: &str,
+        line: usize,
+        old: &[(usize, usize)],
+        new: &[(usize, usize)],
+        exact: &mut bool,
+        assertions: &mut Vec<Assertion>,
+    ) {
+        let fixture = || self.ctx.rel_path.as_str().replace('\\', "/");
+        // Exact spans are one assertion per fixture and ID, even if many lines change.
+        if *exact {
+            assertions.push(Assertion::LintpileExact { fixture: fixture() });
+            *exact = false;
+        }
+        let expected = &self.expected;
+        if old.is_empty() && expected.ok.get(&line).is_some_and(|ids| ids.contains(id)) {
+            assertions.push(Assertion::Ok {
+                fixture: fixture(),
+                line,
+            });
+        } else if new.is_empty()
+            && expected
+                .ruleid
+                .get(&line)
+                .is_some_and(|ids| ids.contains(id))
+        {
+            assertions.push(Assertion::Ruleid {
+                fixture: fixture(),
+                line,
+            });
+        }
     }
 }

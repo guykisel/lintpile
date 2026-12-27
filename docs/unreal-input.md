@@ -53,3 +53,53 @@ A studio exporter can write the same UTF-8 `*.unreal-input.json` version 1 envel
 ```
 
 The example produces `unreal/input-action-unmapped` because a keyboard binding does not satisfy the gamepad contract. Add an active overlay with a gamepad binding to resolve it. Row devices are `keyboard`, `gamepad` or `other`. Value type, serialized key and mapping-level modifier/trigger class paths are evidence, not a simulation of trigger behavior, priorities or conflicts. `unreal/input-snapshot-invalid` rejects unsupported versions, malformed data and missing or duplicate contexts instead of inferring absent bindings. No runtime playability or cook coverage is claimed.
+
+## When different jobs export the same mode
+
+Checking each file separately can flag an action whose binding is in another
+job. Instead, prepare a schedule **before** collecting results. Give each job
+the same plan except for `active`, which must contain just its assigned paths.
+Use the exact engine version string from your pinned build. For example:
+
+```json
+{
+  "engine": "5.9",
+  "plan": {
+    "revision": "build-42",
+    "target": "Windows",
+    "mode": "Arena",
+    "device": "gamepad",
+    "complete": true,
+    "active": ["/Game/Input/Base.Base", "/Game/DLC/Overlay.Overlay"],
+    "required": ["/Game/Input/Jump.Jump", "/Game/Input/Dash.Dash"]
+  },
+  "contributors": {
+    "core.unreal-input.json": ["/Game/Input/Base.Base"],
+    "dlc.unreal-input.json": ["/Game/DLC/Overlay.Overlay"],
+    "optional.unreal-input.json": []
+  }
+}
+```
+
+Use trusted jobs and unique filenames. Keep the individual v1 exports outside
+the scan directory. Even the optional-content job must return a complete
+response with `active: []` and `contexts: []` when assigned no paths.
+An active context with no bindings instead needs a row with `mappings: []`.
+
+From the checkout root, with a fresh output directory:
+
+```sh
+mise exec -- python -I -B scripts/merge_unreal_input.py schedule.json out/Arena.unreal-input.json parts/core.unreal-input.json parts/dlc.unreal-input.json parts/optional.unreal-input.json
+```
+
+Only after success, run `lintpile check --vcs none --no-cache --require-source`
+in `out`. The [merger](../scripts/merge_unreal_input.py) checks contributor
+filenames, declarations and returned paths separately. It rejects partial
+responses and mismatched plans, including a different required-action order.
+It sorts contexts and never carries old bindings forward. Lintpile still
+validates the actual mapping records and evaluates the combined mode.
+
+Filenames identify jobs by convention, not authentication. A reused schedule
+and matching old results can still agree. Pin the revision independently and
+do not infer the expected contributors or active paths from incoming files.
+This procedure needs a known inventory; it cannot prove discovery was complete.
