@@ -22,6 +22,11 @@ gitleaks = "8.30.1"
 typos = "1.53.0"
 sccache = "0.22.0"
 
+[tasks.cli]
+raw_args = true
+description = "Build and run the default CLI from the checkout root (root-relative paths)"
+run = "cargo run --quiet --locked -p lintpile-cli --"
+
 [tasks.check]
 description = "Run cargo check across the workspace"
 run = "cargo check --locked --workspace --all-targets"
