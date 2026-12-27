@@ -204,6 +204,73 @@ fn repository_guards_rule_pack_inputs() {
     );
 }
 
+#[cfg(feature = "arch")]
+#[test]
+fn repository_policies_follow_the_intended_source_paths() {
+    let dir = project();
+    let root = dir.path();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::copy(repo.join("lintpile.toml"), root.join("lintpile.toml")).unwrap();
+    let rule = "crates/lintpile-cli/rules/project/physical-line.yaml";
+    fs::create_dir_all(root.join(rule).parent().unwrap()).unwrap();
+    fs::copy(repo.join(rule), root.join(rule)).unwrap();
+
+    // Keep owners independent of the configured globs. The INI reader consumes
+    // text, but unlike a syntax analyzer it intentionally works line by line.
+    let sample = r#"fn scan(text: &str) {
+    // std::fs::read("comment")
+    let _ = std::fs::read("sample");
+    for line in text.lines() { inspect(line); }
+}
+"#;
+    let paths = [
+        "crates/lintpile-arch/src/lib.rs",
+        "crates/lintpile-engine/src/lib.rs",
+        "crates/unreal-ini/src/lib.rs",
+    ];
+    for path in paths {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, sample).unwrap();
+    }
+    let mut args = vec![
+        "check",
+        "--no-cache",
+        "--require-source",
+        "--format",
+        "agent",
+    ];
+    args.extend(paths);
+    let out = run(root, &args, 1);
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["summary"]["files_scanned"], paths.len(), "{out}");
+    let hits = |id: &str| {
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["rule_id"] == id)
+            .map(|d| {
+                (
+                    d["file"].as_str().unwrap().replace('\\', "/"),
+                    d["line"].as_u64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        hits("project/physical-line-syntax"),
+        [("crates/lintpile-arch/src/lib.rs".to_owned(), 4)]
+    );
+    assert_eq!(
+        hits("arch/forbidden-import"),
+        [
+            ("crates/lintpile-arch/src/lib.rs".to_owned(), 3),
+            ("crates/unreal-ini/src/lib.rs".to_owned(), 3),
+        ]
+    );
+}
+
 #[test]
 fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
     let dir = project();

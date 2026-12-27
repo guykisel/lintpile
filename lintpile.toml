@@ -41,6 +41,15 @@ rule_dirs = ["crates/lintpile-smells/src/patterns", "crates/lintpile-unreal/src/
 enabled = true
 check_circular_dependencies = true
 
+# The extracted INI reader takes text. Its caller owns file access.
+[[linters.arch.forbidden_imports]]
+name = "no-direct-fs-in-unreal-ini"
+files = ["crates/unreal-ini/src/**"]
+mode = "rust-path"
+patterns = ["std::fs"]
+message = "The Unreal INI reader must not access the filesystem"
+hint = "Read the file in the caller and pass its text to the reader."
+
 # Enforce strict layered architecture across lintpile workspace crates
 [[linters.arch.boundaries]]
 from = "lintpile-core"
