@@ -10,6 +10,51 @@ use lintpile_core::{Baseline, Linter, LintpileConfig, VcsSetting};
 use lintpile_engine::{Engine, RunOptions, RunResult};
 use lintpile_vcs::{detect_provider, ChangeScope};
 
+/// Don't silently skip required project overlays in a reduced build.
+pub fn require_yaml(
+    cfg: &LintpileConfig,
+    linters: &[Box<dyn Linter>],
+    requested: bool,
+) -> Result<()> {
+    ensure!(
+        (!requested && cfg.linters.yaml.required_rule_dirs.is_empty())
+            || linters.iter().any(|l| l.name() == "yaml"),
+        "YAML rule options require a build with the YAML linter enabled"
+    );
+    Ok(())
+}
+
+/// Return the catalog for spelling suggestions and unregistered override IDs.
+/// Avoid materializing metadata when there are no overrides.
+pub fn rule_overrides<'a>(
+    cfg: &'a LintpileConfig,
+    linters: &[Box<dyn Linter>],
+) -> (std::collections::BTreeSet<String>, Vec<&'a String>) {
+    if cfg.rules.is_empty() {
+        return Default::default();
+    }
+    let registered: std::collections::BTreeSet<_> = linters
+        .iter()
+        .flat_map(|l| l.rules())
+        .map(|r| r.id)
+        .collect();
+    let missing: Vec<_> = cfg
+        .rules
+        .keys()
+        .filter(|id| !registered.contains(*id))
+        .collect();
+    (registered, missing)
+}
+
+/// An empty explicit request must never widen to the workspace.
+pub fn validate_paths(paths: &[Utf8PathBuf]) -> Result<()> {
+    ensure!(
+        !paths.is_empty() && paths.iter().all(|p| !p.as_str().is_empty()),
+        "explicit path selection is empty"
+    );
+    Ok(())
+}
+
 /// Whole-project analysis must be explicit; an empty Paths request is invalid.
 pub enum Selection {
     Workspace,
@@ -99,10 +144,7 @@ pub fn prepare(
     let (paths, change_scope) = match selection {
         Selection::Workspace => (vec![], None),
         Selection::Paths(paths) => {
-            ensure!(
-                !paths.is_empty() && paths.iter().all(|p| !p.as_str().is_empty()),
-                "explicit path selection is empty"
-            );
+            validate_paths(&paths)?;
             (paths, None)
         }
         Selection::Changes(scope) => (vec![], Some(scope)),

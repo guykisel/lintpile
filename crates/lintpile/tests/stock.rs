@@ -1,0 +1,138 @@
+use std::fs;
+
+use lintpile::{ChangeScope, Check, Error, VcsSetting};
+
+#[test]
+fn factory_respects_the_selected_features() -> Result<(), Error> {
+    let dir = tempfile::tempdir()?;
+    let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+    let packs = lintpile::stock_linters(root, &lintpile_core::LintpileConfig::default())?;
+    let names: Vec<_> = packs.iter().map(|p| p.name()).collect();
+    let expected: &[&str] = &[
+        #[cfg(feature = "files")]
+        "files",
+        #[cfg(feature = "arch")]
+        "arch",
+        #[cfg(feature = "unreal")]
+        "unreal",
+        #[cfg(feature = "yaml")]
+        "yaml",
+        #[cfg(feature = "yaml")]
+        "godot",
+        #[cfg(feature = "yaml")]
+        "state-keys",
+        #[cfg(feature = "yaml")]
+        "identifiers",
+    ];
+    assert_eq!(names, expected);
+    Ok(())
+}
+
+#[test]
+fn rejects_empty_or_conflicting_scopes_before_checking() -> Result<(), Error> {
+    let check = || Check::new(".");
+    assert!(check().run().is_err());
+    assert!(check().paths(Vec::<String>::new()).is_err());
+    assert!(check().paths(["hero.txt", ""]).is_err());
+    assert!(check()
+        .changes(VcsSetting::None, ChangeScope::Staged)
+        .is_err());
+    assert!(check()
+        .paths(["hero.txt"])?
+        .changes(VcsSetting::Git, ChangeScope::Staged)
+        .is_err());
+    assert!(check()
+        .changes(VcsSetting::Git, ChangeScope::Staged)?
+        .paths(["hero.txt"])
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn required_yaml_cannot_disappear_in_a_reduced_host() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_str().unwrap();
+    fs::write(
+        temp.path().join("lintpile.toml"),
+        "[linters.yaml]\nenabled=false\nrequired_rule_dirs=['studio']\n",
+    )?;
+    let error = Check::new(root).run().unwrap_err();
+    assert!(
+        error.to_string().contains("YAML rule options require"),
+        "{error:#}"
+    );
+    Ok(())
+}
+
+#[cfg(feature = "files")]
+#[test]
+fn stock_check_returns_diagnostics_and_the_project_decision() -> Result<(), Error> {
+    use lintpile::{Advisory, Enforcement, Gate, Severity};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_str().unwrap();
+    let file = temp.path().join("hero.txt");
+    fs::write(&file, b"hero")?;
+    fs::write(temp.path().join("studio.toml"), "[workspace]\ncache_dir='cache'\n[rules]\n'files/final-newline'='error'\n'unknown/typo'='off'\n")?;
+    let check = || Check::new(root).config("studio.toml").paths(["hero.txt"]);
+    let report = check()?.run()?;
+    assert_eq!(report.unregistered_overrides, ["unknown/typo"]);
+    assert_eq!(report.metrics.enforcement, Enforcement::Block);
+    assert_eq!(report.diagnostics.len(), 1);
+    let d = &report.diagnostics[0];
+    assert_eq!(d.linter, "files");
+    assert_eq!(d.rule_id, "files/final-newline");
+    assert_eq!(d.severity, Severity::Error);
+    assert_eq!(d.location.path, "hero.txt");
+    assert_eq!(d.location.span, Some(lintpile_core::Span::new(4, 4)));
+    let shadow = check()?
+        .gate(Gate {
+            shadow: true,
+            ..Gate::default()
+        })
+        .run()?;
+    assert_eq!(shadow.metrics.enforcement, Enforcement::Shadow);
+    assert_eq!(shadow.advisories.get(&Advisory::Shadow), Some(&1));
+    assert_eq!(fs::read(&file)?, b"hero");
+    assert!(!temp.path().join("cache").exists());
+    check()?.allow_cache().run()?;
+    assert_eq!(check()?.allow_cache().run()?.metrics.cache_hits, 1);
+    fs::write(file, b"hero\n")?;
+    let clean = check()?.run()?;
+    assert_eq!(clean.diagnostics.len(), 0);
+    assert_eq!(clean.metrics.enforcement, Enforcement::Pass);
+    Ok(())
+}
+
+#[cfg(feature = "files")]
+#[test]
+fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> {
+    use std::process::Command;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_str().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    fs::write(temp.path().join("lintpile.toml"), "")?;
+    fs::write(temp.path().join("hero.txt"), b"hero")?;
+    git(&["add", "lintpile.toml", "hero.txt"]);
+    fs::write(temp.path().join("hero.txt"), b"hero\n")?;
+    fs::write(temp.path().join("other.txt"), b"other")?;
+    let staged = Check::new(root)
+        .changes(VcsSetting::Git, ChangeScope::Staged)?
+        .run()?;
+    assert_eq!(staged.diagnostics.len(), 1);
+    assert_eq!(staged.diagnostics[0].location.path, "hero.txt");
+    assert_eq!(staged.diagnostics[0].rule_id, "files/final-newline");
+    let local = Check::new(root).paths(["hero.txt"])?.run()?;
+    assert_eq!(local.diagnostics.len(), 0);
+    let full = Check::new(root).run()?;
+    assert_eq!(full.diagnostics.len(), 1);
+    assert_eq!(full.diagnostics[0].location.path, "other.txt");
+    Ok(())
+}
