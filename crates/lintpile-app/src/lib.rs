@@ -1,5 +1,6 @@
 mod baseline_diff;
 mod context;
+mod gate;
 mod rule_overrides;
 mod run_context;
 mod suggestion;
@@ -10,7 +11,7 @@ pub mod trace_summary;
 
 use std::env;
 use std::fs;
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
@@ -215,12 +216,6 @@ impl From<CliVcs> for VcsSetting {
     }
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum FailLevel {
-    Error,
-    Warning,
-}
-
 #[derive(Debug, Args)]
 struct SharedScopeArgs {
     /// Files or directories to analyze (defaults to workspace root).
@@ -269,7 +264,7 @@ struct CheckArgs {
     write_baseline: Option<Utf8PathBuf>,
 
     #[command(flatten)]
-    gate: GateArgs,
+    gate: gate::GateArgs,
 
     /// Disable the incremental disk cache for this run.
     #[arg(long)]
@@ -284,21 +279,6 @@ struct CheckArgs {
 enum FixFormat {
     Human,
     Agent,
-}
-
-#[derive(Debug, Args)]
-struct GateArgs {
-    /// Minimum severity that causes a non-zero exit code (overrides `policy.fail_on_severity`).
-    #[arg(long)]
-    fail_on: Option<FailLevel>,
-
-    /// Block if selected source exceeds the read limit, is binary or is not valid UTF-8.
-    #[arg(long)]
-    require_source: bool,
-
-    /// Shadow rollout mode: report findings & telemetry but always exit 0.
-    #[arg(long)]
-    shadow: bool,
 }
 
 #[derive(Debug, Args)]
@@ -752,24 +732,12 @@ where
     };
 
     let mut result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
-    let threshold = match args.gate.fail_on {
-        Some(FailLevel::Error) => Severity::Error,
-        Some(FailLevel::Warning) => Severity::Warning,
-        None => cfg.policy.fail_on_severity,
-    };
-    let failed = result.diagnostics.iter().any(|d| {
-        d.severity >= threshold
-            && d.confidence >= cfg.policy.min_fail_confidence
-            && (cfg.policy.fail_on_categories.is_empty()
-                || cfg.policy.fail_on_categories.contains(&d.category))
-    });
-    result.metrics.enforcement = if args.gate.shadow || cfg.policy.shadow {
-        Enforcement::Shadow
-    } else if failed || (args.gate.require_source && result.metrics.source_coverage.incomplete()) {
-        Enforcement::Block
-    } else {
-        Enforcement::Pass
-    };
+    let decision = args.gate.evaluate(
+        &cfg.policy,
+        &result.diagnostics,
+        result.metrics.source_coverage.incomplete(),
+    );
+    result.metrics.enforcement = decision.enforcement;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
@@ -787,8 +755,9 @@ where
 
     let format = args.format.map_or(cfg.output.format, Into::into);
     let rules = engine.all_rules();
-    write_report_destination(
-        args.output.as_deref(),
+    let mut writer = report_destination(args.output.as_deref())?;
+    render_report(
+        &mut writer,
         format,
         result
             .snapshot
@@ -800,46 +769,24 @@ where
         args.stats,
     )?;
 
+    if format == OutputFormat::Human {
+        decision.write_advisories(&mut writer)?;
+    }
     Ok(ExitCode::from(u8::from(
-        result.metrics.enforcement == Enforcement::Block,
+        decision.enforcement == Enforcement::Block,
     )))
 }
 
-fn write_report_destination(
-    out_path: Option<&Utf8Path>,
-    format: OutputFormat,
-    root: &Utf8Path,
-    rules: &[lintpile_core::RuleMetadata],
-    diagnostics: &[lintpile_core::Diagnostic],
-    metrics: &lintpile_telemetry::RunMetrics,
-    show_stats: bool,
-) -> Result<()> {
-    if let Some(path) = out_path {
-        let file = fs::File::create(path)
-            .with_context(|| format!("failed to create output file `{path}`"))?;
-        let mut writer = BufWriter::new(file);
-        render_report(
-            &mut writer,
-            format,
-            root,
-            rules,
-            diagnostics,
-            metrics,
-            show_stats,
+fn report_destination(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
+    let destination: Box<dyn Write> = if let Some(path) = path {
+        Box::new(
+            fs::File::create(path)
+                .with_context(|| format!("failed to create output file `{path}`"))?,
         )
     } else {
-        let stdout = io::stdout();
-        let mut writer = BufWriter::new(stdout.lock());
-        render_report(
-            &mut writer,
-            format,
-            root,
-            rules,
-            diagnostics,
-            metrics,
-            show_stats,
-        )
-    }
+        Box::new(io::stdout().lock())
+    };
+    Ok(BufWriter::new(destination))
 }
 
 fn run_fix<F>(
