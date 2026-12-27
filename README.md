@@ -89,7 +89,7 @@ Lintpile is written in Rust. It combines YAML rules using ast-grep and tree-sitt
 - [Supported checks and limitations](docs/cli.md#capabilities-and-limits)
 - [Write a project rule](docs/customizing-lintpile.md)
 - [Contribute or report a problem](CONTRIBUTING.md)
-- [Development and research guides](docs/development.md)
+- [Find a guide by task](docs/README.md) · [Development setup](docs/development.md)
 
 Lintpile is independent of the author’s employer and does not represent its views.
 

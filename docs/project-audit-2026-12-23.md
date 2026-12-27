@@ -2,6 +2,8 @@
 
 23 December 2026 · Windows · Rust 1.100.1 · working tree based on `4307802`, including the in-progress Unreal pack and local hook changes
 
+> **Historical snapshot.** The recommendations below apply to the audited tree. For current commands and safeguards, see the [CLI guide](cli.md) and [verification table](quality-standards.md).
+
 **Use Lintpile for advisory checks today. Keep automatic writes off.** The default fixer produced invalid code in three languages. A staged check, a cached check and a baseline comparison each missed a new error in separate reproductions. These affect the commands most likely to be run unattended.
 
 Until the fixes below land, use a full `mise exec -- cargo run --quiet --locked -p lintpile-cli -- check --no-cache --format agent` on a clean checkout for review. Use `fix --dry-run` only to count proposed edits. It does not show a diff. Avoid installing the current write-enabled hook or following the agent's unqualified fix suggestion.
