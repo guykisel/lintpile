@@ -1,5 +1,6 @@
 //! End-to-end contracts for the default umbrella binary.
 #![cfg(all(feature = "files", feature = "yaml"))]
+#![expect(clippy::expect_used, reason = "fixture setup failures need context")]
 
 use std::fs;
 use std::path::Path;

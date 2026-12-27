@@ -2,10 +2,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::literal_ids::{
-    candidates, first_argument, matches_api, read, valid_name, valid_path, FirstArgument,
+    candidates, first_argument, matches_api, script_language, valid_name, FirstArgument,
 };
 use anyhow::{ensure, Result};
-use ast_grep_language::{LanguageExt, SupportLang};
+use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
@@ -41,7 +41,7 @@ impl StateKeysLinter {
                         seen.insert(Utf8Path::new(path)),
                         "linters.state_keys.{name}: duplicate source {path:?}"
                     );
-                    ensure!(valid_path(path, &["py", "js"]),
+                    ensure!(script_language(path).is_some(),
                         "linters.state_keys.{name}: expected a literal project-relative .py or .js source, got {path:?}");
                     sources.insert(Utf8PathBuf::from(path));
                 }
@@ -101,7 +101,7 @@ impl Linter for StateKeysLinter {
             let complete = spec.sources.iter().all(|p| {
                 files
                     .get(Utf8Path::new(p))
-                    .and_then(|f| read(ctx, f, cfg))
+                    .and_then(|f| ctx.read_text(f, cfg))
                     .is_some_and(|text| facts.collect(spec, Utf8Path::new(p), &text))
             });
             if complete {
@@ -121,10 +121,8 @@ struct Facts {
 
 impl Facts {
     fn collect(&mut self, spec: &StateKeysConfig, path: &Utf8Path, text: &str) -> bool {
-        let lang = match path.extension() {
-            Some("py") => SupportLang::Python,
-            Some("js") => SupportLang::JavaScript,
-            _ => return false,
+        let Some(lang) = script_language(path.as_str()) else {
+            return false;
         };
         let tree = lang.ast_grep(text);
         let index = LineIndex::new(text);
@@ -210,8 +208,7 @@ impl Facts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lintpile_core::{FileMetadata, MemoryReadOnlyFs, WorkspaceFileSummary};
-    use std::sync::Arc;
+    use lintpile_test_support::workspace;
 
     #[test]
     fn state_keys_require_complete_snapshot_bytes() -> Result<()> {
@@ -228,23 +225,7 @@ mod tests {
             },
         );
         let linter = StateKeysLinter::new(&cfg)?;
-        let metadata = FileMetadata {
-            size: source.len() as u64,
-            ..Default::default()
-        };
-        let mut fs = MemoryReadOnlyFs::new();
-        fs.insert(path, source.to_vec(), metadata.clone());
-        let mut ctx = WorkspaceContext {
-            root: ".".into(),
-            fs: Arc::new(fs),
-            files: vec![WorkspaceFileSummary {
-                abs_path: path.into(),
-                rel_path: path.into(),
-                size: source.len(),
-                metadata,
-                is_binary: false,
-            }],
-        };
+        let mut ctx = workspace([(path, source.to_vec())]);
         assert_eq!(linter.check_workspace(&ctx, &cfg).len(), 1);
         ctx.files[0].metadata.is_symlink = true;
         assert_eq!(linter.check_workspace(&ctx, &cfg).len(), 0);

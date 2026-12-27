@@ -63,6 +63,8 @@ fn diagnostics_fixes_and_coverage_survive_cache_and_worker_changes() {
     let rust = ("main.rs", "files/final-newline");
     compare("initial", "b.py", &[a, b, rust], 0, 13);
     for (_, dir) in &projects {
+        // A narrower check must not evict main.rs: the next scan still expects two hits.
+        super::run(dir.path(), &["check", "--shadow", "a.py"], 0);
         fs::write(dir.path().join("b.py"), "print(12345)\n").unwrap();
     }
     compare("same-size edit", "b.py", &[a, rust], 2, 13);
@@ -129,7 +131,19 @@ fn unreal_assertion_layout_survives_discovery_and_cache() {
         serde_json::json!({"line":3,"column":9})
     );
     assert_eq!(hits, check());
-    assert_eq!(fs::read(file).unwrap(), source.as_bytes());
+    assert_eq!(fs::read(&file).unwrap(), source.as_bytes());
+
+    let queue = "#include <Containers/Queue.h>\nvoid f(TQueue<int>& q, int& n) {\n    checkSlow(++n);\n    checkSlow(q.Dequeue(n));\n}\n";
+    fs::write(&file, queue).unwrap();
+    let hits = check();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[1]["rule_id"], "unreal/cpp-check-side-effect");
+    assert_ne!(hits[0]["fingerprint"], hits[1]["fingerprint"]);
+    let message = hits[1]["message"].as_str().unwrap();
+    assert!(message.contains("TQueue::Dequeue") && message.contains("DO_GUARD_SLOW"));
+    assert!(hits[1]["fix"].is_null());
+    assert_eq!(hits, check());
+    assert_eq!(fs::read(file).unwrap(), queue.as_bytes());
 }
 
 #[cfg(feature = "unreal")]
@@ -197,4 +211,38 @@ fn text_spans_select_complete_characters_across_packs() {
             assert!(expected.is_empty(), "missing: {expected:?}");
         }
     }
+}
+
+#[test]
+fn only_cache_eligible_checks_prefetch_the_executable() {
+    let dir = super::project();
+    let root = dir.path();
+    let git = super::init_git(root);
+    fs::write(root.join("main.py"), "pass\n").unwrap();
+    git(&["add", "main.py", "lintpile.toml"]);
+    let outside = tempdir().unwrap();
+    let trace = outside.path().join("trace.json");
+    let check = |args: &[&str], expected| {
+        let output = command(root)
+            .env("LINTPILE_LOG", "info")
+            .env("RAYON_NUM_THREADS", "1")
+            .arg("--trace-perf")
+            .arg(&trace)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let events: Vec<Value> = serde_json::from_slice(&fs::read(&trace).unwrap()).unwrap();
+        let spans = events
+            .iter()
+            .filter(|event| event["ph"] == "B" && event["name"] == "lintpile::executable_prefetch")
+            .count();
+        assert_eq!(spans, expected, "{args:?}");
+    };
+    check(&["check", "main.py"], 1);
+    check(&["check", "--no-cache", "main.py"], 0);
+    check(&["check", "--config", "lintpile.toml", "--staged"], 0);
+    check(&["fix", "--dry-run", "main.py"], 0);
+    fs::write(root.join("lintpile.toml"), "[workspace]\ncache=false\n").unwrap();
+    check(&["check", "main.py"], 0);
 }
