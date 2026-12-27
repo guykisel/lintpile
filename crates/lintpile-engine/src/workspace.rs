@@ -13,13 +13,19 @@ use tracing::info_span;
 
 use crate::{cache::TextState, discover_walk_target, Engine};
 
+#[derive(Clone, Copy)]
+pub(super) enum GraphScope<'a> {
+    Paths,
+    Changes(&'a [Utf8PathBuf]),
+}
+
 impl Engine {
     /// Return one classification per distinct graph-only source.
     pub(super) fn run_workspace_checks(
         &self,
         root: &Utf8Path,
         ws_summaries: Vec<WorkspaceFileSummary>,
-        scoped_deletions: Option<&[Utf8PathBuf]>,
+        scope: Option<GraphScope<'_>>,
         config: &LintpileConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
@@ -34,8 +40,8 @@ impl Engine {
         for linter in &self.linters {
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
-            let ws_diags = if let Some(deleted) = scoped_deletions {
-                scoped_graph_checks(&ws_ctx, config, linter.as_ref(), deleted, &mut sources)?
+            let ws_diags = if let Some(scope) = &scope {
+                scoped_graph_checks(&ws_ctx, config, linter.as_ref(), scope, &mut sources)?
             } else {
                 linter.check_workspace(&ws_ctx, config)
             };
@@ -58,9 +64,13 @@ fn scoped_graph_checks(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     linter: &dyn Linter,
-    deleted: &[Utf8PathBuf],
+    scope: &GraphScope<'_>,
     sources: &mut BTreeMap<Utf8PathBuf, TextState>,
 ) -> Result<Vec<Diagnostic>> {
+    let deleted = match scope {
+        GraphScope::Paths => &[][..],
+        GraphScope::Changes(paths) => *paths,
+    };
     if !ctx
         .files
         .iter()
@@ -111,6 +121,11 @@ fn scoped_graph_checks(
         files,
         fs: Arc::clone(&ctx.fs),
     };
+    if matches!(scope, GraphScope::Changes(_))
+        && let Some(results) = linter.check_workspace_changes(&graph, config, &selected)
+    {
+        return Ok(results);
+    }
     let mut diagnostics = linter.check_workspace(&graph, config);
     diagnostics.retain(|diag| {
         diag.location.path == "."

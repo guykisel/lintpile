@@ -216,32 +216,37 @@ impl Linter for ArchLinter {
         if !cfg.enabled {
             return Vec::new();
         }
-        let modules = load_workspace_module_deps(ctx, config);
-        if modules.is_empty() {
-            return Vec::new();
-        }
-
-        let mut diags = Vec::new();
-        check_dependency_boundaries(&modules, &cfg.boundaries, &mut diags);
-        let (graph, nodes) = build_module_graph(&modules);
-
-        if cfg.check_circular_dependencies {
-            check_dependency_cycles(&graph, &modules, &mut diags);
-        }
         // Positive edges still stand, but ratios depend on the missing modules.
-        if ctx.files.iter().any(|f| {
+        let partial = ctx.files.iter().any(|f| {
             !f.metadata.is_symlink
                 && f.metadata.size > config.workspace.max_text_read_bytes
                 && self.is_workspace_manifest(&f.rel_path)
                 && !ignored_assembly(&f.rel_path, config)
-        }) {
-            return diags;
+        });
+        let mut diags = Vec::new();
+        let mut count = 0;
+        let mut ccd = 0;
+        // Names resolve only within their own manifest domain. Reachability
+        // adds across disjoint graphs; normalize once for the whole workspace.
+        for modules in load_workspace_module_deps(ctx, config).into_values() {
+            check_dependency_boundaries(&modules, &cfg.boundaries, &mut diags);
+            let (graph, nodes) = build_module_graph(&modules);
+            if cfg.check_circular_dependencies {
+                check_dependency_cycles(&graph, &modules, &mut diags);
+            }
+            if partial {
+                continue;
+            }
+            if cfg.max_nccd.is_some() {
+                count += graph.node_count();
+                ccd += cumulative_dependencies(&graph);
+            }
+            if cfg.check_stable_dependencies {
+                check_martin_stability(&graph, &nodes, &modules, &mut diags);
+            }
         }
         if let Some(max_nccd) = cfg.max_nccd {
-            check_lakos_nccd_budget(&graph, max_nccd, &mut diags);
-        }
-        if cfg.check_stable_dependencies {
-            check_martin_stability(&graph, &nodes, &modules, &mut diags);
+            check_lakos_nccd_budget(count, ccd, max_nccd, &mut diags);
         }
         diags
     }
@@ -430,15 +435,11 @@ fn check_dependency_cycles(
     }
 }
 
-fn check_lakos_nccd_budget(
-    graph: &DiGraph<String, ()>,
-    max_nccd: f64,
-    diags: &mut Vec<Diagnostic>,
-) {
-    if graph.node_count() < 4 {
+fn check_lakos_nccd_budget(count: usize, ccd: usize, max_nccd: f64, diags: &mut Vec<Diagnostic>) {
+    if count < 4 {
         return;
     }
-    let (ccd, nccd) = compute_lakos_nccd(graph);
+    let nccd = normalized_ccd(count, ccd);
     if nccd > max_nccd {
         diags.push(
             Diagnostic::new(
@@ -446,8 +447,7 @@ fn check_lakos_nccd_budget(
                 LINTER_NAME,
                 Severity::Warning,
                 format!(
-                    "workspace physical coupling NCCD = {nccd:.2} (CCD = {ccd} across {} modules) exceeds budget {max_nccd:.2}",
-                    graph.node_count()
+                    "workspace physical coupling NCCD = {nccd:.2} (CCD = {ccd} across {count} modules) exceeds budget {max_nccd:.2}"
                 ),
                 Location::file(Utf8PathBuf::from(".")),
             )
@@ -510,14 +510,13 @@ fn check_martin_stability(
 /// Computes John Lakos's `(CCD, NCCD)` over the directed module graph.
 /// `CCD` = sum over all nodes `v` of `|Reachable(v)|` (including `v` itself).
 /// `NCCD` = `CCD / CCD_balanced_binary_tree(N)`.
-#[allow(clippy::cast_precision_loss)]
 // rule-source: arch/high-coupling-nccd lakos
 pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
-    let n = graph.node_count();
-    if n == 0 {
-        return (0, 0.0);
-    }
+    let ccd = cumulative_dependencies(graph);
+    (ccd, normalized_ccd(graph.node_count(), ccd))
+}
 
+fn cumulative_dependencies(graph: &DiGraph<String, ()>) -> usize {
     let mut ccd = 0usize;
     for start in graph.node_indices() {
         let mut visited = BTreeSet::new();
@@ -534,13 +533,17 @@ pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
         ccd += visited.len();
     }
 
+    ccd
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn normalized_ccd(n: usize, ccd: usize) -> f64 {
     let ccd_bal = balanced_binary_tree_ccd(n);
-    let nccd = if ccd_bal == 0.0 {
+    if ccd_bal == 0.0 {
         0.0
     } else {
         (ccd as f64) / ccd_bal
-    };
-    (ccd, nccd)
+    }
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -609,13 +612,25 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+enum Domain {
+    Cargo,
+    Assembly,
+    Module,
+    Plugin,
+}
+
 /// Polyglot workspace module extractor supporting Rust `Cargo.toml`, Unity `*.asmdef`,
 /// and Unreal `*.Build.cs` & `*.uplugin`.
 fn load_workspace_module_deps(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
-) -> BTreeMap<String, ModuleDepInfo> {
-    let mut out = cargo::modules(ctx, config);
+) -> BTreeMap<Domain, BTreeMap<String, ModuleDepInfo>> {
+    let mut out = BTreeMap::new();
+    let packages = cargo::modules(ctx, config);
+    if !packages.is_empty() {
+        out.insert(Domain::Cargo, packages);
+    }
     for file in &ctx.files {
         let path = &file.rel_path;
         if path.file_name() == Some("Cargo.toml")
@@ -627,8 +642,8 @@ fn load_workspace_module_deps(
         let Some(text) = ctx.read_text(file, config) else {
             continue;
         };
-        if let Some((name, info)) = parse_module_manifest(path, &text) {
-            out.insert(name, info);
+        if let Some((domain, name, info)) = parse_module_manifest(path, &text) {
+            out.entry(domain).or_default().insert(name, info);
         }
     }
     out
@@ -648,15 +663,23 @@ fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
 fn parse_module_manifest(
     rel_path: &camino::Utf8Path,
     text: &str,
-) -> Option<(String, ModuleDepInfo)> {
+) -> Option<(Domain, String, ModuleDepInfo)> {
     let fname = rel_path.file_name()?;
     let mut locations = BTreeMap::new();
-    let (name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
+    let (domain, name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
         locations = build_cs::dependencies(text, rel_path)?;
-        (module.to_owned(), locations.keys().cloned().collect())
+        (
+            Domain::Module,
+            module.to_owned(),
+            locations.keys().cloned().collect(),
+        )
     } else if fname.ends_with(".asmdef") {
         let parsed = serde_json::from_str::<UnityAsmdef>(text).ok()?;
-        (parsed.name, parsed.references.into_iter().collect())
+        (
+            Domain::Assembly,
+            parsed.name,
+            parsed.references.into_iter().collect(),
+        )
     } else {
         let plugin = fname.strip_suffix(".uplugin")?;
         let parsed = serde_json::from_str::<UnrealPluginDescriptor>(text).ok()?;
@@ -666,9 +689,10 @@ fn parse_module_manifest(
             .filter(|p| p.enabled)
             .map(|p| p.name)
             .collect();
-        (plugin.to_owned(), deps)
+        (Domain::Plugin, plugin.to_owned(), deps)
     };
     Some((
+        domain,
         name,
         ModuleDepInfo {
             manifest_path: rel_path.to_owned(),
@@ -732,12 +756,45 @@ mod tests {
             let ws = workspace([(path, text.as_bytes().to_vec())]);
             cfg.workspace.max_text_read_bytes = text.len() as u64;
             assert!(
-                load_workspace_module_deps(&ws, &cfg).contains_key("A"),
+                load_workspace_module_deps(&ws, &cfg)
+                    .values()
+                    .any(|group| group.contains_key("A")),
                 "{path}"
             );
             cfg.workspace.max_text_read_bytes -= 1;
             assert!(load_workspace_module_deps(&ws, &cfg).is_empty(), "{path}");
         }
+    }
+
+    #[test]
+    fn namesakes_keep_separate_edges_and_one_workspace_budget() {
+        let ws = workspace([
+            ("A.asmdef", br#"{"name":"A","references":["B"]}"#.to_vec()),
+            ("B.asmdef", br#"{"name":"B"}"#.to_vec()),
+            ("A.uplugin", br#"{"Plugins":[{"Name":"B"}]}"#.to_vec()),
+            ("B.Build.cs", b"class B {}".to_vec()),
+        ]);
+        let mut cfg = LintpileConfig::default();
+        cfg.linters.arch.max_nccd = Some(0.0);
+        cfg.linters.arch.boundaries.push(DependencyBoundary {
+            from: "A".into(),
+            forbid: vec!["B".into()],
+            reason: None,
+            hint: None,
+        });
+        let hits = ArchLinter.check_workspace(&ws, &cfg);
+        assert_eq!(hits.len(), 3);
+        let assembly = hits.iter().find(|d| d.location.path == "A.asmdef").unwrap();
+        assert_eq!(assembly.related[0].location.path, "B.asmdef");
+        let plugin = hits
+            .iter()
+            .find(|d| d.location.path == "A.uplugin")
+            .unwrap();
+        assert_eq!(plugin.rule_id, RULE_FORBIDDEN_DEPENDENCY);
+        assert_eq!(plugin.related, Vec::new());
+        // Four nodes contribute themselves and only the assembly edge resolves.
+        assert!(hits.iter().any(|d| d.rule_id == RULE_HIGH_COUPLING_NCCD
+            && d.message.contains("CCD = 5 across 4 modules")));
     }
 
     #[test]

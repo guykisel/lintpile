@@ -250,9 +250,15 @@ impl Engine {
             root,
             ws_summaries,
             scoped.then(|| {
-                snapshot
-                    .as_ref()
-                    .map_or(&[][..], |view| view.deleted.as_slice())
+                if options.change_scope.is_some() {
+                    workspace::GraphScope::Changes(
+                        snapshot
+                            .as_ref()
+                            .map_or(&[][..], |view| view.deleted.as_slice()),
+                    )
+                } else {
+                    workspace::GraphScope::Paths
+                }
             }),
             config,
             &linter_timings,
