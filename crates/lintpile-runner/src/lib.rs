@@ -271,19 +271,31 @@ fn proposed_policy(
             );
         }
     }
+    // Inventory names are project-relative without a leading `./`. Compare
+    // components after validation; never resolve policy against the checkout.
+    let baseline = cfg.workspace.baseline.as_deref().map(without_current_dir);
+    let rule_dirs: Vec<_> = yaml
+        .rule_dirs
+        .iter()
+        .map(|dir| without_current_dir(dir))
+        .collect();
     let selected = input
         .inventory()
         .filter_map(|p| p.strip_prefix(prefix).ok())
         .filter(|p| {
-            cfg.workspace.baseline.as_deref() == Some(*p)
+            baseline == Some(*p)
                 || (yaml.enabled
-                    && yaml.rule_dirs.iter().any(|dir| p.starts_with(dir))
+                    && rule_dirs.iter().any(|dir| p.starts_with(dir))
                     && lintpile_core::rule_sources::is_yaml(p.as_std_path()))
                 || (cfg.workspace.detect_targets && context::is_input(p))
         });
     input
         .extract(project, selected)
         .context("extract staged policy")
+}
+
+fn without_current_dir(path: &Utf8Path) -> &Utf8Path {
+    path.strip_prefix(".").unwrap_or(path)
 }
 
 // Only collapse leading dot components against the known working directory.
@@ -293,7 +305,7 @@ fn from_invocation_dir(mut cwd: &Utf8Path, path: &Utf8Path) -> Result<Utf8PathBu
     if path.is_absolute() {
         return Ok(path.to_owned());
     }
-    let mut rest = path.strip_prefix(".").unwrap_or(path);
+    let mut rest = without_current_dir(path);
     while let Ok(tail) = rest.strip_prefix("..") {
         cwd = cwd.parent().unwrap_or(cwd);
         rest = tail;

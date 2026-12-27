@@ -121,6 +121,25 @@ rule:
                   kind: as_pattern
                   field: alias
                   stopBy: end
+# Repeating these calls can consume a different key or dictionary. Match syntax, not binding.
+utils:
+  consuming-call:
+    any:
+      - pattern: next($$$ARGS)
+      - pattern: $STACK.pop($$$ITEMS)
+  without-consuming-call:
+    all:
+      - not:
+          matches: consuming-call
+      - not:
+          has:
+            stopBy: end
+            matches: consuming-call
+constraints:
+  KEY:
+    matches: without-consuming-call
+  DICT:
+    matches: without-consuming-call
 lintpile:
   tags: [smells, python, idiomatic, eafp]
   hint:
