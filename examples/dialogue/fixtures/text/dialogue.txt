@@ -1,0 +1,3 @@
+conversation radio
+	branch ready
+		has "port: harbour repaired" # signal

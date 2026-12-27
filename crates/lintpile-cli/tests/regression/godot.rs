@@ -253,3 +253,31 @@ fn godot_uses_the_full_destination_not_the_leaf_or_scene_root() {
     fs::write(root.join("child.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
     assert_eq!(findings(root, &[]), Vec::<Value>::new());
 }
+
+#[test]
+fn godot_direct_base_allows_trivia_not_other_bases() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let expected = findings(root, &[]);
+    assert_eq!(expected.len(), 1);
+    for base in [
+        "extends  Control",
+        "extends\tControl",
+        "extends Control # menu",
+    ] {
+        let script = SCRIPT.replace("extends Control", base);
+        fs::write(root.join("receiver.gd"), &script).unwrap();
+        assert_eq!(findings(root, &["receiver.gd"]), expected, "{base}");
+        fs::write(root.join("receiver.gd"), format!("{script}{HANDLER}")).unwrap();
+        assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    }
+    for base in [
+        "extends ControlPanel",
+        "extends Control.Inner",
+        "extends UserMenu # Control",
+    ] {
+        fs::write(root.join("receiver.gd"), format!("{base}\n")).unwrap();
+        assert_eq!(findings(root, &[]), Vec::<Value>::new());
+    }
+}
