@@ -14,7 +14,7 @@ mise exec -- cargo run --locked -q -p lintpile-cli -- --config examples/studio/l
 mise exec -- cargo run --locked -q -p lintpile-cli -- --config examples/studio/lintpile.toml check --no-cache --format json
 ```
 
-1. **Inspect registration.** Expect a high-confidence correctness error from the YAML pack. Verify the rule ID before relying on CI. Missing directories currently get skipped.
+1. **Inspect registration.** Expect a high-confidence correctness error from the YAML pack. Verify the rule ID before relying on CI. The sample lists its rule directory in both `rule_dirs` and `required_rule_dirs`. A missing required directory fails; optional ones can be skipped.
 2. **Test matching.** Expect one fixture, three assertions and exit 0. The fixture directives apply to the following line. The explicit target and string literal are negative controls. The fixture directory is relative to the configuration root.
 3. **Check enforcement.** Expect one finding at line 3 and exit 1. The sample intentionally scans its failing fixture. A regular check treats the directives as comments. In a real project exclude fixtures from ordinary scans and keep running them explicitly with `test-rules`.
 
@@ -137,7 +137,40 @@ exit $status
 
 ### Private native pack or upstream contribution
 
-For a private native pack, pin a Lintpile workspace revision and build a small host following [the CLI](../crates/lintpile-cli/src/main.rs). Supply your pack in the linter factory passed to `run_app`. Implement metadata and file or workspace checks using only the read-only contexts. Include additional analysis inputs in the cache key. Keep fixes out until you can demonstrate safe behavior and convergence. See [distribution limitations](vendoring-and-distribution.md).
+The [studio host](../examples/studio/host/src/main.rs) registers the configured
+YAML pack and a [native Ember pack](../examples/studio/host/src/ember.rs)
+with `run_app`. It does not register the stock files, architecture or Unreal
+packs. Use the stock CLI if all you need is the YAML overlay.
+
+Run the [downstream test](../scripts/test_studio.py) from a pinned checkout
+with the locked dependencies already available locally (for example, after
+`mise run verify`):
+
+```sh
+mise exec -- python -B -m unittest scripts.test_studio
+```
+
+The test copies the host into a separate Cargo workspace, points its path
+dependencies at this checkout and seeds resolution from the workspace lock.
+It rejects extra dependencies or version, source and checksum drift before
+building with `--frozen`. Cargo stays offline. For a private build, copy the
+[manifest](../examples/studio/host/Cargo.toml) and source, adjust the paths
+to a fixed Lintpile revision and commit your own lock. A package version
+alone does not pin a source revision. See [distribution limitations](vendoring-and-distribution.md).
+
+The invented Ember 2 engine stores one case-sensitive map ID per
+`.startmap` file. The host reads the trusted [inventory](../examples/studio/ember.toml)
+beside `lintpile.toml` at startup. Only listed retired IDs are errors:
+`Harbor` fails, `HarborEast` stays quiet. Silence does not prove a map exists.
+The host checks the exact `targets.ember` value and inventory schema, not
+just the version advertised in rule metadata. The inventory is working-tree
+policy, not staged input. Its contents participate in the pack cache key;
+file checks read only the supplied context.
+
+To rehearse promotion, the test loads Python rules locally with built-ins
+off, removes that copy and enables the same embedded rules. It compares
+full diagnostics with the private cook rule still active. Only the Python
+inputs are compared with the stock CLI; it cannot run the linked Ember pack.
 
 For an upstream YAML addition, register new embedded files in the [smells registry](../crates/lintpile-smells/src/lib.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Verify the rule with the binary outside the checkout so a local override cannot mask a missing built-in. For upstream native packs, follow the [layer boundaries](architecture.md) and [quality gates](quality-standards.md). Share only fixtures you can redistribute. A private pack can stay entirely downstream.
 
