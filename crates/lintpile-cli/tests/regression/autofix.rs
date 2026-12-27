@@ -128,6 +128,11 @@ fn unsafe_preview_needs_explicit_opt_in() {
     assert_eq!(report["notices"][0]["action"], "skipped");
     assert_eq!(report["notices"][0]["reason"], "unsafe_fix");
     assert_eq!(report["notices"][0]["rule_ids"][0], "test/risky");
+    let sarif: Value =
+        serde_json::from_str(&run(root, &["check", "--format", "sarif", "main.py"], 1)).unwrap();
+    let result = &sarif["runs"][0]["results"][0];
+    assert_eq!(result["ruleId"], "test/risky");
+    assert!(result.get("fixes").is_none(), "{result}");
     assert_eq!(report["summary"]["files"], 0);
     assert!(run(root, &["fix", "--diff", "--unsafe-fixes", "main.py"], 0).contains("+other(1)"));
     assert_eq!(fs::read_to_string(path).unwrap(), "report(1)\n");
@@ -398,4 +403,83 @@ fn golden_mismatch_reports_the_first_byte_without_dumping_files() {
     run(root, &args, 0);
     assert_eq!(fs::read_to_string(source).unwrap(), input);
     assert_eq!(fs::read_to_string(fixed).unwrap(), actual);
+}
+
+#[test]
+fn sarif_offers_only_the_safe_match_even_with_shared_fingerprints() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("fold.yaml"),
+        "id: test/fold
+language: JavaScript
+severity: error
+message: fold literal
+rule:
+  pattern: '1 + 0'
+fix:
+  template: '1'
+  expandStart: {kind: comment, stopBy: neighbor}
+lintpile:
+  safety: safe
+",
+    )
+    .unwrap();
+    let path = root.join("bake.js");
+    // Only the expanded edit sees the comment. Swap it without moving either match.
+    for (first, second, safe) in [("/*cue*/", "       ", 1), ("       ", "/*cue*/", 0)] {
+        let input = format!("// 🎮\nconst frame = {first}1 + 0;\nconst track = {second}1 + 0;\n");
+        fs::write(&path, &input).unwrap();
+        let report: Value = serde_json::from_str(&run(
+            root,
+            &[
+                "--rule",
+                "fold.yaml",
+                "check",
+                "--format",
+                "sarif",
+                "bake.js",
+            ],
+            1,
+        ))
+        .unwrap();
+        let results = report["runs"][0]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(
+            results[0]["partialFingerprints"]["lintpile/v1"]
+                .as_str()
+                .unwrap(),
+            results[1]["partialFingerprints"]["lintpile/v1"]
+                .as_str()
+                .unwrap()
+        );
+        for (result, start) in results.iter().zip([29, 57]) {
+            assert_eq!(result["ruleId"], "test/fold");
+            assert_eq!(
+                result["locations"][0]["physicalLocation"]["region"]["byteOffset"],
+                start
+            );
+        }
+        assert!(results[1 - safe].get("fixes").is_none(), "{results:?}");
+        let start = [29, 57][safe];
+        let fixes = results[safe]["fixes"].as_array().unwrap();
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(
+            fixes[0]["artifactChanges"],
+            serde_json::json!([{
+                "artifactLocation": {"uri": "bake.js"},
+                "replacements": [{
+                    "deletedRegion": {"byteOffset": start, "byteLength": 5},
+                    "insertedContent": {"text": "1"}
+                }]
+            }])
+        );
+        assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
+        let mut expected = input;
+        expected.replace_range(start..start + 5, "1");
+        for _ in 0..2 {
+            run(root, &["--rule", "fold.yaml", "fix", "bake.js"], 0);
+            assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
+        }
+    }
 }
