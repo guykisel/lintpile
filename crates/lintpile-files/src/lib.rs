@@ -403,7 +403,7 @@ fn check_bidi_and_tag_chars(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     for (idx, ch) in text.char_indices() {
         if let Some(kind) = is_dangerous_bidi_or_tag(ch) {
             let span = Span::new(idx, idx + ch.len_utf8());
-            let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(idx));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_NO_BIDI_TROJAN_SOURCE,
@@ -442,7 +442,7 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
                 "unmatched VCS merge conflict end marker (`>>>>>>>`)"
             };
             let span = Span::new(offset, offset + line.len());
-            let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(offset));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_NO_MERGE_CONFLICTS,
@@ -472,7 +472,7 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
 fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     if ctx.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let span = Span::new(0, 3);
-        let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(0));
+        let loc = ctx.location(span);
         diags.push(
             Diagnostic::new(
                 RULE_NO_BOM,
@@ -596,7 +596,7 @@ fn check_line_endings(ctx: &FileContext, expected: LineEndingStyle, diags: &mut 
         LineEndingStyle::Lf => "LF (`\\n`)",
         LineEndingStyle::Crlf => "CRLF (`\\r\\n`)",
     };
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let loc = ctx.location(span);
     diags.push(
         Diagnostic::new(
             RULE_LINE_ENDINGS,
@@ -664,7 +664,7 @@ fn check_final_newline(ctx: &FileContext, style: LineEndingStyle, diags: &mut Ve
         LineEndingStyle::Lf => "\n",
         LineEndingStyle::Crlf => "\r\n",
     };
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(end));
+    let loc = ctx.location(span);
     diags.push(
         Diagnostic::new(
             RULE_FINAL_NEWLINE,
@@ -701,8 +701,7 @@ fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
         let trimmed = content.trim_end_matches([' ', '\t']);
         if trimmed.len() < content.len() {
             let span = Span::new(offset + trimmed.len(), offset + content.len());
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_NO_TRAILING_WHITESPACE,

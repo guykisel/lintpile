@@ -4,30 +4,19 @@ Apply the [project principles](principles.md) during design, implementation and 
 
 ## Development checks
 
-Prefer Python 3.11+ and the standard library for cross-platform repository utilities. Keep platform-specific wrappers small. See the [corpus guide](benchmarking.md) for sample setup and text checks.
-
-Run `mise run verify` before submitting changes. It includes `mise run test-rules` (fixture behavior), `mise run test-rule-quality` (seeded mutations and trigger probes) and `mise run lint-rules` (definition and fixture audit). Run any of these separately for faster feedback. Use `mise run quick` for typechecking and formatting. For optional analysis, run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. The compatibility check uses the local `origin/main` ref. Fetch it first if stale.
+Start with the [verification table](quality-standards.md) for required checks and [tooling policy](../CONTRIBUTING.md#choosing-and-testing-tools) for Python 3.11+ automation. Run tasks from the checkout root. See [mise.toml](../mise.toml) for exact commands, tool versions and the checkout-local Cargo target.
 
 Rust tracks stable with components listed in the [toolchain configuration](../rust-toolchain.toml). Run `mise exec -- hk validate` to check [hook configuration](../hk.pkl). Installing local Git hooks is optional with `mise exec -- hk install`. Pre-commit runs in check-only mode. Downstream users can consume the [pre-commit manifest](../.pre-commit-hooks.yaml) with an installed executable.
 
-Corpus, schema and feature checks are separate. Development utility versions and the checkout-local Cargo target (`CARGO_TARGET_DIR`) are set in `mise.toml`. Use `mise` to reproduce the development environment.
+Use these tasks for faster feedback or optional analysis:
 
 - **[Disposable Perforce server](perforce-lab.md)** — Run `mise run p4-setup` once, then `mise run p4-lab` for a scratch shell or `mise run p4-test` for end-to-end checks. Optional; not part of `verify`.
 - **Python utilities** — Run `mise run check-python` for lint, format, type and unit checks. Follow the [tooling policy](../CONTRIBUTING.md#choosing-and-testing-tools) when adding automation.
-- **Typecheck**: `mise run check` (`cargo check --workspace --all-targets`)
 - **Unit + Property (`proptest`) + Snapshot (`insta`) Tests**: `mise run test` (`cargo nextest run --locked --workspace --profile lintpile`). The [local profile](../.config/nextest.toml) reports tests still running after 15 seconds and stops a test after five minutes. For intentional long runs, omit `--profile lintpile` to use nextest defaults. GitHub CI uses `cargo test` including doc tests, not this profile.
-- **Inline Rule Fixture Tests (`ruleid:` / `ok:` / `.fixed`)**: `mise run test-rules`
-- **Format + Clippy + Dependency Audit**: `mise run lint` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny check`)
 - **Self-Check (Dogfooding)**: `mise run vet` (runs `lintpile-files`, `lintpile-smells`, `lintpile-arch` and `lintpile-unreal` without the cache against this repository)
 - **Structured self-check**: `mise exec -- cargo run --quiet -p lintpile-cli -- check --no-cache --format agent`
 - **Corpus Regression Check**: `mise run corpus` (or `--only ripgrep` / set `LINTPILE_LYRA_DIR` for Unreal Lyra)
-- **Regenerate Config JSON Schema** (after any `LintpileConfig` change): `mise run schema`
-
-After any code or rule change, verify **`mise run test`**, **`mise run test-rules`**, **`mise run lint`**, and **`mise run vet`** all exit `0`.
-
----
-
-After configuration changes, run `mise run schema` and `mise run schema-check`. For packaging or feature changes also run `mise run features`. The [roadmap](roadmap.md) tracks remaining validation work.
+- **Optional analysis**: Run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. Fetch `origin/main` first if stale for the compatibility check.
 
 ## Check the rule you just edited
 
@@ -47,9 +36,10 @@ for the full audit. Exit 0 can include audit warnings.
 `mise run cli` forwards CLI flags including `--help` and runs
 `cargo run --quiet --locked -p lintpile-cli --` in this checkout.
 Like other repository tasks it starts at the **checkout root**, even when
-called from below it. Use root-relative paths. In particular, don't pass a
-subdirectory-relative path to `fix`: a [root namesake](https://github.com/guykisel/lintpile/issues/681)
-can be selected instead. Confirm paths in `fix --diff` before writing.
+called from below it. Use checkout-relative paths with the task. For example,
+from `game/`, `mise run cli check game/level.py` selects the same file as
+[invoking the binary directly](cli.md#running-checks) with `lintpile check level.py`.
+Confirm paths in `fix --diff` before writing.
 
 A failed build stops the check.
 A raw executable can still be present after a failed build or come from a
@@ -74,52 +64,11 @@ mise exec -- cargo run --quiet --locked --target-dir target/fresh-probe -p lintp
 For work split across branches, [check the combined result](concurrent-changes.md#check-the-combined-result)
 before landing. A clean merge doesn't establish that both changes still work.
 
-From the clean, reviewed branch, run `mise run finish-pr PR HEAD_SHA MAIN_SHA`
-with full commit IDs for a read-only check. Append `--merge` only after review
-to mark a draft ready, recheck it and squash the PR.
-
-For a [native GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests-apis-and-webhooks),
-also pass `--stack NUMBER` (the stack number, not the PR number). Only position
-one targeting `main` is eligible. Freeze edits and stack changes during landing:
-GitHub's asynchronous API accepts an expected head SHA, not a stack or base
-lock. Requesting an upper PR could merge its dependencies too. The helper
-checks the resulting commit's parent and tree against the reviewed pair.
-
-If a request times out or is unconfirmed, inspect the PR and any pending merge
-on GitHub before retrying. Confirm the squash and its push CI, then review
-the next layer against the new base and rerun verification and checks.
-If GitHub no longer reports stack membership, use the ordinary preflight.
+Use the [landing instructions](concurrent-changes.md#finishing-one-reviewed-pull-request) for pinned preflight, squash and push checks.
 
 ### When a stack position does not reset
 
-The lowest **open** PR isn't necessarily position one. In
-[stack #727](https://github.com/guykisel/lintpile/issues/728), GitHub retargeted
-PR #726 to `main` after #725 merged, but still reported position two. The same
-position could also mean an unmerged dependency. `finish-pr` refuses both,
-even if the diff looks right. Don't request a merge of the whole stack.
-
-1. Stop stack edits and agree on one owner. Inspect the full stack on GitHub,
-   not just open PRs. For example, replace `STACK` with the stack number:
-
-   ```sh
-   gh api repos/guykisel/lintpile/stacks/STACK --jq '.pull_requests[] | {number,state,merged_at,draft}'
-   ```
-
-2. Confirm the intended PR is yours, targets current `main` and is the only
-   remaining open layer. Verify **every** predecessor merged into the reviewed
-   history. Closed without a merge doesn't count. Stop on missing or incomplete
-   information, another dependent layer or a queued or pending operation.
-3. Only the authorized stack owner should consider unstacking that last PR.
-   `gh stack unstack STACK` affects the **stack**, including local tracking;
-   `--local` alone doesn't remove GitHub membership. Don't use `sync` as a
-   status check: it can rebase and push multiple branches.
-4. Read back membership, target, head, base and linked issues. If membership
-   is gone, review the resulting diff and run ordinary preflight without
-   `--stack`. If anything moved, refresh the checkout and verify the new pair
-   first. Wait for checks on the new head even if the tree is identical.
-
-After a restack, [check the cumulative change](architecture-checks.md#checking-a-stack-of-assembly-changes).
-A clean last layer can miss an earlier interaction.
+If `finish-pr` refuses the lowest open PR, [check the full stack history](concurrent-changes.md#when-a-stack-position-does-not-reset) before retrying. An earlier layer might still be unmerged.
 
 ## Diagnostics and performance
 
@@ -146,35 +95,23 @@ Review [layer boundaries](architecture.md) manually for optional, renamed and ta
 
 1. **`unsafe_code = "forbid"`** across the entire workspace.
 2. **`clippy::unwrap_used = "deny"`** and **`clippy::pedantic = "warn"`** in non-test code (`allow-unwrap-in-tests = true` in `clippy.toml`).
-3. **Pure rule crates**: Linter crates (`lintpile-files`, `lintpile-arch`, and future rule packs) MUST NOT call `std::fs` directly — read bytes/metadata from `FileContext` and workspace files via `WorkspaceContext.fs` (`ReadOnlyFs`).
-4. **Strict crate layering**:
-   - `lintpile-core` depends on ZERO other `lintpile-*` crates.
-   - Linter crates depend only on `lintpile-core` (plus optional `lintpile-app` behind `feature = "standalone"` for standalone binaries).
-   - `lintpile-app` owns the shared CLI runner; `lintpile-cli` is a thin feature-gated umbrella binary.
-5. **Autofix safety**:
-   - Keep local checks read-only. Verify the initial bytes, a golden result, reparse validity for supported syntax and a second run. Include behavior-sensitive examples such as operator precedence and multiline strings. A refused fix must leave that file intact.
-   - Reproduce CLI defects in temporary projects. Assert exit status, diagnostics and bytes on disk. Compare warm and uncached checks for rule-loading changes.
-   - Classify fixes accurately as `FixSafety::Safe` vs `FixSafety::Unsafe`.
-   - Every safe autofix MUST converge to a fixed point (`fix(fix(x)) == fix(x)`).
-   - Any non-trivial parser or edit algorithm should include `proptest` invariants and (where bounded) a `#[cfg(kani)]` proof harness.
-6. **No brittle regexes**: Always prefer structural AST combinators (`kind`, `pattern`, `has`, `inside`, `all`/`any`/`not`) in YAML rules over `regex:` — reserve `regex:` strictly for matching inside string literals or identifier naming conventions.
-7. **File hygiene**: UTF-8 without BOM, LF (`\n`), final trailing newline, no trailing whitespace (except Markdown), no hardcoded machine absolute paths.
+3. **Layering**: Follow the [crate boundaries](architecture.md#boundaries). Rule logic reads through the supplied contexts. Keep writes in the engine.
+4. **Autofix**: Follow the [safe edit criteria](quality-standards.md#what-qualifies-as-safe). Reproduce CLI defects in temporary projects. Compare warm and uncached checks for rule-loading changes.
+5. **Matching**: Follow the [structural rule guide](rule-authoring.md#structural-example).
+6. **File hygiene**: UTF-8 without BOM, LF (`\n`), final trailing newline, no trailing whitespace (except Markdown), no hardcoded machine absolute paths.
 
 ---
 
 ## Adding rules and standalone linters
 
 ### Adding a Tier 1 Declarative YAML Rule (Preferred for Structural Multi-Language Patterns)
-1. Follow the [rule authoring guide](rule-authoring.md). Add or edit a rule file under the owning topic’s `patterns/` directory (or `crates/lintpile-cli/rules/project/` for repository policy).
-2. If adding a new built-in YAML file, register it in the [smells](../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal](../crates/lintpile-unreal/src/cpp/patterns/lib.rs) registry so single-binary vendored builds include it automatically.
-3. Add inline `ruleid: <id>` and `ok: <id>` fixtures (and optional `.fixed.<ext>` golden file) under the adjacent `tests/` directory.
-4. Run `mise run test-rules` and `mise run vet`.
+Follow the [rule authoring guide](rule-authoring.md) for placement, registration and fixtures. Use the [focused commands](#check-the-rule-you-just-edited) during development.
 
 ### Adding a Tier 2 Native Rust Linter Pack (Publishable Standalone + Bundled in `lintpile`)
 1. Create `crates/lintpile-<name>/` implementing `lintpile_core::Linter`.
-2. Add optional `standalone = ["dep:lintpile-app"]` feature and `[[bin]] name = "lintpile-<name>"` (15-line `src/main.rs`) for a standalone workspace build. Review [publication prerequisites](vendoring-and-distribution.md) separately.
+2. Add optional `standalone = ["dep:lintpile-app"]` feature and `[[bin]] name = "lintpile-<name>"` (`src/main.rs`) for a standalone workspace build. Review [publication prerequisites](vendoring-and-distribution.md) separately.
 3. Wire it as an optional Cargo feature in `crates/lintpile-cli/Cargo.toml` and `crates/lintpile-cli/src/main.rs`.
-4. Add unit tests, `proptest` invariants, and layer boundary entries in `lintpile.toml`.
+4. Test the pack and its invariants. Add layer boundary entries in `lintpile.toml`.
 
 ## Publishing the rule catalog
 
@@ -200,7 +137,7 @@ The site test in `mise run verify` builds the default CLI offline and generates 
 - [Quality standards](quality-standards.md) and [benchmarking](benchmarking.md)
 - [Dogfood rule research and counterexamples](dogfood-research.md)
 - [Known-problem corpus](benchmarking.md#known-problem-corpus) with upstream fixtures, paired exercises and solutions, and Unreal project source
-- [Sync and scan a repository](benchmarking.md#scan-any-git-repository) with `mise run scan-repo pre-commit/identify`
+- [Scan a repository whose configuration you trust](benchmarking.md#scan-a-trusted-repository) with `mise run scan-repo pre-commit/identify`
 - [Game and asset samples](benchmarking.md#games-and-content-libraries) for Tiled, glTF, Defold, libGDX and LÖVE
 - [Unicode and string checks](benchmarking.md#unicode-and-string-checks) for byte spans, columns and snippets
 - [Roadmap](roadmap.md), [engineering decisions](decisions.md) and [historical audit](project-audit-2026-12-23.md)
