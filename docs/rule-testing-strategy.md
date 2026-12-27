@@ -12,6 +12,29 @@ mise run test-rule-quality
 
 The tables record the original Windows experiment on the cd985d9 worktree with 62 assertions. The first expansion reached 70 assertions. The [rule audit](rule-audit.md) prompted nine more across the same ten fixtures. CI runs the probes on Windows and Linux. These selected examples cannot estimate overall rule accuracy or release speed.
 
+### Can another rule block a clean example?
+
+`// ok: smells/js-debugger` checks one rule on one line. Keep those assertions
+for mixed fixtures. For a file that should pass the entire project policy,
+run `lintpile check --no-cache --fail-on error --format json hud.jsx` without
+`--shadow`. Check the exit status and confirm that one file was scanned.
+Inspect rule IDs and byte spans on failure. A hint need not fail the check.
+
+First prove the relevant rules can block on the **same path**. The
+[game UI regression](../crates/lintpile-cli/tests/regression/pack_policy.rs)
+includes all categories and promotes `smells/js-empty-catch` to an error.
+It checks a real `debugger;` statement and an empty catch separately before
+trying `<Text>debugger;</Text>` alongside a console log. Run just this case:
+
+```sh
+mise exec -- cargo test --locked -p lintpile-cli --test regression clean_jsx_label
+```
+
+In a disposable rule copy, adding a `jsx_text` alternative matching `debugger`
+to the catch rule left the debugger-only assertion green but blocked the label
+at bytes `18..27`. Changing the catch rule's language to TypeScript instead
+made its positive fail. Without that control, missing coverage looks like a pass.
+
 ### Can a false positive hide a miss?
 
 Keep a second, independent finding live while changing the evidence for the

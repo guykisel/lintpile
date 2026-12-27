@@ -275,3 +275,55 @@ fn human_check_explains_advisory_errors_without_changing_enforcement() {
     assert!(!check(&[], 0, "pass").contains("Advisory errors"));
     assert!(!check(&["--fail-on", "warning"], 1, "block").contains("Advisory errors"));
 }
+
+#[test]
+fn clean_jsx_label_passes_the_whole_policy_with_both_rules_active() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\n[policy]\nfail_on_categories=[]\nmin_fail_confidence='high'\n\
+         [rules]\n'smells/js-empty-catch'='error'\n",
+    )
+    .unwrap();
+    let check = |source: &str, exit, id: &str, severity: &str, span: std::ops::Range<usize>| {
+        fs::write(root.join("hud.jsx"), source).unwrap();
+        let args = [
+            "check",
+            "--no-cache",
+            "--fail-on",
+            "error",
+            "--format",
+            "json",
+            "hud.jsx",
+        ];
+        let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
+        assert_eq!(report["metrics"]["files_scanned"], 1);
+        assert!(
+            report["diagnostics"].as_array().unwrap().iter().any(|d| {
+                d["rule_id"] == id
+                    && d["severity"] == severity
+                    && d["location"]["span"] == serde_json::json!(span)
+            }),
+            "{report}"
+        );
+    };
+
+    // A quiet example is inconclusive if either rule is ineligible for this path.
+    check("debugger;\n", 1, "smells/js-debugger", "error", 0..9);
+    check(
+        "try { load(); } catch (e) {}\n",
+        1,
+        "smells/js-empty-catch",
+        "error",
+        16..28,
+    );
+    // Any blocking rule must fail the check. The unrelated hint should remain visible.
+    check(
+        "const hud = <Text>debugger;</Text>;\nconsole.log(hud);\n",
+        0,
+        "smells/js-console-log",
+        "hint",
+        36..52,
+    );
+}
