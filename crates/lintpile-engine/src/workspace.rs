@@ -136,9 +136,7 @@ fn companion_state(
     let bytes = ctx.read_source_bytes(file, config)?;
     Ok(if FileContext::is_binary_content(&bytes) {
         TextState::Binary
-    } else if std::str::from_utf8(&bytes).is_err() {
-        TextState::InvalidUtf8
     } else {
-        TextState::Available
+        std::str::from_utf8(&bytes).map_or(TextState::InvalidUtf8, TextState::decoded)
     })
 }

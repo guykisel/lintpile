@@ -92,3 +92,46 @@ fn unity_assemblies_filter_only_asmdefs_for_valid_unity_targets() {
         assert_eq!(violations(root, &[]), expected, "{target}");
     }
 }
+
+#[test]
+fn late_nul_only_blocks_graph_text_in_imported_assemblies() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        r#"
+[targets]
+unity = "2022.3.1f1"
+[[linters.arch.forbidden_imports]]
+files = ["**/*.asmdef"]
+patterns = ["Legacy"]
+message = "Avoid Legacy"
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("Base.asmdef"), "{\"name\":\"Base\"}\n").unwrap();
+    for (folder, expected) in [("Assets/Tools~", 0), ("Assets/Tools", 1)] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        let path = format!("{folder}/A.asmdef");
+        fs::write(root.join(&path), format!("Legacy{}\0\n", " ".repeat(1024))).unwrap();
+        for selected in [&path[..], "Base.asmdef"] {
+            let out: Value = serde_json::from_str(&run(
+                root,
+                &["check", selected, "--shadow", "--format", "json"],
+                0,
+            ))
+            .unwrap();
+            assert_eq!(
+                out["metrics"]["source_coverage"]["binary"], expected,
+                "{out}"
+            );
+            let finding = out["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["rule_id"] == "arch/forbidden-import");
+            assert_eq!(finding, selected == path, "{out}");
+        }
+        fs::remove_file(root.join(path)).unwrap();
+    }
+}
