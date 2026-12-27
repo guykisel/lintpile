@@ -10,6 +10,8 @@ Each [release](https://github.com/guykisel/lintpile/releases) packages the defau
 
 Each archive includes a quick start, sample configuration, schema, both project licenses and third-party notices. Each platform has a CycloneDX 1.5 inventory of normal Cargo dependencies, excluding development tools, build dependencies and procedural macros. This is a dependency graph, not a byte-level inventory of linked code. The rules JSON comes from the extracted Linux executable in an isolated directory.
 
+Packaging compares the extracted [quick start](release/README.md) shell block with the reviewed arguments in [the packager](../scripts/package_release.py). Update both together. The smoke test runs only those fixed arguments against the extracted binary in a separate project. It records the stock catalog before adding a sample rule to check that the dry run previews an edit without writing it.
+
 To rehearse, use **Actions → Release → Run workflow**. Download the `release-assets` artifact and check its contents. Manual runs never publish, even on a tag. To exercise the native packaging step locally, build the default release binary and run `mise exec -- python -B scripts/package_release.py` with Python 3.12 or newer.
 
 ### Publishing with optional SSH signing

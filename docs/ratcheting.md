@@ -42,6 +42,8 @@ This check is deliberately conservative. An ignored file and a legitimate deleti
 
 **Limits.** Use trusted snapshots. Matching evidence does not authenticate files or prove that both checkouts were complete, every input parsed or a native implementation stayed identical across builds. Confirm those conditions before passing `--complete`. Fingerprints ignore line numbers but incorporate paths and matched context or message. Moves between files may look new. Equal replacements with the same fingerprint and multiplicity are indistinguishable. This workflow gates new occurrences, independent of whether they fall on edited lines.
 
+Case-insensitive path collisions use the primary path with `/` separators and the number of other paths. With the same files selected, full and staged scans can share an allowance. Replacing a related file without changing the primary or count can also reuse it. Review the related paths when renaming assets. Older Windows baselines that used `\` in nested collision messages may show the same collision as new. Rescan the trusted revision and review those allowances before updating the baseline. Root-level and existing slash-based fingerprints are unchanged.
+
 [ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions) are a useful precedent for adopting stricter rules and retiring unused allowances.
 
 ## Review inline exceptions separately
