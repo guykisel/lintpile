@@ -117,7 +117,13 @@ writers = ["save.flags.set"]
 
 ### Custom grammars and branch semantics
 
-For a bespoke dialogue format or checks that depend on branch behavior, use a [downstream native pack](#private-native-pack-or-upstream-contribution). Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
+If your dialogue tools can export facts, try the [stock CLI example](../examples/dialogue/README.md).
+It joins state reads with writes and compares sibling guards using a local YAML rule.
+The CLI reads the supplied facts, not the original game grammar. For diagnostics
+on the original bytes or checks that need a live parser, use a
+[downstream native pack](#private-native-pack-or-upstream-contribution).
+
+Projects using the former `[linters.endless_sky]` preview must remove that table (the stock CLI rejects unknown linter settings), its `endless-sky` target and obsolete rule overrides. To retain the checks, adapt the [parser and rules](https://github.com/guykisel/lintpile/tree/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-smells/src) and [paired tests](https://github.com/guykisel/lintpile/blob/617a0ac1fc596adc2f9f7a22159fa1b9a816dc3f/crates/lintpile-cli/tests/regression/endless_sky.rs) in your host. Read the source inventory, condition prefixes and external keys from your own settings rather than adding fields to Lintpile’s shared schema.
 
 ### Example of downstream presentation
 
