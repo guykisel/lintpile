@@ -189,6 +189,64 @@ fn golden_companions_must_distinguish_edits_from_preservation() {
 }
 
 #[test]
+fn golden_credit_requires_a_safe_change_from_each_rule() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml]\nuse_builtins=false\nrule_dirs=['rules']\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::create_dir(root.join("rules")).unwrap();
+    let source = root.join("tests/example.py");
+    let fixed = root.join("tests/example.fixed.py");
+    let trace = rule("trace", "trace()", "pass");
+    let warn = rule("warn", "warn($A)", "warn(0)");
+    let fixture = "# ruleid: test/trace\ntrace()\n# ruleid: test/warn\nwarn(7)\n# ok: test/trace, test/warn\nother()\n";
+    let first = fixture.replace("trace()", "pass");
+    let both = first.replace("warn(7)", "warn(0)");
+    let check = |code, trace_credit: bool, warn_credit: bool| {
+        let result = run(root, &["lint-rules", "tests", "--format", "json"], code);
+        let report: Value = serde_json::from_str(&result).unwrap();
+        for (id, credit) in [("test/trace", trace_credit), ("test/warn", warn_credit)] {
+            let rule = &report["rules"][id];
+            assert_eq!(rule["positive"], 1, "{result}");
+            assert_eq!(rule["negative"], 1, "{result}");
+            assert_eq!(rule["golden"], credit, "{result}");
+            let warned = report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["code"] == "rule-audit/untested-fix" && f["rule_id"] == id);
+            assert_eq!(warned, !credit, "{result}");
+        }
+    };
+
+    let trace_yaml = root.join("rules/trace.yaml");
+    fs::write(&trace_yaml, &trace).unwrap();
+    let yaml = root.join("rules/warn.yaml");
+    fs::write(&yaml, &warn).unwrap();
+    fs::write(&fixed, &both).unwrap();
+    // Only trace changes bytes when the argument is already normalized.
+    fs::write(&source, fixture.replace("warn(7)", "warn(0)")).unwrap();
+    check(0, true, false);
+    fs::write(&source, fixture).unwrap();
+    check(0, true, true);
+    // A failed companion cannot give either rule credit.
+    fs::write(&fixed, first).unwrap();
+    check(1, false, false);
+    fs::write(&yaml, warn.replace("safety: safe", "safety: unsafe")).unwrap();
+    check(0, true, false);
+
+    fs::remove_file(&fixed).unwrap();
+    fs::write(&trace_yaml, trace.replace("safety: safe", "safety: unsafe")).unwrap();
+    fs::write(root.join("tests/example.unchanged.py"), fixture).unwrap();
+    check(0, false, false);
+    assert_eq!(fs::read_to_string(source).unwrap(), fixture);
+}
+
+#[test]
 fn diff_previews_only_the_final_validated_bytes() {
     let dir = project();
     let root = dir.path();
