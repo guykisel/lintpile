@@ -420,8 +420,7 @@ where
             let linters = build_linters(&root, &cfg)?;
             let dirs = fixture_dirs(&root, &dirs);
             let report = lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?;
-            let write_report = || -> io::Result<()> {
-                let mut out = io::stdout().lock();
+            write_rule_report("rule audit", |out| {
                 match format {
                     SimpleFormat::Json => {
                         writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
@@ -454,13 +453,8 @@ where
                         )?;
                     }
                 }
-                out.flush()
-            };
-            if let Err(error) = write_report()
-                && error.kind() != io::ErrorKind::BrokenPipe
-            {
-                return Err(error).context("failed to write rule audit to stdout");
-            }
+                Ok(())
+            })?;
             Ok(ExitCode::from(u8::from(report.failed())))
         }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
@@ -510,6 +504,19 @@ fn cmd_schema(output: Option<&Utf8Path>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn write_rule_report(
+    label: &str,
+    render: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if let Err(error) = render(&mut out).and_then(|()| out.flush())
+        && error.kind() != io::ErrorKind::BrokenPipe
+    {
+        return Err(error).with_context(|| format!("failed to write {label} to stdout"));
+    }
+    Ok(())
+}
+
 fn cmd_rules<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
@@ -522,25 +529,29 @@ where
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
     let rules = engine.all_rules();
-    match format {
-        SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&rules)?),
-        SimpleFormat::Human => {
-            for rule in rules {
-                let fixable = if rule.fixable {
-                    "fixable"
-                } else {
-                    "hint/manual"
-                };
-                println!(
-                    "{:<34} [{:<7}] ({:<11}) {}",
-                    rule.id,
-                    rule.default_severity.as_str(),
-                    fixable,
-                    rule.description
-                );
+    write_rule_report("rule list", |out| {
+        match format {
+            SimpleFormat::Json => writeln!(out, "{}", serde_json::to_string_pretty(&rules)?)?,
+            SimpleFormat::Human => {
+                for rule in rules {
+                    let fixable = if rule.fixable {
+                        "fixable"
+                    } else {
+                        "hint/manual"
+                    };
+                    writeln!(
+                        out,
+                        "{:<34} [{:<7}] ({:<11}) {}",
+                        rule.id,
+                        rule.default_severity.as_str(),
+                        fixable,
+                        rule.description
+                    )?;
+                }
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -651,14 +662,15 @@ where
         );
         eprintln!("FAIL {loc}: {}", fail.message);
     }
-    println!(
-        "Rule tests: {} fixture(s), {} assertion(s), {} transformation(s), {} unchanged check(s), {} failure(s).",
-        report.files_tested,
-        report.assertions_checked,
-        report.fixed_files_checked,
-        report.unchanged_files_checked,
-        report.failures.len()
-    );
+    write_rule_report("rule test summary", |out| {
+        writeln!(out, "Rule tests: {} fixture(s), {} assertion(s), {} transformation(s), {} unchanged check(s), {} failure(s).",
+            report.files_tested,
+            report.assertions_checked,
+            report.fixed_files_checked,
+            report.unchanged_files_checked,
+            report.failures.len()
+        )
+    })?;
     Ok(if report.passed() {
         ExitCode::SUCCESS
     } else {
