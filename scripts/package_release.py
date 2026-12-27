@@ -167,6 +167,54 @@ def zip_members(archive):
         yield entry.filename.removesuffix("/"), kind
 
 
+# Reviewed CLI arguments, never commands parsed from the shipped Markdown.
+CONTEXT = ("context",)
+CHECK = ("check",)
+RULES = ("rules", "--format", "json")
+PREVIEW = ("fix", "--dry-run")
+
+
+def verify_quick_start(readme):
+    commands = (CONTEXT, CHECK, RULES, PREVIEW)
+    expected = ["lintpile " + " ".join(args) for args in commands]
+    blocks = re.findall(r"^```sh\n(.*?)^```$", readme, re.MULTILINE | re.DOTALL)
+    if len(blocks) != 1 or blocks[0].splitlines() != expected:
+        raise ValueError("Packaged README.md quick start must show: " + "; ".join(expected))
+
+
+def smoke_quick_start(payload, binary, work):
+    verify_quick_start((payload / "README.md").read_text(encoding="utf-8"))
+    exe = payload / binary
+    work.mkdir()
+    shutil.copy2(payload / "lintpile.example.toml", work / "lintpile.toml")
+    shutil.copy2(payload / "lintpile.config.schema.json", work)
+    fixture = work / "example.py"
+    original = b"count = 1000\n"
+    fixture.write_bytes(original)
+    context = json.loads(output(exe, *CONTEXT, cwd=work))
+    if not isinstance(context.get("project"), dict):
+        raise ValueError("Missing project context")
+    output(exe, *CHECK, cwd=work)
+    rules = json.loads(output(exe, *RULES, cwd=work))
+    if not any(r["id"] == "smells/python-empty-except" for r in rules):
+        raise ValueError("Missing embedded Python rule")
+
+    # Add a local fix only after recording the stock catalog. A no-op preview
+    # wouldn't distinguish --dry-run from applying edits.
+    local = work / "rules"
+    local.mkdir()
+    (local / "number.yaml").write_bytes(
+        b"id: sample/number\nlanguage: Python\nseverity: warning\nmessage: Group digits\n"
+        b"rule: {pattern: 'count = 1000'}\nfix: 'count = 1_000'\nlintpile: {safety: safe}\n"
+    )
+    preview = output(exe, *PREVIEW, cwd=work)
+    if "Would apply 1 fix(es) in `example.py`" not in preview:
+        raise ValueError("Dry run did not preview the sample fix")
+    if fixture.read_bytes() != original:
+        raise ValueError("Dry run modified the fixture")
+    return rules
+
+
 def package(tag, dist):
     version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"][
         "version"
@@ -227,19 +275,7 @@ def package(tag, dist):
                 )
                 verify_payload(members, base, binary)
                 tar.extractall(test, filter="data")
-        work = test / base
-        exe = work / binary
-        shutil.copy2(work / "lintpile.example.toml", work / "lintpile.toml")
-        rules = json.loads(output(exe, "rules", "--format", "json", cwd=work))
-        if not any(r["id"] == "smells/python-empty-except" for r in rules):
-            raise ValueError("Missing embedded Python rule")
-        fixture = work / "example.txt"
-        fixture.write_bytes(b"hello")
-        output(exe, "fix", "--dry-run", "example.txt", cwd=work)
-        if fixture.read_bytes() != b"hello":
-            raise ValueError("Dry run modified the fixture")
-        fixture.write_bytes(b"hello\n")
-        output(exe, "check", "--no-cache", "example.txt", cwd=work)
+        rules = smoke_quick_start(test / base, binary, test / "project")
         inventory_path = out / f"{base}.cdx.json"
         write_json(inventory_path, bom)
         sidecars = [inventory_path]
