@@ -53,6 +53,25 @@ rule:
                       regex: '^(\+\+|--)'
                     - kind: postfix_unary_expression
                       regex: '(\+\+|--)$'
+# Repeating these calls can consume a different key or dictionary. Match syntax, not binding.
+utils:
+  consuming-call:
+    any:
+      - pattern: $QUEUE.Dequeue()
+      - pattern: $STACK.Pop()
+  without-consuming-call:
+    all:
+      - not:
+          matches: consuming-call
+      - not:
+          has:
+            stopBy: end
+            matches: consuming-call
+constraints:
+  KEY:
+    matches: without-consuming-call
+  DICT:
+    matches: without-consuming-call
 lintpile:
   triggers: ["ContainsKey"]
   tags: [smells, csharp, idiomatic, performance]
