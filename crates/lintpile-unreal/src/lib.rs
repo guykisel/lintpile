@@ -18,7 +18,7 @@ mod redirectors;
 pub mod uasset;
 mod widget;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Linter, LintpileConfig, Location, RuleCategory,
@@ -33,6 +33,15 @@ fn object_path(path: &str) -> bool {
             !object.is_empty() && !object.contains(['/', '.']) && !package.ends_with('/')
         })
         && !path.chars().any(char::is_whitespace)
+}
+
+/// Each declared path must be unique and have exactly one supplied row, in any order.
+/// Callers validate path syntax separately to preserve their diagnostic precedence.
+fn covers_paths_once<'a>(declared: &[String], mut supplied: impl Iterator<Item = &'a str>) -> bool {
+    let mut remaining: BTreeSet<_> = declared.iter().map(String::as_str).collect();
+    remaining.len() == declared.len()
+        && supplied.all(|path| remaining.remove(path))
+        && remaining.is_empty()
 }
 
 /// Shared helper to construct a span-anchored diagnostic within `lintpile-unreal`.
@@ -553,5 +562,59 @@ impl Linter for UnrealLinter {
             return Vec::new();
         }
         uasset::check_uasset_workspace(ctx, cfg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers_paths_once;
+
+    fn path_lists() -> Vec<Vec<String>> {
+        let mut lists = vec![Vec::new()];
+        for length in 1..=3 {
+            let next: Vec<_> = lists
+                .iter()
+                .filter(|list| list.len() == length - 1)
+                .flat_map(|list| {
+                    ["A", "B", "C"].map(|name| {
+                        let mut longer = list.clone();
+                        longer.push(name.to_owned());
+                        longer
+                    })
+                })
+                .collect();
+            lists.extend(next);
+        }
+        lists
+    }
+
+    fn sorted_unique(paths: &[String]) -> Option<Vec<String>> {
+        let mut sorted = paths.to_vec();
+        sorted.sort_unstable();
+        sorted
+            .windows(2)
+            .all(|pair| pair[0] != pair[1])
+            .then_some(sorted)
+    }
+
+    #[test]
+    fn path_coverage_requires_a_bijection_without_duplicates() {
+        let lists = path_lists();
+        assert_eq!(lists.len(), 40);
+        for declared in &lists {
+            for supplied in &lists {
+                let expected = sorted_unique(declared)
+                    .is_some_and(|paths| Some(paths) == sorted_unique(supplied));
+                assert_eq!(
+                    covers_paths_once(declared, supplied.iter().map(String::as_str)),
+                    expected,
+                    "declared {declared:?}, supplied {supplied:?}"
+                );
+            }
+        }
+        assert!(!covers_paths_once(
+            &["/Game/A.A".into()],
+            std::iter::once("/Game/a.A")
+        ));
     }
 }
