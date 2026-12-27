@@ -5,8 +5,8 @@ use camino::Utf8PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Confidence, Diagnostic, FileMetadata, LineCol, LineIndex, LintpileConfig, MemoryReadOnlyFs,
-    ReadOnlyFs, RuleCategory, Severity, Span,
+    Confidence, Diagnostic, FileMetadata, LineCol, LineIndex, LintpileConfig, Location,
+    MemoryReadOnlyFs, ReadOnlyFs, RuleCategory, Severity, Span,
 };
 
 /// Static metadata describing a rule exposed by any linter.
@@ -89,6 +89,13 @@ impl FileContext {
         let text = self.text.as_deref()?;
         let idx = self.line_index.as_ref()?;
         Some(idx.line_col(text, offset))
+    }
+
+    /// Build a primary or related location for a byte span in this file.
+    /// The span is preserved as supplied. Without indexed text, the relative
+    /// path and span are still available but line and column are absent.
+    pub fn location(&self, span: Span) -> Location {
+        Location::file(self.rel_path.clone()).with_span(span, self.line_col(span.start))
     }
 
     pub fn snippet(&self, span: Span) -> Option<&str> {
@@ -262,6 +269,39 @@ pub trait Linter: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn location_uses_relative_path_and_start_column_in_characters() {
+        let file = FileContext::from_bytes(
+            "/project/src/a.py".into(),
+            "src/a.py".into(),
+            "a\r\néfoo".as_bytes().to_vec(),
+        );
+        let span = Span::new(5, 8);
+        assert_eq!(file.snippet(span), Some("foo"));
+        assert_eq!(
+            file.location(span),
+            Location {
+                path: "src/a.py".into(),
+                span: Some(span),
+                line_col: Some(LineCol { line: 2, column: 2 }),
+            }
+        );
+    }
+
+    #[test]
+    fn location_keeps_binary_offsets_without_inventing_coordinates() {
+        let file = FileContext::from_bytes("/project/a.bin".into(), "a.bin".into(), vec![0, 255]);
+        let span = Span::new(1, 2);
+        assert_eq!(
+            file.location(span),
+            Location {
+                path: "a.bin".into(),
+                span: Some(span),
+                line_col: None,
+            }
+        );
+    }
 
     #[test]
     fn workspace_text_checks_size_before_reading_and_rejects_partial_input() {

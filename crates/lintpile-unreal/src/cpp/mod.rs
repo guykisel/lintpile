@@ -105,7 +105,7 @@ fn emit_raw_uobject_member(
     recommend_tobjectptr: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let loc = ctx.location(span);
     let replacement_hint = if recommend_tobjectptr {
         format!("Annotate with `UPROPERTY()` and prefer `TObjectPtr<{type_name}>` on Unreal Engine 5+ for GC and Zen Incremental Cook tracking.")
     } else {
@@ -136,7 +136,7 @@ fn emit_transient_gc_note(
     type_name: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let loc = ctx.location(span);
     diagnostics.push(
         Diagnostic::new(
             RULE_CPP_TRANSIENT_GC_NOTE,
@@ -157,7 +157,7 @@ fn emit_transient_gc_note(
 
 fn location(ctx: &FileContext, node: tree_sitter::Node<'_>) -> Location {
     let span = Span::new(node.start_byte(), node.end_byte());
-    Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start))
+    ctx.location(span)
 }
 
 // rule-source: unreal/cpp-stl-uobject-container tree
