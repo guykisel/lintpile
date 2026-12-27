@@ -53,6 +53,17 @@ pub(super) struct ScriptCall<'tree> {
     function: Node<'tree, StrDoc<SupportLang>>,
 }
 
+fn ungroup(mut node: Node<'_, StrDoc<SupportLang>>) -> Node<'_, StrDoc<SupportLang>> {
+    while node.kind() == "parenthesized_expression" {
+        let inner = node
+            .children()
+            .find(|n| n.is_named() && n.kind() != "comment");
+        let Some(inner) = inner else { break };
+        node = inner;
+    }
+    node
+}
+
 impl<'tree> ScriptCall<'tree> {
     #[inline]
     pub(super) fn from_node(call: Node<'tree, StrDoc<SupportLang>>) -> Option<Self> {
@@ -66,7 +77,7 @@ impl<'tree> ScriptCall<'tree> {
     // Walk the parsed chain, not the source spelling: whitespace and comments
     // are immaterial, but calls, subscripts and extra qualifiers are not.
     pub(super) fn matches_api(&self, api: &str) -> bool {
-        let mut node = self.function.clone();
+        let mut node = ungroup(self.function.clone());
         let mut path = api;
         while let Some((prefix, name)) = path.rsplit_once('.') {
             let field = match node.kind().as_ref() {
@@ -83,7 +94,7 @@ impl<'tree> ScriptCall<'tree> {
             let Some(object) = node.field("object") else {
                 return false;
             };
-            node = object;
+            node = ungroup(object);
             path = prefix;
         }
         matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path

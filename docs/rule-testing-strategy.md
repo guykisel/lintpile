@@ -214,6 +214,32 @@ Start with a small, pinned subset of the [game corpus](benchmarking.md). Clippy'
 
 Test the comparison itself by dropping one duplicate occurrence, moving a finding to a different line and excluding a file. A reviewer should be able to tell which occurrence disappeared, which location changed and which input went unchecked.
 
+### Shrink a YAML disagreement
+
+After reviewing a difference, use [the fixture reducer](../experiments/reduce_fixture.py) on a trusted synthetic example. Choose **one** nonblank line and the expected reference behavior: `ok` for silence or `ruleid` for a finding. Supply a trusted CLI and a self-contained YAML file on each side. Vary only one at a time. For example, copy `crates/lintpile-smells/src/patterns/ts-smells.yaml` to `unguarded.yaml` in a scratch directory and remove the `not` subtree of `smells/ts-console-log` there. Save these four lines as `case.ts` beside the copy:
+
+```ts
+other();
+const console = local;
+console.log(1);
+other();
+```
+
+From the checkout root, set `scratch` to that directory, then run in Bash:
+
+```sh
+mise exec -- cargo build --locked -p lintpile-cli
+cli=target/debug/lintpile # append .exe on Windows
+mkdir "$scratch/out"
+mise exec -- python experiments/reduce_fixture.py "$scratch/case.ts" 3 smells/ts-console-log ok \
+  "$scratch/out/case.ts" --reference "$cli" crates/lintpile-smells/src/patterns/ts-smells.yaml \
+  --comparison "$cli" "$scratch/unguarded.yaml"
+```
+
+The output keeps the shadowing declaration, inserts `// ok: smells/ts-console-log` and keeps the call. Without the declaration both rules fire. `mise run test-rule-quality` exercises both directions. Use a new output path with the original filename. `--budget 0` just annotates and replays; the default allows 32 deletion attempts, not a guarantee of minimality.
+
+Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the current `test-rules` summary and failure format. Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
+
 ### Compare clone checks across scopes
 
 Can a check of one file detect a duplicate in an unchanged file? In an empty project, set `clone_min_tokens = 20` under `[linters.yaml.smells]` in `lintpile.toml`. Put the same line in both `a.rs` and `b.rs` with a final newline.

@@ -294,6 +294,18 @@ pub trait Linter: Send + Sync {
         None
     }
 
+    /// Override location filtering for VCS changes when a finding depends on
+    /// absent evidence. Return only results affected by the selected inputs.
+    /// None keeps the usual primary/related path filter.
+    fn check_workspace_changes(
+        &self,
+        _ctx: &WorkspaceContext,
+        _config: &LintpileConfig,
+        _selected: &std::collections::BTreeSet<&camino::Utf8Path>,
+    ) -> Option<Vec<Diagnostic>> {
+        None
+    }
+
     fn check_workspace(
         &self,
         _ctx: &WorkspaceContext,

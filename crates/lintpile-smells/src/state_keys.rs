@@ -83,6 +83,31 @@ impl Linter for StateKeysLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
+        self.check_inventories(ctx, cfg, |_| true)
+    }
+
+    fn check_workspace_changes(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+        selected: &BTreeSet<&Utf8Path>,
+    ) -> Option<Vec<Diagnostic>> {
+        // A removed exact writer leaves no location in the current snapshot.
+        Some(self.check_inventories(ctx, config, |spec| {
+            spec.sources
+                .iter()
+                .any(|path| selected.contains(Utf8Path::new(path)))
+        }))
+    }
+}
+
+impl StateKeysLinter {
+    fn check_inventories(
+        &self,
+        ctx: &WorkspaceContext,
+        cfg: &LintpileConfig,
+        include: impl Fn(&StateKeysConfig) -> bool,
+    ) -> Vec<Diagnostic> {
         if self.sources.is_empty() {
             return Vec::new();
         }
@@ -94,6 +119,9 @@ impl Linter for StateKeysLinter {
             .collect();
         let mut out = Vec::new();
         for (name, spec) in &cfg.linters.state_keys {
+            if !include(spec) {
+                continue;
+            }
             let mut facts = Facts::default();
             // Never infer a missing writer from partial input.
             let complete = spec.sources.iter().all(|p| {

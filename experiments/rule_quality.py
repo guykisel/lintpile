@@ -12,6 +12,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from reduce_fixture import reduce_fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 EXE = "lintpile.exe" if os.name == "nt" else "lintpile"
@@ -148,6 +150,62 @@ def boundary_checks(root):
         other = location("test.cpp", code, "++Other")
         check(first, assertion, [(count, ()), (other, ())])
     print("Evidence boundaries: state namespaces, writer order and deferred callbacks passed")
+
+
+def reduction(root):
+    rule = "smells/ts-console-log"
+    original = root / "rules/ai-smells/ts-smells.yaml"
+    body = original.read_text(encoding="utf-8")
+    start = body.index("\n  not:", body.index(f"id: {rule}\n"))
+    mutant = root / "unguarded.yaml"
+    write(mutant, body[:start] + body[body.index("\nlintpile:", start) :])
+    guarded, unguarded = (CLI, original), (CLI, mutant)
+    source = root / "case.ts"
+    output = root / "out/case.ts"
+    output.parent.mkdir()
+    binding = b"const console = local;\r\n"
+    call = b"console.log(1);\r\n"
+    source.write_bytes(b"other();\r\n" + binding + call + b"other();\r\n")
+    for assertion, left, right in [("ok", guarded, unguarded), ("ruleid", unguarded, guarded)]:
+        removed = reduce_fixture(source, 3, rule, assertion, left, right, output)
+        expected = binding + f"// {assertion}: {rule}\r\n".encode() + call
+        if removed != 2 or output.read_bytes() != expected:
+            raise ValueError("Did not preserve the distinguishing shadow declaration and call")
+        output.unlink()
+
+    # A zero budget still replays, but must not trim or replace an existing file.
+    if reduce_fixture(source, 3, rule, "ok", guarded, unguarded, output, budget=0):
+        raise ValueError("Exceeded the deletion budget")
+    try:
+        reduce_fixture(source, 3, rule, "ok", guarded, unguarded, output)
+    except FileExistsError:
+        if (
+            output.read_bytes()
+            != b"other();\r\n"
+            + binding
+            + b"// ok: smells/ts-console-log\r\n"
+            + call
+            + b"other();\r\n"
+        ):
+            raise ValueError("Changed an existing output") from None
+        output.unlink()
+    else:
+        raise ValueError("Replaced an existing output")
+
+    # Both versions flag a global call. An unregistered rule is not a quiet result.
+    source.write_bytes(call)
+    for name, reason in [
+        (rule, "Seed does not distinguish"),
+        ("probe/absent", "Unexpected test-rules"),
+    ]:
+        try:
+            reduce_fixture(source, 1, name, "ok", guarded, unguarded, output)
+        except ValueError as error:
+            if not str(error).startswith(reason) or output.exists():
+                raise
+        else:
+            raise ValueError("Accepted agreement or an unregistered rule")
+    print("Fixture reduction: shadow guard, both directions and refusal controls passed")
 
 
 def mutations(root):
@@ -442,5 +500,6 @@ if __name__ == "__main__":
             expression_layout(project)
             layout(project)
             mutations(project)
+            reduction(project)
             loader(project)
             trigger_cost(project)

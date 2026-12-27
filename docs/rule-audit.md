@@ -19,7 +19,19 @@ If a downstream reader such as `head` closes the pipe early, `lint-rules`, `rule
 
 The JSON report uses `lintpile.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
 
-Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well. A passing `.fixed` companion with a proposed safe edit on a positive counts as golden evidence. It cannot establish which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
+Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well.
+
+A passing `.fixed` companion counts for a rule only when an annotated positive proposes a safe, valid edit group that changes the input bytes. For example, if one rule removes a log call and another normalizes `warn(7)` to `warn(0)`, starting with `warn(0)` earns transformation credit only for the log removal. Use `warn(7)` to test both. The audit compares each proposal with the original bytes. It cannot tell which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
+
+### Challenge a condition in the audit itself
+
+Changing `&&` to `||` can fail a test even when dropping just one requirement goes unnoticed. Preview a narrower mutation without editing the checkout:
+
+```sh
+mise exec -- ast-grep run --lang rust -p 'golden && safe_edit' -r 'golden' --json=compact crates/lintpile-engine/src/rule_tests/audit.rs
+```
+
+In a disposable copy, apply only that replacement and run `mise exec -- cargo test --locked -p lintpile-cli --test regression golden_credit_requires`. The mixed fixture should fail: a neighboring fix still changes the file, but the audit now gives an unchanged proposal credit too. Restore the condition and require the same test to pass.
 
 ### Challenge exclusions
 
@@ -39,7 +51,11 @@ After a passing fixture audit, the command recompiles up to 16 independent delet
 | `exclusion-invalid` | The deletion did not compile, for example because it left an empty matcher. |
 | `exclusion-budget` | More candidates remain beyond the limit. |
 
-The report gives one example per changed deletion, preferring a failing assertion. It compares sorted primary byte spans on the original fixture text with normal gates and triggers, not messages, fixes, golden output or prefilter equivalence of variants. These advisories do not change exit status. Ordinary checks and the default audit do not run these probes.
+The summary keeps one example per changed deletion, preferring a failing assertion. Add `--format json` to see every failing control in each `exclusion-protected` finding. Group by `rule_id` and `protection.predicate` (the deleted YAML path). Each entry in `protection.assertions` names a `fixture` and `kind`. For `ok` and `ruleid`, `line` is the target line. A `lintpile-exact` entry covers the entire fixture for that ID and appears once even when several lines change. The fixture path identifies the input including its target directives.
+
+A single entry means only that assertion caught this deletion in this run. Two entries need not be interchangeable: a function and a lambda can both catch a deleted scope guard but respond differently to a narrower guard. Compare only under the same rule definitions and targets.
+
+The audit compares sorted primary byte spans on the original fixture text with normal gates and triggers, not messages, fixes, golden output or prefilter equivalence of variants. These advisories do not change exit status. Ordinary checks and the default audit do not run these probes.
 
 ### Reading branch warnings
 
