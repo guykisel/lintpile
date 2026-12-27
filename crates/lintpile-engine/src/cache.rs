@@ -86,12 +86,14 @@ impl AnalysisCache {
     }
 }
 
-const CACHE_SCHEMA_VERSION: u32 = 2;
+const CACHE_SCHEMA_VERSION: u32 = 3;
 
 /// Preserve the original text classification without decoding cache hits again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextState {
     Available,
+    /// File rules can consume this text, but workspace text readers reject it.
+    Utf8WithNul,
     OverLimit,
     Binary,
     InvalidUtf8,
