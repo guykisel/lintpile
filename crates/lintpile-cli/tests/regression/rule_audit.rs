@@ -1,5 +1,44 @@
 use super::{command, fs, project, rule, run, Value};
 
+fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
+    // Close before spawn so even a one-line report hits the broken pipe.
+    let (reader, writer) = std::io::pipe().expect("create stdout pipe");
+    drop(reader);
+    let output = command(root)
+        .args(args)
+        .stdout(writer)
+        .output()
+        .expect("run with closed reader");
+    assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+    String::from_utf8(output.stderr).expect("UTF-8 stderr")
+}
+
+#[test]
+fn rule_reports_preserve_status_when_the_reader_disconnects() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let definition = root.join("rules/demo.yaml");
+    fs::write(&definition, rule("demo", "trace()", "pass")).unwrap();
+    let fixture = root.join("rules/demo.py");
+    for format in ["human", "json"] {
+        let args = ["rules", "--format", format];
+        assert!(run(root, &args, 0).contains("test/demo"));
+        assert_eq!(closed_reader(root, &args, 0), "");
+    }
+    for (call, code) in [("trace()", 0), ("other()", 1)] {
+        fs::write(&fixture, format!("# ruleid: test/demo\n{call}\n")).unwrap();
+        let summary = run(root, &["test-rules"], code);
+        assert!(summary.ends_with(&format!("{code} failure(s).\n")));
+        let stderr = closed_reader(root, &["test-rules"], code);
+        assert_eq!(stderr.contains("FAIL "), code == 1, "{stderr}");
+    }
+    fs::write(definition, "not: [valid").unwrap();
+    for cmd in ["rules", "test-rules"] {
+        assert_ne!(closed_reader(root, &[cmd], 2), "");
+    }
+}
+
 #[test]
 fn rule_audit_preserves_status_when_the_reader_disconnects() {
     let dir = project();
@@ -9,16 +48,8 @@ fn rule_audit_preserves_status_when_the_reader_disconnects() {
     fs::write(&definition, rule("demo", "trace()", "pass")).unwrap();
     let fixture = root.join("rules/demo.py");
     let disconnected = |format: &str, code| {
-        // Close before spawning so the result does not depend on pipe capacity or scheduling.
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
-        let output = command(root)
-            .args(["lint-rules", "--format", format])
-            .stdout(writer)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(code), "{format}: {output:?}");
-        assert_eq!(output.stderr.is_empty(), code != 2, "{output:?}");
+        let stderr = closed_reader(root, &["lint-rules", "--format", format], code);
+        assert_eq!(stderr.is_empty(), code != 2, "{stderr}");
     };
     for (id, code) in [("test/demo", 0), ("test/unknown", 1)] {
         fs::write(&fixture, format!("# ruleid: {id}\ntrace()\n")).unwrap();
@@ -33,19 +64,20 @@ fn rule_audit_preserves_status_when_the_reader_disconnects() {
         }
     }
     #[cfg(any(windows, target_os = "linux"))]
-    {
+    for (cmd, report) in [
+        ("lint-rules", "rule audit"),
+        ("rules", "rule list"),
+        ("test-rules", "rule test summary"),
+    ] {
         // Unix stdout can silently discard writes to a bad descriptor. Force ENOSPC instead.
         #[cfg(target_os = "linux")]
         let sink = fs::File::options().write(true).open("/dev/full").unwrap();
         #[cfg(windows)]
         let sink = fs::File::open(&fixture).unwrap();
-        let output = command(root)
-            .arg("lint-rules")
-            .stdout(sink)
-            .output()
-            .unwrap();
+        let output = command(root).arg(cmd).stdout(sink).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("failed to write rule audit"));
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains(&format!("failed to write {report} to stdout")));
     }
 
     fs::write(definition, "not: [valid").unwrap();
