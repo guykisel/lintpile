@@ -76,7 +76,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 
 | Need | Start here | Reuse boundary and check |
 | --- | --- | --- |
-| File bytes, metadata, text or diagnostic coordinates | [`FileContext`, `line_col`, `snippet`](../crates/lintpile-core/src/rule.rs) | Use file-relative byte spans. Test multibyte prefixes and unavailable text rather than assuming UTF-8 |
+| File bytes, metadata, text or diagnostic coordinates | [`FileContext`, `location`, `snippet`](../crates/lintpile-core/src/rule.rs) | Use `ctx.location(span)` for primary and related locations in the same file. It derives coordinates from the start of the file-relative byte span. Test multibyte prefixes and unavailable text rather than assuming UTF-8 |
 | Scope and source eligibility | [`PathFilter` and `ReadOnlyFs`](../crates/lintpile-core/src/fs.rs), `Linter::expects_source` | Tell the engine when missing text matters. Test an oversized candidate and a metadata-only asset |
 | Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | After target, path and trigger filtering, multiple YAML rules share a depth-first walk. [`run_yaml_rules`](../crates/lintpile-smells/src/scan.rs) indexes rules by syntax kind, not nodes by file. Preserve rule order and compare against independent `find_all` walks in `test-rules` |
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
