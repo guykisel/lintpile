@@ -1,9 +1,7 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{
-    candidates, first_argument, matches_api, script_language, valid_name, FirstArgument,
-};
+use crate::literal_ids::{candidates, script_language, valid_name, FirstArgument, ScriptCall};
 use anyhow::{ensure, Result};
 use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -112,6 +110,16 @@ impl Linter for StateKeysLinter {
     }
 }
 
+// Both reads and writes must qualify before looking for nearby spellings.
+const STATE_KEY_BYTES: std::ops::RangeInclusive<usize> = 8..=64;
+
+fn eligible_key(key: &str) -> bool {
+    STATE_KEY_BYTES.contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_:-. ".contains(&b))
+}
+
 #[derive(Default)]
 struct Facts {
     reads: BTreeMap<String, Vec<Location>>,
@@ -130,29 +138,22 @@ impl Facts {
             if node.is_error() || node.is_missing() {
                 return false;
             }
-            if !matches!(node.kind().as_ref(), "call" | "call_expression") {
-                continue;
-            }
-            let Some(function) = node.field("function") else {
+            let Some(call) = ScriptCall::from_node(node) else {
                 continue;
             };
-            let writer = spec.writers.iter().any(|w| matches_api(&function, w));
-            let reader = spec.readers.iter().any(|r| matches_api(&function, r));
+            let writer = spec.writers.iter().any(|w| call.matches_api(w));
+            let reader = spec.readers.iter().any(|r| call.matches_api(r));
             if !writer && !reader {
                 continue;
             }
-            let FirstArgument::Plain { content: span, .. } = first_argument(&node) else {
+            let FirstArgument::Plain { content: span, .. } = call.first_argument() else {
                 if writer {
                     return false;
                 }
                 continue;
             };
             let key = &text[span.start..span.end];
-            if !(8..=64).contains(&key.len())
-                || !key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_:-. ".contains(&b))
-            {
+            if !eligible_key(key) {
                 continue;
             }
             let location = Location::file(path.to_owned())
@@ -209,6 +210,16 @@ impl Facts {
 mod tests {
     use super::*;
     use lintpile_test_support::workspace;
+
+    #[test]
+    fn state_key_inventory_has_its_own_alphabet_and_byte_limits() {
+        for (length, expected) in [(7, false), (8, true), (64, true), (65, false)] {
+            assert_eq!(eligible_key(&"a".repeat(length)), expected, "{length}");
+        }
+        assert!(eligible_key("aZ0_:-. "));
+        assert!(!eligible_key("éabcdef"));
+        assert!(!eligible_key("item/123"));
+    }
 
     #[test]
     fn state_keys_require_complete_snapshot_bytes() -> Result<()> {

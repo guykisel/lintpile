@@ -4,6 +4,133 @@ use serde_json::Value;
 
 use super::{project, rule, run};
 
+fn namesakes() -> tempfile::TempDir {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).expect("create rule directory");
+    fs::write(root.join("rules/test.yaml"), rule("fold", "1 + 0", "1")).expect("write safe rule");
+    fs::create_dir(root.join("sub")).expect("create invocation directory");
+    fs::write(root.join("example.py"), "base = 1 + 0\n").expect("write root namesake");
+    fs::write(root.join("sub/example.py"), "# Café\ngame = 1 + 0\n").expect("write child source");
+    dir
+}
+
+#[test]
+fn explicit_targets_check_from_invocation_directory() {
+    let dir = namesakes();
+    let root = dir.path();
+    let sub = root.join("sub");
+    let check = |cwd: &std::path::Path, args: &[&str]| {
+        let mut command = vec!["check", "--format", "json", "--no-cache"];
+        command.extend_from_slice(args);
+        let report: Value = serde_json::from_str(&run(cwd, &command, 1)).unwrap();
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["rule_id"] == "test/fold")
+            .map(|d| d["location"]["path"].as_str().unwrap().replace('\\', "/"))
+            .collect::<Vec<_>>()
+    };
+    let child = ["sub/example.py"];
+    assert_eq!(check(root, &[child[0]]), child);
+    assert_eq!(check(&sub, &[]), ["example.py", child[0]]);
+    let absolute = sub.join("example.py");
+    assert_eq!(check(&sub, &[absolute.to_str().unwrap()]), child);
+    for path in ["example.py", "./example.py", ".", "./"] {
+        assert_eq!(check(&sub, &["--", path]), child, "{path}");
+    }
+    for path in ["example.py", absolute.to_str().unwrap()] {
+        assert_eq!(check(&sub, &["--config", "../lintpile.toml", path]), child);
+    }
+    assert_eq!(check(&sub, &["../example.py"]), ["example.py"]);
+    fs::remove_file(root.join("example.py")).unwrap();
+    assert_eq!(check(&sub, &["example.py"]), child);
+    for cwd in [root, &sub] {
+        fs::create_dir(cwd.join("tools")).unwrap();
+        fs::copy(&absolute, cwd.join("tools/a.py")).unwrap();
+    }
+    assert_eq!(check(&sub, &["tools"]), ["sub/tools/a.py"]);
+}
+
+#[test]
+fn explicit_targets_preview_and_write_only_the_selected_namesake() {
+    let dir = namesakes();
+    let root = dir.path();
+    let sub = root.join("sub");
+    let base = root.join("example.py");
+    let game = sub.join("example.py");
+    let original = "# Café\ngame = 1 + 0\n";
+    let assert_bytes = |expected: &str| {
+        assert_eq!(fs::read(&base).unwrap(), b"base = 1 + 0\n");
+        assert_eq!(fs::read(&game).unwrap(), expected.as_bytes());
+    };
+    for path in ["./example.py", "."] {
+        fs::write(&game, original).unwrap();
+        let diff = run(&sub, &["fix", "--diff", "--", path], 0);
+        assert!(diff.contains("+++ b/sub/example.py\n"), "{diff}");
+        assert!(diff.contains("-game = 1 + 0\n+game = 1\n"), "{diff}");
+        assert!(!diff.contains("base ="), "{diff}");
+        assert_bytes(original);
+        for _ in 0..2 {
+            run(&sub, &["fix", "--", path], 0);
+            assert_bytes("# Café\ngame = 1\n");
+        }
+    }
+    fs::write(&game, original).unwrap();
+    run(&sub, &["fix", "example.py", "missing.py"], 2);
+    assert_bytes(original);
+    fs::remove_file(&game).unwrap();
+    run(&sub, &["fix", "example.py"], 2);
+    assert_eq!(fs::read(base).unwrap(), b"base = 1 + 0\n");
+    assert!(!game.exists());
+}
+
+#[test]
+fn read_only_refusal_keeps_earlier_writes_and_stops_before_later_files() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(root.join("rules/test.yaml"), rule("fold", "1 + 0", "1")).unwrap();
+    let files = ["a.py", "b.py", "c.py"].map(|name| root.join(name));
+    let original = b"value = 1 + 0\n";
+    let fixed = b"value = 1\n";
+    for path in &files {
+        fs::write(path, original).unwrap();
+    }
+    let permissions = fs::metadata(&files[1]).unwrap().permissions();
+    let mut locked = permissions.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&files[1], locked).unwrap();
+    let preview = run(root, &["fix", "--diff"], 0);
+    for path in &files {
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+    let args = ["fix", "--format", "agent"];
+    let report: Value = serde_json::from_str(&run(root, &args, 2)).unwrap();
+    fs::set_permissions(&files[1], permissions).unwrap();
+    for name in ["a.py", "b.py", "c.py"] {
+        assert!(preview.contains(&format!("+++ b/{name}\n")), "{preview}");
+    }
+    assert_eq!(report["summary"]["files"], 1);
+    assert_eq!(report["files"][0]["file"], "a.py");
+    assert_eq!(report["summary"]["refused"], 1);
+    let refusal = &report["notices"][0];
+    assert_eq!(refusal["file"], "b.py");
+    assert_eq!(refusal["action"], "refused");
+    assert_eq!(refusal["reason"], "read_only");
+    assert_eq!(fs::read(&files[0]).unwrap(), fixed);
+    assert_eq!(fs::read(&files[1]).unwrap(), original);
+    assert_eq!(fs::read(&files[2]).unwrap(), original);
+
+    let resumed: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+    assert_eq!(resumed["summary"]["files"], 2);
+    assert_eq!(run(root, &["fix", "--diff"], 0), "");
+    for path in &files {
+        assert_eq!(fs::read(path).unwrap(), fixed);
+    }
+}
+
 #[test]
 fn exact_bytes_require_opt_in_even_for_source_extensions() {
     let dir = project();

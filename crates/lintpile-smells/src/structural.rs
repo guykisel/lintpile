@@ -225,8 +225,7 @@ fn check_node(
         let score = compute_cognitive_complexity(node);
         if score > cfg.max_cognitive_complexity {
             let span = preview_span(node);
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_COGNITIVE_COMPLEXITY,
@@ -256,8 +255,7 @@ fn check_node(
         let methods = count_direct_methods(node);
         if methods > cfg.max_class_methods {
             let span = preview_span(node);
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_GOD_CLASS,
@@ -289,8 +287,7 @@ fn check_node(
         for (lhs, (arms, literals)) in counts {
             if arms.min(literals.len()) >= cfg.min_stringly_branches {
                 let span = preview_span(node);
-                let loc =
-                    Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+                let loc = ctx.location(span);
                 diags.push(
                     Diagnostic::new(
                         RULE_STRINGLY_TYPED_BRANCHING,
@@ -343,10 +340,12 @@ fn direct_functions<'a, 'tree>(
     })
 }
 
+const SIBLING_NAME_BYTES: std::ops::RangeInclusive<usize> = 8..=64;
+
 fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)> {
     let name = node.field("name")?;
     let text = name.text();
-    if !(8..=64).contains(&text.len())
+    if !SIBLING_NAME_BYTES.contains(&text.len())
         || !text.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
     {
         return None;
@@ -362,8 +361,6 @@ fn check_similar_names(
     names: &BTreeMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let location =
-        |span: Span| Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
     for (name, span) in names {
         let bytes = name.as_bytes();
         for i in 0..bytes.len() - 1 {
@@ -385,9 +382,9 @@ fn check_similar_names(
                 diags.push(Diagnostic::new(
                     RULE_SIMILAR_NAMES, LINTER_NAME, Severity::Hint,
                     format!("Sibling functions `{name}` and `{candidate}` have nearly identical names. Check their spelling and callers."),
-                    location(*span),
+                    ctx.location(*span),
                 ).with_category(RuleCategory::Smell).with_confidence(Confidence::Low)
-                 .with_related(location(*other), "Similar declaration"));
+                 .with_related(ctx.location(*other), "Similar declaration"));
                 break;
             }
         }
@@ -693,6 +690,32 @@ mod declaration_tests {
         let mut hits = Vec::new();
         check_cst_smells(&ctx, &SupportLang::Python.ast_grep(source), &cfg, &mut hits);
         hits
+    }
+
+    #[test]
+    fn sibling_names_must_both_qualify_before_comparing() {
+        for (length, expected) in [(7, false), (8, true), (64, true), (65, false)] {
+            let tail = "x".repeat(length - 2);
+            let source = format!("def qr{tail}(): pass\ndef rq{tail}(): pass\n");
+            let hits = check(&source);
+            if expected {
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].rule_id, RULE_SIMILAR_NAMES);
+                assert_eq!(hits[0].location.span, Some(Span::new(4, 4 + length)));
+            } else {
+                assert!(hits.is_empty(), "{source}");
+            }
+        }
+        for (left, right) in [
+            ("abcdefgh", "acdefgh"),
+            ("éabcdef", "ébacdef"),
+            ("level_01", "level_10"),
+        ] {
+            assert_eq!(
+                check(&format!("def {left}(): pass\ndef {right}(): pass\n")).len(),
+                0
+            );
+        }
     }
 
     #[test]

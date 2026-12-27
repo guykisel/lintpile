@@ -218,7 +218,8 @@ impl From<CliVcs> for VcsSetting {
 
 #[derive(Debug, Args)]
 struct SharedScopeArgs {
-    /// Files or directories to analyze (defaults to workspace root).
+    /// Files or directories relative to the current directory, or absolute paths.
+    /// With no paths or VCS scope, analyze the workspace root.
     paths: Vec<Utf8PathBuf>,
 
     /// Only check working-tree modified/untracked files via VCS.
@@ -752,7 +753,7 @@ where
     let options = RunOptions {
         submission,
         change_scope: args.scope.change_scope(args.changelist),
-        paths: args.scope.paths,
+        paths: args.scope.invocation_paths(cwd)?,
         baseline,
         no_cache: args.no_cache,
         record_provenance: args.write_baseline.is_some(),
@@ -839,7 +840,7 @@ where
     let options = RunOptions {
         submission,
         change_scope: args.scope.change_scope(None),
-        paths: args.scope.paths,
+        paths: args.scope.invocation_paths(cwd)?,
         baseline: cfg
             .workspace
             .baseline
