@@ -1,6 +1,6 @@
 //! Resolve the provider, project policy and linter inputs for one check or fix.
 use super::{context, load_config_and_root, RuleOptions, SharedScopeArgs};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{Linter, LintpileConfig, VcsSetting};
 use lintpile_engine::Engine;
@@ -35,7 +35,9 @@ fn proposed_policy(
                     && lintpile_core::rule_sources::is_yaml(p.as_std_path()))
                 || (cfg.workspace.detect_targets && context::is_input(p))
         });
-    input.extract(project, selected)
+    input
+        .extract(project, selected)
+        .context("extract staged policy")
 }
 
 pub(super) struct RunContext {
