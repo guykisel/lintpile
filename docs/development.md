@@ -63,7 +63,11 @@ mise exec -- cargo run --quiet --locked --target-dir target/fresh-probe -p lintp
 For work split across branches, [check the combined result](concurrent-changes.md#check-the-combined-result)
 before landing. A clean merge doesn't establish that both changes still work.
 
-Use the [landing and stack recovery instructions](concurrent-changes.md#finishing-one-reviewed-pull-request) for pinned preflight, squash and push checks.
+Use the [landing instructions](concurrent-changes.md#finishing-one-reviewed-pull-request) for pinned preflight, squash and push checks.
+
+### When a stack position does not reset
+
+If `finish-pr` refuses the lowest open PR, [check the full stack history](concurrent-changes.md#when-a-stack-position-does-not-reset) before retrying. An earlier layer might still be unmerged.
 
 ## Diagnostics and performance
 
