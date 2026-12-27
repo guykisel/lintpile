@@ -24,7 +24,7 @@ sccache = "0.22.0"
 
 [tasks.cli]
 raw_args = true
-description = "Build and run this checkout's default CLI with the supplied arguments"
+description = "Build and run the default CLI from the checkout root (root-relative paths)"
 run = "cargo run --quiet --locked -p lintpile-cli --"
 
 [tasks.check]
