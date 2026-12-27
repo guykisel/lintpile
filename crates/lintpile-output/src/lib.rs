@@ -428,6 +428,7 @@ fn render_json<W: Write>(
 }
 
 /// Builds an OASIS SARIF 2.1.0 log validated against `serde_sarif::sarif::Sarif`.
+/// Includes every diagnostic but only replacements classified as safe for that match.
 pub fn build_sarif(
     rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
@@ -538,7 +539,8 @@ fn diagnostic_to_sarif_result(d: &Diagnostic) -> Value {
         result["relatedLocations"] = json!(related);
     }
 
-    if let Some(fix) = &d.fix {
+    // SARIF consumers may offer every replacement without reading custom properties.
+    if let Some(fix) = d.fix.as_ref().filter(|fix| fix.safety == FixSafety::Safe) {
         let replacements: Vec<Value> = fix
             .edits
             .iter()

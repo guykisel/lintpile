@@ -78,6 +78,15 @@ See the [workspace configuration](../lintpile.toml) and [generated schema](../sc
 
 `fix --dry-run --format agent` returns `lintpile.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 
+## SARIF fixes
+
+`check --format sarif` keeps findings with unsafe fixes but omits their `fixes` entries.
+Only edits classified as safe for that particular match are offered. For example, a
+rewrite that would remove a comment can be withheld even when the same rule offers
+an edit elsewhere. These are suggestions, not a conflict-checked edit plan.
+Use `check --format json` to inspect both safety levels and `fix --diff --unsafe-fixes`
+to review opt-in edits without writing files.
+
 ## Source coverage and CI
 
 With YAML rules enabled, oversized extensionless files count as incomplete because the skipped bytes could contain a supported interpreter shebang. This conservative check can include extensionless data files.
