@@ -66,7 +66,9 @@ For file diagnostics, put `lintpile-ignore[rule/id]` in a comment on the same li
 
 Commands that load a rule catalog warn on stderr when a `[rules]` override has no registered rule. For example, `"files/no-bmo" = "error"` does not change `files/no-bom`. Check the spelling and loaded packs: a shared config may name rules missing from a smaller build. An exact `"off"` override for a registered rule is valid. Use `lintpile check --strict-rule-ids` in CI (or `lintpile rules --strict-rule-ids` without scanning) to reject unknown IDs with exit code 2. Suggestions never change the configuration.
 
-`check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. See the [workspace configuration](../lintpile.toml) and [generated schema](../schemas/lintpile.config.schema.json). Unknown configuration fields fail loading. Version 3 baselines track duplicate occurrences and scan provenance. Versions 1 and 2 still work for enforcement and read-only comparisons. [Reducing allowances](ratcheting.md) requires comparable full scans.
+`check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. For example, `--fail-on error` changes only the severity threshold: the default policy still excludes the `smell` category, so `smells/python-breakpoint` alone exits 0. The human report counts advisory errors by reason (shadow mode first, then excluded category, then confidence below the threshold). Other findings can still block outside shadow mode.
+
+See the [workspace configuration](../lintpile.toml) and [generated schema](../schemas/lintpile.config.schema.json). Unknown configuration fields fail loading. Version 3 baselines track duplicate occurrences and scan provenance. Versions 1 and 2 still work for enforcement and read-only comparisons. [Reducing allowances](ratcheting.md) requires comparable full scans.
 
 ## Previewing and applying fixes
 

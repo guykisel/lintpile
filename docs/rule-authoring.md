@@ -10,6 +10,8 @@ Keep each pack and its adjacent `tests/` fixtures with its owner. The [cross-lan
 
 Both `test-rules` and `lint-rules` accept multiple fixture directories. Each root preserves its own relative paths for rule filters. Give fixtures unique pack-relative paths so the audit can distinguish them. Run the mise tasks to test all packs together and compute coverage once.
 
+`test-rules` checks that primary and related byte ranges in the fixture file fall on UTF-8 boundaries and within the file. It numbers related locations from 1 in diagnostic order. A valid range can still point to the wrong text. Test the intended target separately, especially for references to other files.
+
 Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with literal triggers enabled and bypassed on a second copy with directive text masked. A rule name in a comment can otherwise make a broken trigger pass. Keep each tricky positive in its own file when another example could supply the trigger. The comparison works at file scope and both modes can still agree on an incorrect answer.
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
