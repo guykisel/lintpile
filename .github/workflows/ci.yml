@@ -27,6 +27,11 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      # Keep source locations without full workspace debug symbols on Windows CI.
+      - name: Use line tables for Windows development builds
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> $env:GITHUB_ENV'
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy
