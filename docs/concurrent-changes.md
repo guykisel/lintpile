@@ -76,7 +76,7 @@ branch. After a pause, confirm ownership and current revisions again.
    base change. Record the selection base as well as the resulting tree for
    a scoped check. Keep `mise run verify`, applicable specialized checks,
    review and required CI. Never execute untrusted PR code as a preview.
-5. Use [one reviewed PR at a time](development.md#finishing-one-reviewed-pull-request).
+5. Use [one reviewed PR at a time](#finishing-one-reviewed-pull-request).
    Recheck the intended issue closures on GitHub after retargeting or editing
    a PR. [Links can change without a new commit](https://github.com/guykisel/lintpile/issues/738).
    Confirm the actual merge, checks and issue outcomes before moving on.
@@ -98,3 +98,52 @@ on similar tasks, including rework and review time.
 
 These are experiments, not prerequisites. Keep the simpler workflow if the
 extra step doesn't prevent a real failure or reduce time to verified delivery.
+
+## Finishing one reviewed pull request
+
+From the clean, reviewed branch, run `mise run finish-pr PR HEAD_SHA MAIN_SHA`
+with full commit IDs for a read-only check. Append `--merge` only after review
+to mark a draft ready, recheck it and squash the PR.
+
+For a [native GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests-apis-and-webhooks),
+also pass `--stack NUMBER` (the stack number, not the PR number). Only position
+one targeting `main` is eligible. Freeze edits and stack changes during landing:
+GitHub's asynchronous API accepts an expected head SHA, not a stack or base
+lock. Requesting an upper PR could merge its dependencies too. The helper
+checks the resulting commit's parent and tree against the reviewed pair.
+
+If a request times out or is unconfirmed, inspect the PR and any pending merge
+on GitHub before retrying. Confirm the squash and its push CI, then review
+the next layer against the new base and rerun verification and checks.
+If GitHub no longer reports stack membership, use the ordinary preflight.
+
+### When a stack position does not reset
+
+The lowest **open** PR isn't necessarily position one. In
+[stack #727](https://github.com/guykisel/lintpile/issues/728), GitHub retargeted
+PR #726 to `main` after #725 merged, but still reported position two. The same
+position could also mean an unmerged dependency. `finish-pr` refuses both,
+even if the diff looks right. Don't request a merge of the whole stack.
+
+1. Stop stack edits and agree on one owner. Inspect the full stack on GitHub,
+   not just open PRs. For example, replace `STACK` with the stack number:
+
+   ```sh
+   gh api repos/guykisel/lintpile/stacks/STACK --jq '.pull_requests[] | {number,state,merged_at,draft}'
+   ```
+
+2. Confirm the intended PR is yours, targets current `main` and is the only
+   remaining open layer. Verify **every** predecessor merged into the reviewed
+   history. Closed without a merge doesn't count. Stop on missing or incomplete
+   information, another dependent layer or a queued or pending operation.
+3. Only the authorized stack owner should consider unstacking that last PR.
+   `gh stack unstack STACK` affects the **stack**, including local tracking;
+   `--local` alone doesn't remove GitHub membership. Don't use `sync` as a
+   status check: it can rebase and push multiple branches.
+4. Read back membership, target, head, base and linked issues. If membership
+   is gone, review the resulting diff and run ordinary preflight without
+   `--stack`. If anything moved, refresh the checkout and verify the new pair
+   first. Wait for checks on the new head even if the tree is identical.
+
+After a restack, [check the cumulative change](architecture-checks.md#checking-a-stack-of-assembly-changes).
+A clean last layer can miss an earlier interaction.

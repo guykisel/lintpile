@@ -289,7 +289,7 @@ fn import_diagnostic(
     span: Span,
     context: &str,
 ) -> Diagnostic {
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let loc = ctx.location(span);
     let mut diag = Diagnostic::new(
         RULE_FORBIDDEN_IMPORT,
         LINTER_NAME,

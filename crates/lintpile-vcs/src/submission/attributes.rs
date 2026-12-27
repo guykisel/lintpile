@@ -52,14 +52,16 @@ impl Submission {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let proposed = resolve(&self.root, &self.files, &paths)?;
+        let proposed =
+            resolve(&self.root, &self.files, &paths).context("resolve proposed Git attributes")?;
         let mut selected = Vec::new();
         let previous = if paths
             .iter()
             .zip(&proposed)
             .any(|((path, _), policy)| policy.is_some() && !self.changes.contains_key(*path))
         {
-            resolve(&self.root, &self.base_attributes, &paths)?
+            resolve(&self.root, &self.base_attributes, &paths)
+                .context("resolve base Git attributes")?
         } else {
             Vec::new()
         };
@@ -83,7 +85,8 @@ impl Submission {
             blob.take(16).read_to_end(&mut file.prefix)?;
             files.push(file);
             Ok(())
-        })?;
+        })
+        .context("read staged file prefixes")?;
         Ok(files)
     }
 }
@@ -130,12 +133,13 @@ fn resolve(
     if attrs.is_empty() {
         return Ok(vec![None; paths.len()]);
     }
-    let temp = tempfile::tempdir()?;
+    let temp = tempfile::tempdir().context("create isolated attributes directory")?;
     let work = Utf8Path::from_path(temp.path()).context("non-UTF8 attributes workspace")?;
     ensure!(
         isolated(work)
             .args(["init", "--quiet", "--template="])
-            .output()?
+            .output()
+            .context("run git init for isolated attributes")?
             .status
             .success(),
         "cannot initialize isolated Git attributes workspace"
@@ -149,7 +153,8 @@ fn resolve(
             work.join(path)
                 .parent()
                 .context("invalid attributes path")?,
-        )?;
+        )
+        .context("create Git attributes parent directories")?;
         requests.push((oid.as_str(), (path.as_path(), mode.as_str())));
     }
     super::batch::copy(root, work, requests)?;
@@ -162,16 +167,17 @@ fn resolve(
 }
 
 fn query(work: &Utf8Path, paths: &[(&Utf8Path, &str)]) -> Result<Vec<Option<bool>>> {
-    let mut input = tempfile::tempfile()?;
+    let mut input = tempfile::tempfile().context("create git check-attr input")?;
     for (path, _) in paths {
-        write!(input, "{path}\0")?;
+        write!(input, "{path}\0").context("write git check-attr input")?;
     }
-    input.rewind()?;
+    input.rewind().context("rewind git check-attr input")?;
     let out = isolated(work)
         .args(["check-attr", "-z", "--stdin"])
         .args(ATTRS)
         .stdin(input)
-        .output()?;
+        .output()
+        .context("run git check-attr")?;
     ensure!(
         out.status.success() && out.stderr.is_empty(),
         "incomplete versioned Git attribute evaluation"

@@ -34,7 +34,7 @@ Pair tooling improvements with real checks. A clean run on Lintpile tells us lit
 
 ## Make the next check easier to build
 
-During every change and review, look for pieces worth reusing or extracting. This applies to rules, bug fixes, tests, tooling and infrastructure alike. Ask what the next contributor could **compose instead of rediscovering**. A single caller can justify a private helper if it isolates a tricky decision, makes an invariant explicit or lets us verify the answer independently.
+Before adding new logic, look for reusable pieces in the code, tests and tooling. Ask what the next contributor could **compose instead of rediscovering**. A single caller can justify a private helper if it isolates a tricky decision, makes an invariant explicit or lets us verify the answer independently.
 
 Judge the result by what the next change requires someone to know, implement and test, not by lines removed. Repeated fixes, complex branches and similar code are clues, not quotas. Prefer a small local function or type over a new public interface. If abstraction would hide important differences, share examples instead. When you extract something useful, make it [easy to find and test](architecture.md#compose-and-test-a-local-fact). Record worthwhile work outside the current scope for follow-up rather than expanding every patch.
 

@@ -2,7 +2,7 @@
 mod provider;
 mod scan;
 use super::{LINTER_NAME, RULE_NO_ABSOLUTE_PATHS};
-use lintpile_core::{Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span};
+use lintpile_core::{Diagnostic, FileContext, Hint, RuleCategory, Severity, Span};
 use scan::find_machine_absolute_path;
 
 // A test may still depend on a developer machine. Lower severity rather than
@@ -92,8 +92,7 @@ pub(super) fn check_absolute_paths(
             let example = example_file || in_example;
             let span = Span::new(offset + local.start, offset + local.end);
             let matched = &line[local.start..local.end];
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_NO_ABSOLUTE_PATHS,

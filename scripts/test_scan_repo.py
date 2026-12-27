@@ -1,6 +1,7 @@
 """Offline sync tests using a temporary Git remote."""
 
 import argparse
+import io
 import os
 import subprocess
 import unittest
@@ -9,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from git_fixture import isolated_git
-from scan_repo import git, repository, sync
+from scan_repo import git, main, repository, sync
 
 
 class ScanRepoTests(unittest.TestCase):
@@ -25,6 +26,39 @@ class ScanRepoTests(unittest.TestCase):
         ]:
             with self.subTest(case=case), self.assertRaises(argparse.ArgumentTypeError):
                 repository(value)
+
+    def test_config_override_refused_before_build_or_sync(self):
+        for value in ("../outside/lintpile.toml", ""):
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, LINTPILE_CONFIG=value),
+                patch("sys.argv", ["scan_repo.py", "example/probe"]),
+                patch("sys.stderr", new_callable=io.StringIO) as errors,
+                patch("scan_repo.subprocess.run") as run,
+                patch("scan_repo.sync") as sync_sample,
+            ):
+                with self.assertRaises(SystemExit) as refused:
+                    main()
+                self.assertEqual(refused.exception.code, 2)
+                self.assertIn("Unset LINTPILE_CONFIG", errors.getvalue())
+                run.assert_not_called()
+                sync_sample.assert_not_called()
+
+    def test_rule_directory_does_not_redirect_sample(self):
+        with (
+            TemporaryDirectory() as temp,
+            patch.dict(os.environ, LINTPILE_RULE_DIRS="rules"),
+            patch("sys.argv", ["scan_repo.py", "example/probe"]),
+            patch("sys.stderr", new_callable=io.StringIO),
+            patch("scan_repo.subprocess.run") as run,
+            patch("scan_repo.sync", return_value=(Path(temp), "fixture")),
+        ):
+            os.environ.pop("LINTPILE_CONFIG", None)
+            (Path(temp) / "lintpile.toml").write_bytes(b"")
+            run.return_value.returncode = 0
+            self.assertEqual(main(), 0)
+            self.assertEqual(run.call_args.kwargs["cwd"], Path(temp))
+            self.assertIn("check", run.call_args.args[0])
 
     def test_refresh_pin_and_protect(self):
         with TemporaryDirectory() as parent:

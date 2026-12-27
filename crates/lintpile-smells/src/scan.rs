@@ -5,7 +5,7 @@ use std::cell::OnceCell;
 use ast_grep_core::matcher::MatcherExt;
 use ast_grep_core::Matcher;
 use ast_grep_language::SupportLang;
-use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Span};
+use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, RuleCategory, Span};
 
 use super::{fix, map_sg_severity, CompiledYamlRule, LINTER_NAME};
 
@@ -82,7 +82,7 @@ fn yaml_diagnostic(
 
     let range = matched.range();
     let span = Span::new(range.start, range.end);
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let loc = ctx.location(span);
 
     let mut diag = Diagnostic::new(
         rule.id.clone(),
