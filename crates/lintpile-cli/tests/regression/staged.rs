@@ -1,3 +1,4 @@
+use super::registration::{catalog, registration};
 use super::{fs, init_git, project, run, Value};
 
 #[test]
@@ -390,18 +391,10 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
     let findings = png_findings(root);
     assert_eq!(findings.len(), 1);
     // A staged-only diagnostic must also be discoverable in the CLI registry.
-    let rules: Vec<Value> =
-        serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).unwrap();
-    let registered: Vec<_> = rules
-        .iter()
-        .filter(|r| r["id"] == findings[0]["rule_id"])
-        .collect();
-    assert_eq!(registered.len(), 1, "expected one PNG rule registration");
-    for key in ["linter", "category", "confidence"] {
-        assert_eq!(registered[0][key], findings[0][key]);
-    }
-    assert_eq!(registered[0]["default_severity"], findings[0]["severity"]);
-    assert_eq!(registered[0]["fixable"], false);
+    let rules = catalog(root);
+    let rule = registration(&rules, &findings[0]);
+    assert_eq!(rule["default_severity"], findings[0]["severity"]);
+    assert_eq!(rule["fixable"], false);
     assert!(findings[0]["message"]
         .as_str()
         .unwrap()
@@ -514,17 +507,12 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
     assert_eq!(hits[0]["location"]["path"], "one tile.ref");
     assert_eq!(hits[1]["location"]["path"], "tool");
     assert_eq!(check(), hits);
-    let rules: Vec<Value> =
-        serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).unwrap();
-    let registered: Vec<_> = rules
-        .iter()
-        .filter(|r| r["id"] == hits[0]["rule_id"])
-        .collect();
-    assert_eq!(registered.len(), 1);
-    assert_eq!(registered[0]["fixable"], false);
+    let rules = catalog(root);
     for hit in hits {
+        let rule = registration(&rules, &hit);
+        assert_eq!(rule["fixable"], false);
         assert_eq!(hit["severity"], "warning");
-        assert_eq!(hit["severity"], registered[0]["default_severity"]);
+        assert_eq!(hit["severity"], rule["default_severity"]);
         assert_eq!(hit["category"], "correctness");
         assert!(hit["fix"].is_null());
     }
