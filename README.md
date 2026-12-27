@@ -82,6 +82,10 @@ lintpile fix --diff
 
 `lintpile check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. Use `lintpile check --require-source` to block when expected source files exceed the size limit, look like binary data or contain invalid UTF-8. See [coverage reporting](docs/cli.md#source-coverage-and-ci) for details.
 
+## Research
+
+Lintpile is also a [research platform](docs/principles.md#use-lintpile-as-a-research-platform) for testing ideas about static analysis. Can a check tell a path passed to an Unreal loader from one logged on the same line? [Try the experiment](docs/rule-testing-strategy.md#does-the-rule-belong-in-yaml-or-rust) with `mise run test-rule-quality` from a [development checkout](docs/development.md).
+
 ## Development
 
 Lintpile is written in Rust. It combines YAML rules using ast-grep and tree-sitter with native checks for files, dependencies and engine-specific formats.
