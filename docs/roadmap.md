@@ -6,6 +6,17 @@ The [product requirements and acceptance cases](requirements-review.md) connect 
 
 The [static analysis experiments](research/static-analysis.md) start with BuildGraph conditions and a C++ literal comparison. Use their controls to decide whether a shared representation would help with change review or calls through helpers. Keep convention mining exploratory until reviewers assess held-out examples.
 
+## Which change to pick next
+
+Keep write safety and incomplete results first: [competing writes](https://github.com/guykisel/lintpile/issues/99), [interruption](https://github.com/guykisel/lintpile/issues/177), [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73).
+A missing [Unity boundary finding](https://github.com/guykisel/lintpile/issues/498) and indistinguishable [safe and unsafe SARIF edits](https://github.com/guykisel/lintpile/issues/718) are concrete cases. For independent work, prioritize obstacles that recur across rule changes:
+
+1. [Check the current build](development.md#check-the-rule-you-just-edited). Measure [time to the first correct finding](https://github.com/guykisel/lintpile/issues/578) separately from full verification, review and integration. Pair a project rule with a game fixture.
+2. Keep [rule packs independent](https://github.com/guykisel/lintpile/issues/583). Look for [changes that require unrelated edits](https://github.com/guykisel/lintpile/issues/452) before adding a shared registry. Check that each pack still works alone and that combined findings agree. Try [separate insertion points for regression modules](https://github.com/guykisel/lintpile/issues/732) before splitting the test binary.
+3. Challenge tests with [alternative deletion](https://github.com/guykisel/lintpile/issues/470) and an [independent graph model](https://github.com/guykisel/lintpile/issues/227). Resolve unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs before expanding their claims.
+
+Keep independent changes separate. Stack dependent changes for review, not to skip checks. A [historical stack position](https://github.com/guykisel/lintpile/issues/728) can outlive a lower PR. Recheck the [reviewed head and base](development.md#finishing-one-reviewed-pull-request) after each landing. Count repeated CI and conflict resolution separately from the edit loop.
+
 ## 1. Correctness and safe writes
 
 The [autofix evaluation](research/autofix-validation.md) records the embedded-data regressions, the tests that catch them and open research questions. Use the [research workflow](research-workflow.md) to pursue a question before promoting it to a milestone.
@@ -43,12 +54,15 @@ Use the [upstream fix replay pilot](upstream-replay.md) to distinguish missed ch
 - [x] Add [dogfood checks](dogfood-research.md) for direct Cargo aliases, sibling name typos, library idioms, extensionless scripts and orphan conflict markers.
 - [ ] Compare declared and resolved Cargo graphs per feature set. Evaluate identifier similarity on labeled fixes before extending it across files.
 - [ ] Expand [CLI regressions](../crates/lintpile-cli/tests/regression.rs) to cover stable agent fields, SARIF consumer compatibility, non-ASCII columns and errors during discovery.
-- [ ] Measure per-package nightly Kani jobs and mutation runs before setting budgets. Add bounded arbitrary input tests for custom configuration and binary parsers.
+- [ ] Keep bounded arbitrary inputs for binary parsers alongside structured package cases. Add configuration parser cases and retain minimized failures.
+- [ ] Measure each nightly proof and mutation run before setting budgets. Separate [unfinished symbolic unwinding](quality-standards.md#investigating-a-slow-proof) from solver time. Keep unwind checks enabled. Record which seeded mutations escaped and whether the failing assertion identifies the intended rule.
 - [ ] Compare a maintained YAML parser with the current loader across scalar, tag, alias and multi-document cases. Adopt it only after diagnostics and fixtures agree.
 
 Exit when clean Windows and Linux checkouts pass the [quality gates](quality-standards.md) and every behavior change has a regression case. Record native macOS results before claiming macOS host support. Test destination path policies independently of the host.
 
 ## 3. Performance and scalability
+
+Before adopting an analysis framework, compare a real consumer against the [existing capabilities](architecture.md#capability-inventory). For cyclic target conditions, compare a finite set of active targets with a [fixed-point iterator](https://github.com/meta/SPARTA/blob/01a77a795bf021567865dc7062535be28962a3d8/rust/src/fixpoint_iter.rs). For repeated edits, try [incremental queries](https://salsa-rs.github.io/salsa/reference/algorithm.html) only after measuring repeated work in the same process. Require the same edge witnesses, findings and unknown inputs as the simple implementation, including after undo. Keep the simpler path if setup or invalidation costs erase the benefit.
 
 - [ ] Demonstrate [million-file workspace support](large-workspaces.md#million-file-acceptance-tests) on a materialized tree and a mapped Perforce client. Verify cold scans and bounded incremental discovery against the same inputs.
 

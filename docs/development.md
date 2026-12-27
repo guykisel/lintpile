@@ -29,6 +29,41 @@ After any code or rule change, verify **`mise run test`**, **`mise run test-rule
 
 After configuration changes, run `mise run schema` and `mise run schema-check`. For packaging or feature changes also run `mise run features`. The [roadmap](roadmap.md) tracks remaining validation work.
 
+## Check the rule you just edited
+
+From the checkout root, use the default CLI for that worktree:
+
+```sh
+mise run cli explain project/rust-version-threshold --format json
+mise run cli test-rules crates/lintpile-cli/rules/project
+mise run lint-rules --format json
+```
+
+Use `test-rules` for focused fixtures. Narrowing the fixture directory for
+[`lint-rules`](rule-audit.md) leaves the full registry active: rules from
+other packs can appear to have no examples. Use the repository task above
+for the full audit. Exit 0 can include audit warnings.
+
+`mise run cli` forwards CLI flags including `--help` and runs
+`cargo run --quiet --locked -p lintpile-cli --` in this checkout.
+A failed build stops the check.
+A raw executable can still be present after a failed build or come from a
+different feature set. Check the exit status before consuming stdout.
+During a batch of **external** YAML and fixture edits, you can reuse the
+same successful build if its code, embedded rules and features stay fixed.
+Check a positive and a quiet case. Rebuild for native or embedded edits.
+Keep the full verification step.
+
+Cargo normally uses [modification times](https://doc.rust-lang.org/cargo/reference/unstable.html#checksum-freshness).
+A same-size source edit with the old timestamp restored left `explain`
+showing the previous Godot rule name in [a Windows test](https://github.com/guykisel/lintpile/issues/262).
+If timestamps are suspect, use a **new, empty** target directory and check
+for a distinguishing change, for example:
+
+```sh
+mise exec -- cargo run --quiet --locked --target-dir target/fresh-probe -p lintpile-cli -- explain godot/missing-signal-handler --format json
+```
+
 ## Finishing one reviewed pull request
 
 From the clean, reviewed branch, run `mise run finish-pr PR HEAD_SHA MAIN_SHA`
