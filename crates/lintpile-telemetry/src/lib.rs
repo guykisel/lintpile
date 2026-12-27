@@ -139,6 +139,9 @@ pub struct TelemetryGuard {
 ///
 /// When `trace_perf_path` is `Some`, a `tracing-chrome` JSON trace is written that can be opened
 /// directly in `https://ui.perfetto.dev` or `chrome://tracing` to inspect multi-threaded spans.
+/// Explicit tracing opens the destination (truncating an existing file) before attempting
+/// to install the global subscriber. Without a trace request, an embedding application
+/// can keep its own subscriber.
 pub fn init_tracing(verbose: bool, trace_perf_path: Option<&Utf8Path>) -> Result<TelemetryGuard> {
     let default_level = if trace_perf_path.is_some() {
         "info"
@@ -159,17 +162,22 @@ pub fn init_tracing(verbose: bool, trace_perf_path: Option<&Utf8Path>) -> Result
         if let Some(parent) = path.parent()
             && !parent.as_str().is_empty()
         {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create parent directory for trace `{path}`"))?;
         }
+        // ChromeLayerBuilder::file panics if the destination cannot be created.
+        let file = std::fs::File::create(path)
+            .with_context(|| format!("failed to create trace file `{path}`"))?;
         let (chrome_layer, guard) = ChromeLayerBuilder::new()
-            .file(path.as_std_path())
+            .writer(file)
             .include_args(true)
             .build();
-        let _ = tracing_subscriber::registry()
+        tracing_subscriber::registry()
             .with(filter)
             .with(fmt_layer)
             .with(chrome_layer)
-            .try_init();
+            .try_init()
+            .with_context(|| format!("failed to initialize trace subscriber for `{path}`"))?;
         return Ok(TelemetryGuard {
             _chrome_guard: Some(guard),
         });

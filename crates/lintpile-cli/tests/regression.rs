@@ -971,3 +971,6 @@ mod identifiers;
 
 #[path = "regression/suppression_diff.rs"]
 mod suppression_diff;
+
+#[path = "regression/trace.rs"]
+mod trace;

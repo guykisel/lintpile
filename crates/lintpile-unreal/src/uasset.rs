@@ -646,6 +646,8 @@ mod kani_proofs {
 
 #[cfg(test)]
 mod tests {
+    mod structured;
+
     use lintpile_core::UnrealLinterConfig;
     use lintpile_test_support::workspace;
     use proptest::prelude::*;
