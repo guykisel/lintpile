@@ -2,7 +2,7 @@
 use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::SupportLang;
 use camino::Utf8Path;
-use lintpile_core::{Location, Span};
+use lintpile_core::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
@@ -41,8 +41,9 @@ pub(super) fn matches_api(function: &Node<'_, StrDoc<SupportLang>>, api: &str) -
     matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
 }
 
-pub(super) fn candidates<'a, W>(
-    reads: &'a BTreeMap<String, Vec<Location>>,
+/// Return all nearby spellings, independent of the evidence stored for each key.
+pub(super) fn candidates<'a, R, W>(
+    reads: &'a BTreeMap<String, R>,
     writes: &'a BTreeMap<String, W>,
 ) -> BTreeMap<&'a str, BTreeSet<&'a str>> {
     let mut candidates = BTreeMap::<&str, BTreeSet<&str>>::new();
@@ -98,9 +99,13 @@ fn literal(text: &str) -> bool {
         && !text[1..text.len() - 1].contains(['\\', '\'', '"'])
 }
 
-// Bound work per key; do not conflate numbered variants or word boundaries.
+// Only the spelling we edit is bounded. Deleting a letter can produce a
+// seven-byte lookup, even though we never generate edits from that key.
+const EDIT_SOURCE_BYTES: std::ops::RangeInclusive<usize> = 8..=64;
+
+// Do not conflate numbered variants or word boundaries.
 fn variants(key: &str, mut visit: impl FnMut(&str)) {
-    if !key.is_ascii() || !(8..=64).contains(&key.len()) {
+    if !key.is_ascii() || !EDIT_SOURCE_BYTES.contains(&key.len()) {
         return;
     }
     let bytes = key.as_bytes();
@@ -206,6 +211,33 @@ mod tests {
     }
 
     #[test]
+    fn edit_budget_applies_to_the_source_in_either_direction() {
+        let long = "abcdefgh".repeat(8);
+        let swapped = long.replacen("bc", "cb", 1);
+        let extra = long.replacen('b', "bb", 1);
+        for (left, right, nearby) in [
+            ("abcdefg", "acbdefg", false),
+            ("abcdefgh", "acbdefgh", true),
+            ("abcdefgh", "acdefgh", true),
+            (&long, &swapped, true),
+            (&long, &extra, false),
+            ("éabcdef", "ébacdef", false),
+            ("level_01", "level_10", false),
+        ] {
+            for (read, write) in [(left, right), (right, left)] {
+                let reads = BTreeMap::from([(read.to_owned(), read.len())]);
+                let writes = BTreeMap::from([(write.to_owned(), write.len())]);
+                let expected = if nearby {
+                    BTreeMap::from([(read, BTreeSet::from([write]))])
+                } else {
+                    BTreeMap::new()
+                };
+                assert_eq!(candidates(&reads, &writes), expected, "{read} -> {write}");
+            }
+        }
+    }
+
+    #[test]
     fn spelling_pairs_keep_both_directions_and_ties_for_callers() {
         let reads = [
             "jump_haevy",
@@ -214,7 +246,7 @@ mod tests {
             "chapter_01",
             "unrelated",
         ]
-        .map(|key| (key.to_owned(), Vec::new()))
+        .map(|key| (key.to_owned(), key.len()))
         .into();
         let writes = [
             "jump_heavy",
@@ -223,7 +255,7 @@ mod tests {
             "harbour_flag",
             "chapter_02",
         ]
-        .map(|key| (key.to_owned(), Location::file("catalog")))
+        .map(|key| (key.to_owned(), key.len()))
         .into();
         assert_eq!(
             candidates(&reads, &writes),
