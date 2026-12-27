@@ -9,11 +9,17 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 ## Which change to pick next
 
 Keep write safety and incomplete results first: [wrong-file selection](https://github.com/guykisel/lintpile/issues/681), [competing writes](https://github.com/guykisel/lintpile/issues/99), [interruption](https://github.com/guykisel/lintpile/issues/177), [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73).
-Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld. For independent work, prioritize obstacles that recur across rule changes:
+Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
 
-1. [Check the current build](development.md#check-the-rule-you-just-edited). Measure [time to the first correct finding](https://github.com/guykisel/lintpile/issues/578) separately from full verification, review and integration. Pair a project rule with a game fixture. Investigate [Windows commit retries](https://github.com/guykisel/lintpile/issues/690) before optimizing the scanner.
-2. Keep [rule packs independent](https://github.com/guykisel/lintpile/issues/583). Look for [changes that require unrelated edits](https://github.com/guykisel/lintpile/issues/452) before adding a shared registry. Check that each pack still works alone and that combined findings agree. Keep local test registration unless [repeated insertion conflicts](https://github.com/guykisel/lintpile/issues/732) justify a change. Verify [test inventory](https://github.com/guykisel/lintpile/issues/266) before and after.
-3. Challenge tests with [alternative deletion](https://github.com/guykisel/lintpile/issues/470) and the [bounded BuildGraph comparison](https://github.com/guykisel/lintpile/pull/740). Resolve unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs before expanding their claims.
+## Make the next rule easier to verify
+
+Start with a mistake Lintpile can catch in its own code. For example, [splitting expression text](rule-audit.md#does-the-rule-reparse-an-expression-it-already-has) can mistake a quoted `===` for an operator. Replay the failure and a lookalike that should stay quiet. Then check a [sibling rule](rule-validation.md#finding-valuable-sibling-rules) that didn't supply the original example.
+
+1. **Test what keeps valid code quiet.** Add the [seven distinguishing assertions](https://github.com/guykisel/lintpile/issues/760) before automating exclusion tests in the [rule audit](rule-audit.md#reading-branch-warnings). A Python handler with just `pass` and a comment should match; one that also records the error should not. Remove each guard separately and check which assertion fails. Check for both extra and lost findings, alongside [alternative deletion](https://github.com/guykisel/lintpile/issues/470).
+2. **Test where the rule runs.** The [extracted INI reader](https://github.com/guykisel/lintpile/issues/761) still promises no filesystem access. Seed a direct read at the old and new paths and require the same rejection. Keep an allowed engine example quiet. The reader processes one record per line, so it need not inherit every syntax check. Pin the path and rule ID: totals can stay equal when a check moves to the wrong crate. For native rules, [compare actual diagnostics with registered metadata](https://github.com/guykisel/lintpile/issues/361).
+3. **Share evidence before sharing decisions.** Keep [packs independent](https://github.com/guykisel/lintpile/issues/583). Try the [existing operations](architecture.md#capability-inventory) in one pack first. For example, [Git LFS validation](https://github.com/guykisel/lintpile/issues/356#issuecomment-8112785910) needs the effective filter before the PNG check reduces attributes to a text conversion decision. Keep extra reads local to the consumer that needs them. Check that each pack works alone and that combined findings agree.
+
+**Measure the next change.** [Check the current build](development.md#check-the-rule-you-just-edited) on a project rule and a game fixture. Compare [time to the first correct finding](https://github.com/guykisel/lintpile/issues/578) separately from full verification, review and integration. Record [edits outside the owning pack](https://github.com/guykisel/lintpile/issues/452) and repeated reads. Reject lost coverage. Keep the simpler implementation if sharing saves no work.
 
 ## Delivering changes together
 
@@ -23,10 +29,9 @@ on a cross-engine change. Check the [whole dependency change](architecture-check
 and [reviewed head and base](development.md#finishing-one-reviewed-pull-request)
 after restacking. Verify [issue effects](https://github.com/guykisel/lintpile/issues/738) separately.
 
-For faster integration, start with [Windows CI measurements](https://github.com/guykisel/lintpile/issues/743).
-Windows finished last in 12 sampled PR runs. Test line tables before adding
-a cache or changing job boundaries. Compare complete hosted jobs, including
-startup and cleanup, and keep the same diagnostics, targets and test coverage.
+Keep local test registration unless [repeated conflicts](https://github.com/guykisel/lintpile/issues/732) justify a change. Verify [test inventory](https://github.com/guykisel/lintpile/issues/266) before and after. Distinguish [commit retries](https://github.com/guykisel/lintpile/issues/690) from scanner cost.
+
+The [Windows CI trial](https://github.com/guykisel/lintpile/issues/743) now uses [line tables](https://github.com/guykisel/lintpile/pull/746). Track the [staged Git failure](https://github.com/guykisel/lintpile/issues/759) separately. Compare complete jobs with the same diagnostics, targets and test coverage before claiming a speedup.
 [Feature differences](https://github.com/guykisel/lintpile/issues/281) alone
 don't show that a dependency was rebuilt.
 
@@ -68,7 +73,7 @@ Use the [upstream fix replay pilot](upstream-replay.md) to distinguish missed ch
 - [ ] Compare declared and resolved Cargo graphs per feature set. Evaluate identifier similarity on labeled fixes before extending it across files.
 - [ ] Expand [CLI regressions](../crates/lintpile-cli/tests/regression.rs) to cover stable agent fields, SARIF consumer compatibility, non-ASCII columns and errors during discovery.
 - [ ] Keep bounded arbitrary inputs for binary parsers alongside structured package cases. Add configuration parser cases and retain minimized failures.
-- [ ] Measure each nightly proof and mutation run before setting budgets. Separate [unfinished symbolic unwinding](quality-standards.md#investigating-a-slow-proof) from solver time. Keep unwind checks enabled. Record which seeded mutations escaped and whether the failing assertion identifies the intended rule.
+- [ ] Keep the [bounded BuildGraph comparison](https://github.com/guykisel/lintpile/pull/740) separate from unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs. Measure each nightly proof and mutation run before setting budgets. Separate [unfinished symbolic unwinding](quality-standards.md#investigating-a-slow-proof) from solver time. Keep unwind checks enabled. Record which seeded mutations escaped and whether the failing assertion identifies the intended rule.
 - [ ] Compare a maintained YAML parser with the current loader across scalar, tag, alias and multi-document cases. Adopt it only after diagnostics and fixtures agree.
 
 Exit when clean Windows and Linux checkouts pass the [quality gates](quality-standards.md) and every behavior change has a regression case. Record native macOS results before claiming macOS host support. Test destination path policies independently of the host.
