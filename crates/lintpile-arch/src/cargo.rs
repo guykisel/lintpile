@@ -1,5 +1,7 @@
 //! Resolve dependencies using only the manifests in the selected snapshot.
-use super::{BTreeMap, BTreeSet, ModuleDepInfo, Utf8PathBuf, WorkspaceContext};
+use super::{
+    BTreeMap, BTreeSet, Domain, ModuleDepInfo, ModuleInventory, Utf8PathBuf, WorkspaceContext,
+};
 use camino::{Utf8Component, Utf8Path};
 use serde::Deserialize;
 
@@ -27,10 +29,11 @@ struct Package {
     workspace: Option<String>,
 }
 
-pub(super) fn modules(
+pub(super) fn collect(
     ctx: &WorkspaceContext,
     config: &lintpile_core::LintpileConfig,
-) -> BTreeMap<String, ModuleDepInfo> {
+    inventory: &mut ModuleInventory,
+) {
     let mut roots = BTreeMap::new();
     let mut members = Vec::new();
     for file in &ctx.files {
@@ -38,8 +41,12 @@ pub(super) fn modules(
         if path.file_name() != Some("Cargo.toml") {
             continue;
         }
-        let Some(text) = ctx.read_text(file, config) else {
-            // An unreadable manifest could be a nearer workspace root. Never
+        let Some(manifest) = ctx
+            .read_text(file, config)
+            .and_then(|text| toml::from_str::<Manifest>(&text).ok())
+        else {
+            inventory.partial = true;
+            // An unavailable manifest could be a nearer workspace root. Never
             // resolve inherited dependencies through it to an outer workspace.
             roots.insert(
                 path,
@@ -47,9 +54,6 @@ pub(super) fn modules(
                     dependencies: Dependencies::new(),
                 },
             );
-            continue;
-        };
-        let Ok(manifest) = toml::from_str::<Manifest>(&text) else {
             continue;
         };
         if let Some(workspace) = manifest.workspace {
@@ -66,7 +70,6 @@ pub(super) fn modules(
             ));
         }
     }
-    let mut modules = BTreeMap::new();
     for (path, package, dependencies) in members {
         let root = workspace_path(path, package.workspace.as_deref(), &roots);
         let mut info = ModuleDepInfo {
@@ -99,9 +102,12 @@ pub(super) fn modules(
             }
             info.deps.insert(name);
         }
-        modules.insert(package.name, info);
+        inventory
+            .domains
+            .entry(Domain::Cargo)
+            .or_default()
+            .insert(package.name, info);
     }
-    modules
 }
 
 fn workspace_path<'a>(

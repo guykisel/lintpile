@@ -5,7 +5,12 @@ use camino::Utf8Path;
 use lintpile_core::{LineIndex, Location, Span};
 use tree_sitter::{Node, Parser};
 
-pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<BTreeMap<String, Location>> {
+pub(super) struct Dependencies {
+    pub locations: BTreeMap<String, Location>,
+    pub has_errors: bool,
+}
+
+pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<Dependencies> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
@@ -29,7 +34,10 @@ pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<BTreeMap<Strin
         }
         push_children(node, text, &mut pending);
     }
-    Some(results)
+    Some(Dependencies {
+        locations: results,
+        has_errors: tree.root_node().has_error(),
+    })
 }
 
 fn ungroup(mut node: Node<'_>) -> Node<'_> {
@@ -173,7 +181,9 @@ PrivateDependencyModuleNames.Add("Excluded");
 PrivateDependencyModuleNames.Add("Included");
 #endif
 "#;
-        let deps = dependencies(source, Utf8Path::new("Game.Build.cs")).unwrap();
+        let deps = dependencies(source, Utf8Path::new("Game.Build.cs"))
+            .unwrap()
+            .locations;
         assert_eq!(
             deps.keys().map(String::as_str).collect::<Vec<_>>(),
             [
@@ -210,7 +220,9 @@ this.DynamicallyLoadedModuleNames.Add(@"Dynamic");
 #endif
 if (Target.bBuildEditor) PrivateDependencyModuleNames.AddRange(new[] { "Core", /* "Stale" */ "Editor" });
 "#;
-        let deps = dependencies(text, Utf8Path::new("Game.Build.cs")).unwrap();
+        let deps = dependencies(text, Utf8Path::new("Game.Build.cs"))
+            .unwrap()
+            .locations;
         assert_eq!(
             deps.keys().map(String::as_str).collect::<Vec<_>>(),
             ["Core", "Dynamic", "Editor", "Input", "Live"]
