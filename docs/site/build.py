@@ -82,6 +82,32 @@ def config_sections(schema):
                f'<dl>{"".join(fields)}</dl></details>')
 
 
+def command_paths(checkout, cli):
+    # Use the documented revision's inventory, not the template's. Older tags
+    # only had flat commands and predate the Clap inventory test.
+    inventory = checkout / "docs/site/commands.txt"
+    if not inventory.exists():
+        names = re.findall(r"^  ([a-z][a-z0-9_-]*) +", cli("--help"), flags=re.MULTILINE)
+        paths = [name for name in names if name != "help"]
+    else:
+        paths = inventory.read_text(encoding="utf-8").splitlines()
+    if "check" not in paths or len(set(paths)) != len(paths):
+        raise ValueError("Missing check or duplicate command in site inventory")
+    for path in paths:
+        if any(part == "help" or not re.fullmatch(r"[a-z][a-z0-9_-]*", part)
+               for part in path.split(" ")):
+            raise ValueError(f"Invalid command path: {path!r}")
+    return paths
+
+
+def command_card(path, cli):
+    parts = path.split(" ")
+    anchor = "/".join(parts)
+    help_text = cli(*parts, "--help")
+    return (f'<details id="cmd-{anchor}"><summary><code>lintpile {path}</code>'
+            f'</summary><pre>{esc(help_text)}</pre></details>')
+
+
 def build(binary, tag, out, checkout):
     preview = tag == "preview"
     if not preview and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
@@ -97,15 +123,9 @@ def build(binary, tag, out, checkout):
             raise ValueError("Tag and CLI version disagree")
         rules = json.loads(cli("rules", "--format", "json"))
         schema = json.loads(cli("schema"))
-        help_text = cli("--help")
-        commands = re.findall(r"^  ([a-z][a-z-]+) +", help_text, flags=re.MULTILINE)
-        if not rules or "check" not in commands or not schema["properties"]:
+        if not rules or not schema["properties"]:
             raise ValueError("Incomplete CLI data")
-        help_blocks = []
-        for cmd in commands:
-            if cmd != "help":
-                help_blocks.append(f'<details id="cmd-{cmd}"><summary><code>lintpile {cmd}</code>'
-                                   f'</summary><pre>{esc(cli(cmd, "--help"))}</pre></details>')
+        help_blocks = [command_card(path, cli) for path in command_paths(checkout, cli)]
 
     sources = source_index(checkout)
     methods = tomllib.loads((SITE / "techniques.toml").read_text(encoding="utf-8"))

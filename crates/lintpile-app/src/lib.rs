@@ -3,6 +3,8 @@ mod context;
 mod gate;
 mod rule_overrides;
 mod run_context;
+#[cfg(test)]
+mod site_commands;
 mod suggestion;
 mod suppression_diff;
 use run_context::{prepare_run_context, RunContext};
