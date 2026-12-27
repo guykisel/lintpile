@@ -193,3 +193,80 @@ fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
     run(root, &["check", "case.py"], 0);
     assert!(run(root, &["check", "--staged"], 1).contains("test/demo"));
 }
+
+#[test]
+fn human_check_explains_advisory_errors_without_changing_enforcement() {
+    let dir = project();
+    let root = dir.path();
+    let config = root.join("lintpile.toml");
+    let script = root.join("probe.py");
+    fs::write(&script, "def debug():\n    breakpoint()\n").unwrap();
+    fs::write(&config, "").unwrap();
+
+    let check = |args: &[&str], exit, enforcement: &str| {
+        let mut cmd = vec!["check", "--no-cache", "probe.py"];
+        cmd.extend_from_slice(args);
+        let human = run(root, &cmd, exit);
+        cmd.extend(["--format", "agent"]);
+        let report: Value = serde_json::from_str(&run(root, &cmd, exit)).unwrap();
+        assert_eq!(report["summary"]["enforcement"], enforcement);
+        human
+    };
+    let help = run(root, &["check", "--help"], 0);
+    assert!(help.contains("Category, confidence and shadow policy still apply"));
+    let category = "Advisory errors: 1 (category 'smell' excluded)";
+    for args in [&[][..], &["--fail-on", "error"][..]] {
+        let human = check(args, 0, "pass");
+        assert!(human.contains(category), "{human}");
+    }
+    let shadow = check(&["--shadow"], 0, "shadow");
+    assert!(shadow.contains("Advisory errors: 1 (shadow mode)"));
+    assert!(!shadow.contains("excluded"));
+
+    fs::write(&config, "[policy]\nfail_on_categories = []\n").unwrap();
+    let blocked = check(&["--fail-on", "error"], 1, "block");
+    assert!(blocked.contains("smells/python-breakpoint"));
+    assert!(!blocked.contains("Advisory errors"));
+    assert!(check(&["--shadow"], 0, "shadow").contains("shadow mode"));
+
+    fs::write(&script, "import pdb\nbreakpoint()\npdb.set_trace()\n").unwrap();
+    fs::write(
+        &config,
+        "[policy]\nfail_on_categories = []\n[rules]\n'smells/python-debugger-call' = 'error'\n",
+    )
+    .unwrap();
+    let mixed = check(&[], 1, "block");
+    assert!(mixed.contains("2 error(s)"), "{mixed}");
+    assert!(
+        mixed.contains("Advisory errors: 1 (confidence below high)"),
+        "{mixed}"
+    );
+    let output = root.join("report.txt");
+    assert_eq!(
+        run(root, &["check", "--output", "report.txt", "probe.py"], 1),
+        ""
+    );
+    assert!(fs::read_to_string(output)
+        .unwrap()
+        .contains("confidence below high"));
+
+    fs::write(
+        &config,
+        "[policy]\nshadow = true\n[rules]\n'smells/python-debugger-call' = 'error'\n",
+    )
+    .unwrap();
+    let shadow = check(&[], 0, "shadow");
+    assert!(
+        shadow.contains("Advisory errors: 2 (shadow mode)"),
+        "{shadow}"
+    );
+
+    fs::write(&script, "import pdb\npdb.set_trace()\n").unwrap();
+    fs::write(
+        &config,
+        "[policy]\nfail_on_categories = []\nmin_fail_confidence = 'medium'\n",
+    )
+    .unwrap();
+    assert!(!check(&[], 0, "pass").contains("Advisory errors"));
+    assert!(!check(&["--fail-on", "warning"], 1, "block").contains("Advisory errors"));
+}
