@@ -1,6 +1,7 @@
 """Shrink a reviewed, single-line YAML rule disagreement on trusted synthetic input."""
 
 import argparse
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -31,6 +32,35 @@ def fires(cli, root, fixture, rule, line, assertion):
     raise ValueError(
         "Unexpected test-rules output; check registration, other findings and CLI version"
     )
+
+
+def unannotated_fires(cli, root, source, rule, line):
+    # test-rules needs a directive. Use check on the same pack-relative basename
+    # to observe the original syntax, including adjacency to preceding comments.
+    run = subprocess.run(
+        [cli, "check", "--shadow", "--no-cache", "--format", "json", "--", source.name],
+        cwd=root,
+        capture_output=True,
+        timeout=10,
+    )
+    if run.returncode or run.stderr:
+        raise ValueError("Could not check unannotated source")
+    try:
+        report = json.loads(run.stdout)
+        metrics = report["metrics"]
+        coverage = metrics["source_coverage"]
+        if metrics["files_scanned"] != 1 or any(
+            coverage[k] != 0 for k in ("binary", "invalid_utf8", "over_limit")
+        ):
+            raise ValueError("Incomplete unannotated source scan")
+        return any(
+            d["rule_id"] == rule
+            and d["location"]["path"] == source.name
+            and d["location"]["line_col"]["line"] == line
+            for d in report["diagnostics"]
+        )
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError("Unexpected unannotated check report") from error
 
 
 def shrink(indices, preserves, budget):
@@ -85,6 +115,7 @@ def reduce_fixture(source, line, rule, expected, reference, comparison, output, 
         (root / "rules").mkdir()
         (root / "fixtures").mkdir()
         fixture = root / "fixtures" / source.name
+        plain = root / source.name
         sides = [
             (cli.resolve(strict=True), yaml.read_bytes()) for cli, yaml in (reference, comparison)
         ]
@@ -95,16 +126,17 @@ def reduce_fixture(source, line, rule, expected, reference, comparison, output, 
             before = sum(i < anchor for i in context)
             parts = [lines[i] for i in context]
             newline = b"\r\n" if lines[anchor].endswith(b"\r\n") else b"\n"
-            parts[before:before] = [
-                f"{comment} {assertion}: {rule}".encode() + newline,
-                lines[anchor],
-            ]
+            parts.insert(before, lines[anchor])
+            plain.write_bytes(b"".join(parts))
+            parts.insert(before, f"{comment} {assertion}: {rule}".encode() + newline)
             fixture.write_bytes(b"".join(parts))
             results = []
+            raw = []
             for cli, rules in sides:
                 (root / "rules/probe.yaml").write_bytes(rules)
                 results.append(fires(cli, root, source.name, rule, before + 2, assertion))
-            return results == [expected == "ruleid", expected == "ok"]
+                raw.append(unannotated_fires(cli, root, plain, rule, before + 1))
+            return raw == results == [expected == "ruleid", expected == "ok"]
 
         context = [i for i in range(len(lines)) if i != anchor]
         if not distinguishes(context):

@@ -102,10 +102,18 @@ impl<'tree> ScriptCall<'tree> {
 
     /// Never search later arguments or decode escapes.
     pub(super) fn first_argument(&self) -> FirstArgument {
-        let Some(arg) = self.call.field("arguments").and_then(|args| {
-            args.children()
-                .find(|n| n.is_named() && n.kind() != "comment")
-        }) else {
+        let Some(args) = self.call.field("arguments") else {
+            return FirstArgument::Absent;
+        };
+        // Python can put a generator directly in this field. Its first child
+        // is the yielded expression, not the value supplied to the API.
+        if args.kind() == "generator_expression" {
+            return FirstArgument::Other;
+        }
+        let Some(arg) = args
+            .children()
+            .find(|n| n.is_named() && n.kind() != "comment")
+        else {
             return FirstArgument::Absent;
         };
         if arg.kind() != "string" || !literal(&arg.text()) {
@@ -221,6 +229,21 @@ mod tests {
             };
             assert_eq!(&text[content.start..content.end], "jump");
             assert!(!calls[2].matches_api("pad.press"));
+        }
+    }
+
+    #[test]
+    fn generator_bodies_are_not_literal_arguments() {
+        for source in [
+            "press('jump' for _ in ())",
+            "press(('jump' for _ in ()))",
+            "press(key for key in keys)",
+        ] {
+            let tree = SupportLang::Python.ast_grep(source);
+            let root = tree.root();
+            assert!(!crate::node_has_error(&root), "{source}");
+            let call = root.dfs().find_map(ScriptCall::from_node).unwrap();
+            assert_eq!(call.first_argument(), FirstArgument::Other, "{source}");
         }
     }
 

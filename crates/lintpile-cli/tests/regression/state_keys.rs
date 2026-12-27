@@ -439,3 +439,55 @@ calls=[{{path="{script}", function="flags.set"}}]
         }
     }
 }
+
+#[test]
+fn python_generators_do_not_supply_game_keys() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        r#"[linters.state_keys.quest]
+sources=["calls.py"]
+readers=["flags.get"]
+writers=["flags.set"]
+[linters.identifiers.actions]
+catalog={path="actions.json", records="actions", field="name"}
+calls=[{path="calls.py", function="flags.get"}]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("actions.json"),
+        r#"{"actions":[{"name":"harbor_repaired"}]}"#,
+    )
+    .unwrap();
+    let check = |read: &str, extra: &str| {
+        let source = format!("flags.set('harbor_repaired')\nflags.get({read})\n{extra}\n");
+        fs::write(root.join("calls.py"), source).unwrap();
+        let output = run(root, &["check", "--shadow", "--format", "json"], 0);
+        let report: Value = serde_json::from_str(&output).unwrap();
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| matches!(d["linter"].as_str(), Some("identifiers" | "state-keys")))
+            .map(|d| d["rule_id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let read = "'harbour_repaired'";
+    assert_eq!(
+        check(read, ""),
+        ["identifiers/unknown", "state-keys/possible-typo"]
+    );
+    for arg in [
+        "'harbour_repaired' for _ in ()",
+        "('harbour_repaired' for _ in ())",
+    ] {
+        assert_eq!(check(arg, ""), Vec::<String>::new(), "{arg}");
+    }
+    // A computed writer makes the inventory incomplete, not the catalog.
+    assert_eq!(
+        check(read, "flags.set('store_ready' for _ in ())"),
+        ["identifiers/unknown"]
+    );
+}
