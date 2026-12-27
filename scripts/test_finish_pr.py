@@ -116,6 +116,8 @@ class FinishTests(unittest.TestCase):
             (bottom | {"stackEntry": None}, 8),
             (bottom | {"stack": None}, 8),
             (bottom | {"stackEntry": {"position": 2, "stack": {"number": 8}}}, 8),
+            (bottom | {"stackEntry": {"position": True, "stack": {"number": 8}}}, 8),
+            (bottom | {"stackEntry": {"position": 0, "stack": {"number": 8}}}, 8),
             (bottom | {"stackEntry": {"position": 1, "stack": {"number": 9}}}, 8),
             (bottom | {"stack": {"number": 8, "baseRefName": "release"}}, 8),
             (bottom | {"headRefOid": "rebased"}, 8),
@@ -124,30 +126,40 @@ class FinishTests(unittest.TestCase):
             with self.subTest(pull=pull, expected=expected), self.assertRaises(SystemExit):
                 gate.verify_stack(pull, expected, "head", "base")
 
+    def stack_snapshot(self, position):
+        pull = dict(
+            stack={"number": 8, "baseRefName": "main"},
+            stackEntry={"position": position, "stack": {"number": 8}},
+            headRefOid="head",
+            baseRefOid="base",
+            reviewThreads=self.threads,
+        )
+        data = dict(viewer={"login": "owner"}, repository={"pullRequest": pull})
+        return [
+            "",
+            "head",
+            "topic",
+            "base refs/heads/main",
+            "base",
+            json.dumps({"data": data}),
+            json.dumps(self.pr),
+        ]
+
+    @patch("finish_pr.subprocess.run")
+    @patch("finish_pr.read")
+    def test_later_position_cannot_prove_predecessors_merged(self, read, run):
+        # A merged predecessor and a still-open one look alike in this query.
+        read.side_effect = self.stack_snapshot(2)
+        with self.assertRaisesRegex(SystemExit, "position 2.*predecessors.*docs/development.md"):
+            gate.finish("2", "head", "base", True, 8)
+        run.assert_not_called()
+        self.assertFalse(any("PUT" in c.args for c in read.call_args_list))
+
     @patch("finish_pr.subprocess.run")
     @patch("finish_pr.read")
     def test_stack_moved_when_marked_ready(self, read, run):
-        def snapshot(position):
-            pull = dict(
-                stack={"number": 8, "baseRefName": "main"},
-                stackEntry={"position": position, "stack": {"number": 8}},
-                headRefOid="head",
-                baseRefOid="base",
-                reviewThreads=self.threads,
-            )
-            data = dict(viewer={"login": "owner"}, repository={"pullRequest": pull})
-            return [
-                "",
-                "head",
-                "topic",
-                "base refs/heads/main",
-                "base",
-                json.dumps({"data": data}),
-                json.dumps(self.pr),
-            ]
-
-        read.side_effect = snapshot(1) + snapshot(2)
-        with self.assertRaisesRegex(SystemExit, "bottom PR"):
+        read.side_effect = self.stack_snapshot(1) + self.stack_snapshot(2)
+        with self.assertRaisesRegex(SystemExit, "position 2"):
             gate.finish("2", "head", "base", True, 8)
         run.assert_called_once_with(["gh", "pr", "ready", "2", "--repo", gate.REPO], check=True)
         self.assertFalse(any("PUT" in c.args for c in read.call_args_list))

@@ -81,15 +81,24 @@ def verify_stack(pull, expected, head, base):
             stack is None and entry is None, "Native stack: review bottom PR with --stack NUMBER"
         )
         return
+    position = entry.get("position") if isinstance(entry, dict) else None
     require(
         expected > 0
         and stack == {"number": expected, "baseRefName": "main"}
-        and entry == {"position": 1, "stack": {"number": expected}},
-        "Expected the bottom PR of the reviewed stack on main",
+        and type(position) is int
+        and position > 0
+        and entry == {"position": position, "stack": {"number": expected}},
+        "Expected membership in the reviewed stack on main",
     )
     require(
         pull["headRefOid"] == head and pull["baseRefOid"] == base,
         "Stack head or base changed. Recheck the diff and CI",
+    )
+    require(
+        position == 1,
+        f"Stack #{expected} position {position}: only position 1 is eligible. "
+        "Merged predecessors can retain their positions. Inspect the full stack; "
+        "see docs/development.md#when-a-stack-position-does-not-reset",
     )
 
 
