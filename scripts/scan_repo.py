@@ -78,6 +78,8 @@ def main() -> int:
     )
     parser.add_argument("--strict", action="store_true", help="Apply Lintpile's failure policy")
     args = parser.parse_args()
+    if "LINTPILE_CONFIG" in os.environ:
+        parser.error("Unset LINTPILE_CONFIG so the scan stays rooted in the sample checkout")
     try:
         subprocess.run(
             ["cargo", "build", "--quiet", "--locked", "-p", "lintpile-cli"], cwd=ROOT, check=True

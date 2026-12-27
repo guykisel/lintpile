@@ -23,7 +23,7 @@ For untrusted public repository discovery, start with the [metadata-only config 
 
 Only use `scan-repo` when you trust the sample configuration. The command loads project policy even in shadow mode.
 
-From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required.
+From the Lintpile checkout, use Python 3.11+, Git and the configured Rust toolchain. No manifest entry is required. Unset `LINTPILE_CONFIG` before running `scan-repo`. An explicit config can change the workspace root, so the task refuses this override before building or fetching. `LINTPILE_RULE_DIRS` can still add rules without changing the root. Check those directories before comparing findings.
 
 ```sh
 mise run scan-repo pre-commit/identify

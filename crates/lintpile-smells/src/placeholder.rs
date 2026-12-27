@@ -1,7 +1,5 @@
 use super::{LINTER_NAME, RULE_AI_PLACEHOLDER_COMMENT};
-use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span,
-};
+use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, Span};
 
 /// Common AI-generated code omission/truncation markers that accidentally get pasted into commits.
 const AI_PLACEHOLDER_PHRASES: &[&str] = &[
@@ -179,8 +177,7 @@ fn check_marker(ctx: &FileContext, line: &str, offset: usize, diags: &mut Vec<Di
     for phrase in AI_PLACEHOLDER_PHRASES {
         if let Some(pos) = lower.find(phrase) {
             let span = Span::new(offset + pos, offset + pos + phrase.len());
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_AI_PLACEHOLDER_COMMENT,

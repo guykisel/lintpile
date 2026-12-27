@@ -225,8 +225,7 @@ fn check_node(
         let score = compute_cognitive_complexity(node);
         if score > cfg.max_cognitive_complexity {
             let span = preview_span(node);
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_COGNITIVE_COMPLEXITY,
@@ -256,8 +255,7 @@ fn check_node(
         let methods = count_direct_methods(node);
         if methods > cfg.max_class_methods {
             let span = preview_span(node);
-            let loc =
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+            let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
                     RULE_GOD_CLASS,
@@ -289,8 +287,7 @@ fn check_node(
         for (lhs, (arms, literals)) in counts {
             if arms.min(literals.len()) >= cfg.min_stringly_branches {
                 let span = preview_span(node);
-                let loc =
-                    Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+                let loc = ctx.location(span);
                 diags.push(
                     Diagnostic::new(
                         RULE_STRINGLY_TYPED_BRANCHING,
@@ -362,8 +359,6 @@ fn check_similar_names(
     names: &BTreeMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let location =
-        |span: Span| Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
     for (name, span) in names {
         let bytes = name.as_bytes();
         for i in 0..bytes.len() - 1 {
@@ -385,9 +380,9 @@ fn check_similar_names(
                 diags.push(Diagnostic::new(
                     RULE_SIMILAR_NAMES, LINTER_NAME, Severity::Hint,
                     format!("Sibling functions `{name}` and `{candidate}` have nearly identical names. Check their spelling and callers."),
-                    location(*span),
+                    ctx.location(*span),
                 ).with_category(RuleCategory::Smell).with_confidence(Confidence::Low)
-                 .with_related(location(*other), "Similar declaration"));
+                 .with_related(ctx.location(*other), "Similar declaration"));
                 break;
             }
         }

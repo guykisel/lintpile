@@ -1,7 +1,5 @@
 //! UHT compares the include spelling with this header's generated filename.
-use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, Severity, Span,
-};
+use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, Span};
 use tree_sitter::Node;
 
 use crate::{LINTER_NAME, RULE_CPP_GENERATED_INCLUDE_ORDER};
@@ -43,7 +41,7 @@ pub(super) fn check(ctx: &FileContext, text: &str, root: Node<'_>, out: &mut Vec
                 LINTER_NAME,
                 Severity::Error,
                 format!("UnrealHeaderTool requires `{expected}` to be the last include"),
-                Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start)),
+                ctx.location(span),
             )
             .with_category(RuleCategory::Correctness)
             .with_confidence(Confidence::High)
