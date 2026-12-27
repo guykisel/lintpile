@@ -17,8 +17,13 @@ class ScanRepoTests(unittest.TestCase):
         url = "https://github.com/example/project.git"
         self.assertEqual(repository("example/project"), url)
         self.assertEqual(repository(url), url)
-        for value in ("file:///local", "https://user@example.org/project", "--help", "../local"):
-            with self.assertRaises(argparse.ArgumentTypeError):
+        for case, value in [
+            ("file URL", "file:///local"),
+            ("userinfo", "https://user@example.org/project"),
+            ("option", "--help"),
+            ("relative path", "../local"),
+        ]:
+            with self.subTest(case=case), self.assertRaises(argparse.ArgumentTypeError):
                 repository(value)
 
     def test_refresh_pin_and_protect(self):

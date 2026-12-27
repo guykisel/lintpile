@@ -75,9 +75,19 @@ class UpstreamTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_invalid_paths(self):
-        for path in ("x/../outside.rs", "x/C:bad.rs", "y/lib.rs", "x/aux.rs", "x/a\\b.rs"):
-            with self.assertRaises(ValueError):
-                upstream.stage(archive(path), "x", self.root, self.budget)
+        for case, path in [
+            ("parent segment", "x/../outside.rs"),
+            ("drive prefix", "x/C:bad.rs"),
+            ("wrong package", "y/lib.rs"),
+            ("device name", "x/aux.rs"),
+            ("backslash", "x/a\\b.rs"),
+        ]:
+            with self.subTest(case=case), TemporaryDirectory(dir=self.root) as directory:
+                root = Path(directory)
+                budget = upstream.Budget(self.budget.deadline)
+                with self.assertRaises(ValueError):
+                    upstream.stage(archive(path), "x", root, budget)
+                self.assertEqual(list(root.iterdir()), [])
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_isolation(self):

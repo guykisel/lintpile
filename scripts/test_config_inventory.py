@@ -78,15 +78,15 @@ class TestInventory(unittest.TestCase):
         result = inv.select(rows, "seed")
         self.assertCountEqual(result, self.pins)
         self.assertEqual(inv.select(list(reversed(rows)), "seed"), result)
-        for bad in [
-            {"rev": "main"},
-            {"repo": "a/.."},
-            {"repo": "a/b?x"},
-            {"repo": "a/b/c"},
-            {"rev": "b" * 40},
-            {"url": "bad"},
+        for case, bad in [
+            ("unpinned revision", {"rev": "main"}),
+            ("parent segment", {"repo": "a/.."}),
+            ("query", {"repo": "a/b?x"}),
+            ("extra segment", {"repo": "a/b/c"}),
+            ("conflicting revision", {"rev": "b" * 40}),
+            ("unexpected field", {"url": "bad"}),
         ]:
-            with self.assertRaises(ValueError):
+            with self.subTest(case=case), self.assertRaises(ValueError):
                 inv.select([a, {**a, **bad}], "seed")
 
     @patch("config_inventory.http.client.HTTPSConnection")
