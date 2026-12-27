@@ -71,6 +71,9 @@ mise exec -- cargo run --quiet --locked --target-dir target/fresh-probe -p lintp
 
 ## Finishing one reviewed pull request
 
+For work split across branches, [check the combined result](concurrent-changes.md#check-the-combined-result)
+before landing. A clean merge doesn't establish that both changes still work.
+
 From the clean, reviewed branch, run `mise run finish-pr PR HEAD_SHA MAIN_SHA`
 with full commit IDs for a read-only check. Append `--merge` only after review
 to mark a draft ready, recheck it and squash the PR.
@@ -115,11 +118,8 @@ even if the diff looks right. Don't request a merge of the whole stack.
    `--stack`. If anything moved, refresh the checkout and verify the new pair
    first. Wait for checks on the new head even if the tree is identical.
 
-For dependent work, distinguish a quick check of the last layer from checking
-all changes since the reviewed base. On a clean, trusted candidate checkout,
-`mise run cli check --since BASE_SHA --no-cache --require-source` can catch
-an [earlier layer introducing a cycle](https://github.com/guykisel/lintpile/issues/737#issuecomment-8110844737)
-that doesn't involve the last edit. This doesn't replace `mise run verify` or CI.
+After a restack, [check the cumulative change](architecture-checks.md#checking-a-stack-of-assembly-changes).
+A clean last layer can miss an earlier interaction.
 
 ## Diagnostics and performance
 

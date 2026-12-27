@@ -41,6 +41,40 @@ The [three-member regression](../crates/lintpile-cli/tests/regression/staged.rs)
 
 Also run `lintpile check --staged` for a Git submission. A change to A alone can close the cycle. Staged checks use the index for all three manifests and can report file warnings on A because it is now selected. Do not drop generated changes or filter out findings by primary path alone. A workspace exclusion removes graph evidence, switching off a rule affects editable files too, and a baseline can hide the entire cycle. None of these controls identifies who owns the output.
 
+### Checking a stack of assembly changes
+
+In a disposable Git repository, commit five files from `A.asmdef` through
+`E.asmdef`. Give each its own name and an empty list, for example
+`{"name":"A","references":[]}`. Use `vcs = "git"` under `[workspace]` and
+`fail_on_categories = []` under `[policy]` in `lintpile.toml` as in the
+[fixture](https://github.com/guykisel/lintpile/issues/737). Three
+branches independently add A → B, B → C and C → A. No pair forms a cycle.
+Now add D → E. The final tree is the same whichever edit lands last.
+
+On a clean, trusted Git checkout of the combined changes, replace
+`PARENT_SHA` with the commit just before the last edit and `BASE_SHA` with
+the verified starting commit before **any** of these edits. Compare:
+
+```sh
+lintpile check --since PARENT_SHA --no-cache --require-source --format json
+lintpile check --since BASE_SHA --no-cache --require-source --format json
+lintpile check --no-cache --require-source --format json
+```
+
+| Changes | Last edit only | Since starting base | Full scan |
+| --- | --- | --- | --- |
+| D → E last | Clean | Cycle A, B, C | Cycle A, B, C |
+| C → A last | Cycle A, B, C | Cycle A, B, C | Cycle A, B, C |
+| Replace C → A with C → D | Clean | Clean | Clean |
+| Keep C → A but drop B → C | Clean | Clean | Clean |
+
+In the [replay](https://github.com/guykisel/lintpile/issues/737#issuecomment-8110844737),
+the starting-base check agreed with a fresh serial application of the edits.
+Selecting only D correctly omitted an unrelated cycle. This is a property of
+the scope, not evidence against D or a guarantee for other checks. Rebuild
+the candidate if a predecessor changes. If an expected input is unavailable,
+report the gap rather than treating it as a removal. Keep full verification.
+
 ## First three checks to build
 
 ### 1. Can the intended target stand alone?

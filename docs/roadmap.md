@@ -9,13 +9,26 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 ## Which change to pick next
 
 Keep write safety and incomplete results first: [wrong-file selection](https://github.com/guykisel/lintpile/issues/681), [competing writes](https://github.com/guykisel/lintpile/issues/99), [interruption](https://github.com/guykisel/lintpile/issues/177), [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73).
-A missing [Unity boundary finding](https://github.com/guykisel/lintpile/issues/498) and indistinguishable [safe and unsafe SARIF edits](https://github.com/guykisel/lintpile/issues/718) are concrete cases. For independent work, prioritize obstacles that recur across rule changes:
+Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld. For independent work, prioritize obstacles that recur across rule changes:
 
 1. [Check the current build](development.md#check-the-rule-you-just-edited). Measure [time to the first correct finding](https://github.com/guykisel/lintpile/issues/578) separately from full verification, review and integration. Pair a project rule with a game fixture. Investigate [Windows commit retries](https://github.com/guykisel/lintpile/issues/690) before optimizing the scanner.
-2. Keep [rule packs independent](https://github.com/guykisel/lintpile/issues/583). Look for [changes that require unrelated edits](https://github.com/guykisel/lintpile/issues/452) before adding a shared registry. Check that each pack still works alone and that combined findings agree. Try [separate insertion points for regression modules](https://github.com/guykisel/lintpile/issues/732) before splitting the test binary.
-3. Challenge tests with [alternative deletion](https://github.com/guykisel/lintpile/issues/470) and an [independent graph model](https://github.com/guykisel/lintpile/issues/227). Resolve unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs before expanding their claims.
+2. Keep [rule packs independent](https://github.com/guykisel/lintpile/issues/583). Look for [changes that require unrelated edits](https://github.com/guykisel/lintpile/issues/452) before adding a shared registry. Check that each pack still works alone and that combined findings agree. Keep local test registration unless [repeated insertion conflicts](https://github.com/guykisel/lintpile/issues/732) justify a change. Verify [test inventory](https://github.com/guykisel/lintpile/issues/266) before and after.
+3. Challenge tests with [alternative deletion](https://github.com/guykisel/lintpile/issues/470) and the [bounded BuildGraph comparison](https://github.com/guykisel/lintpile/pull/740). Resolve unfinished [edit](https://github.com/guykisel/lintpile/issues/179) and [package](https://github.com/guykisel/lintpile/issues/730) proofs before expanding their claims.
 
-Keep independent changes separate. Stack dependent changes for review, not to skip checks. A [historical stack position](https://github.com/guykisel/lintpile/issues/728) can outlive a lower PR. Recheck the [reviewed head and base](development.md#finishing-one-reviewed-pull-request) after each landing. Count repeated CI and conflict resolution separately from the edit loop.
+## Delivering changes together
+
+Use [one owner for the combined outcome](concurrent-changes.md), not one large PR.
+[Compare independent fixtures with solo work](https://github.com/guykisel/lintpile/issues/744)
+on a cross-engine change. Check the [whole dependency change](architecture-checks.md#checking-a-stack-of-assembly-changes)
+and [reviewed head and base](development.md#finishing-one-reviewed-pull-request)
+after restacking. Verify [issue effects](https://github.com/guykisel/lintpile/issues/738) separately.
+
+For faster integration, start with [Windows CI measurements](https://github.com/guykisel/lintpile/issues/743).
+Windows finished last in 12 sampled PR runs. Test line tables before adding
+a cache or changing job boundaries. Compare complete hosted jobs, including
+startup and cleanup, and keep the same diagnostics, targets and test coverage.
+[Feature differences](https://github.com/guykisel/lintpile/issues/281) alone
+don't show that a dependency was rebuilt.
 
 ## 1. Correctness and safe writes
 
