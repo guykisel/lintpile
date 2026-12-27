@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::SupportLang;
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, RuleMetadata, Severity, Span,
+    Confidence, Diagnostic, FileContext, Hint, RuleCategory, RuleMetadata, Severity, Span,
 };
 
 use super::LINTER_NAME;
@@ -230,8 +230,7 @@ pub(super) fn check(ctx: &FileContext, root: &Py<'_>, out: &mut Vec<Diagnostic>)
             continue;
         }
         let range = call.range();
-        let loc = Location::file(ctx.rel_path.clone())
-            .with_span(Span::new(range.start, range.end), ctx.line_col(range.start));
+        let loc = ctx.location(Span::new(range.start, range.end));
         out.push(
             Diagnostic::new(
                 ID,
