@@ -29,6 +29,24 @@ After any code or rule change, verify **`mise run test`**, **`mise run test-rule
 
 After configuration changes, run `mise run schema` and `mise run schema-check`. For packaging or feature changes also run `mise run features`. The [roadmap](roadmap.md) tracks remaining validation work.
 
+## Finishing one reviewed pull request
+
+From the clean, reviewed branch, run `mise run finish-pr PR HEAD_SHA MAIN_SHA`
+with full commit IDs for a read-only check. Append `--merge` only after review
+to mark a draft ready, recheck it and squash the PR.
+
+For a [native GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests-apis-and-webhooks),
+also pass `--stack NUMBER` (the stack number, not the PR number). Only position
+one targeting `main` is eligible. Freeze edits and stack changes during landing:
+GitHub's asynchronous API accepts an expected head SHA, not a stack or base
+lock. Requesting an upper PR could merge its dependencies too. The helper
+checks the resulting commit's parent and tree against the reviewed pair.
+
+If a request times out or is unconfirmed, inspect the PR and any pending merge
+on GitHub before retrying. Confirm the squash and its push CI, then review
+the next layer against the new base and rerun verification and checks.
+If GitHub no longer reports stack membership, use the ordinary preflight.
+
 ## Diagnostics and performance
 
 Development and test builds keep line tables for dependencies outside the workspace. This saves disk space while retaining source locations in backtraces. Workspace crates keep their normal debug settings. To inspect dependency variables, set the following in local `.cargo/config.toml` (Cargo configuration overrides the manifest):

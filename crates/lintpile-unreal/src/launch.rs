@@ -93,12 +93,8 @@ fn validate(s: &Snapshot) -> Result<(), String> {
     if s.platform != plan.platform || s.revision != plan.revision {
         return Err("Editor platform or revision differs from the launch plan; re-export".into());
     }
-    let required: BTreeSet<_> = plan.menus.iter().collect();
-    let supplied: BTreeSet<_> = s.menus.iter().map(|m| &m.path).collect();
-    if required != supplied
-        || required.len() != plan.menus.len()
-        || supplied.len() != s.menus.len()
-        || required.iter().any(|p| !super::object_path(p))
+    if !super::covers_paths_once(&plan.menus, s.menus.iter().map(|menu| menu.path.as_str()))
+        || plan.menus.iter().any(|p| !super::object_path(p))
     {
         return Err("Supply each declared canonical menu path exactly once".into());
     }
@@ -312,5 +308,18 @@ mod tests {
         assert_eq!(run(&d).len(), 0);
         d["menus"][0]["experience"]["resolved"] = json!("Fight_C");
         assert!(run(&d)[0].starts_with("unreal/launch-snapshot-invalid:"));
+    }
+
+    #[test]
+    fn duplicate_menu_declarations_are_not_launch_evidence() {
+        let mut data = snapshot();
+        data["plan"]["menus"] = json!(["/Game/Menu.Menu", "/Game/Menu.Menu"]);
+        assert_eq!(run(&data), ["unreal/launch-snapshot-invalid: Supply each declared canonical menu path exactly once"]);
+
+        data["plan"]["menus"][1] = json!("/Game/Other.Other");
+        let mut other = data["menus"][0].clone();
+        other["path"] = json!("/Game/Other.Other");
+        data["menus"].as_array_mut().unwrap().insert(0, other);
+        assert_eq!(run(&data), Vec::<String>::new());
     }
 }

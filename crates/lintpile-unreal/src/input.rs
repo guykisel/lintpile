@@ -75,12 +75,10 @@ fn validate(snapshot: &Snapshot) -> Result<(), &'static str> {
     if !matches!(plan.device.as_str(), "keyboard" | "gamepad") {
         return Err("Expected a keyboard or gamepad contract");
     }
-    let active: BTreeSet<_> = plan.active.iter().collect();
-    let supplied: BTreeSet<_> = snapshot.contexts.iter().map(|item| &item.path).collect();
-    if active.len() != plan.active.len()
-        || supplied.len() != snapshot.contexts.len()
-        || supplied != active
-    {
+    if !super::covers_paths_once(
+        &plan.active,
+        snapshot.contexts.iter().map(|item| item.path.as_str()),
+    ) {
         return Err("Supply each declared active context exactly once");
     }
     if !plan
@@ -215,5 +213,23 @@ mod tests {
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].rule_id, INVALID);
         }
+    }
+
+    #[test]
+    fn duplicate_contexts_do_not_establish_missing_actions() {
+        let mut data = snapshot();
+        let context = data["contexts"][0].clone();
+        data["contexts"] = json!([context, context]);
+        let found = check_file(NAME, &data);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].rule_id, INVALID);
+        assert_eq!(
+            found[0].message,
+            "Supply each declared active context exactly once"
+        );
+
+        data["plan"]["active"] = json!(["/Game/Base.Base", "/Game/Other.Other"]);
+        data["contexts"][0]["path"] = json!("/Game/Other.Other");
+        assert_eq!(check_file(NAME, &data)[0].rule_id, MISSING);
     }
 }
