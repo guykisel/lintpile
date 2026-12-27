@@ -410,6 +410,8 @@ fn xml_error_span(text: &str, pos: roxmltree::TextPos) -> Span {
 
 #[cfg(test)]
 mod tests {
+    mod model;
+
     use camino::Utf8PathBuf;
     use lintpile_core::{FileContext, UnrealLinterConfig};
     use proptest::prelude::*;
