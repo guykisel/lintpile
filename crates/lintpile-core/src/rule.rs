@@ -358,8 +358,10 @@ mod tests {
         use camino::Utf8Path;
         use std::sync::Mutex;
 
-        #[derive(Default)]
-        struct Probe(Mutex<Vec<usize>>);
+        struct Probe {
+            text: &'static str,
+            limits: Mutex<Vec<usize>>,
+        }
         impl ReadOnlyFs for Probe {
             fn exists(&self, _: &Utf8Path) -> bool {
                 unreachable!()
@@ -374,16 +376,23 @@ mod tests {
                 panic!("unbounded read")
             }
             fn read_prefix(&self, _: &Utf8Path, limit: usize) -> Result<Vec<u8>> {
-                self.0.lock().unwrap().push(limit);
-                Ok(b"{} ".iter().copied().take(limit).collect())
+                self.limits.lock().unwrap().push(limit);
+                Ok(self.text.bytes().take(limit).collect())
             }
         }
-        let probe = Arc::new(Probe::default());
-        let ctx = WorkspaceContext {
-            root: ".".into(),
-            files: vec![],
-            fs: probe.clone(),
+        let snapshot = |text| {
+            let probe = Arc::new(Probe {
+                text,
+                limits: Mutex::default(),
+            });
+            let ctx = WorkspaceContext {
+                root: ".".into(),
+                files: vec![],
+                fs: probe.clone(),
+            };
+            (ctx, probe)
         };
+        let (ctx, probe) = snapshot("{} ");
         let mut cfg = LintpileConfig::default();
         cfg.workspace.max_text_read_bytes = 4;
         let mut file = WorkspaceFileSummary {
@@ -413,7 +422,23 @@ mod tests {
         assert_eq!(ctx.read_text(&file, &cfg), None);
         file.metadata.is_symlink = false;
         assert_eq!(ctx.read_text(&file, &cfg).as_deref(), Some("{} "));
-        assert_eq!(*probe.0.lock().unwrap(), [3, 5, 4]);
+        assert_eq!(*probe.limits.lock().unwrap(), [3, 5, 4]);
+
+        // Identical path and summary, different snapshots. Limits count bytes, not characters.
+        for text in ["é!", "à!"] {
+            let (other, source) = snapshot(text);
+            assert_eq!(other.read_text(&file, &cfg).as_deref(), Some(text));
+            assert_eq!(*source.limits.lock().unwrap(), [4]);
+        }
+
+        // Even with no configured cap, the extra byte must fit before any I/O.
+        let mut huge = file.clone();
+        huge.size = usize::MAX;
+        huge.metadata.size = usize::MAX as u64;
+        cfg.workspace.max_text_read_bytes = u64::MAX;
+        assert_eq!(ctx.read_text(&huge, &cfg), None);
+        assert_eq!(*probe.limits.lock().unwrap(), [3, 5, 4]);
+
         let mut mem = MemoryReadOnlyFs::new();
         for (path, data) in [("nul", b"{}\0"), ("invalid", b"{}\xff")] {
             mem.insert(path, data.to_vec(), file.metadata.clone());
