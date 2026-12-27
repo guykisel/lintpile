@@ -32,6 +32,20 @@ pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<BTreeMap<Strin
     Some(results)
 }
 
+fn ungroup(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == "parenthesized_expression" && !node.has_error() {
+        let mut cursor = node.walk();
+        let Some(inner) = node
+            .named_children(&mut cursor)
+            .find(|child| !child.is_extra())
+        else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
 fn active(parent: Node<'_>, child: Node<'_>, text: &str) -> bool {
     if !matches!(
         parent.kind(),
@@ -43,7 +57,7 @@ fn active(parent: Node<'_>, child: Node<'_>, text: &str) -> bool {
         return true;
     };
     let alternative = parent.child_by_field_name("alternative");
-    match &text[condition.byte_range()] {
+    match &text[ungroup(condition).byte_range()] {
         "false" => Some(child) == alternative,
         "true" => Some(child) != alternative,
         _ => true,
@@ -63,6 +77,7 @@ fn additions<'a>(call: Node<'a>, text: &str) -> Vec<Node<'a>> {
     let mut literals = Vec::new();
     let mut pending = vec![value];
     while let Some(node) = pending.pop() {
+        let node = ungroup(node);
         if let Some(item) = literal(node) {
             literals.push(item);
         } else if matches!(
@@ -100,10 +115,17 @@ fn literal(node: Node<'_>) -> Option<Node<'_>> {
 
 fn module_call<'a, 's>(call: Node<'a>, text: &'s str) -> Option<(&'s str, Node<'a>)> {
     let member = call.child_by_field_name("function")?;
-    let receiver = member.child_by_field_name("expression")?;
-    let name = text[receiver.byte_range()]
-        .strip_prefix("this.")
-        .unwrap_or(&text[receiver.byte_range()]);
+    let receiver = ungroup(member.child_by_field_name("expression")?);
+    let list = if receiver.kind() == "member_access_expression" {
+        let object = ungroup(receiver.child_by_field_name("expression")?);
+        if &text[object.byte_range()] != "this" {
+            return None;
+        }
+        receiver.child_by_field_name("name")?
+    } else {
+        receiver
+    };
+    let name = &text[list.byte_range()];
     if !matches!(
         name,
         "PrivateDependencyModuleNames"
@@ -122,13 +144,54 @@ fn module_call<'a, 's>(call: Node<'a>, text: &'s str) -> Option<(&'s str, Node<'
         .named_children(&mut cursor)
         .find(|n| n.kind() == "argument")?;
     let mut cursor = arg.walk();
-    let value = arg.named_children(&mut cursor).find(|n| !n.is_extra())?;
-    Some((method, value))
+    let label = arg.child_by_field_name("name");
+    let value = arg
+        .named_children(&mut cursor)
+        .find(|n| !n.is_extra() && Some(*n) != label)?;
+    Some((method, ungroup(value)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_edges_survive_trivia_but_not_inactive_branches() {
+        let source = r#"
+this . PrivateDependencyModuleNames.Add("Spaced");
+this./*x*/PrivateDependencyModuleNames.Add("Commented");
+PrivateDependencyModuleNames.Add((/* x */ "Grouped"));
+PrivateDependencyModuleNames.Add(item: "Named");
+PrivateDependencyModuleNames.AddRange((new[] { ("Range") }));
+other . PrivateDependencyModuleNames.Add("Wrong");
+PrivateDependencyModuleNames.Add((Resolve("Computed")));
+if ((false)) PrivateDependencyModuleNames.Add("Dead"); else PrivateDependencyModuleNames.Add("Live");
+if ((true)) PrivateDependencyModuleNames.Add("Then"); else PrivateDependencyModuleNames.Add("DeadElse");
+#if (false)
+PrivateDependencyModuleNames.Add("Excluded");
+#else
+PrivateDependencyModuleNames.Add("Included");
+#endif
+"#;
+        let deps = dependencies(source, Utf8Path::new("Game.Build.cs")).unwrap();
+        assert_eq!(
+            deps.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "Commented",
+                "Grouped",
+                "Included",
+                "Live",
+                "Named",
+                "Range",
+                "Spaced",
+                "Then"
+            ]
+        );
+        for (name, location) in deps {
+            let span = location.span.unwrap();
+            assert_eq!(&source[span.start..span.end], format!("\"{name}\""));
+        }
+    }
 
     #[test]
     fn collects_additions_not_lookalikes() {
