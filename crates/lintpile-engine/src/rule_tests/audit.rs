@@ -33,6 +33,8 @@ pub struct Finding {
     pub fixture: Option<String>,
     pub line: Option<usize>,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protection: Option<exclusions::Protection>,
 }
 
 impl AuditReport {
@@ -55,6 +57,7 @@ impl Finding {
             fixture: None,
             line: None,
             message: message.into(),
+            protection: None,
         }
     }
     fn at(mut self, path: &Utf8Path, line: Option<usize>) -> Self {

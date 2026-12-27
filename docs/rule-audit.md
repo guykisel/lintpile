@@ -39,7 +39,11 @@ After a passing fixture audit, the command recompiles up to 16 independent delet
 | `exclusion-invalid` | The deletion did not compile, for example because it left an empty matcher. |
 | `exclusion-budget` | More candidates remain beyond the limit. |
 
-The report gives one example per changed deletion, preferring a failing assertion. It compares sorted primary byte spans on the original fixture text with normal gates and triggers, not messages, fixes, golden output or prefilter equivalence of variants. These advisories do not change exit status. Ordinary checks and the default audit do not run these probes.
+The summary keeps one example per changed deletion, preferring a failing assertion. Add `--format json` to see every failing control in each `exclusion-protected` finding. Group by `rule_id` and `protection.predicate` (the deleted YAML path). Each entry in `protection.assertions` names a `fixture` and `kind`. For `ok` and `ruleid`, `line` is the target line. A `lintpile-exact` entry covers the entire fixture for that ID and appears once even when several lines change. The fixture path identifies the input including its target directives.
+
+A single entry means only that assertion caught this deletion in this run. Two entries need not be interchangeable: a function and a lambda can both catch a deleted scope guard but respond differently to a narrower guard. Compare only under the same rule definitions and targets.
+
+The audit compares sorted primary byte spans on the original fixture text with normal gates and triggers, not messages, fixes, golden output or prefilter equivalence of variants. These advisories do not change exit status. Ordinary checks and the default audit do not run these probes.
 
 ### Reading branch warnings
 
