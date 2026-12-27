@@ -34,7 +34,9 @@ Building a linter framework on solid theoretical primitives avoids brittle regex
 - **SIMD Byte Scanning (`memchr`) & Trigram Inverted Indexes**: Rapidly locate candidate offsets or candidate workspace files across 100k+ file monorepos before deeper inspection.
 
 ### 2.2 Trees, Concrete Syntax Trees & Structural Matching
-- **Lossless CSTs (`tree-sitter`)**: Preserves whitespace, comments, and exact byte spans with strong error recovery on partially valid code. Supports structural tree queries (`inside`, `has`, `follows`, `precedes`, relational constraints) rather than brittle line regexes.
+Tree-sitter nodes give byte ranges into the input. A grammar can expose comments as extra nodes while leaving whitespace in gaps between tokens. A recovered tree can still support structural queries, but a successful parse does not mean that every byte belongs to a leaf.
+
+For example, with Tree-sitter 0.27.3 and the C++ grammar 0.23.4, concatenate the source slices of all leaves in order, including anonymous tokens. Both `int\t x; /*ok*/\r\n` and `int  x; /*ok*/\n` give `intx;/*ok*/` (escapes denote input bytes). The comment survives, but the separator and line ending do not. To rename `x`, replace only its byte range in the original buffer. The [edit splicer](../crates/lintpile-engine/src/autofix.rs) preserves bytes outside the edits; the replacement must account for any comments or spacing **inside** its range.
 
 ### 2.3 Term Rewriting Systems (TRS) & Autofix Convergence
 Every autofix pass is a **term rewriting system** $(T, \to)$. Two foundational TRS properties govern autofix safety:
@@ -64,14 +66,17 @@ Representing crates, C++ headers (`#include`), Unreal `.Build.cs` / `.uasset` re
 
 ### 2.6 Fuzzy Matching & Clone Detection (Countering AI Copy-Paste Bloat)
 Treat repeated code as a discovery opportunity regardless of who wrote it. See [idioms and reuse](idioms-and-reuse.md) for the tested scope and an opt-in pack.
-- **[Winnowing](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf)** uses local fingerprints. With unfiltered k-grams and windows of w consecutive hashes, the classical shared substring threshold is k + w − 1 tokens. Lintpile filters by control flow, so this guarantee does not apply to arbitrary code.
+- **[Winnowing](https://theory.stanford.edu/~aiken/publications/papers/sigmod03.pdf)** uses local fingerprints. With unfiltered k-grams and windows of w consecutive hashes, the classical shared substring threshold is k + w − 1 tokens. Lintpile [filters token windows by the number of control-flow keywords](../crates/lintpile-smells/src/clones.rs), so this guarantee does not apply to arbitrary code.
 - **MinHash + Locality-Sensitive Hashing (LSH)**: Approximates Jaccard similarity $J(A, B)$ across millions of function bodies in near-linear time.
 - **DECKARD** *(Jiang et al., ICSE 2007)*: Maps AST subtrees into numerical characteristic vectors in $\mathbb{R}^n$ and clusters them with Euclidean LSH — catches **Type-3 structural near-clones** (renamed variables, minor reordered/inserted statements) across polyglot codebases.
 
 ### 2.7 Dataflow, Abstract Interpretation & When to Use SCIP
-Full inter-procedural abstract interpretation (Cousot & Cousot) and whole-program C++/C# type inference are compiler-scale problems. `lintpile`'s pragmatic boundary:
-- **Intra-procedural syntactic/CFG checks**: Handled natively over `tree-sitter` CSTs (fast, zero build-system setup, works on partial/broken files).
-- **Cross-file semantic & type-aware checks**: Ingest **SCIP** (`index.scip` from `scip-clang`, `rust-analyzer`, `scip-dotnet`, `scip-python`, `scip-typescript`) so `lintpile` gets exact compiler-grade call/reference/inheritance graphs without re-implementing 8 compilers.
+Choose evidence that answers the rule's question. The [analysis techniques table](analysis-techniques.md#which-evidence-distinguishes-the-cases) distinguishes built-in examples from candidates.
+
+- **Structure (built in).** An ast-grep query can match an empty C++ catch block or a call inside a function. A call inside a nested callback need not run when the enclosing function runs.
+- **Linear paths (built in for specific exports).** The [Blueprint Tick snapshot validator](../crates/lintpile-unreal/src/widget.rs) follows the exported `then` links through the listed calls. It rejects broken links, revisited nodes and an outstanding successor after the last call. This validates one supplied chain, not every possible execution of the Blueprint.
+- **Control flow (candidate).** To ask whether every path to a use passes a guard, first model basic blocks and successor edges, including early exits and exceptions. Neither syntax order nor the Tick chain supplies a general control-flow graph. Even a dominating check may test a value that later changes.
+- **Cross-file symbols (candidate).** A SCIP index could supply references for the indexed build. Check index coverage and freshness before relying on them. A reference alone does not establish that a call runs.
 
 ---
 
@@ -138,7 +143,7 @@ Beyond the 9 rules already implemented in `lintpile-files`, high-leverage cross-
    - **Unity C#**: `.asmdef` JSON assembly reference graphs
    - **Godot**: `.gd` `preload()` / `class_name` + `.tscn` `ext_resource` graphs
    - **TypeScript/JS & Python**: `import` / `from ... import` module graphs
-   - **SCIP**: Exact compiler-resolved symbol dependency graphs
+   - **SCIP**: Symbol dependencies for the indexed build, subject to indexer coverage
 2. **Lakos $NCCD$ & Header Fan-Out Budget**: Compute physical component dependency metrics ($CD$, $CCD$, $NCCD$) for C++/Unreal modules and flag headers whose transitive include count crosses a threshold (massive AAA build-time saver!).
 3. **Martin's Instability ($I$) & Stable Dependencies Principle**: Warn when a low-instability core module depends on a high-instability leaf module.
 4. **Runtime vs. Editor / Shipping vs. Dev Boundary Enforcement**: First-class presets forbidding `Runtime` / `Shipping` modules from depending on `Editor`, `Developer`, or `Test` modules (shared pain point across Unreal, Unity, and Godot!).
@@ -254,8 +259,8 @@ min_fail_confidence = "high"
 Beyond unit tests and `ruleid:`/`ok:` fixtures, `lintpile` aims to combine five complementary verification methods:
 - **Property-Based Testing (`proptest`)**: No-panic on arbitrary bytes/paths, span & UTF-8 boundary validity, autofix idempotence (`fix(fix(x)) == fix(x)`), parallel-vs-sequential determinism, and suppression soundness.
 - **Metamorphic Testing**:
-  - **Post-fix parse validity**: If a file had 0 `tree-sitter` syntax errors before `lintpile fix`, it MUST have 0 syntax errors after `lintpile fix` (prevents broken YAML rewrites from ever corrupting source code).
-  - **Trivia invariance**: Changing LF ↔ CRLF or adding comments must not alter AST/architecture findings.
+  - **Post-fix parse validity**: Reparse edited code with the same grammar and reject new syntax errors. Also check the intended result: deleting the space in `int x;` changes the tokens even if the parser accepts the result.
+  - **Formatting controls**: For a rule insensitive to layout, vary LF/CRLF or insert an ordinary comment where the grammar permits it. Compare the same matched code after adjusting offsets. A suppression comment or a change inside a literal is not a neutral control.
 - **Mutation Testing (`cargo-mutants`)**: Mutates `lintpile`'s own Rust logic (`lintpile-engine`, `lintpile-files`, `lintpile-arch`) against `cargo nextest` to find surviving mutants and weak assertions.
 - **Unified Fuzzing & Formal Verification (`bolero` + `Kani`)**: Coverage-guided `libFuzzer` fuzzing on binary/config/suppression parsers and `#[cfg(kani)]` bounded model checking proofs on critical safety kernels (`LineIndex`, edit splicer, `.uasset` header arithmetic).
 - **Corpus Regression (`lintpile corpus`)**: Runs `check` + `fix --dry-run` + post-fix parse validity + `--trace-perf` against pinned OSS repos (`ripgrep`, Unreal Lyra, Unity/Godot samples).
