@@ -154,6 +154,7 @@ mod tests {
             });
         let source = r#"use std /*gap*/ :: fs; use std::{fs as disk, io, fs::read};
 use std::fs::{read, write}; use other::{std::fs}; use std::{io as fs};
+use std::r#fs; use std::r#fsExtra;
 use std::fsExtra; use other::std::fs; // std::fs
 /*
 std::fs
@@ -179,6 +180,7 @@ fn f(){std::fs::read(x); ::std::fs::write(x,y); let x: std::fs::File;}
                     "fs",
                     "fs",
                     "std::fs",
+                    "std::r#fs",
                     "std::fs",
                     "::std::fs",
                     "std::fs"
