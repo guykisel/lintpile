@@ -1,0 +1,5 @@
+mission Beacon
+	on accept
+		conversation
+			action
+				set `port: harbor repaired`

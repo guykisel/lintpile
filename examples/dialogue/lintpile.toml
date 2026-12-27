@@ -1,0 +1,13 @@
+[workspace]
+vcs = "none"
+cache_dir = ".cache"
+
+[linters.yaml]
+rule_dirs = ["gates"]
+required_rule_dirs = ["gates"]
+
+[linters.state_keys.dialogue]
+sources = ["dialogue.py", "quest.py"]
+readers = ["read_flag"]
+writers = ["write_flag"]
+external_keys = []
