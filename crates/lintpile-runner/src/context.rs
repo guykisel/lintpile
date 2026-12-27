@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 #[derive(Default, Serialize)]
-pub(super) struct Project {
+pub struct Project {
     detected_targets: BTreeMap<String, String>,
     unreal_descriptors: Vec<String>,
     engine_association: Option<String>,
@@ -131,7 +131,7 @@ impl Project {
     }
 }
 
-pub(super) fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
+pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
     let mut project = Project::default();
     if !config.workspace.detect_targets {
         return project;

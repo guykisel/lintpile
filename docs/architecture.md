@@ -2,7 +2,13 @@
 
 The [project principles](principles.md) guide design and review. This page describes how the current implementation works.
 
-The umbrella CLI selects packs at compile time. A standalone binary supplies one pack to the same application runner. The runner owns argument parsing, configuration, policy and exit status.
+The umbrella CLI selects packs at compile time. A standalone binary supplies one pack to the same application.
+`lintpile-app` handles arguments, environment overrides, rendering, telemetry
+writes and exit status. The [project runner](../crates/lintpile-runner/src/lib.rs)
+resolves the configuration, provider and baseline, builds the host-supplied
+packs and evaluates check policy. It keeps staged policy and input snapshots
+alive for rendering. The check decision is in `result.metrics.enforcement`;
+calling `Engine::run` directly still leaves policy unevaluated.
 
 See [studio extensions](studio-extensions.md) for tested customization paths and proposed provider and reporter interfaces.
 
@@ -11,7 +17,9 @@ For proposed cross-pack analysis, see the [shared analysis decision](decisions.m
 ```mermaid
 flowchart TD
     CLI["Umbrella or standalone binary"] --> App["lintpile-app"]
-    App --> Engine["lintpile-engine"]
+    App --> Runner["lintpile-runner"]
+    Runner --> Engine["lintpile-engine"]
+    App --> Engine
     App --> Output["lintpile-output"]
     Engine --> VCS["lintpile-vcs"]
     Engine --> Telemetry["lintpile-telemetry"]
@@ -58,7 +66,7 @@ The configuration directory is the project root. Without configuration use the c
 - A single root [Unreal descriptor](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Projects/FProjectDescriptor) supplies a numeric engine association and top-level target platforms. An empty association permits the source engine's `Engine/Build/Build.version` up to a Git or conventional Perforce root. Plugin allowlists do not define the game's platform list. An empty list means no explicit project list. Multiple descriptors, custom associations and unreadable files produce context warnings.
 - Unity rule gates compare the numeric release for both `m_EditorVersion` in `ProjectSettings/ProjectVersion.txt` and explicit `[targets]` values. Use one to three decimal components or a full editor version such as `2022.3.5f1`. A channel (`a`, `b`, `f` or `p`) must follow the patch number and have a decimal revision. Unsupported versions do not activate Unity-gated rules. An explicit value still takes precedence over detection.
 - Godot uses the first numeric feature in the standard `project.godot` feature array. This describes the project's compatibility declaration. Format version alone is insufficient.
-- Descriptor reads are limited to 1 MiB each. Only missing targets are inferred. Explicit keys win case-insensitively. Set `detect_targets = false` under `[workspace]` to rely on configured targets. Corpus scans infer each target separately while retaining repository policy. Staged checks use working-tree project settings, like the rest of the policy.
+- Descriptor reads are limited to 1 MiB each. Only missing targets are inferred. Explicit keys win case-insensitively. Set `detect_targets = false` under `[workspace]` to rely on configured targets. Corpus scans infer each target separately while retaining repository policy. Git staged checks discover project descriptors from the proposed snapshot unless an explicit configuration selects external policy.
 
 ## Boundaries
 
