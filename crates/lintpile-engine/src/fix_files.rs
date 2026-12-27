@@ -187,15 +187,15 @@ mod tests {
     use super::*;
     use camino::Utf8PathBuf;
     use lintpile_files::FilesLinter;
-    use lintpile_vcs::{ChangeScope, FsProvider};
+    use lintpile_vcs::ChangeScope;
     use tempfile::tempdir;
 
-    struct InterruptEdit<'a> {
+    struct Checkout<'a> {
         root: &'a Utf8Path,
-        competing: bool,
+        prepare: &'a (dyn Fn(&Utf8Path) -> Result<()> + Sync),
     }
 
-    impl VcsProvider for InterruptEdit<'_> {
+    impl VcsProvider for Checkout<'_> {
         fn kind(&self) -> lintpile_core::VcsSetting {
             lintpile_core::VcsSetting::None
         }
@@ -206,19 +206,17 @@ mod tests {
             Ok(Vec::new())
         }
         fn prepare_for_edit(&self, path: &Utf8Path) -> Result<()> {
+            assert_eq!(path, self.root.join("main.py"));
             assert_eq!(fs::read_dir(self.root)?.count(), 2);
-            if !self.competing {
-                anyhow::bail!("checkout interrupted");
-            }
-            fs::write(path, b"x = 2")?;
-            Ok(())
+            (self.prepare)(path)
         }
     }
 
-    #[test]
-    fn interrupted_replacement_preserves_source_and_cleans_up_temp_file() {
-        let dir = tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+    fn preview_then_apply(
+        root: &Utf8Path,
+        prepare: impl Fn(&Utf8Path) -> Result<()> + Sync,
+        refusal: Option<FixReason>,
+    ) {
         let path = root.join("main.py");
         let engine = Engine::new(vec![Box::new(FilesLinter::new())]);
         let cfg = LintpileConfig::default();
@@ -227,13 +225,12 @@ mod tests {
             unsafe_fixes: true,
             ..RunOptions::default()
         };
-        for (competing, reason, expected) in [
-            (false, FixReason::PreparationFailed, "x = 1"),
-            (true, FixReason::SourceChanged, "x = 2"),
-        ] {
-            fs::write(&path, "x = 1").unwrap();
-            let vcs = InterruptEdit { root, competing };
-            let preview = engine
+        let preview = || {
+            let vcs = Checkout {
+                root,
+                prepare: &|_| panic!("preview requested checkout"),
+            };
+            let result = engine
                 .run(
                     root,
                     &cfg,
@@ -245,29 +242,146 @@ mod tests {
                     },
                 )
                 .unwrap();
-            assert_eq!(preview.fix_summaries.len(), 1);
-            assert_eq!(fs::read_to_string(&path).unwrap(), "x = 1");
-            let result = engine
-                .run_with_fix_report(root, &cfg, &vcs, &options)
-                .unwrap();
-            assert_eq!(result.fix_notices.last().unwrap().reason, reason);
+            assert_eq!(fs::read(&path).unwrap(), b"x = 1");
+            assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+            assert_eq!(result.fix_summaries.len(), 1);
+            let summary = &result.fix_summaries[0];
+            assert!(summary.dry_run);
+            assert_eq!(summary.rel_path, "main.py");
+            summary.diff.clone().unwrap()
+        };
+        let diff = preview();
+        assert!(diff.contains("+x = 1\n"));
+        assert_eq!(preview(), diff);
+
+        let vcs = Checkout {
+            root,
+            prepare: &prepare,
+        };
+        let result = engine
+            .run_with_fix_report(root, &cfg, &vcs, &options)
+            .unwrap();
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        if let Some(reason) = refusal {
+            assert_eq!(result.fix_notices.len(), 1);
+            let notice = &result.fix_notices[0];
+            assert_eq!(notice.file, "main.py");
+            assert_eq!(notice.action, crate::autofix::FixAction::Refused);
+            assert_eq!(notice.reason, reason);
             assert!(result.fix_summaries.is_empty());
             assert_eq!(result.metrics.fixes_applied, 0);
-            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-            assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        } else {
+            assert!(result.fix_notices.is_empty());
+            assert_eq!(result.fix_summaries.len(), 1);
+            assert_eq!(result.fix_summaries[0].rel_path, "main.py");
+            assert_eq!(result.metrics.fixes_applied, 1);
+            assert_eq!(fs::read(&path).unwrap(), b"x = 1\n");
+            assert!(engine
+                .run(root, &cfg, &vcs, &options)
+                .unwrap()
+                .fix_summaries
+                .is_empty());
+            assert_eq!(fs::read(&path).unwrap(), b"x = 1\n");
         }
+    }
+
+    #[test]
+    fn interrupted_checkout_and_competing_edit_preserve_the_current_bytes() {
+        let dir = tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let path = root.join("main.py");
+        fs::write(&path, b"x = 1").unwrap();
+        preview_then_apply(
+            root,
+            |_| anyhow::bail!("checkout interrupted"),
+            Some(FixReason::PreparationFailed),
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"x = 1");
+        preview_then_apply(
+            root,
+            |path| Ok(fs::write(path, b"x = 2")?),
+            Some(FixReason::SourceChanged),
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"x = 2");
+    }
+
+    #[test]
+    fn checkout_must_leave_a_writable_file() {
+        let dir = tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let path = root.join("main.py");
+        fs::write(&path, b"x = 1").unwrap();
         let permissions = fs::metadata(&path).unwrap().permissions();
         let mut locked = permissions.clone();
         locked.set_readonly(true);
-        fs::set_permissions(&path, locked).unwrap();
-        let result =
-            engine.run_with_fix_report(root, &cfg, &FsProvider::new(root.to_owned()), &options);
-        fs::set_permissions(&path, permissions).unwrap();
-        assert_eq!(
-            result.unwrap().fix_notices.last().unwrap().reason,
-            FixReason::ReadOnly
+        preview_then_apply(
+            root,
+            |path| Ok(fs::set_permissions(path, locked.clone())?),
+            Some(FixReason::ReadOnly),
         );
-        assert_eq!(fs::read_to_string(&path).unwrap(), "x = 2");
-        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        assert!(fs::metadata(&path).unwrap().permissions().readonly());
+        assert_eq!(fs::read(&path).unwrap(), b"x = 1");
+        preview_then_apply(
+            root,
+            |path| Ok(fs::set_permissions(path, permissions.clone())?),
+            None,
+        );
+    }
+
+    #[test]
+    fn checkout_substituting_a_directory_is_refused() {
+        let dir = tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap().join("project");
+        fs::create_dir(&root).unwrap();
+        let original = dir.path().join("original");
+        let path = root.join("main.py");
+        fs::write(&path, b"x = 1").unwrap();
+        preview_then_apply(
+            &root,
+            |path| {
+                fs::rename(path, &original)?;
+                fs::create_dir(path)?;
+                Ok(())
+            },
+            Some(FixReason::SourceChanged),
+        );
+        assert!(path.is_dir());
+        assert_eq!(fs::read(original).unwrap(), b"x = 1");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn checkout_substituting_a_symlink_to_identical_bytes_is_refused() {
+        let dir = tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap().join("project");
+        fs::create_dir(&root).unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("link");
+        let path = root.join("main.py");
+        fs::write(&path, b"x = 1").unwrap();
+        fs::write(&target, b"x = 1").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_file(&target, &link) {
+            if error.raw_os_error() == Some(1314) {
+                // ERROR_PRIVILEGE_NOT_HELD
+                eprintln!("Skipping symlink substitution: {error}");
+                return;
+            }
+            panic!("creating symlink: {error}");
+        }
+        preview_then_apply(
+            &root,
+            |path| {
+                fs::remove_file(path)?;
+                fs::rename(&link, path)?;
+                Ok(())
+            },
+            Some(FixReason::SourceChanged),
+        );
+        assert!(path.is_symlink());
+        assert_eq!(fs::read(&path).unwrap(), b"x = 1");
+        assert_eq!(fs::read(target).unwrap(), b"x = 1");
     }
 }

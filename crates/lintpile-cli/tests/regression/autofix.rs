@@ -87,6 +87,51 @@ fn explicit_targets_preview_and_write_only_the_selected_namesake() {
 }
 
 #[test]
+fn read_only_refusal_keeps_earlier_writes_and_stops_before_later_files() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(root.join("rules/test.yaml"), rule("fold", "1 + 0", "1")).unwrap();
+    let files = ["a.py", "b.py", "c.py"].map(|name| root.join(name));
+    let original = b"value = 1 + 0\n";
+    let fixed = b"value = 1\n";
+    for path in &files {
+        fs::write(path, original).unwrap();
+    }
+    let permissions = fs::metadata(&files[1]).unwrap().permissions();
+    let mut locked = permissions.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&files[1], locked).unwrap();
+    let preview = run(root, &["fix", "--diff"], 0);
+    for path in &files {
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+    let args = ["fix", "--format", "agent"];
+    let report: Value = serde_json::from_str(&run(root, &args, 2)).unwrap();
+    fs::set_permissions(&files[1], permissions).unwrap();
+    for name in ["a.py", "b.py", "c.py"] {
+        assert!(preview.contains(&format!("+++ b/{name}\n")), "{preview}");
+    }
+    assert_eq!(report["summary"]["files"], 1);
+    assert_eq!(report["files"][0]["file"], "a.py");
+    assert_eq!(report["summary"]["refused"], 1);
+    let refusal = &report["notices"][0];
+    assert_eq!(refusal["file"], "b.py");
+    assert_eq!(refusal["action"], "refused");
+    assert_eq!(refusal["reason"], "read_only");
+    assert_eq!(fs::read(&files[0]).unwrap(), fixed);
+    assert_eq!(fs::read(&files[1]).unwrap(), original);
+    assert_eq!(fs::read(&files[2]).unwrap(), original);
+
+    let resumed: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+    assert_eq!(resumed["summary"]["files"], 2);
+    assert_eq!(run(root, &["fix", "--diff"], 0), "");
+    for path in &files {
+        assert_eq!(fs::read(path).unwrap(), fixed);
+    }
+}
+
+#[test]
 fn exact_bytes_require_opt_in_even_for_source_extensions() {
     let dir = project();
     let root = dir.path();
