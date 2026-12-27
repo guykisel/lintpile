@@ -21,8 +21,8 @@ mod widget;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Linter, LintpileConfig, Location, RuleCategory,
-    RuleMetadata, Severity, Span, WorkspaceContext,
+    Confidence, Diagnostic, FileContext, Linter, LintpileConfig, RuleCategory, RuleMetadata,
+    Severity, Span, WorkspaceContext,
 };
 
 pub const LINTER_NAME: &str = "unreal";
@@ -53,7 +53,7 @@ pub(crate) fn span_diag(
     message: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    let loc = Location::file(ctx.rel_path.clone()).with_span(span, ctx.line_col(span.start));
+    let loc = ctx.location(span);
     Diagnostic::new(rule_id, LINTER_NAME, severity, message, loc)
         .with_category(category)
         .with_confidence(Confidence::High)

@@ -15,22 +15,23 @@ pub(super) fn read<T>(
     }
     // Spool IDs only: writing requests into a pipe before draining stdout
     // can deadlock when both pipe buffers fill.
-    let mut input = io::BufWriter::new(tempfile::tempfile()?);
+    let mut input = io::BufWriter::new(tempfile::tempfile().context("create Git batch input")?);
     for (oid, _) in &requests {
         ensure!(
             matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid Git object ID"
         );
-        writeln!(input, "{oid}")?;
+        writeln!(input, "{oid}").context("write Git batch input")?;
     }
-    input.rewind()?;
+    input.rewind().context("flush and rewind Git batch input")?;
     let mut child = Command::new("git")
         .current_dir(root)
         .env("GIT_NO_LAZY_FETCH", "1")
         .args(["cat-file", "--batch", "--buffer"])
         .stdin(input.into_inner()?)
         .stdout(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .context("start git cat-file batch")?;
     let result = child
         .stdout
         .take()
@@ -40,8 +41,8 @@ pub(super) fn read<T>(
     if result.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait()?;
-    result?;
+    let status = child.wait().context("wait for git cat-file batch")?;
+    result.context("stream git cat-file batch")?;
     ensure!(status.success(), "cannot read staged blobs");
     Ok(())
 }
@@ -95,14 +96,15 @@ pub(super) fn copy(
                 .env("GIT_NO_LAZY_FETCH", "1")
                 .args(["cat-file", "blob", oid])
                 .stdout(output)
-                .status()?;
+                .status()
+                .context("run git cat-file for single staged file")?;
             ensure!(status.success(), "could not read staged blob for {path}");
             Ok(())
         });
     }
     read(root, requests, |(path, mode), blob| {
         write_file(&work.join(path), mode, |mut output| {
-            io::copy(blob, &mut output)?;
+            io::copy(blob, &mut output).context("copy staged blob to snapshot")?;
             Ok(())
         })
     })
@@ -113,7 +115,7 @@ fn write_file(
     mode: &str,
     write: impl FnOnce(std::fs::File) -> Result<()>,
 ) -> Result<()> {
-    write(std::fs::File::create_new(path)?)?;
+    write(std::fs::File::create_new(path).context("create staged file destination")?)?;
     #[cfg(unix)]
     if mode == "100755" {
         use std::os::unix::fs::PermissionsExt;
@@ -155,7 +157,12 @@ mod tests {
                 file.write_all(&data)?;
                 Ok(())
             })?;
-            assert!(write_file(&path, mode, |_| Ok(())).is_err());
+            let error = write_file(&path, mode, |_| Ok(())).unwrap_err();
+            assert_eq!(error.to_string(), "create staged file destination");
+            assert_eq!(
+                error.downcast_ref::<io::Error>().unwrap().kind(),
+                io::ErrorKind::AlreadyExists
+            );
             assert_eq!(std::fs::read(&path)?, data);
             #[cfg(unix)]
             {

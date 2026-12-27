@@ -112,6 +112,16 @@ impl Linter for StateKeysLinter {
     }
 }
 
+// Both reads and writes must qualify before looking for nearby spellings.
+const STATE_KEY_BYTES: std::ops::RangeInclusive<usize> = 8..=64;
+
+fn eligible_key(key: &str) -> bool {
+    STATE_KEY_BYTES.contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_:-. ".contains(&b))
+}
+
 #[derive(Default)]
 struct Facts {
     reads: BTreeMap<String, Vec<Location>>,
@@ -148,11 +158,7 @@ impl Facts {
                 continue;
             };
             let key = &text[span.start..span.end];
-            if !(8..=64).contains(&key.len())
-                || !key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_:-. ".contains(&b))
-            {
+            if !eligible_key(key) {
                 continue;
             }
             let location = Location::file(path.to_owned())
@@ -209,6 +215,16 @@ impl Facts {
 mod tests {
     use super::*;
     use lintpile_test_support::workspace;
+
+    #[test]
+    fn state_key_inventory_has_its_own_alphabet_and_byte_limits() {
+        for (length, expected) in [(7, false), (8, true), (64, true), (65, false)] {
+            assert_eq!(eligible_key(&"a".repeat(length)), expected, "{length}");
+        }
+        assert!(eligible_key("aZ0_:-. "));
+        assert!(!eligible_key("éabcdef"));
+        assert!(!eligible_key("item/123"));
+    }
 
     #[test]
     fn state_keys_require_complete_snapshot_bytes() -> Result<()> {

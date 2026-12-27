@@ -51,7 +51,8 @@ impl Blob {
                 let output = Command::new("git")
                     .current_dir(root)
                     .args(["cat-file", "blob", oid])
-                    .output()?;
+                    .output()
+                    .context("run git cat-file for staged input")?;
                 ensure!(output.status.success(), "could not read staged blob {oid}");
                 Ok(output.stdout)
             }
@@ -201,7 +202,8 @@ impl Submission {
         let head = Command::new("git")
             .current_dir(root)
             .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-            .output()?;
+            .output()
+            .context("run git rev-parse for staged base")?;
         let mut files = Inventory::new();
         let mut base_attributes = Inventory::new();
         let mut args = vec![
@@ -330,7 +332,9 @@ impl Submission {
                     .filter(|p| active.iter().any(|matches| matches(p)) && filter.matches(p)),
             );
         }
-        let mut view = self.extract(project, copy)?;
+        let mut view = self
+            .extract(project, copy)
+            .context("materialize staged files")?;
         view.paths = paths;
         view.deleted = deleted;
         view.replaced_symlinks = replaced_symlinks;
@@ -344,7 +348,7 @@ impl Submission {
         paths: impl IntoIterator<Item = &'a Utf8Path>,
     ) -> Result<Snapshot> {
         let prefix = project.strip_prefix(&self.root)?;
-        let dir = tempfile::tempdir()?;
+        let dir = tempfile::tempdir().context("create snapshot directory")?;
         let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
         let mut requests = Vec::new();
         for path in paths {
@@ -354,7 +358,8 @@ impl Submission {
                 .get(&prefix.join(path))
                 .context("missing submission entry")?;
             let dest = root.join(path);
-            std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)?;
+            std::fs::create_dir_all(dest.parent().context("missing snapshot parent")?)
+                .context("create snapshot parent directories")?;
             match blob {
                 Blob::Git { mode, oid } => {
                     requests.push((oid.as_str(), (path, mode.as_str())));
