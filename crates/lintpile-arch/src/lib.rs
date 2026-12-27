@@ -1,6 +1,8 @@
 mod build_cs;
 mod build_trial;
 mod cargo;
+#[cfg(test)]
+mod coverage_tests;
 mod rust_path;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -218,25 +220,20 @@ impl Linter for ArchLinter {
         if !cfg.enabled {
             return Vec::new();
         }
-        // Positive edges still stand, but ratios depend on the missing modules.
-        let partial = ctx.files.iter().any(|f| {
-            !f.metadata.is_symlink
-                && f.metadata.size > config.workspace.max_text_read_bytes
-                && self.is_workspace_manifest(&f.rel_path)
-                && !ignored_assembly(&f.rel_path, config)
-        });
+        let inventory = load_workspace_module_deps(ctx, config);
         let mut diags = Vec::new();
         let mut count = 0;
         let mut ccd = 0;
         // Names resolve only within their own manifest domain. Reachability
         // adds across disjoint graphs; normalize once for the whole workspace.
-        for modules in load_workspace_module_deps(ctx, config).into_values() {
+        for modules in inventory.domains.into_values() {
             check_dependency_boundaries(&modules, &cfg.boundaries, &mut diags);
             let (graph, nodes) = build_module_graph(&modules);
             if cfg.check_circular_dependencies {
                 check_dependency_cycles(&graph, &modules, &mut diags);
             }
-            if partial {
+            // Positive edges still stand, but ratios depend on the missing modules.
+            if inventory.partial {
                 continue;
             }
             if cfg.max_nccd.is_some() {
@@ -622,17 +619,17 @@ enum Domain {
     Plugin,
 }
 
+#[derive(Default)]
+struct ModuleInventory {
+    domains: BTreeMap<Domain, BTreeMap<String, ModuleDepInfo>>,
+    partial: bool,
+}
+
 /// Polyglot workspace module extractor supporting Rust `Cargo.toml`, Unity `*.asmdef`,
 /// and Unreal `*.Build.cs` & `*.uplugin`.
-fn load_workspace_module_deps(
-    ctx: &WorkspaceContext,
-    config: &LintpileConfig,
-) -> BTreeMap<Domain, BTreeMap<String, ModuleDepInfo>> {
-    let mut out = BTreeMap::new();
-    let packages = cargo::modules(ctx, config);
-    if !packages.is_empty() {
-        out.insert(Domain::Cargo, packages);
-    }
+fn load_workspace_module_deps(ctx: &WorkspaceContext, config: &LintpileConfig) -> ModuleInventory {
+    let mut inventory = ModuleInventory::default();
+    cargo::collect(ctx, config, &mut inventory);
     for file in &ctx.files {
         let path = &file.rel_path;
         if path.file_name() == Some("Cargo.toml")
@@ -641,14 +638,20 @@ fn load_workspace_module_deps(
         {
             continue;
         }
-        let Some(text) = ctx.read_text(file, config) else {
-            continue;
-        };
-        if let Some((domain, name, info)) = parse_module_manifest(path, &text) {
-            out.entry(domain).or_default().insert(name, info);
+        let parsed = ctx
+            .read_text(file, config)
+            .and_then(|text| inventory.parse_module_manifest(path, &text));
+        if let Some((domain, name, info)) = parsed {
+            inventory
+                .domains
+                .entry(domain)
+                .or_default()
+                .insert(name, info);
+        } else {
+            inventory.partial = true;
         }
     }
-    out
+    inventory
 }
 
 fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
@@ -662,47 +665,52 @@ fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         })
 }
 
-fn parse_module_manifest(
-    rel_path: &camino::Utf8Path,
-    text: &str,
-) -> Option<(Domain, String, ModuleDepInfo)> {
-    let fname = rel_path.file_name()?;
-    let mut locations = BTreeMap::new();
-    let (domain, name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
-        locations = build_cs::dependencies(text, rel_path)?;
-        (
-            Domain::Module,
-            module.to_owned(),
-            locations.keys().cloned().collect(),
-        )
-    } else if fname.ends_with(".asmdef") {
-        let parsed = serde_json::from_str::<UnityAsmdef>(text).ok()?;
-        (
-            Domain::Assembly,
-            parsed.name,
-            parsed.references.into_iter().collect(),
-        )
-    } else {
-        let plugin = fname.strip_suffix(".uplugin")?;
-        let parsed = serde_json::from_str::<UnrealPluginDescriptor>(text).ok()?;
-        let deps = parsed
-            .plugins
-            .into_iter()
-            .filter(|p| p.enabled)
-            .map(|p| p.name)
-            .collect();
-        (Domain::Plugin, plugin.to_owned(), deps)
-    };
-    Some((
-        domain,
-        name,
-        ModuleDepInfo {
-            manifest_path: rel_path.to_owned(),
-            deps,
-            locations,
-            inherited: BTreeMap::new(),
-        },
-    ))
+impl ModuleInventory {
+    fn parse_module_manifest(
+        &mut self,
+        rel_path: &camino::Utf8Path,
+        text: &str,
+    ) -> Option<(Domain, String, ModuleDepInfo)> {
+        let fname = rel_path.file_name()?;
+        let mut locations = BTreeMap::new();
+        let (domain, name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
+            let parsed = build_cs::dependencies(text, rel_path)?;
+            self.partial |= parsed.has_errors;
+            locations = parsed.locations;
+            (
+                Domain::Module,
+                module.to_owned(),
+                locations.keys().cloned().collect(),
+            )
+        } else if fname.ends_with(".asmdef") {
+            let parsed = serde_json::from_str::<UnityAsmdef>(text).ok()?;
+            (
+                Domain::Assembly,
+                parsed.name,
+                parsed.references.into_iter().collect(),
+            )
+        } else {
+            let plugin = fname.strip_suffix(".uplugin")?;
+            let parsed = serde_json::from_str::<UnrealPluginDescriptor>(text).ok()?;
+            let deps = parsed
+                .plugins
+                .into_iter()
+                .filter(|p| p.enabled)
+                .map(|p| p.name)
+                .collect();
+            (Domain::Plugin, plugin.to_owned(), deps)
+        };
+        Some((
+            domain,
+            name,
+            ModuleDepInfo {
+                manifest_path: rel_path.to_owned(),
+                deps,
+                locations,
+                inherited: BTreeMap::new(),
+            },
+        ))
+    }
 }
 
 fn build_set(patterns: &[String]) -> Option<GlobSet> {
@@ -759,12 +767,16 @@ mod tests {
             cfg.workspace.max_text_read_bytes = text.len() as u64;
             assert!(
                 load_workspace_module_deps(&ws, &cfg)
+                    .domains
                     .values()
                     .any(|group| group.contains_key("A")),
                 "{path}"
             );
             cfg.workspace.max_text_read_bytes -= 1;
-            assert!(load_workspace_module_deps(&ws, &cfg).is_empty(), "{path}");
+            assert!(
+                load_workspace_module_deps(&ws, &cfg).domains.is_empty(),
+                "{path}"
+            );
         }
     }
 
@@ -797,56 +809,6 @@ mod tests {
         // Four nodes contribute themselves and only the assembly edge resolves.
         assert!(hits.iter().any(|d| d.rule_id == RULE_HIGH_COUPLING_NCCD
             && d.message.contains("CCD = 5 across 4 modules")));
-    }
-
-    #[test]
-    fn partial_graph_preserves_cycles_but_not_graph_wide_ratios() {
-        let ws = workspace([
-            ("A.asmdef", br#"{"name":"A","references":["B"]}"#.to_vec()),
-            ("B.asmdef", br#"{"name":"B","references":["A"]}"#.to_vec()),
-            ("C.asmdef", br#"{"name":"C"}"#.to_vec()),
-            ("D.asmdef", br#"{"name":"D"}"#.to_vec()),
-            ("Assets/Tools~/E.asmdef", vec![b' '; 65]),
-        ]);
-        let mut cfg = LintpileConfig::default();
-        cfg.linters.arch.max_nccd = Some(0.0);
-        cfg.workspace.max_text_read_bytes = 64;
-        let ids = |cfg: &LintpileConfig| {
-            ArchLinter
-                .check_workspace(&ws, cfg)
-                .into_iter()
-                .map(|d| d.rule_id)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(&cfg), [RULE_NO_CIRCULAR_DEPENDENCIES]);
-        cfg.targets.insert("unity".into(), "2022.3.1f1".into());
-        assert_eq!(
-            ids(&cfg),
-            [RULE_NO_CIRCULAR_DEPENDENCIES, RULE_HIGH_COUPLING_NCCD]
-        );
-        assert!(!ArchLinter.expects_source(&ws.files[4].rel_path, &cfg));
-    }
-
-    #[test]
-    fn skipped_inner_workspace_cannot_resolve_an_outer_alias() {
-        let ws = workspace([
-            (
-                "Cargo.toml",
-                b"[workspace.dependencies]\nlib={package='Outer'}".to_vec(),
-            ),
-            (
-                "game/Cargo.toml",
-                format!("[workspace.dependencies]\nlib={{package='Inner'}}{:80}", "").into_bytes(),
-            ),
-            (
-                "game/client/Cargo.toml",
-                b"[package]\nname='client'\n[dependencies]\nlib.workspace=true".to_vec(),
-            ),
-        ]);
-        let mut cfg = LintpileConfig::default();
-        assert!(cargo::modules(&ws, &cfg)["client"].deps.contains("Inner"));
-        cfg.workspace.max_text_read_bytes = 64;
-        assert!(cargo::modules(&ws, &cfg)["client"].deps.is_empty());
     }
 
     #[test]
