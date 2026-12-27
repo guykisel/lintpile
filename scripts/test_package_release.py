@@ -17,6 +17,8 @@ from unittest.mock import patch
 import package_release as release
 from package_release import license_texts, release_tag
 
+README = Path(__file__).resolve().parents[1] / "docs/release/README.md"
+
 
 class ReleaseTests(unittest.TestCase):
     def test_tags(self):
@@ -78,22 +80,63 @@ class PackageTests(unittest.TestCase):
         self.enterContext(
             patch.object(release, "inventory", return_value=({"components": []}, "notice"))
         )
-        self.enterContext(patch.object(release, "output", side_effect=self.output))
+        self.calls = self.enterContext(patch.object(release, "output", side_effect=self.output))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.host = "x86_64-pc-windows-msvc"
+        shutil.copyfile(README, "docs/release/README.md")
         self.smokes = 0
-        self.fail_smoke = False
+        self.fail_smoke = ""
 
     def output(self, command, *args, **kwargs):
         if command == "rustc":
             return f"host: {self.host}"
         self.smokes += 1
-        if self.fail_smoke and args[0] == "check":
-            raise RuntimeError("smoke failure")
+        if args == ("context",):
+            return '{"project": {}}'
+        if args == ("fix", "--dry-run"):
+            if self.fail_smoke == "write":
+                (kwargs["cwd"] / "example.py").write_bytes(b"count = 1_000\n")
+            if self.fail_smoke == "noop":
+                return "No applicable fixes found."
+            if self.fail_smoke == "error":
+                raise RuntimeError("smoke failure")
+            return "Would apply 1 fix(es) in `example.py` (1 pass(es))"
         return '[{"id":"smells/python-empty-except"}]'
 
     def snapshot(self):
         return {p.name: p.read_bytes() for p in self.dist.iterdir()}
+
+    def test_quick_start_uses_extracted_examples_and_reviewed_arguments(self):
+        make = shutil.make_archive
+        Path("target/release/lintpile").touch()
+        readme = Path("docs/release/README.md")
+        readme.write_bytes(b"Extra prose.\n" + README.read_bytes())
+
+        def drift(*args, **kwargs):
+            # Change only the archive, not the source or the staging copy.
+            staged = Path(kwargs["root_dir"]) / kwargs["base_dir"] / "README.md"
+            original = staged.read_bytes()
+            try:
+                staged.write_bytes(original.replace(b"--format json", b"--format invalid"))
+                return make(*args, **kwargs)
+            finally:
+                staged.write_bytes(original)
+
+        for self.host in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"):
+            with self.subTest(host=self.host):
+                self.calls.reset_mock()
+                release.package(None, self.dist)
+                self.assertEqual(
+                    [call.args[1:] for call in self.calls.call_args_list[1:]],
+                    [("context",), ("check",), ("rules", "--format", "json"), ("fix", "--dry-run")],
+                )
+                before = self.snapshot()
+                smokes = self.smokes
+                with patch.object(shutil, "make_archive", drift):
+                    with self.assertRaisesRegex(ValueError, "README.md.*rules --format json"):
+                        release.package(None, self.dist)
+                self.assertEqual(self.smokes, smokes)
+                self.assertEqual(self.snapshot(), before)
 
     def test_zip_time_limits_and_retry(self):
         for year in (1979, 1980, 2108, 2107):
@@ -203,10 +246,15 @@ class PackageTests(unittest.TestCase):
         release.package(None, self.dist)
         before = self.snapshot()
         self.license.write_bytes(b"new contents")
-        self.fail_smoke = True
-        with self.assertRaisesRegex(RuntimeError, "smoke failure"):
-            release.package(None, self.dist)
-        self.assertEqual(self.snapshot(), before)
+        for self.fail_smoke, error, message in [
+            ("error", RuntimeError, "smoke failure"),
+            ("noop", ValueError, "did not preview"),
+            ("write", ValueError, "modified the fixture"),
+        ]:
+            with self.subTest(failure=self.fail_smoke):
+                with self.assertRaisesRegex(error, message):
+                    release.package(None, self.dist)
+                self.assertEqual(self.snapshot(), before)
 
 
 if __name__ == "__main__":
