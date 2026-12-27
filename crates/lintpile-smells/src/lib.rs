@@ -1,6 +1,7 @@
 //! Cross-language code smells: structural patterns, native checks and clones.
 
 mod audit;
+mod exclusions;
 mod fix;
 mod godot;
 mod identifiers;
@@ -499,6 +500,13 @@ impl Linter for SmellsLinter {
             .iter()
             .map(|r| audit::inspect(r, fixtures))
             .collect()
+    }
+
+    fn exclusion_probes(&self, id: &str) -> Vec<lintpile_core::rule::ExclusionProbe> {
+        self.rules
+            .iter()
+            .find(|rule| rule.config.id == id)
+            .map_or_else(Vec::new, |rule| exclusions::probes(&rule.definition))
     }
 
     fn expects_source(&self, path: &Utf8Path, config: &LintpileConfig) -> bool {

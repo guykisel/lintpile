@@ -264,6 +264,165 @@ fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
 }
 
 #[test]
+fn exclusion_probes_distinguish_assertions_from_changed_matches() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml]\nuse_builtins = false\n",
+    )
+    .unwrap();
+    let definition = root.join("rules/demo.yaml");
+    let yaml = "id: test/demo\nlanguage: Python\nseverity: warning\nmessage: demo\nrule:\n  pattern: trace($X)\n  not:\n    pattern: trace(0)\n";
+    fs::write(&definition, yaml).unwrap();
+    let fixture = root.join("rules/demo.py");
+    let args = ["lint-rules", "--exclusions", "--format", "json"];
+    let check = |input: &str, code: &str, detail: &str, line: Value| {
+        fs::write(&fixture, input).unwrap();
+        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let findings: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| {
+                f["code"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("rule-audit/exclusion-")
+            })
+            .collect();
+        assert_eq!(findings.len(), 1, "{report}");
+        let finding = findings[0];
+        assert_eq!(
+            finding["code"],
+            format!("rule-audit/exclusion-{code}"),
+            "{report}"
+        );
+        assert_eq!(finding["line"], line);
+        assert!(
+            finding["message"].as_str().unwrap().contains(detail),
+            "{finding}"
+        );
+    };
+    check(
+        "# ruleid: test/demo\ntrace(1)\n",
+        "witness",
+        "rule.not",
+        Value::Null,
+    );
+    assert!(!run(root, &["lint-rules", "--format", "json"], 0).contains("exclusion-"));
+    check(
+        "# ruleid: test/demo\ntrace(1); trace(0)\n",
+        "unasserted",
+        "1 to 2",
+        2.into(),
+    );
+    check(
+        "# lintpile-exact: test/demo 0..8\ntrace(1); trace(0)\n",
+        "protected",
+        "lintpile-exact",
+        2.into(),
+    );
+    check(
+        "# ruleid: test/demo\ntrace(1); trace(0)\n# ok: test/demo\ntrace(0)\n",
+        "protected",
+        "by ok",
+        4.into(),
+    );
+    fs::write(
+        &definition,
+        yaml.replace("    pattern: trace(0)", "    not:\n      pattern: trace(1)"),
+    )
+    .unwrap();
+    fs::write(&fixture, "# ruleid: test/demo\ntrace(1)\n").unwrap();
+    let output = run(root, &args, 0);
+    assert!(output.contains("exclusion-invalid"), "{output}");
+    fs::write(&fixture, "# ruleid: test/demo\ntrace(0)\n").unwrap();
+    assert!(!run(root, &args, 1).contains("exclusion-"));
+}
+
+#[test]
+fn exclusion_probes_bound_effective_rules_and_respect_eligibility() {
+    let dir = project();
+    let root = dir.path();
+    for pack in ["base", "rules"] {
+        fs::create_dir(root.join(pack)).unwrap();
+    }
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml]\nuse_builtins = false\nrule_dirs = ['base','rules']\n",
+    )
+    .unwrap();
+    fs::write(root.join("base/demo.yaml"), rule("demo", "other()", "pass")).unwrap();
+    let mut yaml = String::from("id: test/demo\nlanguage: Python\nseverity: warning\nmessage: demo\nfiles: ['demo.py']\nrule:\n  pattern: trace($X)\n  not:\n    any:\n");
+    for n in 0..16 {
+        use std::fmt::Write;
+        writeln!(yaml, "      - pattern: trace({n})").unwrap();
+    }
+    fs::write(root.join("rules/demo.yaml"), yaml).unwrap();
+    fs::write(root.join("rules/other.py"), "# ok: test/demo\ntrace(1)\n").unwrap();
+    let args = ["lint-rules", "--exclusions", "--format", "json"];
+    let inactive = run(root, &args, 0);
+    assert!(
+        inactive.contains("rule-audit/inactive") && !inactive.contains("exclusion-"),
+        "{inactive}"
+    );
+    fs::write(root.join("rules/demo.py"), "# ok: test/demo\ntrace(0)\n").unwrap();
+    let output = run(root, &args, 0);
+    assert!(output.contains("rule-audit/override"), "{output}");
+    assert_eq!(output.matches("exclusion-protected").count(), 2, "{output}");
+    assert_eq!(output.matches("exclusion-witness").count(), 14);
+    assert_eq!(output.matches("exclusion-budget").count(), 1);
+}
+
+#[test]
+fn exclusion_probes_detect_a_lost_hit_under_nested_negation() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("rules/demo.yaml"),
+        "id: test/demo
+language: Python
+severity: warning
+message: demo
+rule:
+  pattern: trace($X)
+  not:
+    not:
+      any:
+        - pattern: trace(1)
+        - pattern: trace(2)
+",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/demo.py"),
+        "# ruleid: test/demo\ntrace(1)\n",
+    )
+    .unwrap();
+    let report: Value = serde_json::from_str(&run(
+        root,
+        &["lint-rules", "--exclusions", "--format", "json"],
+        0,
+    ))
+    .unwrap();
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "rule-audit/exclusion-protected"
+                && f["line"] == 2
+                && f["message"].as_str().unwrap().contains(
+                    "rule.not.not.any[1] changes matches (1 to 0). Protected by ruleid."
+                )),
+        "{report}"
+    );
+}
+
+#[test]
 fn exact_spans_check_the_whole_fixture_for_selected_rules_only() {
     let dir = project();
     let root = dir.path();
