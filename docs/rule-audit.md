@@ -15,7 +15,7 @@ The audit runs locally in memory and leaves source, definitions and golden files
 | 1 | Failed assertion, unknown ID, dangling directive, conflicting registered IDs or empty fixture suite |
 | 2 | Setup or execution failed. Check stderr for loader errors, invalid paths or convergence failures |
 
-If a downstream reader such as `head` closes the pipe early, `lint-rules` keeps the audit exit status. Other output errors return 2. Read the full stream before parsing JSON.
+If a downstream reader such as `head` closes the pipe early, `lint-rules`, `rules`, `explain` and `test-rules` keep their exit status, including a failed fixture result. Other output errors return 2. Read the full stream before parsing JSON.
 
 The JSON report uses `lintpile.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
 
