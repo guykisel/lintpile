@@ -46,7 +46,26 @@ tests, files missing from the checkout or other Cargo feature combinations.
 
 ## Check the rule you just edited
 
-From the checkout root, use the default CLI for that worktree:
+For repeated **native** edits, start with the owning pack's library test
+if it exercises the change. Run the relevant example from the checkout root:
+
+```sh
+mise exec -- cargo test --locked -p lintpile-arch --lib paths_respect_components_groups_and_scope
+mise exec -- cargo test --locked -p lintpile-unreal --lib generated_include_
+```
+
+Check that the filter ran the intended tests (one Rust path test or two
+Unreal header tests). For example, the path test matches `std::r#fs` but
+not `std::r#fsExtra`. A newly built pack test can cost more than rerunning
+an already built CLI. Use the CLI first for configuration or routing changes:
+a library test cannot tell you whether the project selected the rule.
+
+For an end-to-end check, confirm the rule ID, path, span and finding count
+through the CLI on a positive and a quiet control. A clean self-scan cannot
+exercise a game header excluded from discovery. Keep
+[full verification](quality-standards.md).
+
+For **YAML** rules, use the default CLI for that worktree:
 
 ```sh
 mise run cli explain project/rust-version-threshold --format json
