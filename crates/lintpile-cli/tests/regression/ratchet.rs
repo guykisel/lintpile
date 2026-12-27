@@ -1,5 +1,63 @@
 use super::{fs, init_git, project, rule, run, Value};
 
+// The Kelvin sign and ASCII K coexist on NTFS and Linux but lowercase to k.
+#[cfg(all(feature = "files", any(windows, target_os = "linux")))]
+#[test]
+fn nested_collision_uses_one_allowance_across_scan_modes() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("lintpile.toml"), "[workspace]\nvcs='git'\n").unwrap();
+    fs::create_dir(root.join("Art")).unwrap();
+    let paths = ["Art/K.txt", "Art/\u{212a}.txt"];
+    fs::write(root.join(paths[0]), "one\n").unwrap();
+    git(&["add", "lintpile.toml", paths[0]]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    fs::write(root.join(paths[0]), "updated\n").unwrap();
+    fs::write(root.join(paths[1]), "two\n").unwrap();
+    git(&["add", "Art"]);
+
+    let outside = tempfile::tempdir().unwrap();
+    let baseline = outside.path().join("approved.json");
+    let baseline = baseline.to_str().unwrap();
+    let args = ["check", "--no-cache", "--format", "json"];
+    let scan = |extra: &[&str], code| -> Value {
+        serde_json::from_str(&run(root, &[&args[..], extra].concat(), code)).unwrap()
+    };
+    let full = scan(&["--write-baseline", baseline], 1);
+    for scope in [&[][..], &paths, &["--staged"]] {
+        let report = scan(scope, 1);
+        let hits = report["diagnostics"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit["rule_id"], "files/cross-platform-path");
+        assert_eq!(hit["fingerprint"], full["diagnostics"][0]["fingerprint"]);
+        for (pointer, path) in [
+            ("/location/path", paths[0]),
+            ("/related/0/location/path", paths[1]),
+        ] {
+            assert_eq!(
+                hit.pointer(pointer)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .replace('\\', "/"),
+                path
+            );
+        }
+        let filtered = scan(&[&["--baseline", baseline], scope].concat(), 0);
+        assert_eq!(filtered["metrics"]["diagnostics_baselined"], 1);
+    }
+}
+
 #[test]
 fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     let dir = project();
