@@ -47,9 +47,10 @@ for the full audit. Exit 0 can include audit warnings.
 `mise run cli` forwards CLI flags including `--help` and runs
 `cargo run --quiet --locked -p lintpile-cli --` in this checkout.
 Like other repository tasks it starts at the **checkout root**, even when
-called from below it. Use root-relative paths. In particular, don't pass a
-subdirectory-relative path to `fix`: a [root namesake](https://github.com/guykisel/lintpile/issues/681)
-can be selected instead. Confirm paths in `fix --diff` before writing.
+called from below it. Use checkout-relative paths with the task. For example,
+from `game/`, `mise run cli check game/level.py` selects the same file as
+[invoking the binary directly](cli.md#running-checks) with `lintpile check level.py`.
+Confirm paths in `fix --diff` before writing.
 
 A failed build stops the check.
 A raw executable can still be present after a failed build or come from a
