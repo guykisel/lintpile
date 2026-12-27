@@ -1,8 +1,8 @@
 # Research and evaluation
 
-Use this workflow for substantive recommendations, unfamiliar failure modes, new dependencies and changes to correctness, speed or user-visible behavior. Start when a decision arises or new evidence challenges an earlier conclusion. A routine correction with an established solution can cite the existing test. Keep the effort proportional to [the decision](principles.md).
+Use this workflow for substantive recommendations, unfamiliar failure modes, new dependencies and changes to correctness, speed or user-visible behavior. You can also [investigate an open question](principles.md#use-lintpile-as-a-research-platform) without a pending product decision. A routine correction with an established solution can cite the existing test. Keep the effort proportional to the question and the cost of a wrong answer.
 
-Choose the checks that could change the decision. The sections below are not a sequence every contributor must complete.
+Choose the checks that could change your answer. The sections below are not a sequence every contributor must complete.
 
 - For a wording correction, check the source. For a known bug, reproduce it and keep a regression.
 - For a rule using an established technique, compare a neighboring check and test a valid lookalike.
@@ -23,7 +23,7 @@ Test the boundary with synthetic instructions and terminal escapes in a title, c
 
 ## Start with a question
 
-Start with the [research vocabulary](research/vocabulary.md) to connect a symptom to existing investigations and counterexamples. Write down the decision, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
+Start with the [research vocabulary](research/vocabulary.md) to connect a symptom to existing investigations and counterexamples. Write down what you want to learn, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
 
 For historical failures, [trace an engineering account to a replay candidate](upstream-replay.md#find-a-replay-candidate). A failed hypothesis can suggest a useful control even when the original fix no longer applies.
 
@@ -41,7 +41,7 @@ Mark a claim **reproduced** when a comparable check confirms it, **superseded** 
 - Study the architecture even when the project uses another language or cannot ship with Lintpile. Trace one representative input through the domain types to the result. Where does the project apply version or policy decisions? Check a failure path and its tests. Can the caller distinguish missing evidence from a clean result? Compare the same path in Lintpile.
 - Inspect a pinned upstream revision. Follow the implementation into its tests, fixtures, failure handling, CI, tooling and maintenance practices. Link the relevant lines. Distinguish what documentation promises, what source shows and what you actually ran.
 - Follow a reference into another project, industry practice or a paper when it suggests a different experiment. Check whether its assumptions hold here. Assess use as a development tool separately from shipping a dependency. Include licensing, installation, offline operation and ongoing maintenance.
-- Stop a branch if it repeats existing evidence, has no plausible application or depends on unavailable data. Record why and what could reopen it. A source can be useful even when its implementation is unsuitable.
+- Stop a branch if it repeats existing evidence, no longer helps answer the question or depends on unavailable data. Record why and what could reopen it. A source can be useful even when its implementation is unsuitable.
 
 For example, [Pylint’s walker](https://github.com/pylint-dev/pylint/blob/efec6cf5d6ee23019d941037dbb4badfe042cb96/pylint/utils/ast_walker.py#L37-L93) groups callbacks by node kind and calls them as it enters and leaves nodes. [Lintpile’s YAML scanner](../crates/lintpile-smells/src/scan.rs) shares a walk by node kind but buffers matches by rule. Suppose rules A and B both match nodes 1 and 2. Emitting each match immediately gives `A1 B1 A2 B2` instead of `A1 A2 B1 B2`. Compare diagnostic order and fixed bytes against independent walks, not just match counts.
 
@@ -55,14 +55,14 @@ Record the revision, toolchain, platform, configuration, input, commands and obs
 
 1. State what the evidence supports, the cost, remaining uncertainty and what would reverse the conclusion. Keep failed experiments and their retry conditions. Save a minimized regression or benchmark when adopting behavior.
 2. Before finishing, record each distinct worthwhile follow-up in the project's issue tracker. Include a concrete failure or a test that could settle the question. Search closed work too. Group sources by outcome and link the parent, evidence, next experiment and pass criterion. File reproduced defects as bugs, concrete missing checks as tasks and open hypotheses as ideas. Add to an existing issue only when there is new evidence. A review may need no follow-up. If tracking is unavailable, mark pending entries there.
-3. Link reusable results from the relevant roadmap or prior-art section. Keep private identifiers and sensitive details out of shared records. A research question becomes a plan when alternatives and acceptance tests are clear. Update the decision log and architecture only when the choice is approved.
+3. Link reusable results from the relevant roadmap or prior-art section. Keep private identifiers and sensitive details out of shared records. A reproducible result can stand on its own. If proposing a change, describe the alternatives and acceptance tests. Update the decision log and architecture only when the choice is approved.
 4. Start the next pass with the most consequential unresolved question. Record which tests, decisions or conclusions changed. If two consecutive passes yield no new evidence, revisit the question or wait for a new trigger.
 
 ## Short record for a PR or research note
 
 | Field | What to capture |
 | --- | --- |
-| Question | Parent evidence, baseline, decision and reversal condition |
+| Question | Parent evidence, baseline, prediction and what would change your mind |
 | Comparison | Pinned sources, what transfers, which assumptions break, alternatives and costs |
 | Experiment | Expected control and failure, environment, commands and observations |
 | Outcome | What changed, what failed and what remains unverified |

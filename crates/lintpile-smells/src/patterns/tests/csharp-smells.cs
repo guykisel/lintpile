@@ -43,6 +43,10 @@ public class BuildToolExample {
         // ok: smells/csharp-lbyl-contains-key
         if (map.ContainsKey("fps")) {
             map["fps"]++;
+        }
+
+        // ok: smells/csharp-lbyl-contains-key
+        if (map.ContainsKey("fps")) {
             --map["fps"];
         }
 

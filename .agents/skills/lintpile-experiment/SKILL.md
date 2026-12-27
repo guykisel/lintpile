@@ -1,9 +1,9 @@
 ---
 name: lintpile-experiment
-description: Design and run a controlled Lintpile experiment to decide between implementations or reproduce a disputed behavior. Use lintpile-research for upstream surveys and lintpile-corpus for routine dataset runs.
+description: Design and run a controlled Lintpile experiment to test a hypothesis, compare implementations or reproduce a disputed behavior. Use lintpile-research for upstream surveys and lintpile-corpus for routine dataset runs.
 ---
 
-State the decision, one prediction and what outcome would change it. Pick the smallest useful fixture, a baseline and a counterexample. Change one factor at a time and verify it changed. Use a temporary workspace for synthetic inputs and isolate caches, outputs and Git configuration from the real checkout. Keep sample code inert.
+State the question, one prediction and what outcome would challenge it. Pick the smallest useful fixture, a baseline and a counterexample. Change one factor at a time and verify it changed. Use a temporary workspace for synthetic inputs and isolate caches, outputs and Git configuration from the real checkout. Keep sample code inert.
 
 Record the checkout revision and dirty state, tool versions, fixture bytes or generator, relevant configuration, command, exit status and observable result. For correctness compare actual findings and bytes against an independently specified expectation. For performance first show equivalent output and follow [the corpus protocol](../../../docs/benchmarking.md) for warmups, cache states, repetitions and reporting.
 
