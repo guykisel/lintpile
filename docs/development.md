@@ -87,6 +87,40 @@ on GitHub before retrying. Confirm the squash and its push CI, then review
 the next layer against the new base and rerun verification and checks.
 If GitHub no longer reports stack membership, use the ordinary preflight.
 
+### When a stack position does not reset
+
+The lowest **open** PR isn't necessarily position one. In
+[stack #727](https://github.com/guykisel/lintpile/issues/728), GitHub retargeted
+PR #726 to `main` after #725 merged, but still reported position two. The same
+position could also mean an unmerged dependency. `finish-pr` refuses both,
+even if the diff looks right. Don't request a merge of the whole stack.
+
+1. Stop stack edits and agree on one owner. Inspect the full stack on GitHub,
+   not just open PRs. For example, replace `STACK` with the stack number:
+
+   ```sh
+   gh api repos/guykisel/lintpile/stacks/STACK --jq '.pull_requests[] | {number,state,merged_at,draft}'
+   ```
+
+2. Confirm the intended PR is yours, targets current `main` and is the only
+   remaining open layer. Verify **every** predecessor merged into the reviewed
+   history. Closed without a merge doesn't count. Stop on missing or incomplete
+   information, another dependent layer or a queued or pending operation.
+3. Only the authorized stack owner should consider unstacking that last PR.
+   `gh stack unstack STACK` affects the **stack**, including local tracking;
+   `--local` alone doesn't remove GitHub membership. Don't use `sync` as a
+   status check: it can rebase and push multiple branches.
+4. Read back membership, target, head, base and linked issues. If membership
+   is gone, review the resulting diff and run ordinary preflight without
+   `--stack`. If anything moved, refresh the checkout and verify the new pair
+   first. Wait for checks on the new head even if the tree is identical.
+
+For dependent work, distinguish a quick check of the last layer from checking
+all changes since the reviewed base. On a clean, trusted candidate checkout,
+`mise run cli check --since BASE_SHA --no-cache --require-source` can catch
+an [earlier layer introducing a cycle](https://github.com/guykisel/lintpile/issues/737#issuecomment-8110844737)
+that doesn't involve the last edit. This doesn't replace `mise run verify` or CI.
+
 ## Diagnostics and performance
 
 Development and test builds keep line tables for dependencies outside the workspace. This saves disk space while retaining source locations in backtraces. Workspace crates keep their normal debug settings. To inspect dependency variables, set the following in local `.cargo/config.toml` (Cargo configuration overrides the manifest):
