@@ -420,33 +420,46 @@ where
             let linters = build_linters(&root, &cfg)?;
             let dirs = fixture_dirs(&root, &dirs);
             let report = lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?;
-            match format {
-                SimpleFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
-                SimpleFormat::Human => {
-                    for f in &report.findings {
-                        let id = f.rule_id.as_deref().unwrap_or("");
-                        let origin = report
-                            .rules
-                            .get(id)
-                            .map_or_else(String::new, |r| r.origins.join(" -> "));
-                        let path = f.fixture.as_deref().unwrap_or(&origin);
-                        let location = f
-                            .line
-                            .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
-                        println!(
-                            "{location} {} {} {id} {}",
-                            f.severity.as_str(),
-                            f.code,
-                            f.message
-                        );
+            let write_report = || -> io::Result<()> {
+                let mut out = io::stdout().lock();
+                match format {
+                    SimpleFormat::Json => {
+                        writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
                     }
-                    println!(
-                        "{} YAML rules, {} fixtures, {} findings",
-                        report.rules.len(),
-                        report.fixtures,
-                        report.findings.len()
-                    );
+                    SimpleFormat::Human => {
+                        for f in &report.findings {
+                            let id = f.rule_id.as_deref().unwrap_or("");
+                            let origin = report
+                                .rules
+                                .get(id)
+                                .map_or_else(String::new, |r| r.origins.join(" -> "));
+                            let path = f.fixture.as_deref().unwrap_or(&origin);
+                            let location = f
+                                .line
+                                .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
+                            writeln!(
+                                out,
+                                "{location} {} {} {id} {}",
+                                f.severity.as_str(),
+                                f.code,
+                                f.message
+                            )?;
+                        }
+                        writeln!(
+                            out,
+                            "{} YAML rules, {} fixtures, {} findings",
+                            report.rules.len(),
+                            report.fixtures,
+                            report.findings.len()
+                        )?;
+                    }
                 }
+                out.flush()
+            };
+            if let Err(error) = write_report()
+                && error.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(error).context("failed to write rule audit to stdout");
             }
             Ok(ExitCode::from(u8::from(report.failed())))
         }
