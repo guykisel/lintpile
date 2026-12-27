@@ -1,0 +1,145 @@
+//! Exercise the runner without a CLI, a real pack or a process-wide subscriber.
+use std::fs;
+
+use anyhow::Result;
+use camino::Utf8Path;
+use lintpile_core::{
+    Baseline, Diagnostic, FileContext, Linter, LintpileConfig, RuleMetadata, Severity, Span,
+    VcsSetting,
+};
+use lintpile_runner::{check, Checked, Gate, Invocation, Options, Selection};
+use lintpile_telemetry::Enforcement;
+
+struct Probe;
+
+impl Linter for Probe {
+    fn name(&self) -> &'static str {
+        "probe"
+    }
+
+    fn rules(&self) -> Vec<RuleMetadata> {
+        vec![]
+    }
+
+    fn expects_source(&self, _: &Utf8Path, _: &LintpileConfig) -> bool {
+        true
+    }
+
+    fn check_file(&self, ctx: &FileContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+        vec![Diagnostic::new(
+            "probe/hero",
+            self.name(),
+            Severity::Warning,
+            "test",
+            ctx.location(Span::new(0, 0)),
+        )]
+    }
+}
+
+fn run(cwd: &Utf8Path, gate: Gate) -> Result<Checked> {
+    check(
+        Invocation {
+            cwd,
+            config: None,
+            vcs: Some(VcsSetting::None),
+            selection: Selection::Paths(vec!["hero.txt".into()]),
+        },
+        Options::default(),
+        gate,
+        |cfg| {
+            cfg.telemetry.jsonl_path = Some(cwd.join("trace.jsonl"));
+            Ok(())
+        },
+        |_, _| Ok(vec![Box::new(Probe)]),
+    )
+}
+
+#[test]
+fn saved_check_uses_project_policy_but_does_not_write() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = Utf8Path::from_path(temp.path()).expect("UTF-8 temp path");
+    let cwd = root.join("game");
+    fs::create_dir(&cwd)?;
+    fs::write(cwd.join("hero.txt"), "hero")?;
+    let config = root.join("lintpile.toml");
+    fs::write(&config, "not valid TOML")?;
+    assert!(run(&cwd, Gate::default()).is_err());
+    fs::write(
+        &config,
+        "[workspace]\ncache_dir = 'cache'\n[telemetry]\nenabled = true\n",
+    )?;
+    let first = run(&cwd, Gate::default())?;
+    assert_eq!(first.result.metrics.enforcement, Enforcement::Pass);
+    assert_eq!(first.result.diagnostics.len(), 1);
+    assert_eq!(
+        first.result.diagnostics[0].location.path,
+        Utf8Path::new("game/hero.txt")
+    );
+    let strict = Gate {
+        fail_on: Some(Severity::Warning),
+        ..Gate::default()
+    };
+    assert_eq!(
+        run(&cwd, strict)?.result.metrics.enforcement,
+        Enforcement::Block
+    );
+    let shadow = Gate {
+        shadow: true,
+        ..strict
+    };
+    assert_eq!(
+        run(&cwd, shadow)?.result.metrics.enforcement,
+        Enforcement::Shadow
+    );
+    assert!(!cwd.join("trace.jsonl").exists());
+    assert!(!root.join("cache").exists());
+    assert_eq!(fs::read(cwd.join("hero.txt"))?, b"hero");
+    Baseline::from_diagnostics(&first.result.diagnostics).save(&root.join("base.json"))?;
+    fs::write(&config, "[workspace]\nbaseline = 'base.json'\n")?;
+    let filtered = run(&cwd, strict)?;
+    assert_eq!(filtered.result.diagnostics.len(), 0);
+    assert_eq!(filtered.result.metrics.enforcement, Enforcement::Pass);
+    Ok(())
+}
+
+#[test]
+fn require_source_is_independent_of_findings() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = Utf8Path::from_path(temp.path()).expect("UTF-8 temp path");
+    fs::write(root.join("lintpile.toml"), "")?;
+    fs::write(root.join("hero.txt"), [0xff])?;
+    let gate = Gate {
+        require_source: true,
+        ..Gate::default()
+    };
+    let strict = run(root, gate)?;
+    assert!(strict.result.metrics.source_coverage.incomplete());
+    assert_eq!(strict.result.metrics.enforcement, Enforcement::Block);
+    assert_eq!(
+        run(root, Gate::default())?.result.metrics.enforcement,
+        Enforcement::Pass
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_paths_cannot_select_the_project() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let cwd = Utf8Path::from_path(temp.path()).expect("UTF-8 temp path");
+    for paths in [vec![], vec!["".into()]] {
+        let result = check(
+            Invocation {
+                cwd,
+                config: None,
+                vcs: Some(VcsSetting::None),
+                selection: Selection::Paths(paths),
+            },
+            Options::default(),
+            Gate::default(),
+            |_| Ok(()),
+            |_, _| panic!("must reject before pack registration"),
+        );
+        assert!(result.is_err());
+    }
+    Ok(())
+}

@@ -53,28 +53,33 @@ hint = "Read the file in the caller and pass its text to the reader."
 # Enforce strict layered architecture across lintpile workspace crates
 [[linters.arch.boundaries]]
 from = "lintpile-core"
-forbid = ["lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal"]
+forbid = ["lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal"]
 reason = "lintpile-core is the foundation layer and must have zero dependencies on upper framework or linter crates"
 
 [[linters.arch.boundaries]]
 from = "lintpile-files"
-forbid = ["lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-arch", "lintpile-unreal"]
+forbid = ["lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-arch", "lintpile-unreal"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-arch"
-forbid = ["lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-files", "lintpile-unreal"]
+forbid = ["lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-files", "lintpile-unreal"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-smells"
-forbid = ["lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-arch", "lintpile-unreal"]
+forbid = ["lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-arch", "lintpile-unreal"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-unreal"
-forbid = ["lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch"]
+forbid = ["lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
+
+[[linters.arch.boundaries]]
+from = "lintpile-runner"
+forbid = ["lintpile-output", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "clap"]
+reason = "project checks must not select packs, parse arguments or render output"
 
 # Rule inputs must come from the analysis context, not the host.
 [[linters.arch.forbidden_imports]]

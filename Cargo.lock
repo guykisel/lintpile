@@ -673,6 +673,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-engine",
  "lintpile-output",
+ "lintpile-runner",
  "lintpile-telemetry",
  "lintpile-vcs",
  "serde",
@@ -777,6 +778,21 @@ dependencies = [
  "serde-sarif",
  "serde_json",
  "unicode-width",
+]
+
+[[package]]
+name = "lintpile-runner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "lintpile-core",
+ "lintpile-engine",
+ "lintpile-telemetry",
+ "lintpile-vcs",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,14 +1,11 @@
 mod baseline_diff;
-mod context;
+pub mod corpus;
 mod gate;
 mod rule_overrides;
-mod run_context;
 #[cfg(test)]
 mod site_commands;
 mod suggestion;
 mod suppression_diff;
-use run_context::{prepare_run_context, RunContext};
-pub mod corpus;
 pub mod trace_summary;
 
 use std::env;
@@ -23,9 +20,10 @@ use lintpile_core::{Baseline, Linter, LintpileConfig, OutputFormat, Severity, Vc
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::{Engine, RunOptions};
 use lintpile_output::render_report;
+use lintpile_runner::{context, Checked, Invocation, Options, Selection};
 use lintpile_telemetry::init_tracing;
 use lintpile_telemetry::Enforcement;
-use lintpile_vcs::detect_provider;
+use lintpile_vcs::{detect_provider, ChangeScope};
 
 /// Metadata describing an umbrella or standalone lintpile CLI binary.
 #[derive(Debug, Clone, Copy)]
@@ -732,54 +730,22 @@ fn run_check<F>(
 where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let RunContext {
-        policy,
-        cfg,
-        root,
-        vcs,
-        engine,
-        submission,
-    } = prepare_run_context(cwd, options, &args.scope, !args.no_cache, build_linters)?;
-
-    let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
-    let baseline_root = if args.baseline.is_some() {
-        &root
-    } else {
-        policy_root
-    };
-    let baseline_path = args.baseline.or_else(|| cfg.workspace.baseline.clone());
-    if args.write_baseline.is_some() && baseline_path.is_some() {
-        bail!("cannot use --write-baseline with an active baseline. Remove --baseline and unset workspace.baseline so the snapshot includes existing findings");
-    }
-    let baseline = match baseline_path {
-        Some(p) => {
-            let resolved = if p.is_absolute() {
-                p
-            } else {
-                baseline_root.join(p)
-            };
-            Some(Baseline::load(&resolved)?)
-        }
-        None => None,
-    };
-
-    let options = RunOptions {
-        submission,
-        change_scope: args.scope.change_scope(args.changelist),
-        paths: args.scope.invocation_paths(cwd)?,
-        baseline,
-        no_cache: args.no_cache,
-        record_provenance: args.write_baseline.is_some(),
-        ..RunOptions::default()
-    };
-
-    let mut result = engine.run(&root, &cfg, vcs.as_ref(), &options)?;
-    let decision = args.gate.evaluate(
-        &cfg.policy,
-        &result.diagnostics,
-        result.metrics.source_coverage.incomplete(),
-    );
-    result.metrics.enforcement = decision.enforcement;
+    let Checked {
+        project,
+        mut result,
+        advisories,
+    } = lintpile_runner::check(
+        args.scope.invocation(cwd, options, args.changelist)?,
+        Options {
+            allow_cache: !args.no_cache,
+            baseline: args.baseline,
+            record_provenance: args.write_baseline.is_some(),
+        },
+        args.gate.into(),
+        |cfg| options.apply(cwd, cfg),
+        build_linters,
+    )?;
+    let cfg = &project.cfg;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
@@ -796,7 +762,7 @@ where
     }
 
     let format = args.format.map_or(cfg.output.format, Into::into);
-    let rules = engine.all_rules();
+    let rules = project.engine.all_rules();
     let mut writer = report_destination(args.output.as_deref())?;
     render_report(
         &mut writer,
@@ -804,7 +770,7 @@ where
         result
             .snapshot
             .as_ref()
-            .map_or(root.as_path(), |view| view.root.as_path()),
+            .map_or(project.root.as_path(), |view| view.root.as_path()),
         &rules,
         &result.diagnostics,
         &result.metrics,
@@ -812,10 +778,10 @@ where
     )?;
 
     if format == OutputFormat::Human {
-        decision.write_advisories(&mut writer)?;
+        gate::write_advisories(&advisories, &mut writer)?;
     }
     Ok(ExitCode::from(u8::from(
-        decision.enforcement == Enforcement::Block,
+        result.metrics.enforcement == Enforcement::Block,
     )))
 }
 
@@ -840,34 +806,25 @@ fn run_fix<F>(
 where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let RunContext {
-        policy,
-        cfg,
-        root,
-        vcs,
-        engine,
-        submission,
-    } = prepare_run_context(cwd, options, &args.scope, false, build_linters)?;
-
-    let policy_root = policy.as_ref().map_or(&root, |view| &view.root);
+    let project = lintpile_runner::prepare(
+        args.scope.invocation(cwd, options, None)?,
+        Options::default(),
+        |cfg| options.apply(cwd, cfg),
+        build_linters,
+    )?;
+    let cfg = &project.cfg;
     let options = RunOptions {
-        submission,
-        change_scope: args.scope.change_scope(None),
-        paths: args.scope.invocation_paths(cwd)?,
-        baseline: cfg
-            .workspace
-            .baseline
-            .as_ref()
-            .map(|p| Baseline::load(&policy_root.join(p)))
-            .transpose()?,
         apply_fixes: true,
         unsafe_fixes: args.unsafe_fixes,
         dry_run: args.dry_run || args.diff,
         preview_diff: args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent)),
-        ..RunOptions::default()
+        ..project.options
     };
 
-    let result = engine.run_with_fix_report(&root, &cfg, vcs.as_ref(), &options)?;
+    let result =
+        project
+            .engine
+            .run_with_fix_report(&project.root, cfg, project.vcs.as_ref(), &options)?;
     let refused = result
         .fix_notices
         .iter()
@@ -968,12 +925,45 @@ fn load_base_config(
     cwd: &Utf8Path,
     options: &RuleOptions,
 ) -> Result<(LintpileConfig, Utf8PathBuf)> {
-    let (mut cfg, cfg_path) = LintpileConfig::load(cwd, options.config.as_deref())?;
-    let root = cfg_path
-        .as_deref()
-        .and_then(Utf8Path::parent)
-        .filter(|p| !p.as_str().is_empty())
-        .map_or_else(|| cwd.to_path_buf(), Utf8Path::to_path_buf);
+    let (mut cfg, root) = lintpile_runner::load_base_config(cwd, options.config.as_deref())?;
     options.apply(cwd, &mut cfg)?;
     Ok((cfg, root))
+}
+
+impl SharedScopeArgs {
+    fn invocation<'a>(
+        self,
+        cwd: &'a Utf8Path,
+        options: &'a RuleOptions,
+        changelist: Option<String>,
+    ) -> Result<Invocation<'a>> {
+        let selection = match self.change_scope(changelist) {
+            Some(scope) => {
+                if !self.paths.is_empty() {
+                    bail!("use either explicit paths or a VCS scope");
+                }
+                Selection::Changes(scope)
+            }
+            None if self.paths.is_empty() => Selection::Workspace,
+            None => Selection::Paths(self.paths),
+        };
+        Ok(Invocation {
+            cwd,
+            config: options.config.as_deref(),
+            vcs: self.vcs.map(Into::into),
+            selection,
+        })
+    }
+
+    fn change_scope(&self, changelist: Option<String>) -> Option<ChangeScope> {
+        if let Some(cl) = changelist {
+            Some(ChangeScope::PendingChangelist(cl))
+        } else if self.changed {
+            Some(ChangeScope::WorkingTree)
+        } else if self.staged {
+            Some(ChangeScope::Staged)
+        } else {
+            self.since.clone().map(ChangeScope::SinceRef)
+        }
+    }
 }
