@@ -1,6 +1,10 @@
 [workspace]
 vcs = "none"
 
+[targets]
+ember = "2"
+
 [linters.yaml]
 use_builtins = true
 rule_dirs = ["studio-rules"]
+required_rule_dirs = ["studio-rules"]
