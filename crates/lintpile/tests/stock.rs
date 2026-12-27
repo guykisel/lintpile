@@ -136,3 +136,19 @@ fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> 
     assert_eq!(full.diagnostics[0].location.path, "other.txt");
     Ok(())
 }
+
+#[test]
+fn invalid_invocation_cannot_fall_back_to_a_parent_project() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::write(root.join("lintpile.toml"), "")?;
+    let nested = root.join("game");
+    fs::create_dir(&nested)?;
+    let check = || Check::new(nested.to_str().unwrap()).run();
+    check()?;
+    fs::remove_dir(&nested)?;
+    assert!(check().is_err());
+    fs::write(&nested, b"not a directory\n")?;
+    assert!(check().is_err());
+    Ok(())
+}
