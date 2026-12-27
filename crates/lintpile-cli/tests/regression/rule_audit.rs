@@ -28,7 +28,7 @@ fn explain_preserves_status_when_the_reader_disconnects() {
         let report = run(root, &args, 0);
         assert!(report.contains("test/demo"));
         assert!(report.contains("demo.yaml"));
-        assert!(closed_reader(root, &args, 0).is_empty());
+        assert_eq!(closed_reader(root, &args, 0), "");
         let failure = closed_reader(root, &["explain", "test/absent", "--format", format], 2);
         assert!(failure.contains("unknown rule `test/absent`"), "{failure}");
     }
