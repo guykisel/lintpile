@@ -13,6 +13,7 @@ members = [
     "crates/unreal-ini",
     "crates/lintpile-unreal/src/cpp/patterns",
     "crates/lintpile-engine",
+    "crates/lintpile-runner",
     "crates/lintpile-app",
     "crates/lintpile-cli",
 ]
@@ -105,4 +106,5 @@ lintpile-unreal-patterns = { version = "0.1.0", path = "crates/lintpile-unreal/s
 unreal-ini = { version = "0.1.0", path = "crates/unreal-ini" }
 lintpile-unreal = { version = "0.1.0", path = "crates/lintpile-unreal" }
 lintpile-engine = { version = "0.1.0", path = "crates/lintpile-engine" }
+lintpile-runner = { version = "0.1.0", path = "crates/lintpile-runner" }
 lintpile-app = { version = "0.1.0", path = "crates/lintpile-app" }
