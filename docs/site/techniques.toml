@@ -20,8 +20,8 @@ name = "Tarjan’s strongly connected components (SCC)"
 text = "A depth-first search groups nodes that can all reach one another. In a dependency graph, a group with multiple members contains a cycle. The group alone does not give the order of the edges."
 
 [walk]
-name = "Parent chain traversal"
-text = "Follow each effective parent link. Revisiting a name on the current path identifies a cycle; two chains sharing a parent do not form a cycle."
+name = "Chain traversal"
+text = "Follow one link at a time, such as a device profile parent or an asset redirector destination. Revisiting a name on the current path identifies a cycle; two chains sharing a destination do not by themselves form a cycle."
 
 [lakos]
 name = "Lakos NCCD"

@@ -90,7 +90,7 @@ GitHub Pages [generates the catalog](site/build.py) from `lintpile rules --forma
 
 Rule cards link to the documented CLI commit. Put `// rule-source: pack/rule technique` at the native check, using a key from [the technique glossary](site/techniques.toml). For built-in ast-grep rules, the top-level `id: pack/rule` line in `patterns/*.yaml` is the anchor. Keep one anchor per rule. Descriptions support single-backtick code spans, not raw HTML or general Markdown.
 
-To check links, build the CLI from a clean commit and run `python -B docs/site/build.py target/debug/lintpile preview target/site` (use `lintpile.exe` on Windows). The generator reads committed sources, not uncommitted edits. Pass `--source` when the CLI comes from another checkout.
+The site test in `mise run verify` builds the default CLI offline and generates a temporary preview against Git HEAD. Commit new rules and their anchors together before running it. To inspect the links, build the CLI from a clean commit and run `python -B docs/site/build.py target/debug/lintpile preview target/site` (use `lintpile.exe` on Windows). The generator reads committed sources, not uncommitted edits. Pass `--source` when the CLI comes from another checkout.
 
 ## Contributor guides
 

@@ -79,6 +79,7 @@ fn valid_profiles(profiles: &[Profile]) -> bool {
     })
 }
 impl Snapshot {
+    // rule-source: unreal/collision-snapshot-invalid validate
     fn validate(&self) -> Result<(), String> {
         let p = &self.plan;
         if self.version != VERSION
@@ -171,6 +172,7 @@ impl Snapshot {
             find(&redirect.new)
         })
     }
+    // rule-source: unreal/collision-contract lookup
     fn compare(&self) -> Vec<String> {
         let mut out = Vec::new();
         for c in &self.plan.contracts {

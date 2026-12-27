@@ -198,6 +198,7 @@ fn imported(id: &Py<'_>, before: usize) -> Option<String> {
     }
 }
 
+// rule-source: smells/python-debugger-call tree
 pub(super) fn check(ctx: &FileContext, root: &Py<'_>, out: &mut Vec<Diagnostic>) {
     let Some(bindings) = Bindings::collect(root) else {
         return;
