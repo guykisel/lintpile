@@ -32,9 +32,7 @@ fn proposed_policy(
             cfg.workspace.baseline.as_deref() == Some(*p)
                 || (yaml.enabled
                     && yaml.rule_dirs.iter().any(|dir| p.starts_with(dir))
-                    && p.extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-                    }))
+                    && lintpile_core::rule_sources::is_yaml(p.as_std_path()))
                 || (cfg.workspace.detect_targets && context::is_input(p))
         });
     input.extract(project, selected)
@@ -53,6 +51,7 @@ pub(super) fn prepare_run_context<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     scope: &SharedScopeArgs,
+    allow_cache: bool,
     build_linters: &F,
 ) -> Result<RunContext>
 where
@@ -99,7 +98,13 @@ where
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let vcs_setting = scope.vcs.map_or(cfg.workspace.vcs, Into::into);
     let vcs = detect_provider(&root, vcs_setting)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let load = || build_linters(&root, &cfg);
+    let linters = if allow_cache && !scope.staged && cfg.workspace.cache {
+        lintpile_engine::cache::with_executable_prefetch(load)
+    } else {
+        load()
+    }?;
+    let engine = Engine::new(linters);
     Ok(RunContext {
         policy: None,
         cfg,

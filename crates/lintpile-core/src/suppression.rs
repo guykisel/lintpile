@@ -71,12 +71,11 @@ impl SuppressionIndex {
         if self.file_rules.contains("*") || self.file_rules.contains(rule_id) {
             return true;
         }
-        if let Some(l) = line {
-            if let Some(rules) = self.line_rules.get(&l) {
-                if rules.contains("*") || rules.contains(rule_id) {
-                    return true;
-                }
-            }
+        if let Some(l) = line
+            && let Some(rules) = self.line_rules.get(&l)
+            && (rules.contains("*") || rules.contains(rule_id))
+        {
+            return true;
         }
         false
     }

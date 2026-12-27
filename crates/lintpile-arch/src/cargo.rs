@@ -117,7 +117,9 @@ fn workspace_path<'a>(
                 Utf8Component::CurDir => (),
                 Utf8Component::Normal(name) => owner.push(name),
                 Utf8Component::ParentDir if owner.pop() => (),
-                _ => return None,
+                Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::ParentDir => {
+                    return None
+                }
             }
         }
         return roots

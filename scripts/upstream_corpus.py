@@ -266,14 +266,18 @@ def analyze(args, exe, policy, path, prefix, checksum, budget, index):
     return result, False
 
 
-def run(args):
-    budget = Budget(time.monotonic() + args.seconds)
-    raw = bounded(args.lock, 4 * MIB)
+def lock_plan(path, depth):
+    raw = bounded(path, 4 * MIB)
     lock = tomllib.loads(raw.decode("utf-8"))
     if lock.get("version") not in (3, 4):
         raise ValueError("unsupported lock format")
     packages = lock["package"]
-    targets = plan(packages, args.depth)
+    return hashlib.sha256(raw).hexdigest(), packages, plan(packages, depth)
+
+
+def run(args):
+    budget = Budget(time.monotonic() + args.seconds)
+    lock_id, packages, targets = lock_plan(args.lock, args.depth)
     results = []
     exe = args.exe.resolve(strict=True)
     with exe.open("rb") as stream:
@@ -285,7 +289,6 @@ def run(args):
         if version != "16.0.0":
             raise ValueError("refresh tool pin")
         targets.insert(0, (-1, 0, []))
-    lock_id = hashlib.sha256(raw).hexdigest()
     policy = policy_id(binary)
     selection = digest([lock_id, policy, args.depth, bool(args.ripgrep)])
     start, failures = resume(args.resume, selection, len(targets))

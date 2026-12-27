@@ -693,10 +693,10 @@ fn build_set(patterns: &[String]) -> Option<GlobSet> {
 }
 
 fn path_matches(norm_path: &str, includes: &[String], excludes: &[String]) -> bool {
-    if let Some(ex) = build_set(excludes) {
-        if ex.is_match(norm_path) {
-            return false;
-        }
+    if let Some(ex) = build_set(excludes)
+        && ex.is_match(norm_path)
+    {
+        return false;
     }
     if let Some(inc) = build_set(includes) {
         return inc.is_match(norm_path);
@@ -706,41 +706,10 @@ fn path_matches(norm_path: &str, includes: &[String], excludes: &[String]) -> bo
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use lintpile_core::{
-        DependencyBoundary, FileMetadata, ForbiddenImportRule, MemoryReadOnlyFs,
-        WorkspaceFileSummary,
-    };
+    use lintpile_core::{DependencyBoundary, ForbiddenImportRule};
+    use lintpile_test_support::workspace;
 
     use super::*;
-
-    fn workspace(inputs: impl IntoIterator<Item = (&'static str, Vec<u8>)>) -> WorkspaceContext {
-        let mut mem = MemoryReadOnlyFs::new();
-        let files = inputs
-            .into_iter()
-            .map(|(path, bytes)| {
-                let size = bytes.len();
-                let metadata = FileMetadata {
-                    size: size as u64,
-                    ..FileMetadata::default()
-                };
-                mem.insert(path, bytes, metadata.clone());
-                WorkspaceFileSummary {
-                    abs_path: path.into(),
-                    rel_path: path.into(),
-                    is_binary: false,
-                    size,
-                    metadata,
-                }
-            })
-            .collect();
-        WorkspaceContext {
-            root: ".".into(),
-            files,
-            fs: Arc::new(mem),
-        }
-    }
 
     #[test]
     fn disabled_architecture_does_not_request_graph_inputs() {
@@ -869,11 +838,19 @@ public class MyGameRuntime : ModuleRules {
         });
 
         let diags = ArchLinter::new().check_workspace(&ws, &cfg);
-        let hits: Vec<_> = diags
+        let mut paths: Vec<_> = diags
             .iter()
             .filter(|d| d.rule_id == RULE_FORBIDDEN_DEPENDENCY)
+            .map(|d| d.location.path.as_str())
             .collect();
-        assert_eq!(hits.len(), 2);
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                "Assets/Runtime/Game.Runtime.asmdef",
+                "Source/MyGameRuntime/MyGameRuntime.Build.cs",
+            ]
+        );
     }
 
     #[test]

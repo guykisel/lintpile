@@ -689,6 +689,7 @@ dependencies = [
  "globset",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-test-support",
  "petgraph",
  "serde",
  "serde_json",
@@ -791,6 +792,7 @@ dependencies = [
  "camino",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-test-support",
  "lintpile-unreal-patterns",
  "serde",
  "serde_json",
@@ -817,6 +819,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-test-support"
+version = "0.1.0"
+dependencies = [
+ "lintpile-core",
+]
+
+[[package]]
 name = "lintpile-unreal"
 version = "0.1.0"
 dependencies = [
@@ -824,6 +833,7 @@ dependencies = [
  "camino",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-test-support",
  "petgraph",
  "proptest",
  "roxmltree",

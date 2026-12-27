@@ -1,8 +1,8 @@
 //! Resolve versioned attributes only. Neither --cached nor --source alone
 //! excludes local info/attributes, global attributes or the operator's index.
 use std::collections::BTreeSet;
-use std::io::{self, BufRead, BufReader, Read, Seek, Write};
-use std::process::{Command, Stdio};
+use std::io::{Read, Seek, Write};
+use std::process::Command;
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
@@ -78,7 +78,13 @@ impl Submission {
                 },
             ));
         }
-        read_prefixes(&self.root, selected)
+        let mut files = Vec::with_capacity(selected.len());
+        super::batch::read(&self.root, selected, |mut file, blob| {
+            blob.take(16).read_to_end(&mut file.prefix)?;
+            files.push(file);
+            Ok(())
+        })?;
+        Ok(files)
     }
 }
 
@@ -134,17 +140,19 @@ fn resolve(
             .success(),
         "cannot initialize isolated Git attributes workspace"
     );
-    for path in attrs {
-        let Blob::Git { mode, oid } = &files[&path] else {
+    let mut requests = Vec::new();
+    for path in &attrs {
+        let Blob::Git { mode, oid } = &files[path] else {
             anyhow::bail!("missing Git attribute blob")
         };
         std::fs::create_dir_all(
-            work.join(&path)
+            work.join(path)
                 .parent()
                 .context("invalid attributes path")?,
         )?;
-        crate::copy_index_blob(root, work, &path, mode, oid)?;
+        requests.push((oid.as_str(), (path.as_path(), mode.as_str())));
     }
+    super::batch::copy(root, work, requests)?;
     // Bound the repeated path/value output of one check-attr invocation.
     let mut policies = Vec::with_capacity(paths.len());
     for chunk in paths.chunks(1024) {
@@ -193,46 +201,4 @@ fn query(work: &Utf8Path, paths: &[(&Utf8Path, &str)]) -> Result<Vec<Option<bool
         "invalid Git attribute response"
     );
     Ok(policies)
-}
-
-// One raw object stream, keeping only the header even for large assets.
-fn read_prefixes(root: &Utf8Path, selected: Vec<(&str, GitTextFile)>) -> Result<Vec<GitTextFile>> {
-    if selected.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut input = tempfile::tempfile()?;
-    for (oid, _) in &selected {
-        writeln!(input, "{oid}")?;
-    }
-    input.rewind()?;
-    let mut child = Command::new("git")
-        .current_dir(root)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args(["cat-file", "--batch"])
-        .stdin(input)
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let result = (|| {
-        let mut stream = BufReader::new(child.stdout.take().context("missing Git blob stream")?);
-        let mut files = Vec::new();
-        for (oid, mut file) in selected {
-            let mut header = String::new();
-            stream.read_line(&mut header)?;
-            let size: u64 = header
-                .trim_end()
-                .strip_prefix(&format!("{oid} blob "))
-                .context("missing staged asset blob")?
-                .parse()?;
-            let mut blob = stream.by_ref().take(size);
-            blob.by_ref().take(16).read_to_end(&mut file.prefix)?;
-            io::copy(&mut blob, &mut io::sink())?;
-            let mut end = [0];
-            stream.read_exact(&mut end)?;
-            ensure!(end == *b"\n", "invalid staged asset blob");
-            files.push(file);
-        }
-        Ok(files)
-    })();
-    ensure!(child.wait()?.success(), "cannot read staged asset blobs");
-    result
 }
