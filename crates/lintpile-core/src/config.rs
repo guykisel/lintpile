@@ -584,7 +584,7 @@ fn load_merged_toml(
                 let target = base_dir.join(spec);
                 load_merged_toml(&target, visited, read, sources)?
             };
-            merge_toml_values(&mut base, parent_val);
+            merge_config(&mut base, parent_val, path)?;
         }
     }
 
@@ -594,7 +594,7 @@ fn load_merged_toml(
             sources.insert(id.clone(), path.to_owned());
         }
     }
-    merge_toml_values(&mut base, child);
+    merge_config(&mut base, child, path)?;
     visited.remove(&canonical);
     Ok(base)
 }
@@ -645,6 +645,24 @@ enabled = true
         ),
     };
     Ok(toml::from_str(src)?)
+}
+
+// Target gates compare ASCII case-insensitively. Resolve aliases while layer
+// order is known and keep the winning spelling for `lintpile context`.
+fn merge_config(base: &mut toml::Value, layer: toml::Value, path: &Utf8Path) -> Result<()> {
+    if let Some(targets) = layer.get("targets").and_then(toml::Value::as_table) {
+        let mut names = BTreeMap::new();
+        for key in targets.keys() {
+            if let Some(previous) = names.insert(key.to_ascii_lowercase(), key) {
+                bail!("ambiguous [targets] in `{path}`: {previous:?} and {key:?} name the same target; keep only one");
+            }
+        }
+        if let Some(inherited) = base.get_mut("targets").and_then(toml::Value::as_table_mut) {
+            inherited.retain(|key, _| !names.contains_key(&key.to_ascii_lowercase()));
+        }
+    }
+    merge_toml_values(base, layer);
+    Ok(())
 }
 
 fn merge_toml_values(base: &mut toml::Value, overlay: toml::Value) {
