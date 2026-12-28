@@ -7,6 +7,8 @@ Follow the [external evidence boundary](../../../docs/research-workflow.md#handl
 
 Look for project-owned checks at a pinned revision. [Inventory nested configs](../../../docs/config-inventory.md) and distinguish hook publishers from consumer overrides. Trace local entries to scripts, CI invocation, selected paths, exceptions and failure handling without executing them. Compare tool defaults and issue history: did maintainers prevent a specific failure or simply inherit a preset? Record a failing case and a legitimate lookalike. Separate independent failures from variants of the same mechanism. Keep local preferences downstream.
 
+Inspect [policy encoded in tests](../../../docs/rule-authoring.md#rule-or-test) alongside hooks and scripts. Identify which assertions a snapshot can answer and which need a running build or engine. Check the proposed rule against a case where that distinction matters.
+
 Trace a [failure](../../../docs/failure-catalog.md) to its earliest observable cause. Compare [sibling rules](../../../docs/rule-transfer.md) and [review existing coverage](../../../docs/rule-portfolio.md#review-a-deployed-rule) before adding a variant.
 
 For historical bugs, [compare symptom searches with first-party investigations](../../../docs/upstream-replay.md#find-a-replay-candidate). Search by the cause, not just the symptom. Keep a useful replay test or debugging technique even if the analyzer cannot see the trigger.

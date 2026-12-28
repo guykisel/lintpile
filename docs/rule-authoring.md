@@ -18,6 +18,14 @@ Run `mise run test-rule-quality` for the [seeded mutations and comparison probes
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
+## Rule or test?
+
+If a test walks the checkout looking for violations, ask what evidence it needs. A rule can check a forbidden import from source. A test should still prove the [configured rule](development.md#check-lintpiles-own-policy) fires in a rule pack and stays quiet in an allowed crate. A clean checkout alone cannot prove the rule ran.
+
+Prefer an existing analyzer or project rule. Keep one-off repository conventions local: the [guide index check](../scripts/check_guide_index.py) checks the real links in CI; its [tests](../scripts/test_guide_index.py) use temporary guides with valid and broken links. When moving policy out of a test, keep the check in verification and try a deliberate violation through the real entry point.
+
+Look for these checks in other projects' tests too. For example, a game test might require every sprite state on the selected layer. A complete export can support a name lookup, but a state on another layer must not count. Keep the engine test for runtime layer selection unless the analyzer has equivalent evidence.
+
 ## Decide what to reuse
 
 For a substantial rule, name the fact you need and check the [capability inventory](architecture.md#capability-inventory) for a reader, context or test that supplies it. Can you [isolate and test it](architecture.md#compose-and-test-a-local-fact) even if this is its first use? Which other check might need it? What would make its decision wrong here? A sentence in the existing PR or research note is enough. For example:
@@ -33,6 +41,18 @@ Share [distinguishing examples](rule-testing-strategy.md#compare-checks-that-ask
 In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
+
+### Ordered events per identity
+
+Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
+
+Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `game: verify again after changes`. The [example pass](../crates/lintpile-core/examples/release_plan.rs) points at publication and relates the latest change. It is not a stock check.
+
+1. Define the event, state and violation types. Write `transition` and `unfinished`. `Enter` saves the current evidence, `Stay` keeps the old evidence and `Complete` releases the key. `Reject` reports without accepting the event. The [game effect rule](../crates/lintpile-core/tests/protocol.rs) uses that distinction to point repeated starts back to the original start.
+2. Call `start` once per independent scope. Feed each trace from the pack's existing pass with `observe(key, event, span)`. Translate returned violations into diagnostics in the pack. Use a composite key when receivers can reuse the same operation ID.
+3. Call `finish` only at a known end. For a gap affecting one key, `invalidate` it until a proven reset. For an unknown set of affected keys, stop the trace. Preserve proven findings and report incomplete coverage separately. Never infer execution order from the order of branches in a source file.
+
+For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
 ## Version requirements
 
@@ -74,7 +94,7 @@ Lintpile loads sources in the following order. Later sources replace earlier rul
 4. Repeated `--rule-dir` directories, in order.
 5. Repeated `--rule` files, in order, even when a directory flag appears later.
 
-CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Duplicate IDs within one source are errors.
+CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Every rule document needs a nonblank string `id`. Empty documents are skipped. Duplicate IDs within one source are errors.
 
 To require a studio layer and allow just one intentional replacement:
 

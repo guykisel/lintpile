@@ -152,6 +152,8 @@ enum Commands {
     },
     /// Run inline rule assertions and .fixed or .unchanged fixture tests.
     TestRules {
+        #[arg(short, long, default_value = "human")]
+        format: SimpleFormat,
         /// Directories containing rule test fixtures (defaults to `rules`).
         #[arg(default_value = "rules")]
         dirs: Vec<Utf8PathBuf>,
@@ -416,7 +418,9 @@ where
             cmd_explain(&cwd, cfg_arg, &rule_id, format, build_linters)
         }
         Commands::TraceSummary { trace_file, format } => cmd_trace_summary(&trace_file, format),
-        Commands::TestRules { dirs } => cmd_test_rules(&cwd, cfg_arg, &dirs, build_linters),
+        Commands::TestRules { dirs, format } => {
+            cmd_test_rules(&cwd, cfg_arg, &dirs, format, build_linters)
+        }
         Commands::LintRules {
             dirs,
             format,
@@ -660,6 +664,7 @@ fn cmd_test_rules<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     dirs: &[Utf8PathBuf],
+    format: SimpleFormat,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
@@ -667,7 +672,23 @@ where
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
-    let report = run_inline_rule_dirs(&fixture_dirs(&root, dirs), engine.linters(), &cfg)?;
+    let paths = fixture_dirs(&root, dirs);
+    if matches!(format, SimpleFormat::Json) {
+        let details = lintpile_engine::rule_tests::run_inline_rule_dirs_detailed(
+            &paths,
+            engine.linters(),
+            &cfg,
+        )?;
+        write_rule_report("rule test results", |out| {
+            writeln!(out, "{}", serde_json::to_string_pretty(&details)?)
+        })?;
+        return Ok(if details.summary.passed() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+    let report = run_inline_rule_dirs(&paths, engine.linters(), &cfg)?;
     for fail in &report.failures {
         let loc = fail.line.map_or_else(
             || fail.fixture.to_string(),
