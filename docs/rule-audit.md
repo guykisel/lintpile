@@ -190,3 +190,20 @@ a cheap candidate filter are not by themselves reasons to change a rule.
 Run `mise run test-rule-quality` to vary spaces, tabs, newlines and comments
 in isolated Rust examples. The probe checks the byte span of each call after
 a multibyte prefix and rejects matches on an unrelated receiver or raw string.
+
+### Git fixtures in Rust integration tests
+
+A test that runs `git init` in a temporary directory can still change the
+checkout being pushed. [Git hooks inherit repository variables](https://git-scm.com/docs/githooks#_description);
+changing the child working directory does not clear them. Use an isolated
+fixture helper. Don't clear the parent process environment or change a hook
+that intentionally reads the caller's staged index.
+
+The repository-only [Git fixture hint](../crates/lintpile-cli/rules/project/git-fixture-env.yaml)
+checks adjacent temporary directory and path bindings under `tests/`. It
+recognizes a direct `.arg("init")` invocation or a local argument-forwarding
+closure immediately called with `init` and optional quiet flag. Both reuse
+the same temporary path check. An earlier statement containing a possible
+self-relaunch and return makes isolation uncertain, so the hint abstains.
+It doesn't resolve imports, analyze arbitrary helpers or prove a hook will
+run the test. A quiet result is not proof of isolation.

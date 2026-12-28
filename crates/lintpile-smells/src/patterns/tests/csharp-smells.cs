@@ -78,6 +78,34 @@ public class BuildToolExample {
         throw new NotImplementedException("fill in later");
     }
 
+    public void Save() {
+        // ruleid: smells/csharp-not-implemented
+        throw new System.NotImplementedException();
+    }
+
+    // ruleid: smells/csharp-not-implemented
+    public int Load() => throw new NotImplementedException("missing save reader");
+
+    // ruleid: smells/csharp-not-implemented
+    public int Version => throw new global::System.NotImplementedException();
+
+    // ok: smells/csharp-not-implemented
+    public int Read(bool supported) => supported ? 1 : throw new NotImplementedException();
+
+    // ok: smells/csharp-not-implemented
+    public void Write() => throw new NotSupportedException();
+
+    // ok: smells/csharp-not-implemented
+    public Exception CreateError() => new NotImplementedException();
+
+    public void Wrap() {
+        // ok: smells/csharp-not-implemented
+        throw new InvalidOperationException("failed", new NotImplementedException());
+    }
+
+    // ok: smells/csharp-not-implemented
+    public void Custom() => throw new Game.NotImplementedException();
+
     // ok: smells/csharp-not-implemented
     private void DoWork() {}
 
