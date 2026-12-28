@@ -124,11 +124,13 @@ fn find_upward(start: &Utf8Path, marker: &str, must_be_file: bool) -> Option<Utf
 }
 
 fn run_vcs_cmd(bin: &str, root: &Utf8Path, args: &[&str]) -> Result<String> {
-    let output = Command::new(bin)
-        .current_dir(root.as_std_path())
-        .args(args)
-        .output()
-        .with_context(|| format!("failed to execute `{bin} {}`", args.join(" ")))?;
+    run_vcs_output(Command::new(bin).current_dir(root), args)
+}
+
+fn run_vcs_output(command: &mut Command, args: &[&str]) -> Result<String> {
+    let result = command.args(args).output();
+    let bin = command.get_program().to_string_lossy();
+    let output = result.with_context(|| format!("failed to execute `{bin} {}`", args.join(" ")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!("`{bin} {}` failed: {}", args.join(" "), stderr.trim());
@@ -194,7 +196,11 @@ impl VcsProvider for GitProvider {
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
         let mut files = BTreeSet::new();
         let mut collect = |args: &[&str]| -> Result<()> {
-            let raw = run_vcs_cmd("git", &self.root, args)?;
+            let raw = if matches!(scope, ChangeScope::Staged) {
+                submission::git_output(&self.root, args)?
+            } else {
+                run_vcs_cmd("git", &self.root, args)?
+            };
             files.extend(raw.split_terminator('\0').map(Utf8PathBuf::from));
             Ok(())
         };

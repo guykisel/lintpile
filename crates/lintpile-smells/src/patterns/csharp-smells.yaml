@@ -21,7 +21,18 @@ language: CSharp
 severity: warning
 message: Unfinished `NotImplementedException` stub left in code
 rule:
-  pattern: throw new NotImplementedException($$$ARGS);
+  any:
+    - kind: throw_statement
+    - all:
+        - kind: throw_expression
+        - inside:
+            kind: arrow_expression_clause
+  # Only the exception being thrown, not an inner exception passed to a wrapper.
+  has:
+    kind: object_creation_expression
+    has:
+      field: type
+      regex: '^((global::)?System\s*\.\s*)?NotImplementedException$'
 lintpile:
   tags: [ai-smells, csharp, completeness]
   hint:
