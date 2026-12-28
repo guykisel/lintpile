@@ -527,7 +527,9 @@ impl Linter for SmellsLinter {
     fn expects_source(&self, path: &Utf8Path, config: &LintpileConfig) -> bool {
         // Without bytes we cannot rule out a supported interpreter shebang.
         config.linters.yaml.enabled
-            && (path.extension().is_none() || path_language(path, config).is_some())
+            && (path.extension().is_none()
+                || placeholder::is_powershell(path)
+                || path_language(path, config).is_some())
     }
 
     fn name(&self) -> &str {

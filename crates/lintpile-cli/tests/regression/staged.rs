@@ -321,6 +321,44 @@ fn commit_fixture(git: &impl Fn(&[&str])) {
     ]);
 }
 
+#[test]
+fn staged_ignores_local_git_replacements_for_inventory_policy_and_blobs() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("quiet.py"), "pass\n").unwrap();
+    git(&["add", "quiet.py", "lintpile.toml"]);
+    commit_fixture(&git);
+    fs::write(root.join("game.py"), "breakpoint()\n").unwrap();
+    git(&["add", "game.py"]);
+    let check = || {
+        let report = run(root, &["check", "--staged", "--format", "agent"], 1);
+        let json: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(json["findings"][0]["file"], "game.py");
+        assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
+    };
+    check();
+    // A substituted base tree would make the cached diff empty.
+    let proposed = super::fixture_command(root, "git")
+        .arg("write-tree")
+        .output()
+        .unwrap();
+    assert!(proposed.status.success());
+    let tree = String::from_utf8(proposed.stdout).unwrap();
+    git(&["replace", "HEAD^{tree}", tree.trim()]);
+    check();
+    git(&["replace", "-d", "HEAD^{tree}"]);
+
+    // Read policy separately, then copy the selected blob alone and in a batch.
+    git(&["replace", ":lintpile.toml", ":quiet.py"]);
+    check();
+    git(&["replace", ":game.py", ":quiet.py"]);
+    check();
+    fs::write(root.join("other.py"), "x = 1\n").unwrap();
+    git(&["add", "other.py"]);
+    check();
+}
+
 #[cfg(feature = "arch")]
 #[test]
 fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
@@ -552,6 +590,49 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         .unwrap()
         .contains("normalized"));
     assert_eq!(fs::read(root.join("Art/fresh.png")).unwrap(), png);
+}
+
+#[test]
+fn staged_apng_checks_new_assets_and_unchanged_animation_headers() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let policy = root.join(".gitattributes");
+    fs::write(&policy, "*.apng text eol=lf\nidle.APNG -text\n").unwrap();
+    fs::write(root.join("idle.APNG"), header).unwrap();
+    fs::write(root.join("short.apng"), &header[..8]).unwrap();
+    fs::write(root.join("example.apng"), "not an image\n").unwrap();
+    fs::write(
+        root.join("pointer.apng"),
+        "version https://git-lfs.github.com/spec/v1\n",
+    )
+    .unwrap();
+    git(&["-c", "core.safecrlf=false", "add", "."]);
+    assert_eq!(png_findings(root).len(), 0);
+    commit_fixture(&git);
+
+    // A new file alone must activate the check under an existing policy.
+    fs::write(root.join("run.apng"), header).unwrap();
+    git(&["-c", "core.safecrlf=false", "add", "run.apng"]);
+    let findings = png_findings(root);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["location"]["path"], "run.apng");
+    assert!(findings[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("normalized"));
+    assert_eq!(fs::read(root.join("run.apng")).unwrap(), header);
+    commit_fixture(&git);
+
+    // Changing only the policy can damage a previously safe animation on export.
+    fs::write(&policy, "*.apng text eol=lf\nidle.APNG text eol=crlf\n").unwrap();
+    git(&["add", ".gitattributes"]);
+    let findings = png_findings(root);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["location"]["path"], "idle.APNG");
+    assert!(findings[0]["message"].as_str().unwrap().contains("export"));
+    assert!(findings[0]["fix"].is_null());
 }
 
 #[test]
