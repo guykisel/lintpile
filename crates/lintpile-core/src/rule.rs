@@ -216,6 +216,30 @@ pub enum ExclusionProbe {
     Budget(usize),
 }
 
+/// Minimum input for a selected file or required graph companion. Metadata checks can always run;
+/// opportunistic checks need not require the content of unrelated assets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileInput {
+    Metadata,
+    Bytes,
+    Text,
+}
+
+/// Findings remain useful even when the inventory cannot support a clean result.
+#[derive(Debug, Default)]
+#[must_use]
+pub struct WorkspaceAnalysis {
+    pub diagnostics: Vec<Diagnostic>,
+    pub inventory: Inventory,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Inventory {
+    #[default]
+    Complete,
+    Partial,
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
     fn audit_rules(&self, _fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
@@ -227,9 +251,19 @@ pub trait Linter: Send + Sync {
         Vec::new()
     }
 
-    /// Whether skipping the text of this selected path or graph input leaves source checks incomplete.
+    /// Text-only shorthand used by the default implementation of `file_input`.
     fn expects_source(&self, _path: &camino::Utf8Path, _config: &LintpileConfig) -> bool {
         false
+    }
+
+    /// Override for checks that need bytes even when decoding is not required.
+    /// The same requirement applies to companions selected by this pack.
+    fn file_input(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> FileInput {
+        if self.expects_source(path, config) {
+            FileInput::Text
+        } else {
+            FileInput::Metadata
+        }
     }
 
     fn name(&self) -> &str;
@@ -304,6 +338,34 @@ pub trait Linter: Send + Sync {
         _selected: &std::collections::BTreeSet<&camino::Utf8Path>,
     ) -> Option<Vec<Diagnostic>> {
         None
+    }
+
+    /// For packs that provide their own change projection, carry its coverage too.
+    /// Returning None uses the ordinary workspace analysis and engine projection.
+    fn analyze_workspace_changes(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+        selected: &std::collections::BTreeSet<&camino::Utf8Path>,
+    ) -> Option<WorkspaceAnalysis> {
+        self.check_workspace_changes(ctx, config, selected)
+            .map(|diagnostics| WorkspaceAnalysis {
+                diagnostics,
+                inventory: Inventory::Complete,
+            })
+    }
+
+    /// The engine projects diagnostics onto the selected paths, not coverage.
+    /// Packs with fallible inventories should return their status here.
+    fn analyze_workspace(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> WorkspaceAnalysis {
+        WorkspaceAnalysis {
+            diagnostics: self.check_workspace(ctx, config),
+            inventory: Inventory::Complete,
+        }
     }
 
     fn check_workspace(

@@ -76,7 +76,7 @@ Review provenance, licenses, build scripts and CI permissions when dependencies,
 
 ## Filesystem coverage
 
-The CI workspace tests run on Windows and Ubuntu. The Linux CLI regression creates two paths differing only by case, sets executable permissions and creates a dangling relative symlink. It checks the real workspace twice. Run `mise exec -- cargo test --locked -p lintpile-cli --test regression linux_workspace_checks_real_modes_links_and_case_collisions` on Linux and confirm one test ran.
+The CI workspace tests run on Windows and Ubuntu. The Linux CLI regression creates two paths differing only by case, sets executable permissions and creates a dangling relative symlink. It checks full and selected scans with and without caching. Only the executable regular files should receive `files/no-unexpected-executable`, never a link or a non-executable asset. Run `mise exec -- cargo test --locked -p lintpile-cli --test regression linux_workspace_checks_real_modes_links_and_case_collisions` on Linux and confirm one test ran.
 
 For local reproduction use a [WSL Linux filesystem](https://learn.microsoft.com/en-us/windows/wsl/filesystems) or a Linux container with a [native volume](https://docs.docker.com/engine/storage/volumes/). Check where both the checkout and temporary directory live. A Windows bind mount can retain host behavior. The regression uses the temporary directory, so choose a case-sensitive Linux location for `TMPDIR`. Test host-mounted paths separately with capability-specific expectations. Keep build outputs and caches separate per OS. Record filesystem type, symlink support, case behavior and mode preservation before comparing results.
 

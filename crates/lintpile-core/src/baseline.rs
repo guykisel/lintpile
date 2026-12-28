@@ -31,9 +31,41 @@ pub enum ScanScope {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Baseline {
     pub version: u32,
+    #[serde(deserialize_with = "unique_counts")]
     pub fingerprints: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Provenance>,
+}
+
+// serde's derived structs reject repeated fields. Map keys need the same
+// protection before a later count can replace an earlier allowance.
+fn unique_counts<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, usize>, D::Error> {
+    struct Counts;
+
+    impl<'de> serde::de::Visitor<'de> for Counts {
+        type Value = BTreeMap<String, usize>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object of unique fingerprint counts")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut counts = BTreeMap::new();
+            while let Some((key, count)) = map.next_entry()? {
+                if counts.insert(key, count).is_some() {
+                    return Err(serde::de::Error::custom("duplicate baseline fingerprint"));
+                }
+            }
+            Ok(counts)
+        }
+    }
+
+    deserializer.deserialize_map(Counts)
 }
 
 impl Baseline {
@@ -55,22 +87,35 @@ impl Baseline {
     pub fn load(path: &Utf8Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read baseline file `{path}`"))?;
-        let value: serde_json::Value = serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse baseline file `{path}`"))?;
-        if value["version"] == 1 {
-            let old: BTreeSet<String> = serde_json::from_value(value["fingerprints"].clone())?;
-            return Ok(Self {
-                version: Self::CURRENT_VERSION,
-                provenance: None,
-                fingerprints: old.into_iter().map(|key| (key, 1)).collect(),
-            });
+        Self::parse(&raw).with_context(|| format!("failed to parse baseline file `{path}`"))
+    }
+
+    fn parse(raw: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Version {
+            version: u32,
         }
-        ensure!(
-            value["version"] == Self::OCCURRENCE_COUNTS
-                || value["version"] == Self::CURRENT_VERSION,
-            "unsupported baseline version in {path}"
-        );
-        let mut baseline: Self = serde_json::from_value(value)?;
+
+        #[derive(Deserialize)]
+        struct Legacy {
+            fingerprints: BTreeSet<String>,
+        }
+
+        // Dispatch on the version without materializing a JSON Value: that
+        // would silently collapse duplicate keys before validation.
+        match serde_json::from_str::<Version>(raw)?.version {
+            1 => {
+                let old = serde_json::from_str::<Legacy>(raw)?;
+                return Ok(Self {
+                    version: Self::CURRENT_VERSION,
+                    provenance: None,
+                    fingerprints: old.fingerprints.into_iter().map(|key| (key, 1)).collect(),
+                });
+            }
+            Self::OCCURRENCE_COUNTS | Self::CURRENT_VERSION => {}
+            _ => anyhow::bail!("unsupported baseline version"),
+        }
+        let mut baseline: Self = serde_json::from_str(raw)?;
         if baseline.version == Self::OCCURRENCE_COUNTS {
             baseline.provenance = None;
         }
@@ -117,6 +162,15 @@ impl Baseline {
 
     /// Consume at most the recorded number of occurrences in diagnostic order.
     pub fn filter(&self, diagnostics: &mut Vec<Diagnostic>) {
+        self.filter_with(diagnostics, |_| {});
+    }
+
+    /// Observe each occurrence removed by the baseline, not just distinct fingerprints.
+    pub fn filter_with(
+        &self,
+        diagnostics: &mut Vec<Diagnostic>,
+        mut on_match: impl FnMut(&Diagnostic),
+    ) {
         let mut seen = BTreeMap::new();
         diagnostics.retain(|diag| {
             let Some((key, limit)) = self.fingerprints.get_key_value(&diag.fingerprint) else {
@@ -124,7 +178,11 @@ impl Baseline {
             };
             let count = seen.entry(key).or_insert(0);
             *count += 1;
-            *count > *limit
+            let keep = *count > *limit;
+            if !keep {
+                on_match(diag);
+            }
+            keep
         });
     }
 }
@@ -133,6 +191,48 @@ impl Baseline {
 mod tests {
     use super::*;
     use crate::{Location, Severity};
+
+    #[test]
+    fn baseline_keys_are_unique_after_json_decoding() {
+        for version in [2, 3] {
+            for counts in [r#""a":1,"a":2"#, r#""a":2,"\u0061":1"#, r#""a":1,"a":1"#] {
+                let text = format!(r#"{{"version":{version},"fingerprints":{{{counts}}}}}"#);
+                let error = Baseline::parse(&text).unwrap_err().to_string();
+                assert!(error.contains("duplicate baseline fingerprint"), "{error}");
+            }
+            let text = format!(r#"{{"fingerprints":{{"a":1,"A":2}},"version":{version}}}"#);
+            let baseline = Baseline::parse(&text).unwrap();
+            assert_eq!(baseline.fingerprints["a"], 1);
+            assert_eq!(baseline.fingerprints["A"], 2);
+        }
+        let legacy = Baseline::parse(r#"{"version":1,"fingerprints":["a","a"]}"#).unwrap();
+        assert_eq!(legacy.fingerprints["a"], 1);
+        let error = Baseline::parse(r#"{"version":2,"fingerprints":["x"]}"#).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("object of unique fingerprint counts"),
+            "{error}"
+        );
+        for invalid in [
+            r#"{"version":1,"fingerprints":[],"fingerprints":["x"]}"#,
+            r#"{"version":3,"version":1,"fingerprints":[]}"#,
+            r#"{"version":4,"fingerprints":{}}"#,
+            r#"{"version":1,"fingerprints":{"x":1}}"#,
+        ] {
+            assert!(Baseline::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn only_current_snapshots_can_carry_reduction_evidence() {
+        let current = r#"{"version":3,"fingerprints":{},"provenance":{
+            "scope":"workspace","configuration":"a","targets":"b",
+            "rules":"c","inventory":"d","filters":"e"}}"#;
+        assert!(Baseline::parse(current).unwrap().provenance.is_some());
+        let previous = current.replace('3', "2");
+        assert!(Baseline::parse(&previous).unwrap().provenance.is_none());
+    }
 
     #[test]
     fn filter_preserves_excess_occurrences() {

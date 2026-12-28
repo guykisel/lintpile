@@ -29,7 +29,7 @@ pub enum Enforcement {
     Shadow,
 }
 
-/// Mutually exclusive reasons source files lacked usable text. Over-limit counts include graph companions.
+/// File gaps count distinct paths, including graph companions. Inventory gaps count consumers.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct SourceCoverage {
     pub over_limit: usize,
@@ -40,13 +40,30 @@ pub struct SourceCoverage {
     /// Required graph sources deliberately not followed.
     #[serde(default)]
     pub symlink: usize,
+    /// Workspace analyses missing required facts, independent of findings or file gaps.
+    #[serde(default)]
+    pub partial_inventories: usize,
     pub max_text_read_bytes: u64,
 }
 
 impl SourceCoverage {
     pub fn incomplete(self) -> bool {
-        self.over_limit != 0 || self.binary != 0 || self.invalid_utf8 != 0 || self.symlink != 0
+        self.over_limit != 0
+            || self.binary != 0
+            || self.invalid_utf8 != 0
+            || self.symlink != 0
+            || self.partial_inventories != 0
     }
+}
+
+/// Initial findings after rule selection and severity overrides, counted with multiplicity.
+/// Each eligible occurrence has exactly one outcome. Counts do not measure rule executions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RuleOccurrences {
+    pub eligible: usize,
+    pub suppressed: usize,
+    pub baselined: usize,
+    pub emitted: usize,
 }
 
 /// Structured performance and findings metrics captured for each lintpile run.
@@ -68,6 +85,9 @@ pub struct RunMetrics {
     pub diagnostics_baselined: usize,
     pub diagnostics_by_severity: BTreeMap<String, usize>,
     pub diagnostics_by_rule: BTreeMap<String, usize>,
+    /// Only rules with eligible occurrences. Older telemetry lacks this breakdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_occurrences: Option<BTreeMap<String, RuleOccurrences>>,
     pub fixes_applied: usize,
     pub fix_passes_total: usize,
     pub total_duration_ms: u64,
@@ -82,11 +102,35 @@ impl RunMetrics {
             .map_or(0, |d| d.as_secs());
         Self {
             timestamp_unix_secs: ts,
+            rule_occurrences: Some(BTreeMap::new()),
             ..Self::default()
         }
     }
 
+    pub fn record_suppressed(&mut self, rule_id: String, count: usize) {
+        self.diagnostics_suppressed += count;
+        if let Some(rules) = &mut self.rule_occurrences {
+            let row = rules.entry(rule_id).or_default();
+            row.eligible += count;
+            row.suppressed += count;
+        }
+    }
+
+    pub fn record_baselined(&mut self, rule_id: &str) {
+        self.diagnostics_baselined += 1;
+        if let Some(rules) = &mut self.rule_occurrences {
+            let row = rules.entry(rule_id.to_owned()).or_default();
+            row.eligible += 1;
+            row.baselined += 1;
+        }
+    }
+
     pub fn record_diagnostic(&mut self, rule_id: &str, severity: Severity) {
+        if let Some(rules) = &mut self.rule_occurrences {
+            let row = rules.entry(rule_id.to_owned()).or_default();
+            row.eligible += 1;
+            row.emitted += 1;
+        }
         *self
             .diagnostics_by_severity
             .entry(severity.as_str().to_string())
@@ -193,4 +237,20 @@ pub fn init_tracing(verbose: bool, trace_perf_path: Option<&Utf8Path>) -> Result
     Ok(TelemetryGuard {
         _chrome_guard: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_occurrences_are_distinct_from_an_empty_check() -> Result<()> {
+        let mut row = serde_json::to_value(RunMetrics::new_now())?;
+        assert_eq!(row["rule_occurrences"], serde_json::json!({}));
+        row.as_object_mut().unwrap().remove("rule_occurrences");
+        let old: RunMetrics = serde_json::from_value(row.clone())?;
+        assert!(old.rule_occurrences.is_none());
+        assert_eq!(serde_json::to_value(old)?, row);
+        Ok(())
+    }
 }
