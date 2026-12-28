@@ -558,3 +558,94 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
         b"contrary checkout"
     );
 }
+
+#[test]
+fn staged_dot_policy_keeps_the_tracked_studio_rule() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let layer = root.join("studio-rules/cook.yaml");
+    fs::create_dir(root.join("studio-rules")).unwrap();
+    fs::write(
+        &layer,
+        include_str!("../../../../examples/studio/studio-rules/cook.yaml"),
+    )
+    .unwrap();
+    let source = root.join("cook.py");
+    fs::write(&source, "pass\n").unwrap();
+    git(&["add", "."]);
+    commit_fixture(&git);
+    let configure = |path: &str| {
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\ninclude=['*.py']\n[linters.yaml]\nrule_dirs=['{path}']\n"),
+        )
+        .unwrap();
+        git(&["add", "lintpile.toml"]);
+    };
+    fs::write(&source, "cook_assets()\n").unwrap();
+    git(&["add", "cook.py"]);
+    configure("studio-rules");
+    let scan = |scope: &str, code| -> Value {
+        let report: Value =
+            serde_json::from_str(&run(root, &["check", "--format", "json", scope], code)).unwrap();
+        report["diagnostics"].clone()
+    };
+    let expected = scan("cook.py", 1);
+    assert_eq!(expected[0]["rule_id"], "studio/explicit-cook-target");
+    fs::write(&layer, "broken: [").unwrap();
+    for path in [
+        "studio-rules",
+        "./studio-rules",
+        "././studio-rules/",
+        "./studio-rules/cook.yaml",
+        ".",
+    ] {
+        configure(path);
+        let index = root.join(".git/index");
+        let before = fs::read(&index).unwrap();
+        assert_eq!(scan("--staged", 1), expected, "{path}");
+        assert_eq!(fs::read(index).unwrap(), before);
+    }
+    run(root, &["check", "--staged", "--config", "lintpile.toml"], 2);
+    fs::write(&source, "cook_assets(target)\n").unwrap();
+    git(&["add", "cook.py"]);
+    assert_eq!(scan("--staged", 0), serde_json::json!([]));
+    for invalid in ["./../outside", root.to_str().unwrap()] {
+        configure(invalid);
+        run(root, &["check", "--staged"], 2);
+    }
+}
+
+#[test]
+fn staged_dot_policy_uses_only_the_proposed_baseline() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let config = root.join("lintpile.toml");
+    let policy = "[workspace]\ninclude=['*.txt']\n";
+    fs::write(&config, policy).unwrap();
+    fs::write(root.join("hero.txt"), "hero").unwrap();
+    let args = ["check", "--format", "json", "--fail-on", "warning"];
+    run(
+        root,
+        &[&args[..], &["--write-baseline", "known.json"]].concat(),
+        1,
+    );
+    let baseline = root.join("known.json");
+    let approved = fs::read(&baseline).unwrap();
+    fs::write(&config, format!("{policy}baseline='./known.json'\n")).unwrap();
+    git(&["add", "lintpile.toml", "hero.txt", "known.json"]);
+    let staged = [&args[..], &["--staged"]].concat();
+    let check = |code, count: usize| {
+        let report: Value = serde_json::from_str(&run(root, &staged, code)).unwrap();
+        assert_eq!(report["metrics"]["diagnostics_baselined"], count);
+    };
+    fs::write(&baseline, r#"{"version":1,"fingerprints":[]}"#).unwrap();
+    check(0, 1);
+    git(&["add", "known.json"]);
+    fs::write(&baseline, approved).unwrap();
+    check(1, 0);
+    git(&["rm", "--cached", "-f", "known.json"]);
+    run(root, &staged, 2);
+}
