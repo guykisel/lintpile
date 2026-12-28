@@ -4,8 +4,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Diagnostic, FileContext, Linter, LintpileConfig, Location, RuleMetadata, Severity,
-    WorkspaceContext,
+    Diagnostic, FileContext, FileInput, Inventory, Linter, LintpileConfig, Location, RuleMetadata,
+    Severity, WorkspaceAnalysis, WorkspaceContext,
 };
 use lintpile_engine::{Engine, RunOptions};
 use lintpile_vcs::{ChangeScope, FsProvider, Manifest, Submission};
@@ -86,9 +86,41 @@ fn proposed_changes_recheck_unchanged_callers_without_reading_the_checkout() -> 
     Ok(())
 }
 
+#[test]
+fn byte_requirements_do_not_certify_a_skipped_read_or_require_utf8() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    let provider = FsProvider::new(root.clone());
+    let mut cfg = LintpileConfig::default();
+    cfg.workspace.max_text_read_bytes = 4;
+    cfg.linters.files.max_file_size_bytes = Some(4);
+    let path = Utf8PathBuf::from("Content/Localization/Game/Game.archive");
+    let options = RunOptions {
+        paths: vec![path.clone()],
+        record_provenance: true,
+        ..Default::default()
+    };
+    let engine = Engine::new(vec![Box::new(lintpile_files::FilesLinter)]);
+    std::fs::create_dir_all(root.join("Content/Localization/Game"))?;
+    std::fs::write(root.join(&path), [0xff, 0xfe, b'{', 0, b'}', 0])?;
+    for hits in [0, 1] {
+        let result = engine.run(&root, &cfg, &provider, &options)?;
+        assert_eq!(result.metrics.cache_hits, hits);
+        assert_eq!(result.metrics.source_coverage.over_limit, 1);
+        assert!(result.provenance.is_none());
+        assert_eq!(result.diagnostics[0].rule_id, "files/max-file-size");
+    }
+    std::fs::write(root.join(path), [0xff, 0xfe, b'{', 0])?;
+    let result = engine.run(&root, &cfg, &provider, &options)?;
+    assert_eq!(result.diagnostics.len(), 2);
+    assert!(!result.metrics.source_coverage.incomplete());
+    assert!(result.provenance.is_some());
+    Ok(())
+}
+
 /// A second graph shares XML inputs with `TaskReferences`. A copied companion
 /// must not trigger another graph unless the shared input itself changed.
-struct Catalog;
+struct Catalog(FileInput);
 
 impl Linter for Catalog {
     fn name(&self) -> &'static str {
@@ -103,8 +135,27 @@ impl Linter for Catalog {
     fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
         matches!(path.extension(), Some("xml" | "json"))
     }
-    fn expects_source(&self, path: &Utf8Path, cfg: &LintpileConfig) -> bool {
-        self.needs_workspace_manifest(path, cfg) && path.extension() == Some("xml")
+    fn file_input(&self, path: &Utf8Path, cfg: &LintpileConfig) -> FileInput {
+        if self.needs_workspace_manifest(path, cfg) && path.extension() == Some("xml") {
+            self.0
+        } else {
+            FileInput::Metadata
+        }
+    }
+    fn analyze_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> WorkspaceAnalysis {
+        // Only the text consumer needs a complete tag.
+        let partial = ctx.files.iter().any(|f| {
+            self.file_input(&f.rel_path, cfg) == FileInput::Text
+                && ctx.read_text(f, cfg).is_some_and(|s| !s.ends_with('>'))
+        });
+        WorkspaceAnalysis {
+            diagnostics: Vec::new(),
+            inventory: if partial {
+                Inventory::Partial
+            } else {
+                Inventory::Complete
+            },
+        }
     }
     fn needs_workspace_manifest(&self, path: &Utf8Path, cfg: &LintpileConfig) -> bool {
         cfg.targets.contains_key("catalog") && self.is_workspace_manifest(path)
@@ -126,12 +177,26 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
         record_provenance: true,
         ..Default::default()
     };
-    let engine = Engine::new(vec![Box::new(Catalog), Box::new(Catalog)]);
+    let bytes = Engine::new(vec![Box::new(Catalog(FileInput::Bytes))]);
+    let binary = bytes.run(&root, &cfg, &provider, &options)?;
+    assert!(!binary.metrics.source_coverage.incomplete());
+    assert!(binary.provenance.is_some());
+
+    let engine = Engine::new(vec![
+        Box::new(Catalog(FileInput::Bytes)),
+        Box::new(Catalog(FileInput::Text)),
+        Box::new(Catalog(FileInput::Text)),
+    ]);
     let result = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(result.metrics.files_scanned, 1);
     assert_eq!(result.metrics.source_coverage.binary, 1);
     // The selected file is readable, but the graph needs shared.xml too.
     assert!(result.provenance.is_none());
+
+    std::fs::write(root.join("shared.xml"), "<Build/")?;
+    let partial = engine.run(&root, &cfg, &provider, &options)?;
+    assert_eq!(partial.metrics.source_coverage.partial_inventories, 2);
+    assert!(partial.provenance.is_none());
 
     std::fs::write(root.join("shared.xml"), "<Build/>")?;
     let restored = engine.run(&root, &cfg, &provider, &options)?;
@@ -145,7 +210,10 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
 fn snapshot_only_copies_companions_of_selected_graphs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
-    let engine = Engine::new(vec![Box::new(TaskReferences), Box::new(Catalog)]);
+    let engine = Engine::new(vec![
+        Box::new(TaskReferences),
+        Box::new(Catalog(FileInput::Text)),
+    ]);
     let provider = FsProvider::new(root.clone());
     let base = Manifest::from([
         ("Build.xml".into(), b"<Build/>".to_vec()),

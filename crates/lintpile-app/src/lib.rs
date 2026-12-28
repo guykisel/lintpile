@@ -747,7 +747,10 @@ where
 
     if let Some(write_path) = args.write_baseline {
         if result.metrics.source_coverage.incomplete() {
-            bail!("refusing to write baseline with incomplete source coverage. Check the text read limit, binary classification, UTF-8 encoding and symlinked graph sources before retrying");
+            bail!(
+                "refusing to write baseline with incomplete source coverage. {}",
+                lintpile_output::coverage_message(result.metrics.source_coverage)
+            );
         }
         let mut base = Baseline::from_diagnostics(&result.diagnostics);
         base.provenance = result.provenance.take();

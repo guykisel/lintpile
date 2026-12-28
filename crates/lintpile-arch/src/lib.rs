@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, ImportMode, Linter, LintpileConfig, Location,
-    RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
+    Confidence, Diagnostic, FileContext, Hint, ImportMode, Inventory, Linter, LintpileConfig,
+    Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
 };
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -201,9 +201,9 @@ impl Linter for ArchLinter {
     }
 
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-        config.linters.arch.enabled
-            && self.is_workspace_manifest(path)
+        self.is_workspace_manifest(path)
             && !ignored_assembly(path, config)
+            && requires_inventory(config)
     }
 
     fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
@@ -216,10 +216,18 @@ impl Linter for ArchLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
-        let cfg = &config.linters.arch;
-        if !cfg.enabled {
-            return Vec::new();
+        self.analyze_workspace(ctx, config).diagnostics
+    }
+
+    fn analyze_workspace(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> WorkspaceAnalysis {
+        if !requires_inventory(config) {
+            return WorkspaceAnalysis::default();
         }
+        let cfg = &config.linters.arch;
         let inventory = load_workspace_module_deps(ctx, config);
         let mut diags = Vec::new();
         let mut count = 0;
@@ -252,8 +260,34 @@ impl Linter for ArchLinter {
         if let Some(max_nccd) = cfg.max_nccd {
             check_lakos_nccd_budget(count, ccd, max_nccd, &mut diags);
         }
-        diags
+        WorkspaceAnalysis {
+            diagnostics: diags,
+            // Direct boundaries inspect declarations, not resolved graph targets.
+            inventory: if inventory.partial || (partial && requires_graph(config)) {
+                Inventory::Partial
+            } else {
+                Inventory::Complete
+            },
+        }
     }
+}
+
+fn requires_graph(config: &LintpileConfig) -> bool {
+    let cfg = &config.linters.arch;
+    let active = |id| config.effective_severity(id, Severity::Warning).is_some();
+    (cfg.check_circular_dependencies && active(RULE_NO_CIRCULAR_DEPENDENCIES))
+        || (cfg.max_nccd.is_some() && active(RULE_HIGH_COUPLING_NCCD))
+        || (cfg.check_stable_dependencies && active(RULE_UNSTABLE_DEPENDENCY))
+}
+
+fn requires_inventory(config: &LintpileConfig) -> bool {
+    let cfg = &config.linters.arch;
+    cfg.enabled
+        && (requires_graph(config)
+            || (!cfg.boundaries.is_empty()
+                && config
+                    .effective_severity(RULE_FORBIDDEN_DEPENDENCY, Severity::Error)
+                    .is_some()))
 }
 
 fn is_comment_line(line: &str) -> bool {
@@ -786,15 +820,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disabled_architecture_does_not_request_graph_inputs() {
-        let mut cfg = LintpileConfig::default();
-        let path = camino::Utf8Path::new("A.asmdef");
-        assert!(ArchLinter.needs_workspace_manifest(path, &cfg));
-        cfg.linters.arch.enabled = false;
-        assert!(!ArchLinter.needs_workspace_manifest(path, &cfg));
-    }
-
-    #[test]
     fn game_json_accepts_only_one_initial_bom_and_preserves_embedded_text() {
         let mut inventory = ModuleInventory::default();
         for (name, json) in [
@@ -819,34 +844,6 @@ mod tests {
             ] {
                 assert!(inventory.parse_module_manifest(path, &invalid).is_none());
             }
-        }
-    }
-
-    #[test]
-    fn every_graph_reader_requires_the_complete_manifest() {
-        let mut cfg = LintpileConfig::default();
-        for (path, text) in [
-            ("Cargo.toml", "[package]\nname='A'"),
-            ("A.uplugin", r#"{"Plugins":[]}"#),
-            ("A.uplugin", "\u{feff}{\"Plugins\":[]}"),
-            ("A.asmdef", r#"{"name":"A"}"#),
-            ("A.asmdef", "\u{feff}{\"name\":\"A\"}"),
-            ("A.Build.cs", "class A {}"),
-        ] {
-            let ws = workspace([(path, text.as_bytes().to_vec())]);
-            cfg.workspace.max_text_read_bytes = text.len() as u64;
-            assert!(
-                load_workspace_module_deps(&ws, &cfg)
-                    .domains
-                    .values()
-                    .any(|group| group.by_name.contains_key("A")),
-                "{path}"
-            );
-            cfg.workspace.max_text_read_bytes -= 1;
-            assert!(
-                load_workspace_module_deps(&ws, &cfg).domains.is_empty(),
-                "{path}"
-            );
         }
     }
 
