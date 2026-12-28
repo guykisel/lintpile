@@ -15,7 +15,7 @@ use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
 use lintpile_core::{
-    Baseline, Diagnostic, FileContext, FileMetadata, Linter, LintpileConfig, PathFilter,
+    Baseline, Diagnostic, FileContext, FileInput, FileMetadata, Linter, LintpileConfig, PathFilter,
     RuleMetadata, SuppressionIndex, WorkspaceFileSummary,
 };
 use lintpile_telemetry::{FileTiming, RunMetrics, SourceCoverage};
@@ -57,6 +57,23 @@ enum SourceInput {
 }
 
 impl SourceInput {
+    /// A graph reader rejects links and NUL anywhere. File-only checks
+    /// operate on regular files and may use UTF-8 containing a late NUL.
+    fn missing(self, required: FileInput, graph: impl FnOnce() -> bool) -> bool {
+        match required {
+            FileInput::Metadata => false,
+            FileInput::Bytes | FileInput::Text => match self {
+                Self::Symlink => graph(),
+                Self::Bytes(TextState::OverLimit) => true,
+                Self::Bytes(TextState::Available) => false,
+                Self::Bytes(TextState::Binary | TextState::InvalidUtf8) => {
+                    required == FileInput::Text
+                }
+                Self::Bytes(TextState::Utf8WithNul) => required == FileInput::Text && graph(),
+            },
+        }
+    }
+
     fn record(self, coverage: &mut SourceCoverage) {
         match self {
             Self::Symlink => coverage.symlink += 1,
@@ -277,7 +294,7 @@ impl Engine {
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
         all_diagnostics.extend(staged_diagnostics);
-        let companions = self.run_workspace_checks(
+        let evidence = self.run_workspace_checks(
             root,
             ws_summaries,
             scoped.then(|| {
@@ -296,9 +313,7 @@ impl Engine {
             &mut all_diagnostics,
         )?;
 
-        for state in companions.into_values() {
-            state.record(&mut metrics.source_coverage);
-        }
+        evidence.record(&mut metrics.source_coverage);
 
         apply_baseline_and_sort(
             &mut all_diagnostics,
@@ -364,6 +379,8 @@ impl Engine {
         );
         let text_state = if skipped_large {
             ctx.is_binary = true;
+            ctx.text = None;
+            ctx.line_index = None;
             TextState::OverLimit
         } else if ctx.is_binary {
             TextState::Binary
@@ -373,7 +390,8 @@ impl Engine {
         };
         let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
-        let (kept, suppressed_count) = filter_diagnostics(raw_diags, config, suppressions.as_ref());
+        let (kept, suppressed_by_rule) =
+            filter_diagnostics(raw_diags, config, suppressions.as_ref());
 
         let has_applicable_fix = kept.iter().any(|d| d.fix.is_some());
         let summary = WorkspaceFileSummary {
@@ -392,14 +410,14 @@ impl Engine {
                 &summary,
                 text_state,
                 kept.clone(),
-                suppressed_count,
+                suppressed_by_rule.clone(),
             );
         }
 
         Ok(FileAnalysisOutput {
             summary,
             diagnostics: kept,
-            suppressed_count,
+            suppressed_by_rule,
             duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
             content_hash,
             has_applicable_fix,
@@ -426,14 +444,10 @@ impl Engine {
             } else {
                 SourceInput::Bytes(out.text_state)
             };
-            // File-only checks do not follow links and can consume UTF-8 with NUL.
-            let graph_only = matches!(
-                source,
-                SourceInput::Symlink | SourceInput::Bytes(TextState::Utf8WithNul)
-            );
             if self.linters.iter().any(|linter| {
-                linter.expects_source(path, config)
-                    && (!graph_only || linter.needs_workspace_manifest(path, config))
+                source.missing(linter.file_input(path, config), || {
+                    linter.needs_workspace_manifest(path, config)
+                })
             }) {
                 source.record(&mut coverage);
             }
@@ -517,13 +531,13 @@ fn lookup_cache_hit(
             &summary,
             cached.text_state,
             cached.diagnostics.clone(),
-            cached.suppressed_count,
+            cached.suppressed_by_rule.clone(),
         );
     }
     Some(FileAnalysisOutput {
         summary,
         diagnostics: cached.diagnostics.clone(),
-        suppressed_count: cached.suppressed_count,
+        suppressed_by_rule: cached.suppressed_by_rule.clone(),
         duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
         content_hash: content_hash.to_owned(),
         has_applicable_fix: cached.diagnostics.iter().any(|d| d.fix.is_some()),
@@ -551,9 +565,9 @@ fn filter_diagnostics(
     raw_diags: Vec<Diagnostic>,
     config: &LintpileConfig,
     suppressions: Option<&SuppressionIndex>,
-) -> (Vec<Diagnostic>, usize) {
+) -> (Vec<Diagnostic>, BTreeMap<String, usize>) {
     let mut kept = Vec::new();
-    let mut suppressed_count = 0usize;
+    let mut suppressed_by_rule = BTreeMap::new();
     for mut diag in raw_diags {
         let Some(effective_sev) = config.effective_severity(&diag.rule_id, diag.severity) else {
             continue;
@@ -561,12 +575,12 @@ fn filter_diagnostics(
         diag.severity = effective_sev;
         let line = diag.location.line_col.map(|lc| lc.line);
         if suppressions.is_some_and(|s| s.is_suppressed(&diag.rule_id, line)) {
-            suppressed_count += 1;
+            *suppressed_by_rule.entry(diag.rule_id).or_default() += 1;
             continue;
         }
         kept.push(diag);
     }
-    (kept, suppressed_count)
+    (kept, suppressed_by_rule)
 }
 
 type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata, String);
@@ -595,7 +609,9 @@ fn aggregate_file_outputs(
         } else {
             metrics.cache_misses += 1;
         }
-        metrics.diagnostics_suppressed += out.suppressed_count;
+        for (rule, count) in out.suppressed_by_rule {
+            metrics.record_suppressed(rule, count);
+        }
         file_timings.push(FileTiming {
             path: out.summary.rel_path.to_string(),
             duration_ms: out.duration_ms,
@@ -624,9 +640,7 @@ fn apply_baseline_and_sort(
     metrics: &mut RunMetrics,
 ) {
     if let Some(base) = baseline {
-        let before = all_diagnostics.len();
-        base.filter(all_diagnostics);
-        metrics.diagnostics_baselined = before - all_diagnostics.len();
+        base.filter_with(all_diagnostics, |d| metrics.record_baselined(&d.rule_id));
     }
     all_diagnostics.sort_by(|a, b| {
         a.location
@@ -663,7 +677,7 @@ fn finalize_metrics(
 struct FileAnalysisOutput {
     summary: WorkspaceFileSummary,
     diagnostics: Vec<Diagnostic>,
-    suppressed_count: usize,
+    suppressed_by_rule: BTreeMap<String, usize>,
     duration_ms: u64,
     content_hash: String,
     has_applicable_fix: bool,

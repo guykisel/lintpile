@@ -106,6 +106,9 @@ pub struct CachedFileEntry {
     pub size: usize,
     pub diagnostics: Vec<Diagnostic>,
     pub suppressed_count: usize,
+    // Additive v3 data: keep the aggregate for readers that only need totals.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub suppressed_by_rule: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,6 +195,15 @@ impl DiskCache {
         self.entries
             .get(&key)
             .filter(|entry| entry.content_hash == content_hash)
+            // An older aggregate-only hit cannot tell which grants were used.
+            .filter(|entry| {
+                entry
+                    .suppressed_by_rule
+                    .values()
+                    .copied()
+                    .try_fold(0usize, usize::checked_add)
+                    == Some(entry.suppressed_count)
+            })
     }
 
     pub fn insert(
@@ -201,7 +213,7 @@ impl DiskCache {
         summary: &WorkspaceFileSummary,
         text_state: TextState,
         diagnostics: Vec<Diagnostic>,
-        suppressed_count: usize,
+        suppressed_by_rule: BTreeMap<String, usize>,
     ) {
         let key = rel_path.as_str().replace('\\', "/");
         self.entries.insert(
@@ -211,7 +223,8 @@ impl DiskCache {
                 text_state,
                 size: summary.size,
                 diagnostics,
-                suppressed_count,
+                suppressed_count: suppressed_by_rule.values().sum(),
+                suppressed_by_rule,
             },
         );
     }

@@ -22,7 +22,8 @@ pub use fs::{
     collect_files_recursive, FileMetadata, MemoryReadOnlyFs, OsReadOnlyFs, PathFilter, ReadOnlyFs,
 };
 pub use rule::{
-    FileContext, Linter, RuleAudit, RuleMetadata, WorkspaceContext, WorkspaceFileSummary,
+    FileContext, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, WorkspaceAnalysis,
+    WorkspaceContext, WorkspaceFileSummary,
 };
 pub use suppression::SuppressionIndex;
 pub use version::{targets_satisfy, version_satisfies};
