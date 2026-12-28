@@ -228,10 +228,10 @@ mod tests {
     #[test]
     fn settings_inside_descriptions_and_comments_are_not_features() {
         let text = r#"[ application ] ; editor settings "
-config/description="A \"quoted\" name; not a comment
+config/description="A 12\" screen; not a comment
 [addons]
 config/features=PackedStringArray(\"3.5\")
-more text"
+[audio]"
 config/features = PackedStringArray( "4.3", "Mobile") ; build target
 "#;
         assert_eq!(godot_version(text).as_deref(), Some("4.3"));
