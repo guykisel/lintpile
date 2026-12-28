@@ -3,6 +3,16 @@ function run(fn: () => void) {
     fn();
   // ruleid: smells/ts-empty-catch
   } catch (err) {}
+  // ruleid: smells/ts-empty-catch
+  try { fn(); } catch (err) { ; }
+  // ruleid: smells/ts-empty-catch
+  try { fn(); } catch (err) {
+    ; ;
+  }
+  // ok: smells/ts-empty-catch
+  try { fn(); } catch (err) { ; throw err; }
+  // ok: smells/ts-empty-catch
+  try { fn(); } catch (err) { /* Optional cleanup. */ ; }
 
   try {
     fn();
