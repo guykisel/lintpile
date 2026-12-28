@@ -34,6 +34,15 @@ Use `lintpile.requires` to limit a rule to a target, for example `requires: { un
 
 Write one to three decimal components with an optional `v` prefix. Missing components count as zero. A `-prerelease` or `+build` suffix may contain dot-separated names made of ASCII letters, digits and hyphens. Comparisons ignore these suffixes. Empty or malformed clauses fail rule loading even if the project has no matching target.
 
+## Defold scripts
+
+Declare `defold` in `[targets]` (for example, `defold = "1"`) to run Lua rules on
+`.script`, `.gui_script` and `.render_script` files. This uses the existing Lua
+grammar, not a Defold runtime. File filters see the original path: a rule
+limited to `**/*.lua` still excludes these files. Without that target, a
+`.script` suffix alone does not select Lua. See the [GUI fixture](../crates/lintpile-smells/src/patterns/tests/menu.gui_script)
+for a test-local declaration.
+
 ## Loading extra rules
 
 Use the default CLI or `lintpile-smells`. For a one-off check or a preview of the active rules, run:
