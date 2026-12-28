@@ -55,15 +55,13 @@ pub(super) struct ScriptCall<'tree> {
 
 // Both comments and Python line continuations are named grammar extras.
 // Skip trivia, never a real operand (even when it isn't a literal).
-fn first_operand<'tree>(
-    node: &Node<'tree, StrDoc<SupportLang>>,
-) -> Option<Node<'tree, StrDoc<SupportLang>>> {
-    node.children().find(|n| n.is_named() && !n.is_extra())
+fn is_operand(node: &Node<'_, StrDoc<SupportLang>>) -> bool {
+    node.is_named() && !node.is_extra()
 }
 
 fn ungroup(mut node: Node<'_, StrDoc<SupportLang>>) -> Node<'_, StrDoc<SupportLang>> {
     while node.kind() == "parenthesized_expression" {
-        let Some(inner) = first_operand(&node) else {
+        let Some(inner) = node.children().find(is_operand) else {
             break;
         };
         node = inner;
@@ -117,7 +115,7 @@ impl<'tree> ScriptCall<'tree> {
         if args.kind() == "generator_expression" {
             return FirstArgument::Other;
         }
-        let Some(arg) = first_operand(&args) else {
+        let Some(arg) = args.children().find(is_operand) else {
             return FirstArgument::Absent;
         };
         // Strip only grouping around the selected argument, not a tuple,
