@@ -1,0 +1,31 @@
+[package]
+name = "lintpile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["files", "yaml", "arch", "unreal"]
+files = ["dep:lintpile-files"]
+yaml = ["dep:lintpile-smells"]
+arch = ["dep:lintpile-arch"]
+unreal = ["dep:lintpile-unreal"]
+
+[dependencies]
+anyhow.workspace = true
+camino.workspace = true
+lintpile-runner.workspace = true
+lintpile-vcs.workspace = true
+lintpile-telemetry.workspace = true
+lintpile-arch = { workspace = true, optional = true }
+lintpile-core.workspace = true
+lintpile-files = { workspace = true, optional = true }
+lintpile-unreal = { workspace = true, optional = true }
+lintpile-smells = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
