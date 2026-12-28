@@ -7,28 +7,39 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from fixture_report import matches, read_suite
+
 
 def fires(cli, root, fixture, rule, line, assertion):
     """Accept only the exact one-assertion contract, never an arbitrary exit 1."""
     run = subprocess.run(
-        [cli, "test-rules", "fixtures"],
+        [cli, "test-rules", "fixtures", "--format", "json"],
         cwd=root,
         capture_output=True,
         timeout=10,
         text=True,
         encoding="utf-8",
     )
-    summary = (
-        "Rule tests: 1 fixture(s), 1 assertion(s), 0 transformation(s), "
-        f"0 unchanged check(s), {run.returncode} failure(s).\n"
-    )
-    if run.stdout == summary:
-        if run.returncode == 0 and not run.stderr:
-            return assertion == "ruleid"
-        failure = f"FAIL {fixture}:{line}: expected `{assertion}: {rule}` on line {line}, but "
-        failure += f"rule `{rule}` fired\n" if assertion == "ok" else "found []\n"
-        if run.returncode == 1 and run.stderr == failure:
-            return assertion == "ok"
+    report = read_suite(run)
+    failures = report["failures"]
+    if (
+        report["files_tested"] == report["assertions_checked"] == 1
+        and report["fixed_files_checked"] == report["unchanged_files_checked"] == 0
+    ):
+        (case,) = report["fixtures"]
+        if case["fixture"] != fixture or case["expected"][assertion] != {str(line): [rule]}:
+            raise ValueError("Unexpected test-rules assertion identity")
+        hit = rule in case["observed"]["lines"].get(str(line), {})
+        expected = assertion == "ruleid"
+        if hit == expected and not failures:
+            return hit
+        mismatch = (
+            {"kind": "missing-hit", "rule_id": rule, "found": []}
+            if expected
+            else {"kind": "unexpected-hit", "rule_id": rule}
+        )
+        if hit != expected and len(failures) == 1 and matches(failures[0], fixture, line, mismatch):
+            return hit
     raise ValueError(
         "Unexpected test-rules output; check registration, other findings and CLI version"
     )
