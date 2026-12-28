@@ -39,6 +39,86 @@ fn check_staged_reads_index_including_snippets() {
 }
 
 #[test]
+fn git_fixtures_ignore_parent_repository_and_user_templates() {
+    let outer = project();
+    let root = outer.path();
+    let git = init_git(root);
+    git(&["add", "lintpile.toml"]);
+    fs::write(root.join("lintpile.toml"), "# not staged\n").unwrap();
+    let index = root.join(".git/index");
+    let config = root.join(".git/config");
+    let before = (fs::read(&index).unwrap(), fs::read(&config).unwrap());
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let discovery = super::fixture_command(&scratch, "git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .unwrap();
+    assert!(!discovery.status.success(), "{discovery:?}");
+
+    // Exercise the real staged test in a child so the alternate home cannot
+    // affect other tests in this process. No hook or executable template.
+    let home = root.join("home");
+    let info = home.join("template/info");
+    fs::create_dir_all(&info).unwrap();
+    fs::write(info.join("exclude"), "lintpile.toml\n").unwrap();
+    fs::write(
+        home.join(".gitconfig"),
+        "[init]\n templateDir = ~/template\n",
+    )
+    .unwrap();
+    let alternate_home = |mut child: std::process::Command| {
+        child
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        child
+    };
+    // Positive control: ordinary Git in this home really does copy the marker.
+    let control = root.join("control");
+    fs::create_dir(&control).unwrap();
+    let init = alternate_home(super::tool_command(&control, "git"))
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    assert_eq!(
+        fs::read(control.join(".git/info/exclude")).unwrap(),
+        b"lintpile.toml\n"
+    );
+    let result = alternate_home(super::tool_command(
+        &scratch,
+        std::env::current_exe().unwrap(),
+    ))
+    .env("TEMP", &scratch)
+    .env("TMP", &scratch)
+    .env("TMPDIR", &scratch)
+    .env("GIT_DIR", root.join(".git"))
+    .env("GIT_WORK_TREE", root)
+    .env("GIT_INDEX_FILE", &index)
+    .args([
+        "--exact",
+        "staged::check_staged_reads_index_including_snippets",
+    ])
+    .output()
+    .unwrap();
+    assert_eq!(
+        before,
+        (fs::read(index).unwrap(), fs::read(config).unwrap())
+    );
+    assert_eq!(
+        fs::read(root.join("lintpile.toml")).unwrap(),
+        b"# not staged\n"
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn staged_batch_keeps_repeated_blobs_at_distinct_paths_after_binary_and_empty_files() {
     let dir = project();
     let root = dir.path();
@@ -244,24 +324,34 @@ fn commit_fixture(git: &impl Fn(&[&str])) {
 #[cfg(feature = "arch")]
 #[test]
 fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
+    assert_eq!(
+        unity_cycle_with_preamble(""),
+        unity_cycle_with_preamble("\u{feff}")
+    );
+}
+
+#[cfg(feature = "arch")]
+fn unity_cycle_with_preamble(preamble: &str) -> Value {
     let dir = project();
     let root = dir.path();
     let git = init_git(root);
     let output = "Assets/Generated/Output.asmdef";
     let more = "Assets/Generated/More.asmdef";
     let editable = "Assets/Runtime/Editable.asmdef";
-    fs::create_dir_all(root.join("Assets/Generated")).unwrap();
-    fs::create_dir_all(root.join("Assets/Runtime")).unwrap();
+    fs::create_dir_all(root.join("Assets/Generated")).expect("create generated directory");
+    fs::create_dir_all(root.join("Assets/Runtime")).expect("create runtime directory");
     fs::write(
         root.join("lintpile.toml"),
         "[workspace]\nvcs='git'\n[targets]\nunity='6000.7.1'\n",
     )
-    .unwrap();
+    .expect("write Unity config");
     let write = |path: &str, name: &str, references: &[&str]| {
         let manifest = serde_json::json!({"name": name, "references": references});
         // A file-level warning distinguishes selected output from graph context.
         let padding = if path == output { "  " } else { "" };
-        fs::write(root.join(path), format!("{manifest}{padding}\n")).unwrap();
+        let prefix = if path == more { preamble } else { "" };
+        fs::write(root.join(path), format!("{prefix}{manifest}{padding}\n"))
+            .expect("write assembly");
     };
     write(output, "A", &[]);
     write(more, "B", &["C"]);
@@ -272,11 +362,14 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
     let check = |scope: &[&str], exit| {
         let mut args = vec!["check", "--no-cache", "--format", "json"];
         args.extend_from_slice(scope);
-        let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
+        let report: Value = serde_json::from_str(&run(root, &args, exit)).expect("check JSON");
         if !scope.is_empty() {
             assert_eq!(report["metrics"]["files_scanned"], 1, "{scope:?}");
         }
-        report["diagnostics"].as_array().unwrap().clone()
+        report["diagnostics"]
+            .as_array()
+            .expect("diagnostics array")
+            .clone()
     };
     assert_eq!(check(&[editable], 0), Vec::<Value>::new());
     write(output, "A", &["B"]);
@@ -284,26 +377,51 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
 
     let cycle = |scope: &[&str]| {
         let mut hits = check(scope, 1);
+        if scope.is_empty() && !preamble.is_empty() {
+            let bom = hits
+                .iter()
+                .position(|d| d["rule_id"] == "files/no-bom")
+                .expect("BOM warning on unchanged assembly");
+            assert_eq!(
+                hits.remove(bom)["location"]["path"]
+                    .as_str()
+                    .expect("BOM path")
+                    .replace('\\', "/"),
+                more
+            );
+        }
         if scope != [editable] {
             let warning = hits
                 .iter()
                 .position(|d| d["rule_id"] == "files/no-trailing-whitespace")
                 .expect("selected generated output");
             let location = &hits.remove(warning)["location"]["path"];
-            assert_eq!(location.as_str().unwrap().replace('\\', "/"), output);
+            assert_eq!(
+                location
+                    .as_str()
+                    .expect("whitespace path")
+                    .replace('\\', "/"),
+                output
+            );
         }
         assert_eq!(hits.len(), 1, "{scope:?}");
-        let mut hit = hits.pop().unwrap();
+        let mut hit = hits.pop().expect("one cycle");
         assert_eq!(hit["rule_id"], "arch/no-circular-dependencies");
-        assert_eq!(hit["related"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            hit["related"].as_array().expect("related locations").len(),
+            2
+        );
         // The selected editable member can be the *last* related location.
         for (pointer, expected) in [
             ("/location/path", output),
             ("/related/0/location/path", more),
             ("/related/1/location/path", editable),
         ] {
-            let path = hit.pointer_mut(pointer).unwrap();
-            assert_eq!(path.as_str().unwrap().replace('\\', "/"), expected);
+            let path = hit.pointer_mut(pointer).expect("cycle location");
+            assert_eq!(
+                path.as_str().expect("assembly path").replace('\\', "/"),
+                expected
+            );
             *path = expected.into();
         }
         hit
@@ -317,6 +435,7 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
     write(editable, "C", &[]);
     assert_eq!(check(&[editable], 0), Vec::<Value>::new());
     assert_eq!(cycle(&["--staged"]), full);
+    full
 }
 
 #[test]

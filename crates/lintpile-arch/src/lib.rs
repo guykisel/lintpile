@@ -717,7 +717,10 @@ impl ModuleInventory {
                 locations.keys().cloned().collect(),
             )
         } else if fname.ends_with(".asmdef") {
-            let parsed = serde_json::from_str::<UnityAsmdef>(text).ok()?;
+            // Unity skips one UTF-8 signature. Keep the raw bytes for size
+            // limits and file-level diagnostics.
+            let json = text.strip_prefix('\u{feff}').unwrap_or(text);
+            let parsed = serde_json::from_str::<UnityAsmdef>(json).ok()?;
             (
                 Domain::Assembly,
                 parsed.name,
@@ -789,12 +792,31 @@ mod tests {
     }
 
     #[test]
+    fn unity_accepts_only_one_initial_bom_and_preserves_embedded_text() {
+        let mut inventory = ModuleInventory::default();
+        let path = camino::Utf8Path::new("Game.asmdef");
+        let json = "{\"name\":\"Game\",\"references\":[\"Editor\u{feff}Tools\"]}";
+        let (_, _, info) = inventory
+            .parse_module_manifest(path, &format!("\u{feff}{json}"))
+            .unwrap();
+        assert!(info.deps.contains("Editor\u{feff}Tools"));
+        for invalid in [
+            format!("\u{feff}\u{feff}{json}"),
+            format!(" \u{feff}{json}"),
+            "\u{feff}{".into(),
+        ] {
+            assert!(inventory.parse_module_manifest(path, &invalid).is_none());
+        }
+    }
+
+    #[test]
     fn every_graph_reader_requires_the_complete_manifest() {
         let mut cfg = LintpileConfig::default();
         for (path, text) in [
             ("Cargo.toml", "[package]\nname='A'"),
             ("A.uplugin", r#"{"Plugins":[]}"#),
             ("A.asmdef", r#"{"name":"A"}"#),
+            ("A.asmdef", "\u{feff}{\"name\":\"A\"}"),
             ("A.Build.cs", "class A {}"),
         ] {
             let ws = workspace([(path, text.as_bytes().to_vec())]);

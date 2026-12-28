@@ -1,0 +1,92 @@
+id: project/git-fixture-env
+language: Rust
+severity: hint
+message: Git init in this temporary directory can still inherit a hook's checkout and index.
+files:
+  - '**/tests/**/*.rs'
+rule:
+  kind: call_expression
+  any:
+    - matches: local-init
+    - matches: direct-init
+utils:
+  local-init:
+    any:
+      - pattern: $RUN(&["init"])
+      - pattern: $RUN(&["init", "-q"])
+      - pattern: $RUN(&["init", "--quiet"])
+    inside:
+      kind: expression_statement
+      matches: after-runner
+  after-runner:
+    follows:
+      stopBy:
+        matches: code
+      matches: fixture-runner
+  code:
+    not:
+      any:
+        - kind: line_comment
+        - kind: block_comment
+  direct-init:
+    any:
+      - pattern: Command::new("git").current_dir($ROOT).arg("init").status()
+      - pattern: Command::new("git").current_dir($ROOT).arg("init").output()
+    inside:
+      stopBy:
+        matches: scope
+      matches: direct-statement
+  scope:
+    any:
+      - kind: block
+      - kind: closure_expression
+  direct-statement:
+    any:
+      - kind: expression_statement
+      - kind: let_declaration
+    matches: after-root
+  fixture-runner:
+    pattern: |
+      let $RUN = |$ARGS: &[&str]| {
+          let $OUT = Command::new("git").current_dir($ROOT).args($ARGS).output().unwrap();
+          $$REST
+      };
+    matches: after-root
+  after-root:
+    follows:
+      stopBy:
+        matches: code
+      matches: temporary-root
+  temporary-root:
+    any:
+      - pattern: let $ROOT = $TEMP.path().to_str().unwrap();
+      - pattern: let $ROOT = $TEMP.path();
+    follows:
+      stopBy:
+        matches: code
+      matches: fresh-directory
+  fresh-directory:
+    any:
+      - pattern: let $TEMP = tempfile::tempdir()?;
+      - pattern: let $TEMP = tempfile::tempdir().unwrap();
+    # An earlier return may be a test re-executing itself in a clean child.
+    not:
+      follows:
+        stopBy: end
+        matches: possible-relaunch
+  possible-relaunch:
+    has:
+      stopBy: end
+      pattern: std::env::current_exe()
+    matches: early-return
+  early-return:
+    has:
+      stopBy: end
+      kind: return_expression
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [current_dir]
+  tags: [rust, git, tests]
+  hint:
+    message: Use an isolated fixture helper that removes inherited Git variables before spawning Git. Keep intentional reads of the caller's staged index separate.
