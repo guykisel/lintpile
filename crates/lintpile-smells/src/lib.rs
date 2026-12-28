@@ -15,6 +15,7 @@ pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
 mod placeholder;
+mod python_bindings;
 mod python_debugger;
 pub mod structural;
 mod utilities;
@@ -316,7 +317,7 @@ impl SmellsLinter {
         let mut by_id: BTreeMap<String, CompiledYamlRule> = BTreeMap::new();
 
         if config.use_builtins {
-            inputs.update(b"python-debugger-call:v1");
+            inputs.update(b"python-debugger-call:v2");
             for (name, content) in patterns::RULE_FILES
                 .iter()
                 .chain(lintpile_unreal_patterns::RULE_FILES)

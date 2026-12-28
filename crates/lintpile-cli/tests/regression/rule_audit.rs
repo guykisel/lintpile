@@ -14,6 +14,28 @@ fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn native_debugger_uses_the_enclosing_binding_only_in_the_first_iterable() {
+    // These depend on the native builtins, unlike the standalone YAML fixtures.
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(
+        root.join("tests/build.py"),
+        r"from pdb import set_trace as stop
+# ok: smells/python-debugger-call
+[[stop() for stop in (stop(),)] for stop in (int,)]
+# lintpile-exact: smells/python-debugger-call 22..28
+[[stop() for stop in (stop(),)] for other in (int,)]
+# ruleid: smells/python-debugger-call
+# lintpile-exact: smells/python-debugger-call 0..6
+stop()
+",
+    )
+    .unwrap();
+    run(root, &["test-rules", "tests"], 0);
+}
+
+#[test]
 fn studio_walkthrough_checks_registration_fixtures_and_enforcement() {
     const ID: &str = "studio/explicit-cook-target";
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

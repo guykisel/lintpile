@@ -565,3 +565,64 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
         assert_eq!(dynamic[0]["rule_id"], "identifiers/unknown");
     }
 }
+
+#[test]
+fn state_reads_show_python_bindings_without_assuming_which_store_was_passed() {
+    let config = r#"[linters.state_keys.game]
+sources = ["input.py"]
+writers = ["controls.add"]
+readers = ["controls.press"]
+"#;
+    let source = "# café\r\ncontrols.add('jump_heavy')
+controls.press('jump_haevy')
+def preview(controlſ: Store):
+    def inner():
+        (controls).press('jump_haevy')
+    inner()
+[controls.press('jump_haevy') for controls in stores]
+def changed(controls):
+    controls = other
+    controls.press('jump_haevy')
+";
+    let dir = project_with(&[("lintpile.toml", config), ("input.py", source)]);
+    let root = dir.path();
+    let path = root.join("input.py");
+    let span = |value: &str| {
+        let start = source.find(value).unwrap();
+        serde_json::json!({"start":start,"end":start+value.len()})
+    };
+    let expected = hits(root, &["--no-cache"]);
+    assert_eq!(expected.len(), 4);
+    for (hit, (offset, _)) in expected.iter().zip(source.match_indices("jump_haevy")) {
+        assert_eq!(hit["location"]["span"]["start"], offset);
+        assert_eq!(hit["related"][0]["location"]["span"], span("jump_heavy"));
+        assert_eq!(hit["confidence"], "medium");
+        assert!(hit["fix"].is_null());
+    }
+    assert_eq!(expected[0]["related"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        expected[1]["related"][1]["location"]["span"],
+        span("controlſ")
+    );
+    let start = source.find("controls in stores").unwrap();
+    assert_eq!(
+        expected[2]["related"][1]["location"]["span"],
+        serde_json::json!({"start":start,"end":start+8})
+    );
+    assert_eq!(expected[3]["related"].as_array().unwrap().len(), 1);
+
+    // The same parameter can receive an unrelated store or the actual one.
+    // The declaration stays the same. Calls are still selected by spelling.
+    for argument in ["other", "controls"] {
+        fs::write(&path, format!("{source}preview({argument})\n")).unwrap();
+        assert_eq!(hits(root, &[]), expected);
+    }
+    for key in ["'jump_haevy'", "dynamic"] {
+        fs::write(
+            &path,
+            format!("{source}def supply(controls):\n    controls.add({key})\n"),
+        )
+        .unwrap();
+        assert_eq!(hits(root, &[]), Vec::<Value>::new());
+    }
+}
