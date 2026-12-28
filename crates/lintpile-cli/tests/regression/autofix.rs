@@ -2,7 +2,7 @@ use std::fs;
 
 use serde_json::Value;
 
-use super::{project, rule, run};
+use super::{project, rule, run, run_json};
 
 fn namesakes() -> tempfile::TempDir {
     let dir = project();
@@ -23,7 +23,7 @@ fn explicit_targets_check_from_invocation_directory() {
     let check = |cwd: &std::path::Path, args: &[&str]| {
         let mut command = vec!["check", "--format", "json", "--no-cache"];
         command.extend_from_slice(args);
-        let report: Value = serde_json::from_str(&run(cwd, &command, 1)).unwrap();
+        let report = run_json(cwd, &command, 1);
         report["diagnostics"]
             .as_array()
             .unwrap()
@@ -107,7 +107,7 @@ fn read_only_refusal_keeps_earlier_writes_and_stops_before_later_files() {
         assert_eq!(fs::read(path).unwrap(), original);
     }
     let args = ["fix", "--format", "agent"];
-    let report: Value = serde_json::from_str(&run(root, &args, 2)).unwrap();
+    let report = run_json(root, &args, 2);
     fs::set_permissions(&files[1], permissions).unwrap();
     for name in ["a.py", "b.py", "c.py"] {
         assert!(preview.contains(&format!("+++ b/{name}\n")), "{preview}");
@@ -123,7 +123,7 @@ fn read_only_refusal_keeps_earlier_writes_and_stops_before_later_files() {
     assert_eq!(fs::read(&files[1]).unwrap(), original);
     assert_eq!(fs::read(&files[2]).unwrap(), original);
 
-    let resumed: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+    let resumed = run_json(root, &args, 0);
     assert_eq!(resumed["summary"]["files"], 2);
     assert_eq!(run(root, &["fix", "--diff"], 0), "");
     for path in &files {
@@ -138,8 +138,7 @@ fn exact_bytes_require_opt_in_even_for_source_extensions() {
     let path = root.join("embedded.rs");
     let input = "\u{feff}// é\r\nfn demo() {}";
     fs::write(&path, input).unwrap();
-    let report: Value =
-        serde_json::from_str(&run(root, &["fix", "--format", "agent", "embedded.rs"], 0)).unwrap();
+    let report = run_json(root, &["fix", "--format", "agent", "embedded.rs"], 0);
     assert_eq!(report["summary"]["edits"], 0);
     assert_eq!(
         report["notices"][0]["rule_ids"],
@@ -271,12 +270,11 @@ fn diff_previews_only_the_final_validated_bytes() {
         diff,
         run(root, &["fix", "--dry-run", "--diff", "main.py"], 0)
     );
-    let report: Value = serde_json::from_str(&run(
+    let report = run_json(
         root,
         &["fix", "--dry-run", "--format", "agent", "main.py"],
         0,
-    ))
-    .unwrap();
+    );
     assert_eq!(report["schema_version"], "lintpile.fix.v1");
     assert_eq!(report["dry_run"], true);
     assert_eq!(report["files"][0]["diff"], diff);
@@ -284,8 +282,7 @@ fn diff_previews_only_the_final_validated_bytes() {
     assert_eq!(report["notices"][0]["action"], "deferred");
     assert_eq!(report["notices"][0]["reason"], "overlapping_edits");
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    let applied: Value =
-        serde_json::from_str(&run(root, &["fix", "--format", "agent", "main.py"], 0)).unwrap();
+    let applied = run_json(root, &["fix", "--format", "agent", "main.py"], 0);
     assert_eq!(applied["summary"], report["summary"]);
     assert_eq!(applied["dry_run"], false);
     assert_eq!(fs::read_to_string(&path).unwrap(), "done(1)\n");
@@ -304,17 +301,11 @@ fn unsafe_preview_needs_explicit_opt_in() {
     .unwrap();
     let path = root.join("main.py");
     fs::write(&path, "report(1)\n").unwrap();
-    let report: Value = serde_json::from_str(&run(
-        root,
-        &["fix", "--format", "agent", "--diff", "main.py"],
-        0,
-    ))
-    .unwrap();
+    let report = run_json(root, &["fix", "--format", "agent", "--diff", "main.py"], 0);
     assert_eq!(report["notices"][0]["action"], "skipped");
     assert_eq!(report["notices"][0]["reason"], "unsafe_fix");
     assert_eq!(report["notices"][0]["rule_ids"][0], "test/risky");
-    let sarif: Value =
-        serde_json::from_str(&run(root, &["check", "--format", "sarif", "main.py"], 1)).unwrap();
+    let sarif = run_json(root, &["check", "--format", "sarif", "main.py"], 1);
     let result = &sarif["runs"][0]["results"][0];
     assert_eq!(result["ruleId"], "test/risky");
     assert!(result.get("fixes").is_none(), "{result}");
@@ -344,16 +335,14 @@ fn satisfied_normalization_does_not_block_a_competing_fix() {
         )
         .unwrap();
         fs::write(&src, input).unwrap();
-        let check: Value =
-            serde_json::from_str(&run(root, &["check", "--format", "agent", "main.py"], 1))
-                .unwrap();
+        let check = run_json(root, &["check", "--format", "agent", "main.py"], 1);
         assert_eq!(check["findings"].as_array().unwrap().len(), 2);
         assert_eq!(fs::read(&src).unwrap(), input.as_bytes());
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         assert_eq!(fs::read(&src).unwrap(), b"other(1)\n");
         assert_eq!(report["files"][0]["passes"], passes);
         assert_eq!(report["notices"].as_array().unwrap().len(), passes - 1);
-        let again: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let again = run_json(root, &args, 0);
         assert_eq!(again["summary"]["edits"], 0);
         assert_eq!(again["files"], serde_json::json!([]));
         assert_eq!(fs::read(&src).unwrap(), b"other(1)\n");
@@ -381,7 +370,7 @@ fn oscillation_and_syntax_errors_never_reach_disk() {
         ),
     ] {
         fs::write(&path, yaml).unwrap();
-        let report: Value = serde_json::from_str(&run(
+        let report = run_json(
             root,
             &[
                 "fix",
@@ -393,8 +382,7 @@ fn oscillation_and_syntax_errors_never_reach_disk() {
                 "other.py",
             ],
             2,
-        ))
-        .unwrap();
+        );
         assert_eq!(report["notices"][0]["action"], "refused");
         assert_eq!(report["notices"][0]["reason"], reason);
         if reason == "oscillation" {
@@ -434,8 +422,7 @@ fn oscillation_trace_excludes_setup_and_skipped_rules() {
     fs::write(root.join("rules/test.yaml"), yaml).unwrap();
     let src = root.join("main.py");
     fs::write(&src, "start(42)\n").unwrap();
-    let report: Value =
-        serde_json::from_str(&run(root, &["fix", "--format", "agent", "main.py"], 2)).unwrap();
+    let report = run_json(root, &["fix", "--format", "agent", "main.py"], 2);
     let notices = report["notices"].as_array().unwrap();
     assert_eq!(notices[0]["action"], "skipped");
     let refusal = notices.last().unwrap();
@@ -460,12 +447,11 @@ fn dry_run_skips_telemetry_and_reports_staged_errors() {
     let diff = run(root, &["fix", "--diff", "--unsafe-fixes", "sample.py"], 0);
     assert!(diff.contains("\\ No newline at end of file\n+x = 1"));
     assert!(!root.join("metrics.jsonl").exists());
-    let error: Value = serde_json::from_str(&run(
+    let error = run_json(
         root,
         &["fix", "--format", "agent", "--dry-run", "--staged"],
         2,
-    ))
-    .unwrap();
+    );
     assert!(error["error"]
         .as_str()
         .unwrap()
@@ -503,7 +489,7 @@ lintpile:
         "}\n",
     );
     fs::write(&path, input).unwrap();
-    let report: Value = serde_json::from_str(&run(
+    let report = run_json(
         root,
         &[
             "--rule",
@@ -514,8 +500,7 @@ lintpile:
             "demo.rs",
         ],
         0,
-    ))
-    .unwrap();
+    );
     assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
     let fixes: Vec<_> = report["diagnostics"]
         .as_array()
@@ -615,7 +600,7 @@ lintpile:
     for (first, second, safe) in [("/*cue*/", "       ", 1), ("       ", "/*cue*/", 0)] {
         let input = format!("// 🎮\nconst frame = {first}1 + 0;\nconst track = {second}1 + 0;\n");
         fs::write(&path, &input).unwrap();
-        let report: Value = serde_json::from_str(&run(
+        let report = run_json(
             root,
             &[
                 "--rule",
@@ -626,8 +611,7 @@ lintpile:
                 "bake.js",
             ],
             1,
-        ))
-        .unwrap();
+        );
         let results = report["runs"][0]["results"].as_array().unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(
@@ -666,5 +650,112 @@ lintpile:
             run(root, &["--rule", "fold.yaml", "fix", "bake.js"], 0);
             assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
         }
+    }
+}
+
+fn assert_selected_alias(directory: &str, file: &str) {
+    let dir = namesakes();
+    let root = dir.path();
+    let path = root.join("sub/example.py");
+    let original = fs::read(&path).expect("read original");
+    let config = |filter: &str| {
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\nvcs='none'\n{filter}\n[policy]\nfail_on_categories=[]\n"),
+        )
+        .expect("configure workspace filter");
+    };
+    let check = |paths: &[&str], code| {
+        let mut args = vec!["check", "--no-cache", "--format", "json"];
+        args.extend(paths);
+        let report = run_json(root, &args, code);
+        assert_eq!(report["metrics"]["files_scanned"], code);
+        report["diagnostics"].clone()
+    };
+    config("include=['sub/**']");
+    let direct = check(&["sub/example.py"], 1);
+    assert_eq!(check(&[file], 1), direct);
+    assert_eq!(check(&[directory], 1), direct);
+    assert_eq!(check(&[file, "sub/example.py", directory], 1), direct);
+    config("exclude=['sub/**']");
+    for alias in [directory, file] {
+        check(&[alias], 0);
+        run(root, &["fix", alias], 0);
+        assert_eq!(fs::read(&path).expect("read excluded file"), original);
+    }
+    config("");
+    run(root, &["fix", "--diff", file], 0);
+    assert_eq!(fs::read(&path).expect("read previewed file"), original);
+    for _ in 0..2 {
+        run(root, &["fix", file], 0);
+        assert_eq!(
+            fs::read(&path).expect("read edited file"),
+            "# Café\ngame = 1\n".as_bytes()
+        );
+        let entry = fs::read_dir(root.join("sub"))
+            .expect("list selected directory")
+            .next()
+            .expect("find selected entry")
+            .expect("read entry");
+        assert_eq!(entry.file_name(), "example.py");
+    }
+}
+
+#[test]
+fn explicit_parent_aliases_share_selection_and_edits() {
+    assert_selected_alias("rules/../sub", "rules/../sub/example.py");
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_windows_aliases_preserve_stored_names() {
+    if namesakes().path().join("SUB/EXAMPLE.py").exists() {
+        assert_selected_alias("SUB", "SUB/EXAMPLE.py");
+    }
+}
+
+#[test]
+fn explicit_paths_never_collapse_a_directory_link_before_parent() {
+    let dir = namesakes();
+    let root = dir.path();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("sub"), root.join("link")).unwrap();
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd")
+        .current_dir(root)
+        .args(["/d", "/c", "mklink", "/J", "link", "sub"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    #[cfg(windows)]
+    {
+        run(root, &["fix", "link"], 0);
+        assert_eq!(
+            fs::read(root.join("sub/example.py")).unwrap(),
+            "# Café\ngame = 1 + 0\n".as_bytes()
+        );
+    }
+    run(root, &["fix", "link/../example.py"], 2);
+    assert_eq!(
+        fs::read(root.join("example.py")).unwrap(),
+        b"base = 1 + 0\n"
+    );
+}
+
+#[test]
+fn explicit_paths_require_real_directories_before_parent_steps() {
+    let dir = namesakes();
+    let root = dir.path();
+    for path in [
+        "missing/../example.py",
+        "example.py/../example.py",
+        "example.py/",
+    ] {
+        run(root, &["fix", path], 2);
+        assert_eq!(
+            fs::read(root.join("example.py")).unwrap(),
+            b"base = 1 + 0\n"
+        );
     }
 }

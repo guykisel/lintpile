@@ -151,6 +151,21 @@ pub struct LintersConfig {
     pub unreal: UnrealLinterConfig,
 }
 
+impl LintersConfig {
+    /// Stock factories call this when the YAML pack is disabled or compiled out.
+    pub fn validate_without_yaml(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.identifiers.is_empty(),
+            "linters.identifiers requires a build with the YAML linter enabled"
+        );
+        anyhow::ensure!(
+            self.state_keys.is_empty(),
+            "linters.state_keys requires a build with the YAML linter enabled"
+        );
+        Ok(())
+    }
+}
+
 /// Each namespace promises a complete catalog, including any external IDs.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -2,6 +2,12 @@
 
 The [provider](../crates/lintpile-vcs/src/lib.rs) selects inputs. The [engine](../crates/lintpile-engine/src/lib.rs) controls caching and workspace context. A list of affected paths alone cannot establish the contents of a snapshot.
 
+## Explicit working paths
+
+`check` and `fix` resolve file and directory arguments from the invocation directory. [Working targets](../crates/lintpile-core/src/fs.rs) use the stored name of an ordinary project entry before applying workspace filters, selecting checks or replacing files. On a case-insensitive Windows checkout, `Assets/TOOL.py` selects the existing `Assets/tool.py` without renaming it. Selecting the same directory through `Source/../Assets` does not schedule another walk. Distinct case-sensitive names stay distinct.
+
+Use real directories in explicit paths. Lintpile refuses intermediate directory links (including Windows junctions) rather than guessing what `link/..` means. A final symbolic link stays a link, not an edit request for its target. These checks do not protect against concurrent directory replacement. Staged Git paths come from the proposed tree, not a lookup in the checkout.
+
 ## Git
 
 For `check --staged`, Lintpile pins HEAD, inventories its tree and applies the cached raw diff with full object IDs. Local [replacement refs](https://git-scm.com/docs/git-replace) cannot substitute a different base tree, policy or blob for the stored objects. An unborn branch starts empty. A move is a deletion plus an addition, preserving both spellings. Deleted manifests can invalidate unchanged callers. Each enabled graph expands independently from selected changes, including deletions. An unchanged companion shared by two graphs does not activate the second graph. Project policy inputs are resolved separately. Lintpile reads selected blobs and graph inputs into a temporary directory. Multi-file copies stream raw blobs through `git cat-file --batch` in request order. Single-file copies redirect `git cat-file blob` directly. Unmerged entries and unsupported selected modes fail the check. This includes added or updated submodule references (gitlinks), even when Git normally hides them from diffs. Staged checks do not scan the child checkout. Git LFS pointers are checked as stored, without fetching payloads. Staged checks bypass the disk cache and refuse fixes.

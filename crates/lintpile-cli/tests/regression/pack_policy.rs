@@ -1,4 +1,4 @@
-use super::{command, fs, init_git, project, rule, run, Path, Value};
+use super::{command, fs, init_git, project, rule, run, run_json, Path, Value};
 
 fn rejected(root: &Path, args: &[&str], reason: &str) {
     let out = command(root).args(args).output().expect("run lintpile");
@@ -182,12 +182,11 @@ fn repository_guards_rule_pack_inputs() {
     )
     .unwrap();
     let rules = super::registration::catalog(root);
-    let report: Value = serde_json::from_str(&run(
+    let report = run_json(
         root,
         &["check", "--shadow", "--no-cache", "--format", "json"],
         0,
-    ))
-    .unwrap();
+    );
     let paths = |id: &str| {
         report["diagnostics"]
             .as_array()
@@ -220,35 +219,11 @@ fn repository_guards_rule_pack_inputs() {
     );
 }
 
-#[cfg(feature = "arch")]
-#[test]
-fn repository_policies_follow_the_intended_source_paths() {
-    let dir = project();
-    let root = dir.path();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    fs::copy(repo.join("lintpile.toml"), root.join("lintpile.toml")).unwrap();
-    let rule = "crates/lintpile-cli/rules/project/physical-line.yaml";
-    fs::create_dir_all(root.join(rule).parent().unwrap()).unwrap();
-    fs::copy(repo.join(rule), root.join(rule)).unwrap();
+// Run one sample through real discovery and compare rule locations, not totals.
+// Keep expected owners independent of the selectors under test.
+type RouteCase<'a> = (&'a str, &'a [(&'a str, u64)]);
 
-    // Keep owners independent of the configured globs. The INI reader consumes
-    // text, but unlike a syntax analyzer it intentionally works line by line.
-    let sample = r#"fn scan(text: &str) {
-    // std::fs::read("comment")
-    let _ = std::fs::read("sample");
-    for line in text.lines() { inspect(line); }
-}
-"#;
-    let paths = [
-        "crates/lintpile-arch/src/lib.rs",
-        "crates/lintpile-engine/src/lib.rs",
-        "crates/unreal-ini/src/lib.rs",
-    ];
-    for path in paths {
-        let file = root.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, sample).unwrap();
-    }
+fn assert_rule_routes(root: &Path, sample: &str, cases: &[RouteCase<'_>]) {
     let mut args = vec![
         "check",
         "--no-cache",
@@ -256,34 +231,94 @@ fn repository_policies_follow_the_intended_source_paths() {
         "--format",
         "agent",
     ];
-    args.extend(paths);
-    let out = run(root, &args, 1);
-    let report: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(report["summary"]["files_scanned"], paths.len(), "{out}");
-    let hits = |id: &str| {
-        report["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| d["rule_id"] == id)
-            .map(|d| {
-                (
-                    d["file"].as_str().unwrap().replace('\\', "/"),
-                    d["line"].as_u64().unwrap(),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        hits("project/physical-line-syntax"),
-        [("crates/lintpile-arch/src/lib.rs".to_owned(), 4)]
+    for &(path, _) in cases {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().expect("fixture parent")).expect("create route directory");
+        fs::write(file, sample).expect("write route sample");
+        args.push(path);
+    }
+    let report = run_json(root, &args, 1);
+    assert_eq!(report["summary"]["files_scanned"], cases.len(), "{report}");
+    let mut expected = Vec::new();
+    for &(path, hits) in cases {
+        for &(rule, line) in hits {
+            expected.push((path.to_owned(), rule, line));
+        }
+    }
+    let mut actual = Vec::new();
+    for finding in report["findings"].as_array().expect("agent findings") {
+        let rule = finding["rule_id"].as_str().expect("finding rule ID");
+        if expected.iter().any(|(_, id, _)| *id == rule) {
+            let path = finding["file"]
+                .as_str()
+                .expect("finding file")
+                .replace('\\', "/");
+            actual.push((path, rule, finding["line"].as_u64().expect("finding line")));
+        }
+    }
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn repository_policies_follow_the_intended_source_paths() {
+    let dir = project();
+    let root = dir.path();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::copy(repo.join("lintpile.toml"), root.join("lintpile.toml")).unwrap();
+    let rules = "crates/lintpile-cli/rules/project";
+    fs::create_dir_all(root.join(rules)).unwrap();
+    for name in ["physical-line.yaml", "expression-split.yaml"] {
+        fs::copy(repo.join(rules).join(name), root.join(rules).join(name)).unwrap();
+    }
+
+    // A fixture basename would match the test-only globs even if a production
+    // selector disappeared. Exercise both direct and nested source files.
+    let sample = r#"fn scan(text: &str, expr: Node) {
+    // std::fs::read("comment")
+    let _ = std::fs::read("sample");
+    for line in text.lines() { inspect(line); }
+    let _ = expr.text().split_once("==");
+}
+"#;
+    let host = ("arch/forbidden-import", 3);
+    let syntax = [
+        host,
+        ("project/expression-text-split", 5),
+        ("project/physical-line-syntax", 4),
+    ];
+    assert_rule_routes(
+        root,
+        sample,
+        &[
+            ("crates/lintpile-arch/src/lib.rs", &syntax),
+            ("crates/lintpile-smells/src/nested/scan.rs", &syntax),
+            ("crates/lintpile-unreal/src/nested/scan.rs", &syntax),
+            ("crates/lintpile-files/src/nested/scan.rs", &[host]),
+            ("crates/unreal-ini/src/lib.rs", &[host]),
+            ("crates/lintpile-engine/src/lib.rs", &[]),
+        ],
     );
-    assert_eq!(
-        hits("arch/forbidden-import"),
-        [
-            ("crates/lintpile-arch/src/lib.rs".to_owned(), 3),
-            ("crates/unreal-ini/src/lib.rs".to_owned(), 3),
-        ]
+}
+
+#[test]
+fn unreal_namespace_policy_distinguishes_headers_from_implementation_files() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("lintpile.toml"), "[targets]\nunreal='5.4'\n").unwrap();
+    let header = [("unreal/cpp-using-namespace-header", 1)];
+    assert_rule_routes(
+        root,
+        "using namespace Game;\nvoid Local(){ using namespace Game; }\n",
+        &[
+            ("Source/Game/Api.h", &header),
+            ("Source/Game/Api.hh", &header),
+            ("Source/Game/Api.hpp", &header),
+            ("Source/Game/Api.cpp", &[]),
+            // Add .hxx when language detection supports it (#1009).
+        ],
     );
 }
 
@@ -303,8 +338,7 @@ fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
     fs::write(root.join("case.py"), "trace()\n").unwrap();
     let file = root.join("a.YmL");
     fs::write(&file, rule("demo", "trace()", "pass")).unwrap();
-    let explain: Value =
-        serde_json::from_str(&run(root, &["explain", "test/demo", "--format", "json"], 0)).unwrap();
+    let explain = run_json(root, &["explain", "test/demo", "--format", "json"], 0);
     assert_eq!(
         explain["origins"],
         serde_json::json!(["z/nested/base.YaML", "a.YmL"])
@@ -335,7 +369,7 @@ fn human_check_explains_advisory_errors_without_changing_enforcement() {
         cmd.extend_from_slice(args);
         let human = run(root, &cmd, exit);
         cmd.extend(["--format", "agent"]);
-        let report: Value = serde_json::from_str(&run(root, &cmd, exit)).unwrap();
+        let report = run_json(root, &cmd, exit);
         assert_eq!(report["summary"]["enforcement"], enforcement);
         human
     };
@@ -424,7 +458,7 @@ fn clean_jsx_label_passes_the_whole_policy_with_both_rules_active() {
             "json",
             "hud.jsx",
         ];
-        let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
+        let report = run_json(root, &args, exit);
         assert_eq!(report["metrics"]["files_scanned"], 1);
         assert!(
             report["diagnostics"].as_array().unwrap().iter().any(|d| {
@@ -490,7 +524,7 @@ local note = "-- lintpile-ignore-file[*]"
     let check = |extra: &[&str]| {
         let mut args = vec!["check", "--shadow", "--format", "json"];
         args.extend_from_slice(extra);
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         report["diagnostics"]
             .as_array()
             .unwrap()
