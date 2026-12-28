@@ -179,7 +179,13 @@ impl TestRepo {
 
     #[track_caller]
     pub(super) fn git(&self, args: &[&str]) -> String {
-        String::from_utf8(git_output(self.root(), args)).expect("Git text output")
+        String::from_utf8(self.git_bytes(args)).expect("Git text output")
+    }
+
+    // Blobs need not be UTF-8, and checkout-index may apply line ending conversions.
+    #[track_caller]
+    pub(super) fn git_bytes(&self, args: &[&str]) -> Vec<u8> {
+        git_output(self.root(), args)
     }
 
     #[track_caller]

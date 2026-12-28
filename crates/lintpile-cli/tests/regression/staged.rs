@@ -43,13 +43,20 @@ fn fixture_commits_only_the_staged_bytes() {
         b"\xff\0\n"
     );
     repo.git(&["add", "Art/tile.bin"]);
-    let staged = repo.git(&["rev-parse", ":Art/tile.bin"]);
     repo.write_files(&[
         ("Art/tile.bin", b"working copy"),
         ("notes.txt", b"untracked"),
     ]);
     repo.commit_fixture("base");
-    assert_eq!(repo.git(&["rev-parse", "HEAD:Art/tile.bin"]), staged);
+    assert_eq!(
+        repo.git_bytes(&[
+            "--no-replace-objects",
+            "cat-file",
+            "blob",
+            "HEAD:Art/tile.bin"
+        ]),
+        b"\xff\0\n"
+    );
     assert_eq!(repo.git(&["ls-files"]), "Art/tile.bin\n");
     assert_eq!(
         fs::read(repo.root().join("Art/tile.bin")).unwrap(),
