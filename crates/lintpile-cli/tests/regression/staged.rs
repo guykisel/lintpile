@@ -241,6 +241,44 @@ fn commit_fixture(git: &impl Fn(&[&str])) {
     ]);
 }
 
+#[test]
+fn staged_ignores_local_git_replacements_for_inventory_policy_and_blobs() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("quiet.py"), "pass\n").unwrap();
+    git(&["add", "quiet.py", "lintpile.toml"]);
+    commit_fixture(&git);
+    fs::write(root.join("game.py"), "breakpoint()\n").unwrap();
+    git(&["add", "game.py"]);
+    let check = || {
+        let report = run(root, &["check", "--staged", "--format", "agent"], 1);
+        let json: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(json["findings"][0]["file"], "game.py");
+        assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
+    };
+    check();
+    // A substituted base tree would make the cached diff empty.
+    let proposed = super::fixture_command(root, "git")
+        .arg("write-tree")
+        .output()
+        .unwrap();
+    assert!(proposed.status.success());
+    let tree = String::from_utf8(proposed.stdout).unwrap();
+    git(&["replace", "HEAD^{tree}", tree.trim()]);
+    check();
+    git(&["replace", "-d", "HEAD^{tree}"]);
+
+    // Read policy separately, then copy the selected blob alone and in a batch.
+    git(&["replace", ":lintpile.toml", ":quiet.py"]);
+    check();
+    git(&["replace", ":game.py", ":quiet.py"]);
+    check();
+    fs::write(root.join("other.py"), "x = 1\n").unwrap();
+    git(&["add", "other.py"]);
+    check();
+}
+
 #[cfg(feature = "arch")]
 #[test]
 fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
