@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -9,6 +8,8 @@ use lintpile_core::LintpileConfig;
 use lintpile_engine::{Engine, RunOptions};
 use lintpile_vcs::FsProvider;
 use serde::{Deserialize, Serialize};
+
+mod checkout;
 
 #[derive(Debug, Deserialize)]
 pub struct CorpusManifest {
@@ -270,44 +271,8 @@ fn resolve_target_root(
             }
         }
         CorpusSource::Git { url, rev } => {
-            fs::create_dir_all(cache_dir)?;
-            let dest = cache_dir.join(&target.name);
-            if !dest.exists() {
-                let mut cmd = Command::new("git");
-                cmd.args(["clone", "--depth", "1", url.as_str(), dest.as_str()]);
-                let status = cmd
-                    .status()
-                    .with_context(|| format!("failed to clone corpus repo `{url}`"))?;
-                if !status.success() {
-                    bail!(
-                        "`git clone {url}` failed for corpus target `{}`",
-                        target.name
-                    );
-                }
-            }
-            if let Some(target_rev) = rev {
-                let fetch = Command::new("git")
-                    .current_dir(dest.as_std_path())
-                    .args(["fetch", "--depth", "1", "origin", target_rev.as_str()])
-                    .status()
-                    .with_context(|| format!("failed to fetch `{target_rev}`"))?;
-                let checkout_target = if fetch.success() {
-                    "FETCH_HEAD"
-                } else {
-                    target_rev.as_str()
-                };
-                let status = Command::new("git")
-                    .current_dir(dest.as_std_path())
-                    .args(["checkout", "--quiet", checkout_target])
-                    .status()
-                    .with_context(|| format!("failed to checkout `{target_rev}`"))?;
-                if !status.success() {
-                    bail!(
-                        "failed to checkout `{target_rev}` for corpus target `{}`",
-                        target.name
-                    );
-                }
-            }
+            let dest = checkout::prepare(cache_dir, &target.name, url, rev.as_deref())
+                .with_context(|| format!("cannot prepare Git corpus target `{}`", target.name))?;
             Ok(Some(dest))
         }
     }
