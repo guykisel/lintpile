@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 
 use anyhow::Result;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     Diagnostic, FixSafety, LineCol, LineIndex, OutputFormat, RuleMetadata, Severity, TextEdit,
 };
@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
-type SourceCache = BTreeMap<String, Option<(String, LineIndex)>>;
+type SourceCache = BTreeMap<Utf8PathBuf, Option<(String, LineIndex)>>;
 
 // Mark affected files unavailable before rendering. Another diagnostic could
 // otherwise quote the same sensitive line first.
@@ -30,7 +30,7 @@ fn source_cache(rules: &[RuleMetadata], diagnostics: &[Diagnostic]) -> SourceCac
     diagnostics
         .iter()
         .filter(|diag| private.contains(diag.rule_id.as_str()))
-        .map(|diag| (diag.location.path.to_string(), None))
+        .map(|diag| (diag.location.path.clone(), None))
         .collect()
 }
 
@@ -76,7 +76,7 @@ fn lookup_line_text<'a>(
     rel_path: &Utf8Path,
     line: usize,
 ) -> Option<&'a str> {
-    let key = rel_path.as_str().to_string();
+    let key = rel_path.to_owned();
     let entry = cache.entry(key).or_insert_with(|| {
         let abs = root.join(rel_path);
         let text = fs::read_to_string(&abs).ok()?;
@@ -649,10 +649,19 @@ fn sarif_level(sev: Severity) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
     use lintpile_core::{Hint, Location, Span};
 
     use super::*;
+
+    #[test]
+    fn snippet_keys_use_host_path_components_not_display_strings() {
+        let cache = SourceCache::from([("game/tool.py".into(), None)]);
+        assert!(cache.contains_key(Utf8Path::new("game/./tool.py")));
+        assert_eq!(
+            cache.contains_key(Utf8Path::new(r"game\tool.py")),
+            cfg!(windows)
+        );
+    }
 
     #[test]
     fn human_snippets_use_display_cells() {
@@ -670,10 +679,8 @@ mod tests {
             (long.as_str(), 1, 50, long.as_str(), 0, 40),
         ] {
             let path = "demo.txt";
-            let mut cache = SourceCache::from([(
-                path.to_owned(),
-                Some((line.to_owned(), LineIndex::new(line))),
-            )]);
+            let mut cache =
+                SourceCache::from([(path.into(), Some((line.to_owned(), LineIndex::new(line))))]);
             let lc = LineCol { line: 1, column };
             let start = line
                 .char_indices()
