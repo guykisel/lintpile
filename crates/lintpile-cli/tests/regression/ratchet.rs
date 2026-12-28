@@ -242,6 +242,70 @@ fn partial_or_incompatible_scans_cannot_authorize_reductions() {
 }
 
 #[test]
+fn ambiguous_baseline_cannot_filter_findings_or_authorize_a_ratchet() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ninclude=['case.py']\n",
+    )
+    .unwrap();
+    fs::write(root.join("case.py"), "breakpoint()\nbreakpoint()\n").unwrap();
+    run(
+        root,
+        &["check", "--shadow", "--write-baseline", "full.json"],
+        0,
+    );
+    let full = fs::read_to_string(root.join("full.json")).unwrap();
+    let snapshot: Value = serde_json::from_str(&full).unwrap();
+    let counts = snapshot["fingerprints"].as_object().unwrap();
+    assert_eq!(counts.len(), 1);
+    let key = counts.keys().next().unwrap();
+    let member = format!("\"{key}\": 2");
+    let escaped = format!("\"\\u{:04x}{}\"", key.as_bytes()[0], &key[1..]);
+    let bad = root.join("ambiguous.json");
+    for text in [
+        full.replace(&member, &format!("\"{key}\": 1, {member}")),
+        full.replace(&member, &format!("{member}, {escaped}: 1")),
+        full.replace("\"scope\":", r#""scope":"paths","scope":"#),
+        full.replace("\"provenance\":", r#""provenance":null,"provenance":"#),
+        full.replace("\"fingerprints\":", r#""fingerprints":{},"fingerprints":"#),
+        full.replace("\"version\":", r#""version":2,"version":"#),
+    ] {
+        assert_ne!(text, full);
+        fs::write(&bad, &text).unwrap();
+        run(root, &["check", "--baseline", "ambiguous.json"], 2);
+        run(
+            root,
+            &["check", "case.py", "--baseline", "ambiguous.json"],
+            2,
+        );
+        for (left, right) in [
+            ("ambiguous.json", "full.json"),
+            ("full.json", "ambiguous.json"),
+        ] {
+            run(root, &["baseline-diff", left, right], 2);
+            run(
+                root,
+                &[
+                    "baseline-diff",
+                    left,
+                    right,
+                    "--complete",
+                    "--write-ratchet",
+                    "candidate.json",
+                ],
+                2,
+            );
+            assert!(!root.join("candidate.json").exists());
+        }
+        assert_eq!(fs::read_to_string(&bad).unwrap(), text);
+    }
+    run(root, &["check", "--baseline", "full.json"], 0);
+    assert_eq!(fs::read_to_string(root.join("full.json")).unwrap(), full);
+}
+
+#[test]
 fn scoped_snapshots_never_prove_full_coverage_even_with_identical_paths() {
     let dir = project();
     let root = dir.path();
