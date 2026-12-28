@@ -179,9 +179,9 @@ fn run_single_fixture(
     verify_ok_assertions(
         &rel_path,
         &expectations.ok,
+        &expectations.dangling,
         &actual_by_line,
         registered,
-        text.lines().count(),
         report,
     );
 
@@ -360,12 +360,14 @@ fn verify_ruleid_assertions(
 fn verify_ok_assertions(
     rel_path: &Utf8Path,
     forbidden: &BTreeMap<usize, BTreeSet<String>>,
+    dangling_lines: &BTreeSet<usize>,
     actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
     registered: &BTreeSet<String>,
-    line_count: usize,
     report: &mut RuleTestReport,
 ) {
     for (line, forbidden_rules) in forbidden {
+        let dangling = dangling_lines.contains(line);
+        let failure_line = if dangling { line - 1 } else { *line };
         for rule_id in forbidden_rules {
             report.assertions_checked += 1;
             let triggered = actual_by_line
@@ -373,8 +375,8 @@ fn verify_ok_assertions(
                 .is_some_and(|set| set.contains(rule_id));
             let failure = if !registered.contains(rule_id) {
                 Some(format!("unknown rule in `ok: {rule_id}`"))
-            } else if *line > line_count {
-                Some(format!("missing target line after `ok: {rule_id}`"))
+            } else if dangling {
+                Some(format!("missing target line after `ok: {rule_id}`: put a nonblank example immediately below"))
             } else if triggered {
                 Some(format!(
                     "expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"
@@ -385,7 +387,7 @@ fn verify_ok_assertions(
             if let Some(message) = failure {
                 report.failures.push(RuleTestFailure {
                     fixture: rel_path.to_path_buf(),
-                    line: Some((*line).min(line_count)),
+                    line: Some(failure_line),
                     message,
                 });
             }
@@ -467,6 +469,7 @@ struct FixtureExpectations {
     exact: exact::Exact,
     ruleid: BTreeMap<usize, BTreeSet<String>>,
     ok: BTreeMap<usize, BTreeSet<String>>,
+    dangling: BTreeSet<usize>,
 }
 
 fn parse_expectations(text: &str) -> FixtureExpectations {
@@ -509,6 +512,11 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
         }
     }
 
+    for &line in out.ruleid.keys().chain(out.ok.keys()) {
+        if lines.get(line - 1).is_none_or(|s| s.trim().is_empty()) {
+            out.dangling.insert(line);
+        }
+    }
     out
 }
 
