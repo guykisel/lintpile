@@ -833,6 +833,7 @@ dependencies = [
  "tracing",
  "tree-sitter",
  "tree-sitter-powershell",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -699,6 +699,12 @@ fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         })
 }
 
+// Unity assemblies and Unreal plugin descriptors accept one leading UTF-8
+// signature. Leave the original text intact for byte limits and file checks.
+fn game_json<'a, T: Deserialize<'a>>(text: &'a str) -> Option<T> {
+    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()
+}
+
 impl ModuleInventory {
     fn parse_module_manifest(
         &mut self,
@@ -717,10 +723,7 @@ impl ModuleInventory {
                 locations.keys().cloned().collect(),
             )
         } else if fname.ends_with(".asmdef") {
-            // Unity skips one UTF-8 signature. Keep the raw bytes for size
-            // limits and file-level diagnostics.
-            let json = text.strip_prefix('\u{feff}').unwrap_or(text);
-            let parsed = serde_json::from_str::<UnityAsmdef>(json).ok()?;
+            let parsed = game_json::<UnityAsmdef>(text)?;
             (
                 Domain::Assembly,
                 parsed.name,
@@ -728,7 +731,7 @@ impl ModuleInventory {
             )
         } else {
             let plugin = fname.strip_suffix(".uplugin")?;
-            let parsed = serde_json::from_str::<UnrealPluginDescriptor>(text).ok()?;
+            let parsed = game_json::<UnrealPluginDescriptor>(text)?;
             let deps = parsed
                 .plugins
                 .into_iter()
@@ -792,20 +795,30 @@ mod tests {
     }
 
     #[test]
-    fn unity_accepts_only_one_initial_bom_and_preserves_embedded_text() {
+    fn game_json_accepts_only_one_initial_bom_and_preserves_embedded_text() {
         let mut inventory = ModuleInventory::default();
-        let path = camino::Utf8Path::new("Game.asmdef");
-        let json = "{\"name\":\"Game\",\"references\":[\"Editor\u{feff}Tools\"]}";
-        let (_, _, info) = inventory
-            .parse_module_manifest(path, &format!("\u{feff}{json}"))
-            .unwrap();
-        assert!(info.deps.contains("Editor\u{feff}Tools"));
-        for invalid in [
-            format!("\u{feff}\u{feff}{json}"),
-            format!(" \u{feff}{json}"),
-            "\u{feff}{".into(),
+        for (name, json) in [
+            (
+                "Game.asmdef",
+                "{\"name\":\"Game\",\"references\":[\"Editor\u{feff}Tools\"]}",
+            ),
+            (
+                "Game.uplugin",
+                "{\"Plugins\":[{\"Name\":\"Editor\u{feff}Tools\"}]}",
+            ),
         ] {
-            assert!(inventory.parse_module_manifest(path, &invalid).is_none());
+            let path = camino::Utf8Path::new(name);
+            let (_, _, info) = inventory
+                .parse_module_manifest(path, &format!("\u{feff}{json}"))
+                .unwrap();
+            assert!(info.deps.contains("Editor\u{feff}Tools"));
+            for invalid in [
+                format!("\u{feff}\u{feff}{json}"),
+                format!(" \u{feff}{json}"),
+                "\u{feff}{".into(),
+            ] {
+                assert!(inventory.parse_module_manifest(path, &invalid).is_none());
+            }
         }
     }
 
@@ -815,6 +828,7 @@ mod tests {
         for (path, text) in [
             ("Cargo.toml", "[package]\nname='A'"),
             ("A.uplugin", r#"{"Plugins":[]}"#),
+            ("A.uplugin", "\u{feff}{\"Plugins\":[]}"),
             ("A.asmdef", r#"{"name":"A"}"#),
             ("A.asmdef", "\u{feff}{\"name\":\"A\"}"),
             ("A.Build.cs", "class A {}"),

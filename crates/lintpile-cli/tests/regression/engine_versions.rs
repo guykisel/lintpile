@@ -95,3 +95,27 @@ fn unity_editor_versions_gate_detected_and_explicit_targets_consistently() {
     fs::write(&descriptor, "m_EditorVersion: 2019.4.0f1\n").unwrap();
     check(true);
 }
+
+#[test]
+fn target_layers_keep_the_winning_spelling_and_reject_ambiguous_siblings() {
+    let dir = project();
+    let root = dir.path();
+    let policy = root.join("lintpile.toml");
+    let parent = root.join("base.toml");
+    fs::write(&parent, "[targets]\nUnreal='4.27'\n").unwrap();
+    fs::write(&policy, "extends=['preset:unreal-5','base.toml']\n").unwrap();
+    let targets = || {
+        let context: Value = serde_json::from_str(&run(root, &["context"], 0)).unwrap();
+        context["targets"].clone()
+    };
+    assert_eq!(targets(), serde_json::json!({"cpp":"20","Unreal":"4.27"}));
+    fs::write(&policy, "extends=['base.toml','preset:unreal-5']\n").unwrap();
+    assert_eq!(targets(), serde_json::json!({"cpp":"20","unreal":"5.5"}));
+    fs::write(&parent, "[targets]\nUnreal='4.27'\nunreal='5.5'\n").unwrap();
+    let output = super::command(root).arg("context").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8(output.stderr).unwrap();
+    for detail in ["base.toml", "[targets]", "Unreal", "unreal"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}

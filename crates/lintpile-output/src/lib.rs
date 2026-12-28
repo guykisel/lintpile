@@ -594,6 +594,19 @@ fn render_sarif<W: Write>(
     Ok(())
 }
 
+// GitHub Actions decodes percent last. Protect literal escapes before
+// introducing our own, and reserve property delimiters only in the header.
+fn github_data(value: &str) -> String {
+    value
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+fn github_property(value: &str) -> String {
+    github_data(value).replace(':', "%3A").replace(',', "%2C")
+}
+
 fn render_github<W: Write>(w: &mut W, diagnostics: &[Diagnostic]) -> Result<()> {
     for d in diagnostics {
         let cmd = match d.severity {
@@ -601,16 +614,16 @@ fn render_github<W: Write>(w: &mut W, diagnostics: &[Diagnostic]) -> Result<()> 
             Severity::Warning => "warning",
             Severity::Info | Severity::Hint => "notice",
         };
-        let file = d.location.path.as_str().replace('\\', "/");
+        let file = github_property(&d.location.path.as_str().replace('\\', "/"));
         let (line, col) = d
             .location
             .line_col
             .map_or((1, 1), |lc| (lc.line, lc.column));
-        let msg = d.message.replace('\n', "%0A");
+        let msg = github_data(&d.message);
         writeln!(
             w,
             "::{cmd} file={file},line={line},col={col},title={}::{msg}",
-            d.rule_id
+            github_property(&d.rule_id)
         )?;
     }
     Ok(())
@@ -707,6 +720,27 @@ mod tests {
 
         let sarif = build_sarif(&[rule], &[diag]).expect("valid sarif");
         assert_eq!(sarif.runs.len(), 1);
+    }
+
+    #[test]
+    fn github_escapes_properties_and_message_as_one_command() {
+        let diag = Diagnostic::new(
+            "game/ui:label,100%\r\n",
+            "game",
+            Severity::Error,
+            "Progress: 50%, literal %0A\r\nnext: %2C",
+            Location::file(Utf8PathBuf::from("Art\\雪,slot=1%2C::old.ts")),
+        );
+        let mut buf = Vec::new();
+        render_github(&mut buf, &[diag]).unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            concat!(
+                "::error file=Art/雪%2Cslot=1%252C%3A%3Aold.ts,line=1,col=1,",
+                "title=game/ui%3Alabel%2C100%25%0D%0A::",
+                "Progress: 50%25, literal %250A%0D%0Anext: %252C\n"
+            )
+        );
     }
 
     #[test]
