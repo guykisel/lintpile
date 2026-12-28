@@ -10,6 +10,10 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 
 The next [platform priority](https://github.com/guykisel/lintpile/issues/1049) is to [make a native rule easier to write](#make-the-next-rule-easier-to-write). Use [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73) to test the design. Don't make urgent fixes wait for it.
 
+Choose the next change by what it will let a rule author or user do. Continue a useful trial through its next consumer before starting another investigation. If someone owns that change, coordinate on the existing issue or pick an independent gap. Switch when the trial stops helping, a prerequisite is missing or more serious harm needs attention.
+
+For example, a report that [overwrites a baseline](https://github.com/guykisel/lintpile/pull/1124) warrants a fix even if few people choose that path. Another spelling of a grouped script call might instead belong in the [shared call tests](architecture.md#compose-and-test-a-local-fact). Does it expose a new failure in both identifier and state checks? Test both callers before deciding whether to change the shared parser, one rule or neither. A fixture establishes behavior, not frequency.
+
 Preserve the [checkout refusal tests](https://github.com/guykisel/lintpile/pull/781) and [interruption test](quality-standards.md#what-qualifies-as-safe) when changing writes.
 Preserve the [explicit path fix](https://github.com/guykisel/lintpile/pull/776) when changing input selection. Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
 
