@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from subprocess import TimeoutExpired
 
+from fixture_report import matches, read_suite
+
 
 @dataclass(frozen=True, kw_only=True)
 class Challenge:
@@ -167,16 +169,16 @@ def check_controls(root, invoke, case, *, weakened):
 
 
 def check_suite(root, invoke, case: Challenge | None = None):
-    suite = invoke(root, "test-rules", "rules")
+    suite = read_suite(invoke(root, "test-rules", "rules", "--format", "json"))
     audit = invoke(root, "lint-rules", "rules", "--format", "json")
     errors = [f for f in json.loads(audit.stdout)["findings"] if f["severity"] == "error"]
-    if ", 0 assertion(s)," in suite.stdout:
+    if not suite["assertions_checked"]:
         raise ValueError("empty assertion suite")
     if case is None:
-        if suite.returncode or audit.returncode or errors:
-            raise ValueError(("expected passing fixtures", suite.stdout, suite.stderr, errors))
+        if suite["failures"] or audit.returncode or errors:
+            raise ValueError(("expected passing fixtures", suite["failures"], errors))
         return
-    if not suite.returncode and not audit.returncode and not errors:
+    if not suite["failures"] and not audit.returncode and not errors:
         raise AssertionError(
             f"{case.rule}: unprotected {case.pattern!r} -> {case.weakened!r}; "
             f"try ok: {case.rule} in {case.fixture}\n{case.contrast}"
@@ -184,21 +186,18 @@ def check_suite(root, invoke, case: Challenge | None = None):
 
     fixture = case.fixture
     line = witness_line((root / "rules" / fixture).read_text(encoding="utf-8"), case.witness)
-    message = f"expected `ok: {case.rule}` on line {line}, but rule `{case.rule}` fired"
-    expected = f"FAIL {fixture}:{line}: {message}"
+    mismatch = {"kind": "unexpected-hit", "rule_id": case.rule}
     if (
-        suite.returncode != 1
-        or audit.returncode != 1
-        or expected not in suite.stderr.replace("\\", "/").splitlines()
+        audit.returncode != 1
+        or not any(matches(f, fixture, line, mismatch) for f in suite["failures"])
         or not any(
-            f["code"] == "rule-audit/fixture"
-            and f["fixture"] == fixture
-            and f["line"] == line
-            and f["message"] == message
+            f["code"] == "rule-audit/fixture" and matches(f, fixture, line, mismatch)
             for f in errors
         )
     ):
-        raise ValueError(("expected both commands to report", expected, suite.stderr, errors))
+        raise ValueError(
+            ("expected both commands to report", fixture, line, mismatch, suite["failures"], errors)
+        )
     return f"{fixture}:{line}"
 
 

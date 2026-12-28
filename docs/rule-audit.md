@@ -23,6 +23,16 @@ Positive counts require an observed match on the annotated line. Negative counts
 
 A passing `.fixed` companion counts for a rule only when an annotated positive proposes a safe, valid edit group that changes the input bytes. For example, if one rule removes a log call and another normalizes `warn(7)` to `warn(0)`, starting with `warn(0)` earns transformation credit only for the log removal. Use `warn(7)` to test both. The audit compares each proposal with the original bytes. It cannot tell which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
 
+### Inspect a fixture execution
+
+Run `lintpile test-rules tests --format json` for `lintpile.rule-tests.v1`. The default stays human-readable. Exit 0 means the fixtures passed, 1 means a fixture failed, and 2 means the run failed (do not interpret missing JSON as a clean suite).
+
+- Look up the pack-relative `fixture` in `fixtures`. The `expected.ruleid` and `expected.ok` maps associate one-based target lines with rule IDs. A valid exact directive also supplies a positive line expectation. `verified_exact` lists IDs whose whole-fixture span comparison passed.
+- In `observed.lines`, each line maps matching IDs to `match` or `safe-edit`. The latter means at least one safe proposal would change bytes, not that it won or was applied. For primary spans, `observed.spans` maps each ID to lines and sorted half-open UTF-8 byte ranges from the start of the fixture, preserving duplicates. Locations without a span still count for line presence. A location without a line uses line 1.
+- Check `failures` separately. An `ok` that fired has `mismatch: {"kind":"unexpected-hit","rule_id":"test/demo"}`. A missing positive has kind `missing-hit` with the requested `rule_id` and the list of IDs `found` on that line. The same optional `mismatch` appears on audit fixture errors. Check the fixture and line too. Unknown negative IDs, dangling negatives and other errors are not evidence that an `ok` fired.
+
+The engine observes the original file once per fixture and effective target configuration. Assertions, coverage and exclusion baselines use that evidence. Masked prefilter checks, golden edits and alternate matchers still run independently. An absent hit does not prove a rule was active: keep an independent production-path positive.
+
 ### Challenge a condition in the audit itself
 
 Changing `&&` to `||` can fail a test even when dropping just one requirement goes unnoticed. Preview a narrower mutation without editing the checkout:
@@ -59,7 +69,7 @@ The audit compares sorted primary byte spans on the original fixture text with n
 
 ### Reading branch warnings
 
-For each valid deletion, check whether a passing `ruleid` assertion would lose its last match for that rule on the target line in that fixture. One such assertion protects the alternative. Otherwise the audit gives one of these advisories.
+For each valid deletion, check whether a passing `ruleid` assertion would lose its last match for that rule on the target line in that fixture. One such assertion protects the alternative. A passing whole-fixture `lintpile-exact` also protects it when deletion changes the primary span multiset for that fixture and rule. A message-only change does not qualify. Otherwise the audit gives one of these advisories.
 
 | Code under `rule-audit/` | What changed after deletion | Next step |
 | --- | --- | --- |
@@ -67,7 +77,7 @@ For each valid deletion, check whether a passing `ruleid` assertion would lose i
 | `branch-detail` | Diagnostics changed but every matching line still has a hit. | Put calls on separate lines or check the exact diagnostics in a regression test. |
 | `branch-witness` | Diagnostics stayed identical. | Try a distinguishing example and check for overlapping alternatives. |
 
-For example, if `first(); second()` matches two alternatives of one rule, a single `ruleid` above the line still passes after either call loses its match. Splitting the calls and labeling each one makes both losses observable. These warnings leave the exit status unchanged.
+For example, if `first(); second()` matches two alternatives of one rule, a single `ruleid` above the line still passes after either call loses its match. Splitting the calls and labeling each one makes both losses observable. So does keeping the single line and asserting both spans with `# lintpile-exact: test/demo 0..7 9..17` in a Python fixture for `test/demo`. These warnings leave the exit status unchanged.
 
 The audit checks direct duplicate predicates and exact predicate/negation pairs inside `all` and `any`. A complement can indicate a contradiction or universal condition. Review captures and enclosing constraints before changing the rule.
 
