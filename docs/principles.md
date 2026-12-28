@@ -36,7 +36,9 @@ Start with a failure someone can act on. Compare the closest existing tools agai
 
 Expand language, domain-specific language (DSL) and domain coverage gradually. Start with a real project and a task someone needs to complete. Reduce the case to a shareable fixture, then check representative projects for missed failures, false positives and the effort needed to act on a finding. Use that evidence to decide where broader support is worthwhile.
 
-Give priority to missed failures and to proven checks that can reach an underserved stack or domain. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
+A reproducible gap is not necessarily the [next priority](roadmap.md#which-change-to-pick-next). Weigh likely harm, evidence of reach and the cost of leaving it open against the work it would displace. A rare unsafe edit can matter more than a frequent inconvenience. Group variants when the same correction and proof cover them.
+
+Give priority to missed failures and to proven checks that can reach an underserved stack or domain when the alternatives offer similar benefit. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
 
 Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
 

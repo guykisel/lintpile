@@ -14,7 +14,7 @@ Both `test-rules` and `lint-rules` accept multiple fixture directories. Each roo
 
 Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with literal triggers enabled and bypassed on a second copy with directive text masked. A rule name in a comment can otherwise make a broken trigger pass. Keep each tricky positive in its own file when another example could supply the trigger. The comparison works at file scope and both modes can still agree on an incorrect answer.
 
-Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
+Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
@@ -27,6 +27,12 @@ For a substantial rule, name the fact you need and check the [capability invento
 - **Defer:** Keep a version exception in its format reader. Revisit if a second reader needs the same interpretation of those bytes.
 
 Share [distinguishing examples](rule-testing-strategy.md#compare-checks-that-ask-the-same-question) first when the contracts differ. A second consumer is a reason to compare, not a requirement to build a framework.
+
+### Adding a file rule to an existing pass
+
+In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.
+
+Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
 ## Version requirements
 

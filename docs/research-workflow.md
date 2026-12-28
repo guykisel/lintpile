@@ -54,9 +54,9 @@ Record the revision, toolchain, platform, configuration, input, commands and obs
 ## Close the loop
 
 1. State what the evidence supports, the cost, remaining uncertainty and what would reverse the conclusion. Keep failed experiments and their retry conditions. Save a minimized regression or benchmark when adopting behavior.
-2. Before finishing, record each distinct worthwhile follow-up in the project's issue tracker. Include a concrete failure or a test that could settle the question. Search closed work too. Group sources by outcome and link the parent, evidence, next experiment and pass criterion. File reproduced defects as bugs, concrete missing checks as tasks and open hypotheses as ideas. Add to an existing issue only when there is new evidence. A review may need no follow-up. If tracking is unavailable, mark pending entries there.
+2. Search open and closed work by cause. Keep variants with the regression, PR or existing issue. Add new evidence only if it changes a decision or test. Track a separate follow-up when it warrants independent action: link the evidence, distinguish defects from hypotheses and give a next test or acceptance criterion. Note any tracking gap in the handoff. A review may need no filing.
 3. Link reusable results from the relevant roadmap or prior-art section. Keep private identifiers and sensitive details out of shared records. A reproducible result can stand on its own. If proposing a change, describe the alternatives and acceptance tests. Update the decision log and architecture only when the choice is approved.
-4. Start the next pass with the most consequential unresolved question. Record which tests, decisions or conclusions changed. If two consecutive passes yield no new evidence, revisit the question or wait for a new trigger.
+4. When the evidence settles the question, act within scope or hand off the decision. Repeat an experiment only if the result could change the decision, verify the implementation or resolve an outstanding challenge. Say what would reopen a deferred question.
 
 ## Short record for a PR or research note
 
