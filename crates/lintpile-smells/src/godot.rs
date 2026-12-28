@@ -196,12 +196,14 @@ fn report(
 // Only ordinary engine bases without user-defined ancestors. Do not guess
 // about extension classes, replacement scripts or dynamic method providers.
 fn direct_script(code: &str) -> bool {
-    // Consume at most one class_name before the base. Never search past
-    // another declaration (or into a multiline string) for an extends line.
+    // Only accept an optional standalone @tool, then an optional class_name.
+    // Never scan past other declarations or into strings for an extends line.
     let mut lines = code
         .lines()
         .map(|line| line.split('#').next().unwrap_or_default().trim())
-        .filter(|line| !line.is_empty());
+        .filter(|line| !line.is_empty())
+        .peekable();
+    lines.next_if_eq(&"@tool");
     let mut declaration = || {
         let mut words = lines.next()?.split_ascii_whitespace();
         let pair = (words.next()?, words.next()?);
@@ -213,7 +215,10 @@ fn direct_script(code: &str) -> bool {
     };
     matches!(
         base,
-        Some(("extends", "Node" | "Node2D" | "Node3D" | "Control"))
+        Some((
+            "extends",
+            "Node" | "Node2D" | "Node3D" | "Control" | "Panel"
+        ))
     ) && !["set_script", "_get_method_list", "_has_method"]
         .iter()
         .any(|s| code.contains(s))
@@ -408,5 +413,81 @@ impl<'a> Nodes<'a> {
         }
         self.current = Some(path);
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lintpile_test_support::workspace;
+
+    const DOCK: &str = r#"[gd_scene format=3]
+[ext_resource type="Script" uid="uid://abc" path="res://dock.gd" id="1"]
+[node name="Dock" type="Panel"]
+script = ExtResource("1")
+[node name="Apply" type="Button" parent="."]
+[node name="Save" type="Button" parent="."]
+[connection signal="pressed" from="Apply" to="." method="_on_apply_pressed"]
+[connection signal="pressed" from="Save" to="." method="_on_save_pressed"]
+"#;
+
+    fn dock_findings(header: &str, apply: &str, uid: Option<&str>) -> Vec<Diagnostic> {
+        let mut cfg = LintpileConfig::default();
+        cfg.targets.insert("godot".into(), "4.4".into());
+        let script =
+            format!("{header}\nfunc {apply}():\n    pass\nfunc _on_save_pressed():\n    pass\n");
+        let mut files = vec![
+            ("project.godot", b"config_version=5\n".to_vec()),
+            ("dock.tscn", DOCK.as_bytes().to_vec()),
+            ("dock.gd", script.into_bytes()),
+        ];
+        if let Some(uid) = uid {
+            files.push(("dock.gd.uid", uid.as_bytes().to_vec()));
+        }
+        GodotLinter::new(&cfg).check_workspace(&workspace(files), &cfg)
+    }
+
+    #[test]
+    fn editor_dock_reports_only_the_renamed_callback() {
+        let uid = Some("uid://abc\n");
+        let start = DOCK.find("_on_apply_pressed").unwrap();
+        for header in [
+            "extends Control",
+            "extends Panel",
+            "@tool\nextends Control",
+            "@tool\nextends Panel",
+            "# editor\r\n@tool # dock\r\n\r\nclass_name MaterialDock\r\nextends Panel",
+        ] {
+            let hits = dock_findings(header, "_on_apply_renamed", uid);
+            assert_eq!(hits.len(), 1, "{header}");
+            let hit = &hits[0];
+            assert_eq!(hit.rule_id, ID);
+            assert_eq!(
+                hit.location.span,
+                Some(Span::new(start, start + "_on_apply_pressed".len()))
+            );
+            assert!(hit.fix.is_none());
+            assert!(dock_findings(header, "_on_apply_pressed", uid).is_empty());
+        }
+    }
+
+    #[test]
+    fn editor_dock_requires_a_known_base_and_script_identity() {
+        for header in [
+            "@tool()\nextends Panel",
+            "@tool extra\nextends Panel",
+            "@tool\n@tool\nextends Panel",
+            "@tool\nextends UserPanel",
+            "@tool\nconst TEXT = \"\"\"\nextends Panel\n\"\"\"",
+            "@tool\nextends Panel\nfunc _ready():\n    set_script(null)",
+        ] {
+            assert!(
+                dock_findings(header, "_on_apply_renamed", Some("uid://abc")).is_empty(),
+                "{header}"
+            );
+        }
+        for uid in [None, Some("uid://other")] {
+            assert!(dock_findings("@tool\nextends Panel", "_on_apply_renamed", uid).is_empty());
+        }
     }
 }
