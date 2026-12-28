@@ -401,3 +401,62 @@ fn every_graph_reader_requires_the_complete_manifest() {
         );
     }
 }
+
+#[test]
+fn build_trials_and_imports_request_text_independently() {
+    let path = Utf8PathBuf::from("menu.lintpile-build-trial.json");
+    let ctx = FileContext::from_bytes(path.clone(), path.clone(), b"EditorOnly\n".to_vec());
+    let mut cfg = LintpileConfig::default();
+    cfg.linters
+        .arch
+        .forbidden_imports
+        .push(lintpile_core::ForbiddenImportRule {
+            mode: ImportMode::Literal,
+            name: None,
+            files: vec!["*.json".into()],
+            exclude: vec!["skip.json".into()],
+            patterns: vec!["EditorOnly".into()],
+            message: "Editor asset".into(),
+            hint: None,
+        });
+    for (off, expected) in [
+        (vec![], vec![build_trial::INVALID, RULE_FORBIDDEN_IMPORT]),
+        (vec![RULE_FORBIDDEN_IMPORT], vec![build_trial::INVALID]),
+        (
+            vec![build_trial::INVALID, build_trial::STALE],
+            vec![RULE_FORBIDDEN_IMPORT],
+        ),
+        (
+            vec![
+                RULE_FORBIDDEN_IMPORT,
+                build_trial::INVALID,
+                build_trial::STALE,
+            ],
+            vec![],
+        ),
+    ] {
+        cfg.rules.clear();
+        for id in off {
+            cfg.rules
+                .insert(id.into(), lintpile_core::RuleSeverityOverride::Off);
+        }
+        assert_eq!(ArchLinter.expects_source(&path, &cfg), !expected.is_empty());
+        let hits = ArchLinter.check_file(&ctx, &cfg);
+        assert_eq!(
+            hits.iter().map(|d| d.rule_id.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(!ArchLinter.expects_source(camino::Utf8Path::new("skip.json"), &cfg));
+    }
+    for id in [build_trial::INVALID, build_trial::STALE] {
+        cfg.rules.remove(id);
+        assert!(ArchLinter.expects_source(&path, &cfg));
+        cfg.rules
+            .insert(id.into(), lintpile_core::RuleSeverityOverride::Off);
+    }
+    assert!(ArchLinter.expects_source(camino::Utf8Path::new("Cargo.toml"), &cfg));
+    cfg.rules.clear();
+    cfg.linters.arch.enabled = false;
+    assert!(!ArchLinter.expects_source(&path, &cfg));
+    assert_eq!(ArchLinter.check_file(&ctx, &cfg).len(), 0);
+}

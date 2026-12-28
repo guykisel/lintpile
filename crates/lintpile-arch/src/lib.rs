@@ -72,20 +72,9 @@ fn arch_meta(
 
 impl Linter for ArchLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-        let cfg = &config.linters.arch;
-        if self.needs_workspace_manifest(path, config) {
-            return true;
-        }
-        if build_trial::applies(path) {
-            return cfg.enabled;
-        }
-        if !cfg.enabled || cfg.forbidden_imports.is_empty() {
-            return false;
-        }
-        let normalized = path.as_str().replace('\\', "/");
-        cfg.forbidden_imports
-            .iter()
-            .any(|rule| applies(&normalized, rule))
+        self.needs_workspace_manifest(path, config)
+            || (config.linters.arch.enabled
+                && (active_trial(path, config) || matching_imports(path, config).next().is_some()))
     }
 
     fn name(&self) -> &str {
@@ -163,25 +152,12 @@ impl Linter for ArchLinter {
         };
 
         let mut diags = Vec::new();
-        if build_trial::applies(&ctx.rel_path) {
+        if active_trial(&ctx.rel_path, config) {
             diags.extend(build_trial::check(ctx, text));
         }
-        if cfg.forbidden_imports.is_empty() {
-            return diags;
-        }
-        let norm_path = ctx.rel_path.as_str().replace('\\', "/");
-        let matching_rules: Vec<_> = cfg
-            .forbidden_imports
-            .iter()
-            .filter(|rule| applies(&norm_path, rule))
-            .collect();
-        if matching_rules.is_empty() {
-            return diags;
-        }
         // rule-source: arch/forbidden-import imports
-        let (literal, paths): (Vec<_>, Vec<_>) = matching_rules
-            .into_iter()
-            .partition(|r| r.mode == ImportMode::Literal);
+        let (literal, paths): (Vec<_>, Vec<_>) =
+            matching_imports(&ctx.rel_path, config).partition(|r| r.mode == ImportMode::Literal);
         if !paths.is_empty() {
             rust_path::check(ctx, text, &paths, &mut diags);
         }
@@ -315,6 +291,29 @@ fn scan_line_forbidden_imports(
             diags.push(import_diagnostic(ctx, rule, pat, span, line));
         }
     }
+}
+
+// One parse serves both trial outcomes. An import policy may need the same file.
+fn active_trial(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+    build_trial::applies(path)
+        && [build_trial::INVALID, build_trial::STALE]
+            .iter()
+            .any(|id| config.effective_severity(id, Severity::Error).is_some())
+}
+
+fn matching_imports<'a>(
+    path: &camino::Utf8Path,
+    config: &'a LintpileConfig,
+) -> impl Iterator<Item = &'a lintpile_core::ForbiddenImportRule> {
+    let rules = &config.linters.arch.forbidden_imports;
+    let enabled = !rules.is_empty()
+        && config
+            .effective_severity(RULE_FORBIDDEN_IMPORT, Severity::Error)
+            .is_some();
+    enabled
+        .then(|| path.as_str().replace('\\', "/"))
+        .into_iter()
+        .flat_map(move |normalized| rules.iter().filter(move |rule| applies(&normalized, rule)))
 }
 
 fn applies(path: &str, rule: &lintpile_core::ForbiddenImportRule) -> bool {
