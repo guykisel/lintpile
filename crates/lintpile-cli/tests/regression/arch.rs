@@ -128,6 +128,49 @@ fn build_trial_needs_reuse_and_changed_bytes() {
 }
 
 #[test]
+fn plugin_signature_preserves_enabled_edges_and_file_warning() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[[linters.arch.boundaries]]\nfrom='A'\nforbid=['B']\n",
+    )
+    .unwrap();
+    let plugin =
+        |name, enabled: bool| json!({"FileVersion":3,"Plugins":[{"Name":name,"Enabled":enabled}]});
+    fs::write(root.join("B.uplugin"), format!("{}\n", plugin("A", true))).unwrap();
+    let path = root.join("A.uplugin");
+    for enabled in [true, false] {
+        let descriptor = plugin("B", enabled);
+        for signature in ["", "\u{feff}"] {
+            let text = format!("{signature}{descriptor}\n");
+            fs::write(&path, &text).unwrap();
+            for scope in [None, Some("A.uplugin")] {
+                let mut args = vec!["check", "--no-cache", "--format", "json"];
+                args.extend(scope);
+                let output = run(root, &args, i32::from(enabled));
+                let report: Value = serde_json::from_str(&output).unwrap();
+                let mut ids = Vec::new();
+                for hit in report["diagnostics"].as_array().unwrap() {
+                    assert_eq!(hit["location"]["path"], "A.uplugin");
+                    ids.push(hit["rule_id"].as_str().unwrap());
+                }
+                ids.sort_unstable();
+                let mut expected = Vec::new();
+                if enabled {
+                    expected.extend(["arch/forbidden-dependency", "arch/no-circular-dependencies"]);
+                }
+                if !signature.is_empty() {
+                    expected.push("files/no-bom");
+                }
+                assert_eq!(ids, expected, "{scope:?} {text:?}");
+                assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            }
+        }
+    }
+}
+
+#[test]
 fn game_dependencies_resolve_only_within_their_domain() {
     let dir = project();
     let root = dir.path();
