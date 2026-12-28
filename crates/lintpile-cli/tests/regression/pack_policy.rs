@@ -1,4 +1,4 @@
-use super::{command, fs, init_git, project, rule, run, Path, Value};
+use super::{command, fs, init_git, project, rule, run, run_json, Path, Value};
 
 fn rejected(root: &Path, args: &[&str], reason: &str) {
     let out = command(root).args(args).output().expect("run lintpile");
@@ -182,12 +182,11 @@ fn repository_guards_rule_pack_inputs() {
     )
     .unwrap();
     let rules = super::registration::catalog(root);
-    let report: Value = serde_json::from_str(&run(
+    let report = run_json(
         root,
         &["check", "--shadow", "--no-cache", "--format", "json"],
         0,
-    ))
-    .unwrap();
+    );
     let paths = |id: &str| {
         report["diagnostics"]
             .as_array()
@@ -303,8 +302,7 @@ fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
     fs::write(root.join("case.py"), "trace()\n").unwrap();
     let file = root.join("a.YmL");
     fs::write(&file, rule("demo", "trace()", "pass")).unwrap();
-    let explain: Value =
-        serde_json::from_str(&run(root, &["explain", "test/demo", "--format", "json"], 0)).unwrap();
+    let explain = run_json(root, &["explain", "test/demo", "--format", "json"], 0);
     assert_eq!(
         explain["origins"],
         serde_json::json!(["z/nested/base.YaML", "a.YmL"])
@@ -335,7 +333,7 @@ fn human_check_explains_advisory_errors_without_changing_enforcement() {
         cmd.extend_from_slice(args);
         let human = run(root, &cmd, exit);
         cmd.extend(["--format", "agent"]);
-        let report: Value = serde_json::from_str(&run(root, &cmd, exit)).unwrap();
+        let report = run_json(root, &cmd, exit);
         assert_eq!(report["summary"]["enforcement"], enforcement);
         human
     };
@@ -424,7 +422,7 @@ fn clean_jsx_label_passes_the_whole_policy_with_both_rules_active() {
             "json",
             "hud.jsx",
         ];
-        let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
+        let report = run_json(root, &args, exit);
         assert_eq!(report["metrics"]["files_scanned"], 1);
         assert!(
             report["diagnostics"].as_array().unwrap().iter().any(|d| {
@@ -490,7 +488,7 @@ local note = "-- lintpile-ignore-file[*]"
     let check = |extra: &[&str]| {
         let mut args = vec!["check", "--shadow", "--format", "json"];
         args.extend_from_slice(extra);
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         report["diagnostics"]
             .as_array()
             .unwrap()

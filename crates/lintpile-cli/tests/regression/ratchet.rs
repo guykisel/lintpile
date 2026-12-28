@@ -1,4 +1,4 @@
-use super::{fs, init_git, project, rule, run, Value};
+use super::{fs, init_git, project, rule, run, run_json, Value};
 
 // The Kelvin sign and ASCII K coexist on NTFS and Linux but lowercase to k.
 #[cfg(all(feature = "files", any(windows, target_os = "linux")))]
@@ -12,15 +12,7 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     let paths = ["Art/K.txt", "Art/\u{212a}.txt"];
     fs::write(root.join(paths[0]), "one\n").unwrap();
     git(&["add", "lintpile.toml", paths[0]]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    super::commit_fixture(&git, "base");
     fs::write(root.join(paths[0]), "updated\n").unwrap();
     fs::write(root.join(paths[1]), "two\n").unwrap();
     git(&["add", "Art"]);
@@ -29,9 +21,7 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     let baseline = outside.path().join("approved.json");
     let baseline = baseline.to_str().unwrap();
     let args = ["check", "--no-cache", "--format", "json"];
-    let scan = |extra: &[&str], code| -> Value {
-        serde_json::from_str(&run(root, &[&args[..], extra].concat(), code)).unwrap()
-    };
+    let scan = |extra: &[&str], code| run_json(root, &[&args[..], extra].concat(), code);
     let full = scan(&["--write-baseline", baseline], 1);
     for scope in [&[][..], &paths, &["--staged"]] {
         let report = scan(scope, 1);
@@ -96,7 +86,7 @@ fn nfc_allowance_only_suppresses_the_reviewed_group() {
     run(root, &["check", "--write-baseline", baseline], 1);
     let filtered = ["check", "--baseline", baseline, "--format", "json"];
     let visible = |others| {
-        let report: Value = serde_json::from_str(&run(root, &filtered, 1)).unwrap();
+        let report = run_json(root, &filtered, 1);
         let hits = report["diagnostics"].as_array().unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["rule_id"], "files/cross-platform-path");
@@ -135,14 +125,14 @@ fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
         "--format",
         "json",
     ];
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let report = run_json(root, &args, 1);
     assert_eq!(report["unseen"], serde_json::json!({"a":1,"gone":1}));
     assert!(report.get("resolved").is_none());
     args.extend(["--write-ratchet", "next.json"]);
     run(root, &args, 2);
     assert!(!root.join("next.json").exists());
     args.push("--complete");
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let report = run_json(root, &args, 1);
     assert_eq!(report["resolved"], serde_json::json!({"a":1,"gone":1}));
     assert_eq!(report["introduced"], serde_json::json!({"b":1,"new":1}));
     let next: Value = serde_json::from_slice(&fs::read(root.join("next.json")).unwrap()).unwrap();

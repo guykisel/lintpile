@@ -1,8 +1,6 @@
 use std::fs;
 
-use serde_json::Value;
-
-use super::{project, rule, run};
+use super::{project, rule, run, run_json};
 
 #[test]
 fn inferred_engine_changes_invalidate_cached_rule_gates() {
@@ -26,7 +24,7 @@ fn inferred_engine_changes_invalidate_cached_rule_gates() {
 fn engine_versions_require_unambiguous_evidence() {
     let dir = project();
     let root = dir.path();
-    let context = || serde_json::from_str::<Value>(&run(root, &["context"], 0)).expect("context");
+    let context = || run_json(root, &["context"], 0);
     fs::create_dir_all(root.join("Engine/Build")).unwrap();
     fs::write(
         root.join("Engine/Build/Build.version"),
@@ -105,7 +103,7 @@ fn target_layers_keep_the_winning_spelling_and_reject_ambiguous_siblings() {
     fs::write(&parent, "[targets]\nUnreal='4.27'\n").unwrap();
     fs::write(&policy, "extends=['preset:unreal-5','base.toml']\n").unwrap();
     let targets = || {
-        let context: Value = serde_json::from_str(&run(root, &["context"], 0)).unwrap();
+        let context = run_json(root, &["context"], 0);
         context["targets"].clone()
     };
     assert_eq!(targets(), serde_json::json!({"cpp":"20","Unreal":"4.27"}));
