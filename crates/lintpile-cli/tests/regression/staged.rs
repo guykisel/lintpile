@@ -39,6 +39,86 @@ fn check_staged_reads_index_including_snippets() {
 }
 
 #[test]
+fn git_fixtures_ignore_parent_repository_and_user_templates() {
+    let outer = project();
+    let root = outer.path();
+    let git = init_git(root);
+    git(&["add", "lintpile.toml"]);
+    fs::write(root.join("lintpile.toml"), "# not staged\n").unwrap();
+    let index = root.join(".git/index");
+    let config = root.join(".git/config");
+    let before = (fs::read(&index).unwrap(), fs::read(&config).unwrap());
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let discovery = super::fixture_command(&scratch, "git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .unwrap();
+    assert!(!discovery.status.success(), "{discovery:?}");
+
+    // Exercise the real staged test in a child so the alternate home cannot
+    // affect other tests in this process. No hook or executable template.
+    let home = root.join("home");
+    let info = home.join("template/info");
+    fs::create_dir_all(&info).unwrap();
+    fs::write(info.join("exclude"), "lintpile.toml\n").unwrap();
+    fs::write(
+        home.join(".gitconfig"),
+        "[init]\n templateDir = ~/template\n",
+    )
+    .unwrap();
+    let alternate_home = |mut child: std::process::Command| {
+        child
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        child
+    };
+    // Positive control: ordinary Git in this home really does copy the marker.
+    let control = root.join("control");
+    fs::create_dir(&control).unwrap();
+    let init = alternate_home(super::tool_command(&control, "git"))
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    assert_eq!(
+        fs::read(control.join(".git/info/exclude")).unwrap(),
+        b"lintpile.toml\n"
+    );
+    let result = alternate_home(super::tool_command(
+        &scratch,
+        std::env::current_exe().unwrap(),
+    ))
+    .env("TEMP", &scratch)
+    .env("TMP", &scratch)
+    .env("TMPDIR", &scratch)
+    .env("GIT_DIR", root.join(".git"))
+    .env("GIT_WORK_TREE", root)
+    .env("GIT_INDEX_FILE", &index)
+    .args([
+        "--exact",
+        "staged::check_staged_reads_index_including_snippets",
+    ])
+    .output()
+    .unwrap();
+    assert_eq!(
+        before,
+        (fs::read(index).unwrap(), fs::read(config).unwrap())
+    );
+    assert_eq!(
+        fs::read(root.join("lintpile.toml")).unwrap(),
+        b"# not staged\n"
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn staged_batch_keeps_repeated_blobs_at_distinct_paths_after_binary_and_empty_files() {
     let dir = project();
     let root = dir.path();

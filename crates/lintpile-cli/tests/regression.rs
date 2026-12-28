@@ -20,7 +20,7 @@ fn project() -> TempDir {
 }
 
 // Git hooks export repository paths that would redirect fixture commands to the parent checkout.
-fn fixture_command(root: &Path, program: &str) -> Command {
+fn tool_command(root: &Path, program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
     command
         .current_dir(root)
@@ -35,6 +35,26 @@ fn fixture_command(root: &Path, program: &str) -> Command {
             command.env_remove(name);
         }
     }
+    command
+}
+
+// Both Git and the CLI it supports must see the same isolated Git defaults.
+// Keep the toolchain home for rustc, which may be a rustup proxy.
+fn fixture_command(root: &Path, program: &str) -> Command {
+    let mut command = tool_command(root, program);
+    let home = root.join(".git/fixture-home");
+    command
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_TEMPLATE_DIR", "")
+        .env(
+            "GIT_CEILING_DIRECTORIES",
+            root.parent().expect("fixture parent"),
+        );
     command
 }
 
@@ -745,8 +765,7 @@ fn fixture_annotations_cannot_supply_a_missing_literal_trigger() {
     fs::create_dir(root.join("tests")).unwrap();
     let source = root.join("tests/demo.py");
     fs::write(&source, fixture).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_lintpile"))
-        .current_dir(root)
+    let output = command(root)
         .args(["test-rules", "tests"])
         .output()
         .unwrap();
