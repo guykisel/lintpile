@@ -1,10 +1,10 @@
-use super::{fs, project, run, Path, Value};
+use super::{fs, project, run_json, Path};
 
+#[track_caller]
 fn violations(root: &Path, paths: &[&str]) -> Vec<String> {
     let mut args = vec!["check", "--shadow", "--format", "agent"];
     args.extend(paths);
-    let report = run(root, &args, 0);
-    let json: Value = serde_json::from_str(&report).expect("agent JSON");
+    let json = run_json(root, &args, 0);
     let mut files: Vec<_> = json["findings"]
         .as_array()
         .expect("findings array")
@@ -115,12 +115,11 @@ message = "Avoid Legacy"
         let path = format!("{folder}/A.asmdef");
         fs::write(root.join(&path), format!("Legacy{}\0\n", " ".repeat(1024))).unwrap();
         for selected in [&path[..], "Base.asmdef"] {
-            let out: Value = serde_json::from_str(&run(
+            let out = run_json(
                 root,
                 &["check", selected, "--shadow", "--format", "json"],
                 0,
-            ))
-            .unwrap();
+            );
             assert_eq!(
                 out["metrics"]["source_coverage"]["binary"], expected,
                 "{out}"

@@ -4,69 +4,15 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
-fn project() -> TempDir {
-    let dir = tempdir().expect("temporary project");
-    fs::write(
-        dir.path().join("lintpile.toml"),
-        "[workspace]\ncache_dir = '.cache'\n[policy]\nfail_on_categories = []\n",
-    )
-    .expect("write project configuration");
-    dir
-}
-
-// Git hooks export repository paths that would redirect fixture commands to the parent checkout.
-fn tool_command(root: &Path, program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    command
-        .current_dir(root)
-        .env_remove("LINTPILE_CONFIG")
-        .env_remove("LINTPILE_RULE_DIRS");
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("GIT_")
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-// Both Git and the CLI it supports must see the same isolated Git defaults.
-// Keep the toolchain home for rustc, which may be a rustup proxy.
-fn fixture_command(root: &Path, program: &str) -> Command {
-    let mut command = tool_command(root, program);
-    let home = root.join(".git/fixture-home");
-    command
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env("XDG_CONFIG_HOME", &home)
-        .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_TEMPLATE_DIR", "")
-        .env(
-            "GIT_CEILING_DIRECTORIES",
-            root.parent().expect("fixture parent"),
-        );
-    command
-}
-
-fn run(root: &Path, args: &[&str], code: i32) -> String {
-    let output = command(root).args(args).output().expect("run lintpile");
-    assert_eq!(output.status.code(), Some(code), "{args:?} {output:?}");
-    String::from_utf8(output.stdout).expect("UTF-8 report")
-}
-
-fn command(root: &Path) -> Command {
-    fixture_command(root, env!("CARGO_BIN_EXE_lintpile"))
-}
+mod common;
+use common::{
+    command, commit_fixture, fixture_command, init_git, project, project_with, rule, run, run_json,
+    shadow_diagnostics, tool_command, TestRepo,
+};
 
 #[cfg(windows)]
 #[test]
@@ -116,6 +62,16 @@ fn negative_rule_fixtures_require_known_rules_and_target_lines() {
 fn linux_workspace_checks_real_modes_links_and_case_collisions() {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
+    fn executable_paths(report: &Value) -> std::collections::BTreeSet<&str> {
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == "files/no-unexpected-executable")
+            .map(|f| f["file"].as_str().unwrap())
+            .collect()
+    }
+
     let dir = project();
     let root = dir.path();
     let path = root.join("Icon.txt");
@@ -128,14 +84,18 @@ fn linux_workspace_checks_real_modes_links_and_case_collisions() {
     );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     symlink("missing.txt", root.join("broken.txt")).unwrap();
-    let check = || {
-        let report = run(root, &["check", "--format", "agent", "--shadow"], 0);
+    for (name, mode) in [("plain.png", 0o644), ("exec.png", 0o755)] {
+        let asset = root.join(name);
+        fs::write(&asset, b"\0").unwrap();
+        fs::set_permissions(asset, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    symlink("plain.png", root.join("sprite.png")).unwrap();
+    for extra in [&["--no-cache"][..], &[], &[]] {
+        let mut args = vec!["check", "--format", "agent", "--shadow"];
+        args.extend_from_slice(extra);
+        let report = run(root, &args, 0);
         let json: Value = serde_json::from_str(&report).unwrap();
-        for id in [
-            "files/cross-platform-path",
-            "files/valid-symlinks",
-            "files/no-unexpected-executable",
-        ] {
+        for id in ["files/cross-platform-path", "files/valid-symlinks"] {
             assert!(
                 json["findings"]
                     .as_array()
@@ -145,9 +105,12 @@ fn linux_workspace_checks_real_modes_links_and_case_collisions() {
                 "{report}"
             );
         }
-    };
-    check();
-    check();
+        assert_eq!(executable_paths(&json), ["Icon.txt", "exec.png"].into());
+        args.extend(["plain.png", "exec.png", "sprite.png"]);
+        let selected = run_json(root, &args, 0);
+        assert_eq!(selected["summary"]["files_scanned"], 3);
+        assert_eq!(executable_paths(&selected), ["exec.png"].into());
+    }
     assert_eq!(
         fs::read_link(root.join("broken.txt")).unwrap(),
         Path::new("missing.txt")
@@ -340,19 +303,6 @@ fn rust_raw_strings_and_block_comments_are_distinct() {
     );
 }
 
-fn init_git(root: &Path) -> impl Fn(&[&str]) + '_ {
-    let git = move |args: &[&str]| {
-        assert!(fixture_command(root, "git")
-            .args(args)
-            .status()
-            .expect("run Git in temporary project")
-            .success());
-    };
-    git(&["init", "-q"]);
-    git(&["config", "core.autocrlf", "false"]);
-    git
-}
-
 #[cfg(feature = "arch")]
 #[test]
 fn selecting_a_dependency_target_includes_its_boundary_violation() {
@@ -397,17 +347,7 @@ fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
         .unwrap();
     }
     git(&["add", "*.asmdef", "lintpile.toml"]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-    ]);
+    commit_fixture(&git, "fixture");
     fs::write(
         root.join("B.asmdef"),
         "{\"name\":\"B\",\"references\":[\"A\"]}\n",
@@ -470,7 +410,7 @@ fn filtered_checks_cannot_replace_or_create_baselines() {
         } else {
             check.extend(["--baseline", "approved.json"]);
         }
-        let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
+        let report = run_json(root, &check, 0);
         assert_eq!(report["metrics"]["diagnostics_baselined"], 1);
         for destination in ["approved.json", "fresh.json"] {
             for flags in [vec![], vec!["--shadow", "--no-cache"]] {
@@ -514,17 +454,13 @@ fn baseline_counts_duplicate_findings_and_loads_v1() {
     ];
     run(root, &args, 0);
     fs::write(&path, "breakpoint()\nbreakpoint()\n").unwrap();
-    let result: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let result = run_json(root, &args, 1);
     assert_eq!(result["findings"].as_array().unwrap().len(), 1);
     assert_eq!(result["findings"][0]["line"], 2);
     let fingerprint = &result["findings"][0]["fingerprint"];
     let old = serde_json::json!({"version":1,"fingerprints":[fingerprint]});
     fs::write(root.join("base.json"), old.to_string()).unwrap();
     run(root, &args, 1);
-}
-
-fn rule(name: &str, pattern: &str, fix: &str) -> String {
-    format!("id: test/{name}\nlanguage: Python\nseverity: error\nmessage: test\nrule:\n  pattern: '{pattern}'\nfix: '{fix}'\nlintpile:\n  safety: safe\n")
 }
 
 #[test]
@@ -732,17 +668,20 @@ fn fixture_annotations_cannot_supply_a_missing_literal_trigger() {
     let fixture = "# ruleid: demo/debug\r\ntrace()\r\n# ok: demo/debug\r\nother()\r\n";
     fs::create_dir(root.join("tests")).unwrap();
     let source = root.join("tests/demo.py");
+    for prefix in ["\u{feff}", ""] {
+        fs::write(&source, format!("{prefix}{fixture}")).unwrap();
+        let output = command(root)
+            .args(["test-rules", "tests"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("demo.py:2: prefilter changed diagnostics for demo/debug"),
+            "{error}"
+        );
+    }
     fs::write(&source, fixture).unwrap();
-    let output = command(root)
-        .args(["test-rules", "tests"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        error.contains("demo.py:2: prefilter changed diagnostics for demo/debug"),
-        "{error}"
-    );
     fs::write(path, rule.replace("[debug]", "[trace]")).unwrap();
     run(root, &["test-rules", "tests"], 0);
     assert_eq!(fs::read_to_string(source).unwrap(), fixture);
@@ -789,6 +728,9 @@ fn privacy_pack_omits_source_even_for_a_second_finding_on_the_line() {
     }
     assert_eq!(fs::read_to_string(path).unwrap(), source);
 }
+
+#[path = "regression/required_inputs.rs"]
+mod required_inputs;
 
 #[path = "regression/source_coverage.rs"]
 mod source_coverage;
