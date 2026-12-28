@@ -155,7 +155,7 @@ Follow the [rule authoring guide](rule-authoring.md) for placement, registration
 ### Adding a Tier 2 Native Rust Linter Pack (Publishable Standalone + Bundled in `lintpile`)
 1. Create `crates/lintpile-<name>/` implementing `lintpile_core::Linter`.
 2. Add optional `standalone = ["dep:lintpile-app"]` feature and `[[bin]] name = "lintpile-<name>"` (`src/main.rs`) for a standalone workspace build. Review [publication prerequisites](vendoring-and-distribution.md) separately.
-3. Wire it as an optional Cargo feature in `crates/lintpile-cli/Cargo.toml` and `crates/lintpile-cli/src/main.rs`.
+3. Register it in `crates/lintpile/src/stock.rs` behind an optional feature in `crates/lintpile/Cargo.toml`. Forward that feature in `crates/lintpile-cli/Cargo.toml`.
 4. Test the pack and its invariants. Add layer boundary entries in `lintpile.toml`.
 
 ## Publishing the rule catalog

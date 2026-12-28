@@ -8,7 +8,9 @@ rule:
   kind: catch_clause
   has:
     kind: block
-    pattern: "{}"
+    any:
+      - pattern: "{}"
+      - regex: '^\{\s*;[\s;]*\}$'
 lintpile:
   tags: [ai-smells, csharp, error-handling]
   hint:

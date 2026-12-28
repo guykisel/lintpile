@@ -19,6 +19,7 @@ fn git() -> Command {
                     | "GIT_PROTOCOL_FROM_USER"
                     | "GIT_CONFIG_GLOBAL"
                     | "GIT_CONFIG_NOSYSTEM"
+                    | "GIT_ATTR_NOSYSTEM"
             )
         {
             cmd.env_remove(key);

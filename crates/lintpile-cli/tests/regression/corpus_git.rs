@@ -5,8 +5,6 @@ use super::{command, fixture_command, tempdir, TempDir};
 
 fn git(root: &Path, args: &[&str]) -> String {
     let out = fixture_command(root, "git")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", root.join("no-global"))
         .args([
             "-c",
             "user.name=Test",
@@ -36,7 +34,7 @@ impl Fixture {
     fn new() -> Self {
         let root = tempdir().expect("temporary repository root");
         let dir = root.path();
-        git(dir, &["init", "--template=", "source"]);
+        git(dir, &["init", "source"]);
         let source = dir.join("source");
         for text in ["one", "two"] {
             fs::write(source.join("file.txt"), text).expect("write revision");
@@ -45,7 +43,7 @@ impl Fixture {
             git(&source, &["commit", "-m", text]);
         }
         let first = git(&source, &["rev-parse", "HEAD~1"]);
-        git(dir, &["clone", "--template=", "source", "parent"]);
+        git(dir, &["clone", "source", "parent"]);
         git(
             &dir.join("parent"),
             &["worktree", "add", "--detach", "../caller"],
@@ -103,9 +101,7 @@ impl Fixture {
         let before = snapshot();
         assert!(before.1[0].is_some() && before.1[2].is_some());
         let mut cli = command(&self.caller);
-        cli.env("GIT_CONFIG_GLOBAL", root.join("no-global"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_ALLOW_PROTOCOL", "file");
+        cli.env("GIT_ALLOW_PROTOCOL", "file");
         if inherited {
             cli.env("GIT_DIR", &meta)
                 .env("GIT_WORK_TREE", &self.caller)
@@ -158,10 +154,7 @@ fn inherited_git_paths_cannot_redirect_clone_fetch_or_checkout() {
 #[test]
 fn refuse_wrong_source_redirected_worktree_and_local_changes_before_fetch() {
     let f = Fixture::new();
-    git(
-        f.root.path(),
-        &["clone", "--template=", "source", "caller/cache/sample"],
-    );
+    git(f.root.path(), &["clone", "source", "caller/cache/sample"]);
     let pin = f.sample.join(".git/refs/lintpile/corpus");
     let refuse = || {
         f.run(false, 2);
@@ -195,13 +188,7 @@ fn interrupted_clone_and_linked_checkout_are_not_repaired_in_place() {
     let f = Fixture::new();
     git(
         f.root.path(),
-        &[
-            "clone",
-            "--template=",
-            "--no-checkout",
-            "source",
-            "caller/cache/sample",
-        ],
+        &["clone", "--no-checkout", "source", "caller/cache/sample"],
     );
     f.run(true, 2);
     assert!(!f.sample.join(".git/index").exists());
@@ -215,10 +202,7 @@ fn interrupted_clone_and_linked_checkout_are_not_repaired_in_place() {
 #[test]
 fn linked_sample_directory_cannot_redirect_checkout() {
     let f = Fixture::new();
-    git(
-        f.root.path(),
-        &["clone", "--template=", "source", "elsewhere"],
-    );
+    git(f.root.path(), &["clone", "source", "elsewhere"]);
     let elsewhere = f.root.path().join("elsewhere");
     fs::create_dir(f.caller.join("cache")).unwrap();
     #[cfg(unix)]
@@ -259,8 +243,6 @@ fn isolating_repository_paths_preserves_transport_restrictions() {
         .args(["corpus", "--manifest"])
         .arg(f.root.path().join("cases.toml"))
         .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", f.root.path().join("no-global"))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2), "{out:?}");

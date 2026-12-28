@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 
@@ -131,12 +131,16 @@ pub fn run_corpus(
         .with_context(|| format!("failed to read corpus manifest `{manifest_path}`"))?;
     let manifest: CorpusManifest = toml::from_str(&raw)
         .with_context(|| format!("failed to parse corpus manifest `{manifest_path}`"))?;
+    // Snapshot keys must be unique even when selection or optional inputs change.
+    let mut names = BTreeSet::new();
+    for target in &manifest.targets {
+        if !names.insert(target.name.as_str()) {
+            bail!("duplicate corpus target `{}`", target.name.escape_debug());
+        }
+    }
     for requested in only {
-        if !manifest.targets.iter().any(|t| t.name == *requested) {
-            let hint = crate::suggestion::hint(
-                requested,
-                manifest.targets.iter().map(|t| t.name.as_str()),
-            );
+        if !names.contains(requested.as_str()) {
+            let hint = crate::suggestion::hint(requested, names.iter().copied());
             bail!("unknown corpus target {requested}{hint}");
         }
     }

@@ -6,6 +6,16 @@ void example() {
         risky();
     // ruleid: smells/cpp-empty-catch
     } catch (...) {}
+    // ruleid: smells/cpp-empty-catch
+    try { risky(); } catch (...) { ; }
+    // ruleid: smells/cpp-empty-catch
+    try { risky(); } catch (...) {
+        ; ;
+    }
+    // ok: smells/cpp-empty-catch
+    try { risky(); } catch (...) { ; log_err(); }
+    // ok: smells/cpp-empty-catch
+    try { risky(); } catch (...) { /* Optional cleanup. */ ; }
 
     try {
         risky();

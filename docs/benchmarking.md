@@ -9,6 +9,8 @@ incomplete or modified sample (including ignored files) stops the run. Preserve
 any local work and choose a fresh cache directory rather than resetting the
 sample. Run one writer at a time and use trusted manifests and cache storage.
 
+Give every target in a manifest a unique name. Snapshots and comparisons use names as keys. The runner rejects duplicate names before scanning, even for optional targets or targets outside `--only`. To compare two sets of exclusions on the same project, give each a different name and reuse the path.
+
 ## Finding a corpus
 
 Pick a unit of exposure before searching: calls in Tick, assembly edges or package headers of a particular version, not just repositories. Start with the [stack map](tech-stack-coverage.md). Match the evidence to the question:
