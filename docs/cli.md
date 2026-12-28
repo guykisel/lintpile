@@ -87,7 +87,9 @@ See the [workspace configuration](../lintpile.toml) and [generated schema](../sc
 `check --format sarif` keeps findings with unsafe fixes but omits their `fixes` entries.
 Only edits classified as safe for that particular match are offered. For example, a
 rewrite that would remove a comment can be withheld even when the same rule offers
-an edit elsewhere. These are suggestions, not a conflict-checked edit plan.
+an edit elsewhere. If edits within one fix overlap or share a starting byte,
+SARIF omits that entire fix and keeps the finding. Separate findings can still
+offer competing edits. These are suggestions, not a conflict-checked edit plan.
 Use `check --format json` to inspect both safety levels and `fix --diff --unsafe-fixes`
 to review opt-in edits without writing files.
 
