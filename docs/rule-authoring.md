@@ -94,7 +94,7 @@ Lintpile loads sources in the following order. Later sources replace earlier rul
 4. Repeated `--rule-dir` directories, in order.
 5. Repeated `--rule` files, in order, even when a directory flag appears later.
 
-CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Duplicate IDs within one source are errors.
+CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Every rule document needs a nonblank string `id`. Empty documents are skipped. Duplicate IDs within one source are errors.
 
 To require a studio layer and allow just one intentional replacement:
 
