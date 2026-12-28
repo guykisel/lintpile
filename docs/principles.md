@@ -32,11 +32,21 @@ Give priority to missed failures and to proven checks that can reach an underser
 
 Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
 
+## Prefer broadly useful foundations
+
+When two changes address comparable needs, prefer the one that also unlocks other kinds of analysis. Ask which independent problems it helps solve and what contributors could combine with existing capabilities. A shared operation that helps Lintpile check its own code and helps a game team catch a failure is a strong candidate. Urgent correctness and data loss risks come first.
+
+When a failure exposes a recurring question, look for another check that already answers it. A load during Tick and a mutation inside an assertion both depend on **when an expression runs**. Compare the answers on the same small examples before sharing code. Keep the consequences and advice specific to each rule.
+
+Start with a real failure. A useful first step can be a local fix and a counterexample another contributor can reuse. Don't delay the fix to design a general interface. If the two checks need different facts, share the examples and keep the implementations separate.
+
+Before claiming broader support, try an application that didn't shape the design. Identify what worked unchanged, what needed an adapter and what the evidence couldn't establish. Until then, describe further uses as candidates.
+
 ## Accelerate Lintpile's own development
 
 When choosing between worthwhile issues, favor work that helps contributors deliver and verify many future changes. Run Lintpile on its own code, configuration, documentation and build scripts. Look for repeated manual steps and mistakes that reach review despite passing tests.
 
-Judge the benefit by the time from reproducing a failure to verifying the correction. For example, showing which findings changed on a pinned project can save more review time than a faster scan that still leaves contributors comparing reports by hand.
+Judge the benefit by the time from reproducing a failure to verifying the correction. On the next independent change, compare with the simplest previous approach. Separate setup from recurring effort. Show which step a contributor could skip or which mistake they caught earlier without losing coverage. For example, showing which findings changed on a pinned project can save more review time than a faster scan that still leaves contributors comparing reports by hand.
 
 Pair tooling improvements with real checks. A clean run on Lintpile tells us little about an Unreal rule if the repository never exercises it. Try the same workflow on a representative game project and use the results to improve the rule.
 
@@ -48,15 +58,17 @@ Judge the result by what the next change requires someone to know, implement and
 
 Turn useful research into tools other contributors can use. Before implementing an algorithm, check [existing capabilities](architecture.md#capability-inventory) and maintained libraries against the task and its counterexamples. Reuse a good implementation. If the gap is specific to Lintpile, isolate that part and document its limits. For example, a library can measure string distance, but only the caller knows which names are valid for this target.
 
+Keep rule crates independent. Don't add a dependency from one rule crate to another. If several packs need the same analysis, promote the tested primitive to a focused, rule-free utility module or crate. Keep the dependency one-way and keep pack-specific reporting and policy in each caller. See the [current boundaries](architecture.md#boundaries).
+
+Test the [self-check itself](roadmap.md#make-the-next-rule-easier-to-verify). In a disposable copy, introduce a known mistake where the policy should apply and keep a valid neighbor. Then weaken the detector or narrow its scope. Which test fails? Set expectations independently of the policy under test; a clean checkout alone cannot show that the protection still works. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).
+
+## Eliminate recurring work
+
+Before adding a check for drift, ask whether both sources need to exist. If a rule registry and its documentation must list the same IDs, consider [generating the catalog](site/build.py) from the registry instead of maintaining a second list and a checker. If the documentation deliberately covers only a subset, check that its references resolve rather than demanding identical lists.
+
 Look for repeated vocabulary as well as repeated code. If several places branch on the same closed set of strings, consider parsing once into an existing enum or defining a local one. Use a constant for a single shared spelling. Keep open-ended project names as data and preserve the distinction between unknown values and missing input.
 
 Look for magic numbers, repeated patterns and other literals. Name a meaningful limit even if used once, give its units and explain why it applies. Share a value when its uses should change together: the [Tick matcher](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) uses one name pattern for qualified and unqualified callbacks. Equal values alone aren't enough. The clone scanner's byte limit and the Unreal asset header budget can change independently.
-
-Keep rule crates independent. Don't add a dependency from one rule crate to another. If several packs need the same analysis, promote the tested primitive to a focused, rule-free utility module or crate. Keep the dependency one-way and keep pack-specific reporting and policy in each caller. See the [current boundaries](architecture.md#boundaries).
-
-When a failure exposes a recurring question, look for another check that already answers it. A load during Tick and a mutation inside an assertion both depend on **when an expression runs**. Compare the answers on the same small examples before sharing code. Keep the consequences and advice specific to each rule.
-
-Use Lintpile on its own source, rules and fixtures. A suspicious match or a passing test suggests what to try next. Challenge it with a valid lookalike and independent evidence, even when two checks agree. Keep the smallest regression that would catch the mistake. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).
 
 ## Keep project context composable
 

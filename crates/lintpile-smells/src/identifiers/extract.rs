@@ -87,7 +87,7 @@ pub(super) fn calls(text: &str, path: &str, function: &str) -> Option<Values> {
         .children()
         .filter(|n| n.kind() == "expression_statement")
     {
-        let Some(call) = statement.child(0).and_then(ScriptCall::from_node) else {
+        let Some(call) = ScriptCall::from_statement(&statement) else {
             continue;
         };
         if !call.matches_api(function) {
@@ -98,4 +98,38 @@ pub(super) fn calls(text: &str, path: &str, function: &str) -> Option<Values> {
         }
     }
     Some(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_statements_keep_only_direct_catalog_calls() {
+        for (path, comment) in [("menu.py", "# café\n"), ("menu.js", "/* café */")] {
+            let extract = |source: &str| calls(source, path, "flags.get");
+            let call = "flags.get('missing')";
+            for source in [format!("({call});"), format!("(({comment}{call}));")] {
+                let start = source.find("'missing'").unwrap();
+                assert_eq!(
+                    extract(&source),
+                    Some(vec![(
+                        "missing".to_owned(),
+                        Span::new(start, start + "'missing'".len())
+                    )]),
+                    "{path}: {source}"
+                );
+            }
+            for source in [
+                "(flags.get(key))",
+                "(wrap(flags.get('missing')))",
+                "(flags.get('missing'), 0)",
+                "(flags.get('missing')), 0",
+                "flags.get('missing'), 0",
+            ] {
+                assert_eq!(extract(source), Some(vec![]), "{path}: {source}");
+            }
+            assert_eq!(extract("(flags.get('missing')"), None);
+        }
+    }
 }

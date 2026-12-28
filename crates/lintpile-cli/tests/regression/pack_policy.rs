@@ -454,3 +454,79 @@ fn clean_jsx_label_passes_the_whole_policy_with_both_rules_active() {
         36..52,
     );
 }
+
+#[test]
+fn declared_defold_scripts_share_lua_rules_without_changing_paths() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("rules/menu.yaml"),
+        r#"id: studio/menu
+language: Lua
+severity: warning
+message: Review input focus
+files: ["**/*.gui_script"]
+rule:
+  pattern: acquire_focus()
+"#,
+    )
+    .unwrap();
+    let config = root.join("lintpile.toml");
+    let scripts = ["hero.script", "menu.gui_script", "world.render_script"];
+    for path in scripts {
+        fs::write(
+            root.join(path),
+            r#"error("TODO")
+acquire_focus()
+error("TODO") -- lintpile-ignore[smells/lua-todo-error]
+local note = "-- lintpile-ignore-file[*]"
+"#,
+        )
+        .unwrap();
+    }
+    fs::write(root.join("other.script.txt"), "error(\"TODO\")\n").unwrap();
+    let check = |extra: &[&str]| {
+        let mut args = vec!["check", "--shadow", "--format", "json"];
+        args.extend_from_slice(extra);
+        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["linter"] == "yaml")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    fs::write(&config, "[targets]\nlua='5.1'\n").unwrap();
+    assert_eq!(check(&[]), Vec::<Value>::new());
+    fs::write(&config, "[targets]\nDefold='1'\n").unwrap();
+    let hits = check(&[]);
+    assert_eq!(hits.len(), 4, "{hits:?}");
+    for (d, (path, rule, start, end)) in hits.iter().zip([
+        (scripts[0], "smells/lua-todo-error", 0, 13),
+        (scripts[1], "smells/lua-todo-error", 0, 13),
+        (scripts[1], "studio/menu", 14, 29),
+        (scripts[2], "smells/lua-todo-error", 0, 13),
+    ]) {
+        assert_eq!(d["rule_id"], rule);
+        assert_eq!(d["location"]["path"], path);
+        assert_eq!(d["location"]["span"]["start"], start);
+        assert_eq!(d["location"]["span"]["end"], end);
+        assert!(d["fix"].is_null());
+    }
+    assert_eq!(check(&[]), hits);
+    assert_eq!(check(&["--no-cache"]), hits);
+    git(&[
+        "add",
+        "lintpile.toml",
+        "rules",
+        "hero.script",
+        "menu.gui_script",
+        "world.render_script",
+    ]);
+    fs::write(config, "").unwrap();
+    assert_eq!(check(&[]), Vec::<Value>::new());
+    assert_eq!(check(&["--staged"]), hits);
+}

@@ -16,7 +16,7 @@ pub(super) struct GateArgs {
     #[arg(long)]
     fail_on: Option<FailLevel>,
 
-    /// Block if selected source exceeds the read limit, is binary or is not valid UTF-8.
+    /// Block for over-limit, binary or invalid UTF-8 sources and symlinked graph sources.
     #[arg(long)]
     require_source: bool,
 
