@@ -233,8 +233,8 @@ fn assert_rule_routes(root: &Path, sample: &str, cases: &[RouteCase<'_>]) {
     ];
     for &(path, _) in cases {
         let file = root.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, sample).unwrap();
+        fs::create_dir_all(file.parent().expect("fixture parent")).expect("create route directory");
+        fs::write(file, sample).expect("write route sample");
         args.push(path);
     }
     let report = run_json(root, &args, 1);
@@ -246,11 +246,14 @@ fn assert_rule_routes(root: &Path, sample: &str, cases: &[RouteCase<'_>]) {
         }
     }
     let mut actual = Vec::new();
-    for finding in report["findings"].as_array().unwrap() {
-        let rule = finding["rule_id"].as_str().unwrap();
+    for finding in report["findings"].as_array().expect("agent findings") {
+        let rule = finding["rule_id"].as_str().expect("finding rule ID");
         if expected.iter().any(|(_, id, _)| *id == rule) {
-            let path = finding["file"].as_str().unwrap().replace('\\', "/");
-            actual.push((path, rule, finding["line"].as_u64().unwrap()));
+            let path = finding["file"]
+                .as_str()
+                .expect("finding file")
+                .replace('\\', "/");
+            actual.push((path, rule, finding["line"].as_u64().expect("finding line")));
         }
     }
     actual.sort_unstable();
