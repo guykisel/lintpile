@@ -4,6 +4,7 @@ pub mod diagnostic;
 pub mod fs;
 pub mod rule;
 pub mod rule_sources;
+mod source;
 pub mod suppression;
 pub mod version;
 
@@ -25,5 +26,6 @@ pub use rule::{
     FileContext, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, WorkspaceAnalysis,
     WorkspaceContext, WorkspaceFileSummary,
 };
+pub use source::SourceSlice;
 pub use suppression::SuppressionIndex;
 pub use version::{targets_satisfy, version_satisfies};

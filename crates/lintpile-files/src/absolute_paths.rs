@@ -2,7 +2,7 @@
 mod provider;
 mod scan;
 use super::{LINTER_NAME, RULE_NO_ABSOLUTE_PATHS};
-use lintpile_core::{Diagnostic, FileContext, Hint, RuleCategory, Severity, Span};
+use lintpile_core::{Diagnostic, FileContext, Hint, RuleCategory, Severity, SourceSlice, Span};
 use scan::find_machine_absolute_path;
 
 // A test may still depend on a developer machine. Lower severity rather than
@@ -37,25 +37,25 @@ fn likely_path_example(path: &str) -> bool {
 }
 
 // Keep one finding per line, preferring the first live path over a leading example.
-fn select_path<'a>(
-    line: &str,
-    offset: usize,
+fn select_path<'a, 'src>(
+    source: SourceSlice<'src>,
     examples: impl Fn() -> &'a [Span],
-) -> Option<(Span, bool)> {
+) -> Option<(SourceSlice<'src>, bool)> {
+    let line = source.text();
     let mut first_example = None;
     let mut cursor = 0;
     while let Some((start, end)) = find_machine_absolute_path(&line[cursor..]) {
-        let span = Span::new(cursor + start, cursor + end);
+        let path = source.get(cursor + start..cursor + end)?;
         let ranges = examples();
-        let pos = offset + span.start;
+        let pos = path.span().start;
         let next = ranges.partition_point(|range| range.end <= pos);
         let Some(example) = ranges.get(next).filter(|range| range.start <= pos) else {
-            return Some((span, false));
+            return Some((path, false));
         };
-        first_example.get_or_insert((span, true));
-        let end = (example.end - offset).min(line.len());
+        first_example.get_or_insert((path, true));
+        let end = (example.end - source.span().start).min(line.len());
         if end <= cursor || !line.is_char_boundary(end) {
-            return Some((span, false));
+            return Some((path, false));
         }
         cursor = end;
     }
@@ -80,19 +80,17 @@ pub(super) fn check_absolute_paths(
     diags: &mut Vec<Diagnostic>,
     parse: impl FnOnce() -> Vec<Span>,
 ) {
-    let Some(text) = ctx.text() else { return };
+    let Some(file) = ctx.source() else { return };
     let example_file = likely_path_example(ctx.rel_path.as_str());
     let examples = std::cell::LazyCell::new(parse);
-    let mut offset = 0usize;
-    for raw_line in text.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
+    for source in file.lines() {
+        let line = source.text();
         if let Some((local, in_example)) =
-            select_path(line, offset, || if example_file { &[] } else { &examples })
+            select_path(source, || if example_file { &[] } else { &examples })
         {
             let example = example_file || in_example;
-            let span = Span::new(offset + local.start, offset + local.end);
-            let matched = &line[local.start..local.end];
-            let loc = ctx.location(span);
+            let matched = local.text();
+            let loc = ctx.location(local.span());
             diags.push(
                 Diagnostic::new(
                     RULE_NO_ABSOLUTE_PATHS,
@@ -112,7 +110,6 @@ pub(super) fn check_absolute_paths(
                 ),
             );
         }
-        offset += raw_line.len();
     }
 }
 

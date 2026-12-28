@@ -129,4 +129,35 @@ console.info(value);
 
 ## Native packs
 
+### Match text without counting bytes between lines
+
+For a line-oriented rule, start with the complete UTF-8 file. This example
+finds the first literal marker on each non-comment line:
+
+```rust
+use lintpile_core::{FileContext, Location};
+
+fn markers(ctx: &FileContext) -> Vec<Location> {
+    let Some(file) = ctx.source() else { return Vec::new() };
+    file.lines()
+        .filter(|line| !line.text().trim_start().starts_with('#'))
+        .filter_map(|line| line.find("DEBUG_ONLY"))
+        .map(|hit| ctx.location(hit.span()))
+        .collect()
+}
+```
+
+Declare the text requirement separately. If a pass already provides the
+complete file text, use `SourceSlice::new(text)` instead. The [source view](../crates/lintpile-core/src/source.rs)
+borrows the input. Skipping lines preserves the file offsets, including the
+bytes in CRLF. `line.get(start..end)` selects a local byte range and returns
+`None` for invalid UTF-8 boundaries or bounds. Use `hit.text()` for the
+matched spelling and `hit.span()` for its file location.
+
+Use a parser for syntax. For example, the [placeholder rule](../crates/lintpile-smells/src/placeholder.rs)
+selects a whole comment by its parser range before matching inside it. Start
+from the original source, not decoded strings or normalized copies.
+
+### Register a pack
+
 Implement [Linter](../crates/lintpile-core/src/rule.rs), declare consistent metadata and use file-relative byte spans. Supply a stable cache key for any additional analysis inputs. In CLI regression tests, use [the registration helper](../crates/lintpile-cli/tests/regression/registration.rs) to check a native JSON diagnostic against the catalog. Assert the expected severity and edit separately: a fixable rule can decline an edit. Exercise workspace rules with the memory filesystem. Inline fixtures run file checks only. Add the optional standalone feature, register the pack in the [stock factory](../crates/lintpile/src/stock.rs) and workspace policy, and verify the reduced and standalone builds.

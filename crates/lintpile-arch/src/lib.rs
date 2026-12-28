@@ -11,7 +11,8 @@ use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, ImportMode, Inventory, Linter, LintpileConfig,
-    Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
+    Location, RuleCategory, RuleMetadata, Severity, SourceSlice, Span, WorkspaceAnalysis,
+    WorkspaceContext,
 };
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -164,14 +165,11 @@ impl Linter for ArchLinter {
         if literal.is_empty() {
             return diags;
         }
-        let mut offset = 0usize;
         // lintpile-ignore-next-line[project/physical-line-syntax]: Literal mode explicitly matches once per non-comment line.
-        for raw_line in text.split_inclusive('\n') {
-            let line = raw_line.trim_end_matches(['\r', '\n']);
-            if !is_comment_line(line) {
-                scan_line_forbidden_imports(ctx, line, offset, &literal, &mut diags);
+        for source in SourceSlice::new(text).lines() {
+            if !is_comment_line(source.text()) {
+                scan_line_forbidden_imports(ctx, source, &literal, &mut diags);
             }
-            offset += raw_line.len();
         }
         diags
     }
@@ -277,18 +275,16 @@ fn is_comment_line(line: &str) -> bool {
 
 fn scan_line_forbidden_imports(
     ctx: &FileContext,
-    line: &str,
-    offset: usize,
+    line: SourceSlice<'_>,
     rules: &[&lintpile_core::ForbiddenImportRule],
     diags: &mut Vec<Diagnostic>,
 ) {
     for rule in rules {
         for pat in &rule.patterns {
-            let Some(pos) = line.find(pat.as_str()) else {
+            let Some(found) = line.find(pat.as_str()) else {
                 continue;
             };
-            let span = Span::new(offset + pos, offset + pos + pat.len());
-            diags.push(import_diagnostic(ctx, rule, pat, span, line));
+            diags.push(import_diagnostic(ctx, rule, pat, found.span(), line.text()));
         }
     }
 }
@@ -956,7 +952,7 @@ public class MyGameRuntime : ModuleRules {
                 hint: Some("Use FileContext or WorkspaceContext.fs instead.".into()),
             });
 
-        let src = b"// docs mention std::fs\nfn bad() { let _ = std::fs::read(\"x\"); }\n";
+        let src = b"// docs mention std::fs\r\nfn bad() { let _ = std::fs::read(\"x\"); }\n";
         let ctx = FileContext::from_bytes(
             Utf8PathBuf::from("crates/lintpile-files/src/lib.rs"),
             Utf8PathBuf::from("crates/lintpile-files/src/lib.rs"),
@@ -965,6 +961,11 @@ public class MyGameRuntime : ModuleRules {
         let diags = ArchLinter::new().check_file(&ctx, &cfg);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].rule_id, RULE_FORBIDDEN_IMPORT);
+        let start = "// docs mention std::fs\r\nfn bad() { let _ = ".len();
+        assert_eq!(
+            diags[0].location.span,
+            Some(Span::new(start, start + "std::fs".len()))
+        );
         assert_eq!(diags[0].location.line_col.map(|l| l.line), Some(2));
     }
 

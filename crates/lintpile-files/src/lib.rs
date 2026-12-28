@@ -393,11 +393,10 @@ fn check_bidi_and_tag_chars(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
 
 // rule-source: files/no-merge-conflicts scan
 fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
-    let Some(text) = ctx.text() else { return };
-    let mut offset = 0usize;
+    let Some(file) = ctx.source() else { return };
     let mut in_conflict = false;
-    for raw_line in text.split_inclusive('\n') {
-        let line = raw_line.trim_end_matches(['\r', '\n']);
+    for source in file.lines() {
+        let line = source.text();
         let start = line.starts_with("<<<<<<< ") || line == "<<<<<<<";
         let end = line.starts_with(">>>>>>> ") || line == ">>>>>>>";
         // A lone separator is common in Markdown and reStructuredText.
@@ -407,8 +406,7 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
             } else {
                 "unmatched VCS merge conflict end marker (`>>>>>>>`)"
             };
-            let span = Span::new(offset, offset + line.len());
-            let loc = ctx.location(span);
+            let loc = ctx.location(source.span());
             diags.push(
                 Diagnostic::new(
                     RULE_NO_MERGE_CONFLICTS,
@@ -428,7 +426,6 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
         } else if end {
             in_conflict = false;
         }
-        offset += raw_line.len();
     }
 }
 
@@ -544,13 +541,14 @@ fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     {
         return;
     }
-    let Some(text) = ctx.text() else { return };
-    let mut offset = 0usize;
-    for raw_line in text.split_inclusive('\n') {
-        let content = raw_line.trim_end_matches(['\r', '\n']);
+    let Some(file) = ctx.source() else { return };
+    for source in file.lines() {
+        let content = source.text();
         let trimmed = content.trim_end_matches([' ', '\t']);
-        if trimmed.len() < content.len() {
-            let span = Span::new(offset + trimmed.len(), offset + content.len());
+        if trimmed.len() < content.len()
+            && let Some(suffix) = source.get(trimmed.len()..content.len())
+        {
+            let span = suffix.span();
             let loc = ctx.location(span);
             diags.push(
                 Diagnostic::new(
@@ -572,7 +570,6 @@ fn check_trailing_whitespace(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
                 }),
             );
         }
-        offset += raw_line.len();
     }
 }
 
@@ -683,6 +680,25 @@ mod tests {
                 assert_eq!(findings.len(), expected, "{root} {file}");
             }
         }
+    }
+
+    #[test]
+    fn whitespace_edit_only_covers_the_suffix_after_unicode_and_crlf() {
+        let ctx = ctx_from("config.txt", "λ\r\n\r\né \t\r\nend\r\n".as_bytes());
+        let diags = FilesLinter::new().check_file(&ctx, &LintpileConfig::default());
+        let mut hits = diags
+            .iter()
+            .filter(|d| d.rule_id == RULE_NO_TRAILING_WHITESPACE);
+        let hit = hits.next().unwrap();
+        assert!(hits.next().is_none());
+        let span = hit.location.span.unwrap();
+        assert_eq!(span, Span::new(8, 10));
+        assert_eq!(ctx.snippet(span), Some(" \t"));
+        let fix = hit.fix.as_ref().unwrap();
+        assert_eq!(fix.safety, FixSafety::Unsafe);
+        assert_eq!(fix.edits.len(), 1);
+        assert_eq!(fix.edits[0].span, span);
+        assert!(fix.edits[0].replacement.is_empty());
     }
 
     #[test]
