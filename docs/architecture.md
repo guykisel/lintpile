@@ -2,7 +2,7 @@
 
 The [project principles](principles.md) guide design and review. This page describes how the current implementation works.
 
-The umbrella CLI selects packs at compile time. A standalone binary supplies one pack to the same application.
+The umbrella CLI forwards its features to the [stock library](../crates/lintpile/src/lib.rs) and passes its pack factory to the application. A standalone binary supplies one pack to the same application.
 `lintpile-app` handles arguments, environment overrides, rendering, telemetry
 writes and exit status. The [project runner](../crates/lintpile-runner/src/lib.rs)
 resolves the configuration, provider and baseline, builds the host-supplied
@@ -25,7 +25,10 @@ flowchart TD
     Engine --> Telemetry["lintpile-telemetry"]
     Engine --> Contract["lintpile-core contracts"]
     Packs["files · smells · arch · unreal"] -->|implement Linter| Contract
-    CLI -->|register packs| Packs
+    CLI -->|umbrella| Stock["lintpile"]
+    Stock --> Runner
+    Stock -->|register packs| Packs
+    CLI -->|standalone| Packs
 ```
 
 Group checks by subject, not implementation language. [Smells](../crates/lintpile-smells/src) owns cross-language patterns, clone detection and structural checks. [Unreal C++](../crates/lintpile-unreal/src/cpp) owns its Rust checks and its adjacent patterns and fixtures. The patterns form a dependency-free Cargo package so the standalone smells binary can embed them without linking native Unreal analysis. Repository-only policy stays in the CLI.
