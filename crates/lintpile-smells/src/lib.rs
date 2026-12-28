@@ -259,10 +259,7 @@ fn node_has_error(
 /// The app rejects explicit YAML options when no YAML linter is registered.
 pub fn configured_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
     if !cfg.linters.yaml.enabled {
-        anyhow::ensure!(
-            cfg.linters.identifiers.is_empty(),
-            "linters.identifiers requires a build with the YAML linter enabled"
-        );
+        cfg.linters.validate_without_yaml()?;
         return Ok(Vec::new());
     }
     Ok(vec![

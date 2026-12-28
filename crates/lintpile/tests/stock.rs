@@ -49,6 +49,44 @@ fn rejects_empty_or_conflicting_scopes_before_checking() -> Result<(), Error> {
 }
 
 #[test]
+fn unavailable_yaml_rejects_explicit_script_inventories() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_str().unwrap();
+    // Exercise the disabled pack in default builds and the absent pack in reduced builds.
+    let config = if cfg!(feature = "yaml") {
+        "[linters.yaml]\nenabled=false\n"
+    } else {
+        ""
+    };
+    let path = temp.path().join("lintpile.toml");
+    fs::write(&path, config)?;
+    Check::new(root).run()?;
+    for (section, fields) in [
+        (
+            "state_keys",
+            "sources=['a.py']\nreaders=['read']\nwriters=['write']",
+        ),
+        (
+            "identifiers",
+            "catalog={path='a.json',field='id'}\ncalls=[{path='a.py',function='press'}]",
+        ),
+    ] {
+        fs::write(
+            &path,
+            format!("{config}[linters.{section}.quest]\n{fields}\n"),
+        )?;
+        let error = Check::new(root).run().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("linters.{section} requires")),
+            "{error:#}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn required_yaml_cannot_disappear_in_a_reduced_host() -> Result<(), Error> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().to_str().unwrap();

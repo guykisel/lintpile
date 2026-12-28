@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -201,6 +201,106 @@ impl ReadOnlyFs for MemoryReadOnlyFs {
         }
         Ok(out)
     }
+}
+
+/// A working-tree selection. Links are individual entries, never walk roots.
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum WorkingTarget {
+    Entry(Utf8PathBuf),
+    Walk(Utf8PathBuf),
+}
+
+impl WorkingTarget {
+    fn inspect(path: &Utf8Path) -> Result<Self> {
+        let meta = fs::symlink_metadata(path).with_context(|| format!("cannot inspect {path}"))?;
+        Ok(Self::classify(path.to_owned(), &meta))
+    }
+
+    fn classify(path: Utf8PathBuf, meta: &fs::Metadata) -> Self {
+        if meta.is_file() || meta.is_symlink() {
+            Self::Entry(path)
+        } else {
+            Self::Walk(path)
+        }
+    }
+}
+
+/// Resolve explicit working-tree selections before filtering, deduplication or writes.
+/// VCS snapshots already carry their own entry names; never consult disk for those.
+pub fn working_targets(root: &Utf8Path, paths: &[Utf8PathBuf]) -> Result<BTreeSet<WorkingTarget>> {
+    if paths.is_empty() {
+        return Ok(BTreeSet::from([WorkingTarget::inspect(root)?]));
+    }
+    let stored_root = root.canonicalize_utf8()?;
+    paths
+        .iter()
+        .map(|path| {
+            let target = root.join(path);
+            working_target(root, &stored_root, &target)
+                .with_context(|| format!("cannot inspect {target}"))
+        })
+        .collect()
+}
+
+fn working_target(
+    root: &Utf8Path,
+    stored_root: &Utf8Path,
+    target: &Utf8Path,
+) -> Result<WorkingTarget> {
+    if target == root {
+        return WorkingTarget::inspect(root);
+    }
+    // Check each component before resolving `..`. Never turn a path through a
+    // directory link into an apparently ordinary file eligible for replacement.
+    let parents: Vec<_> = target
+        .ancestors()
+        .skip(1)
+        .take_while(|p| *p != root && !p.as_str().is_empty())
+        .collect();
+    for parent in parents.into_iter().rev() {
+        let meta = fs::symlink_metadata(parent)?;
+        if !meta.is_dir() || redirected(&meta) {
+            bail!("expected a real directory at {parent}");
+        }
+    }
+    // A trailing slash must not follow a directory link or turn a file
+    // supplied as a directory into an edit request.
+    let entry = target.components().as_path();
+    let meta = fs::symlink_metadata(entry)?;
+    if entry.as_str() != target.as_str() && !meta.is_dir() {
+        bail!("expected a directory at {target}");
+    }
+    let target = entry;
+    let stored = if meta.is_symlink() {
+        // Preserve even a dangling link as a link for the engine's source policy.
+        let parent = target.parent().context("link has no parent")?;
+        parent
+            .canonicalize_utf8()?
+            .join(target.file_name().context("link has no name")?)
+    } else {
+        if redirected(&meta) {
+            bail!("redirected working path: {target}");
+        }
+        target.canonicalize_utf8()?
+    };
+    // Recover actual case without folding distinct path names. Keep the caller's
+    // root form (not a Windows verbatim prefix) and support external targets.
+    let path = match stored.strip_prefix(stored_root) {
+        Ok(relative) => root.join(relative),
+        Err(_) => target.to_owned(),
+    };
+    Ok(WorkingTarget::classify(path, &meta))
+}
+
+fn redirected(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes junctions, not just symlinks.
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
 }
 
 /// Compiled include/exclude glob matcher normalizing Windows backslashes to `/`.

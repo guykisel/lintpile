@@ -835,3 +835,52 @@ fn staged_dot_policy_uses_only_the_proposed_baseline() {
     git(&["rm", "--cached", "-f", "known.json"]);
     run(root, &staged, 2);
 }
+
+#[test]
+fn explicit_and_indexed_graph_snippets_respect_file_privacy() {
+    let repo = TestRepo::new(&[
+        (
+            "lintpile.toml",
+            br#"[workspace]
+vcs="git"
+[linters.identifiers.actions]
+catalog={path="actions.json",records="actions",field="name"}
+calls=[{path="game/tool.py",function="press"}]
+"#,
+        ),
+        (
+            "actions.json",
+            b"{\"actions\":[{\"name\":\"jump_heavy\"}]}\n",
+        ),
+        (
+            "rules/private.yaml",
+            &fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../examples/telemetry-privacy/privacy-rules/python.yaml"
+            ))
+            .unwrap(),
+        ),
+        (
+            "game/tool.py",
+            b"press(\"jump_haevy\") # PRIVATE_MARK\nspan.set_attribute(\"test\", player.email)\n",
+        ),
+    ]);
+    let root = repo.root();
+    repo.git(&["add", "."]);
+    for format in ["agent", "human"] {
+        let check = |scope: &[&str]| {
+            let mut args = vec!["check", "--shadow", "--no-cache", "--format", format];
+            args.extend(scope);
+            let report = run(root, &args, 0);
+            assert!(report.contains("identifiers/unknown"));
+            assert!(report.contains("privacy/python-contact-attribute"));
+            assert!(!report.contains("PRIVATE_MARK"));
+        };
+        check(&[]);
+        check(&["game/tool.py"]);
+        check(&["--staged"]);
+    }
+    repo.write_files(&[("game/tool.py", b"press(\"jump_haevy\") # PUBLIC_MARK\n")]);
+    let report = run(root, &["check", "--shadow", "--format", "agent"], 0);
+    assert!(report.contains("PUBLIC_MARK"));
+}
