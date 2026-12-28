@@ -1,5 +1,7 @@
 mod absolute_paths;
 use absolute_paths::check_absolute_paths;
+#[cfg(test)]
+mod coverage_tests;
 mod file_kind;
 mod git_text;
 mod nfc;
@@ -9,7 +11,7 @@ use file_kind::FileKind;
 use std::collections::BTreeMap;
 
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Fix, FixSafety, Hint, LineEndingStyle, Linter,
+    Confidence, Diagnostic, FileContext, FileInput, Fix, FixSafety, Hint, LineEndingStyle, Linter,
     LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, TextEdit,
     WorkspaceContext,
 };
@@ -96,6 +98,16 @@ impl Linter for FilesLinter {
                 path.extension().and_then(FileKind::from_extension),
                 Some(FileKind::Text | FileKind::Script)
             )
+    }
+
+    fn file_input(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> FileInput {
+        if self.expects_source(path, config) {
+            FileInput::Text
+        } else if localization_encoding_required(path, config) {
+            FileInput::Bytes
+        } else {
+            FileInput::Metadata
+        }
     }
 
     fn name(&self) -> &str {
@@ -306,6 +318,10 @@ impl FilesLinter {
         }
 
         if ctx.is_binary {
+            // The encoding decision needs bytes, not decoded source text.
+            if !ctx.bytes.is_empty() && localization_encoding_required(&ctx.rel_path, config) {
+                check_encoding(ctx, config, &mut diags);
+            }
             return diags;
         }
 
@@ -513,6 +529,28 @@ fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
     }
 }
 
+fn localization_encoding_required(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+    let cfg = &config.linters.files;
+    cfg.enabled
+        && is_localization_path(path)
+        && ((cfg.forbid_bom
+            && config
+                .effective_severity(RULE_NO_BOM, Severity::Warning)
+                .is_some())
+            || (cfg.check_utf8
+                && config
+                    .effective_severity(RULE_UTF8_ENCODING, Severity::Error)
+                    .is_some()))
+}
+
+fn is_localization_path(path: &camino::Utf8Path) -> bool {
+    if !matches!(path.extension(), Some("archive" | "manifest")) {
+        return false;
+    }
+    let path = path.as_str().replace('\\', "/");
+    path.starts_with("Content/Localization/") || path.contains("/Content/Localization/")
+}
+
 fn check_encoding(ctx: &FileContext, config: &LintpileConfig, diags: &mut Vec<Diagnostic>) {
     let cfg = &config.linters.files;
     // UE localization serializers deliberately emit Unicode. An explicit rule
@@ -538,11 +576,7 @@ fn is_utf16_unreal_localization(ctx: &FileContext) -> bool {
         return false;
     };
     let (pairs, tail) = bytes.as_chunks::<2>();
-    if !tail.is_empty() || !matches!(ctx.extension(), Some("archive" | "manifest")) {
-        return false;
-    }
-    let path = ctx.rel_path.as_str().replace('\\', "/");
-    if !path.starts_with("Content/Localization/") && !path.contains("/Content/Localization/") {
+    if !tail.is_empty() || !is_localization_path(&ctx.rel_path) {
         return false;
     }
     let units = pairs.iter().copied().map(u16::from_le_bytes);
@@ -818,15 +852,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn files_only_coverage_includes_cpp_headers() {
-        let config = LintpileConfig::default();
-        for path in ["a.h", "a.hh", "a.hpp", "a.hxx", "a.HXX"] {
-            assert!(FilesLinter::new().expects_source(camino::Utf8Path::new(path), &config));
-        }
-        assert!(!FilesLinter::new().expects_source(camino::Utf8Path::new("a.uasset"), &config));
-    }
-
     pub(super) fn ctx_from(rel: &str, bytes: &[u8]) -> FileContext {
         FileContext::from_bytes(
             Utf8PathBuf::from(rel),
@@ -846,55 +871,6 @@ mod tests {
                 assert_eq!(findings.len(), expected, "{root} {file}");
             }
         }
-    }
-
-    #[test]
-    fn unreal_localization_encoding_is_format_specific() {
-        let text = r#"{"FormatVersion":2,"Namespace":"","Subnamespaces":[{"Namespace":"🦊"}]}"#;
-        let encode = |s: &str| {
-            s.encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>()
-        };
-        let bytes = encode(&format!("\u{feff}{text}"));
-        let archive = "Content/Localization/Game/fr/Game.archive";
-        let mut unpaired = bytes.clone();
-        let surrogate = unpaired
-            .windows(4)
-            .position(|w| w == [0x3e, 0xd8, 0x8a, 0xdd])
-            .unwrap();
-        unpaired.drain(surrogate..surrogate + 2);
-        let check = |path: &str, input: &[u8], config: &LintpileConfig| {
-            let ctx = ctx_from(path, input);
-            let diagnostics = FilesLinter::new().check_file(&ctx, config);
-            assert!(diagnostics.iter().all(|d| d.fix.is_none()));
-            diagnostics
-                .into_iter()
-                .map(|d| d.rule_id)
-                .collect::<Vec<_>>()
-        };
-        let mut config = LintpileConfig::default();
-        for path in [archive, "Plugins/P/Content/Localization/Game/Game.manifest"] {
-            assert_eq!(check(path, &bytes, &config), Vec::<String>::new());
-        }
-        for (path, input) in [
-            ("src/a.cpp", bytes.as_slice()),
-            ("Other/Game.archive", &bytes),
-            (archive, &unpaired),
-            (archive, &bytes[..bytes.len() - 1]),
-            (archive, &bytes[..bytes.len() - 2]),
-            (archive, &encode("\u{feff}{}")),
-        ] {
-            assert_eq!(
-                check(path, input, &config),
-                [RULE_NO_BOM, RULE_UTF8_ENCODING]
-            );
-        }
-        config.rules.insert(
-            RULE_UTF8_ENCODING.into(),
-            lintpile_core::RuleSeverityOverride::Error,
-        );
-        assert_eq!(check(archive, &bytes, &config), [RULE_UTF8_ENCODING]);
     }
 
     #[test]

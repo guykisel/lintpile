@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Diagnostic, FileContext, FileMetadata, Linter, LintpileConfig, OsReadOnlyFs, PathFilter,
-    WorkspaceContext, WorkspaceFileSummary,
+    Diagnostic, FileContext, FileInput, FileMetadata, Inventory, Linter, LintpileConfig,
+    OsReadOnlyFs, PathFilter, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
 };
 use tracing::info_span;
 
@@ -19,8 +19,27 @@ pub(super) enum GraphScope<'a> {
     Changes(&'a [Utf8PathBuf]),
 }
 
+#[derive(Default)]
+pub(super) struct WorkspaceEvidence {
+    sources: BTreeMap<Utf8PathBuf, Companion>,
+    partial_inventories: usize,
+}
+
+struct Companion {
+    observed: SourceInput,
+    missing: bool,
+}
+
+impl WorkspaceEvidence {
+    pub(super) fn record(self, coverage: &mut lintpile_telemetry::SourceCoverage) {
+        for source in self.sources.into_values().filter(|s| s.missing) {
+            source.observed.record(coverage);
+        }
+        coverage.partial_inventories = self.partial_inventories;
+    }
+}
+
 impl Engine {
-    /// Return one classification per distinct graph-only source.
     pub(super) fn run_workspace_checks(
         &self,
         root: &Utf8Path,
@@ -29,8 +48,8 @@ impl Engine {
         config: &LintpileConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<BTreeMap<Utf8PathBuf, SourceInput>> {
-        let mut sources = BTreeMap::new();
+    ) -> Result<WorkspaceEvidence> {
+        let mut evidence = WorkspaceEvidence::default();
         let _ws_span = info_span!("lintpile::workspace").entered();
         let ws_ctx = WorkspaceContext {
             root: root.to_path_buf(),
@@ -40,22 +59,29 @@ impl Engine {
         for linter in &self.linters {
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
-            let ws_diags = if let Some(scope) = &scope {
-                scoped_graph_checks(&ws_ctx, config, linter.as_ref(), scope, &mut sources)?
+            let analysis = if let Some(scope) = &scope {
+                scoped_graph_checks(
+                    &ws_ctx,
+                    config,
+                    linter.as_ref(),
+                    scope,
+                    &mut evidence.sources,
+                )?
             } else {
-                linter.check_workspace(&ws_ctx, config)
+                linter.analyze_workspace(&ws_ctx, config)
             };
+            evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
             if let Ok(mut guard) = linter_timings.lock() {
                 *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();
             }
-            for mut diag in ws_diags {
+            for mut diag in analysis.diagnostics {
                 if let Some(sev) = config.effective_severity(&diag.rule_id, diag.severity) {
                     diag.severity = sev;
                     all_diagnostics.push(diag);
                 }
             }
         }
-        Ok(sources)
+        Ok(evidence)
     }
 }
 
@@ -65,8 +91,8 @@ fn scoped_graph_checks(
     config: &LintpileConfig,
     linter: &dyn Linter,
     scope: &GraphScope<'_>,
-    sources: &mut BTreeMap<Utf8PathBuf, SourceInput>,
-) -> Result<Vec<Diagnostic>> {
+    sources: &mut BTreeMap<Utf8PathBuf, Companion>,
+) -> Result<WorkspaceAnalysis> {
     let deleted = match scope {
         GraphScope::Paths => &[][..],
         GraphScope::Changes(paths) => *paths,
@@ -79,7 +105,7 @@ fn scoped_graph_checks(
             .iter()
             .any(|path| linter.needs_workspace_manifest(path, config))
     {
-        return Ok(linter.check_workspace(ctx, config));
+        return Ok(linter.analyze_workspace(ctx, config));
     }
     let selected: BTreeSet<_> = ctx
         .files
@@ -106,13 +132,18 @@ fn scoped_graph_checks(
             is_binary: false,
         };
         // Selected files were counted earlier. Several packs can need the same companion.
-        if linter.expects_source(&file.rel_path, config) {
-            let state = match sources.entry(file.rel_path.clone()) {
-                Entry::Occupied(entry) => *entry.get(),
-                Entry::Vacant(entry) => *entry.insert(companion_state(ctx, &file, config)?),
+        let required = linter.file_input(&file.rel_path, config);
+        if required != FileInput::Metadata {
+            let source = match sources.entry(file.rel_path.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Companion {
+                    observed: companion_state(ctx, &file, config)?,
+                    missing: false,
+                }),
             };
+            source.missing |= source.observed.missing(required, || true);
             file.is_binary = matches!(
-                state,
+                source.observed,
                 SourceInput::Bytes(TextState::Binary | TextState::OverLimit)
             );
         }
@@ -125,12 +156,12 @@ fn scoped_graph_checks(
         fs: Arc::clone(&ctx.fs),
     };
     if matches!(scope, GraphScope::Changes(_))
-        && let Some(results) = linter.check_workspace_changes(&graph, config, &selected)
+        && let Some(results) = linter.analyze_workspace_changes(&graph, config, &selected)
     {
         return Ok(results);
     }
-    let mut diagnostics = linter.check_workspace(&graph, config);
-    diagnostics.retain(|diag| {
+    let mut analysis = linter.analyze_workspace(&graph, config);
+    analysis.diagnostics.retain(|diag| {
         diag.location.path == "."
             || selected.contains(diag.location.path.as_path())
             || diag
@@ -138,7 +169,7 @@ fn scoped_graph_checks(
                 .iter()
                 .any(|r| selected.contains(r.location.path.as_path()))
     });
-    Ok(diagnostics)
+    Ok(analysis)
 }
 
 /// Check the declared inventory, even if a rule stops at its first bad input.

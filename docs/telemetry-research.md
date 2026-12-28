@@ -74,7 +74,7 @@ Start with exact structural matches for a studio's named APIs. Add local data fl
 
 ## Measuring rule value
 
-In the [engine](../crates/lintpile-engine/src/lib.rs), cached suppression totals lose per-rule attribution and the final per-rule counts come after baseline filtering. Preserve per-rule counts through each stage and version the cache. Verify warm and uncached count parity. Cache hits supply no timing samples.
+[Run metrics](cli.md#where-did-the-findings-go) include `rule_occurrences` in JSONL and in the Rust API. A missing field in older logs means unknown, not zero. Counts describe the initial scan, not later fix passes. The [file cache](../crates/lintpile-engine/src/cache.rs) retains consumed rule IDs and counts, not suppressed messages. An entry with a suppression total that the breakdown cannot explain is a miss. A hit supplies no file-rule timing sample. Workspace checks still run.
 
 For a comparable cohort, count policy-eligible occurrences, inline suppressions, baseline matches and emitted occurrences. Report denominators explicitly and mark missing samples unavailable. Count offered fixes, applied edits, refused edits and verified resolutions independently. A disappeared finding can reflect changed scope, configuration, a deletion or incomplete analysis. Suppressions alone cannot measure false positives or prevented production bugs.
 

@@ -347,6 +347,15 @@ fn late_nul_does_not_hide_file_only_findings() {
 
 #[cfg(feature = "arch")]
 #[test]
+fn graph_only_duplicate_references_track_the_selected_snapshot() {
+    graph_only_manifest(
+        br#"{"name":"B","references":["A"],"\u0072eferences":[]}"#,
+        "partial_inventories",
+    );
+}
+
+#[cfg(feature = "arch")]
+#[test]
 fn graph_only_invalid_manifest_tracks_the_selected_snapshot() {
     graph_only_manifest(b"#\xff\n", "invalid_utf8");
 }
