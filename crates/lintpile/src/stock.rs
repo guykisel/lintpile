@@ -29,10 +29,7 @@ pub fn stock_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dy
     #[cfg(not(feature = "yaml"))]
     {
         let _ = root;
-        anyhow::ensure!(
-            cfg.linters.identifiers.is_empty(),
-            "linters.identifiers requires a build with the YAML linter enabled"
-        );
+        cfg.linters.validate_without_yaml()?;
         Ok(linters)
     }
 }
