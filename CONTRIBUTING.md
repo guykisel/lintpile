@@ -18,7 +18,7 @@ Replace studio identifiers, asset paths, credentials and proprietary material wi
 
 Use the [research and evaluation workflow](docs/research-workflow.md) when recommending a tool, choosing a design or changing behavior that users rely on. Start with the decision and finish by recording the evidence and any worthwhile follow-up. A small change can use a short PR note.
 
-1. Check the [roadmap](docs/roadmap.md) and existing issues for related work. Before adding new machinery, check the [capability inventory](docs/architecture.md#capability-inventory).
+1. Use the [roadmap](docs/roadmap.md#which-change-to-pick-next) to distinguish building an analysis from making rules easier to register or verify. Check existing issues for related work. Before adding new machinery, check the [capability inventory](docs/architecture.md#capability-inventory).
 2. Match the evidence to the change using the [verification table](docs/quality-standards.md). Report results and untested assumptions. Include a before-and-after diagnostic when changing CLI reporting.
 3. For checks, describe the required inputs and behavior with incomplete data. Follow the [rule guide](docs/rule-authoring.md) and [architecture](docs/architecture.md). Keep default builds independent of studio services. Prefer a small adapter and synthetic fixture when a real engine integration requires licensed tools.
 

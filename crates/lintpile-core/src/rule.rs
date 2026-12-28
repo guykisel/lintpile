@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Confidence, Diagnostic, FileMetadata, LineCol, LineIndex, LintpileConfig, Location,
-    MemoryReadOnlyFs, ReadOnlyFs, RuleCategory, Severity, Span,
+    MemoryReadOnlyFs, ReadOnlyFs, RuleCategory, Severity, SourceSlice, Span,
 };
 
 /// Static metadata describing a rule exposed by any linter.
@@ -87,6 +87,11 @@ impl FileContext {
 
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
+    }
+
+    /// Borrow the complete text with file-relative spans, if available.
+    pub fn source(&self) -> Option<SourceSlice<'_>> {
+        self.text().map(SourceSlice::new)
     }
 
     pub fn line_col(&self, offset: usize) -> Option<LineCol> {
@@ -189,6 +194,8 @@ pub struct RuleAudit {
     /// For each deletion that changed diagnostics, lines losing the last hit for this ID.
     /// An empty map means only diagnostic details or multiplicity changed.
     pub branch_losses: BTreeMap<usize, BTreeMap<Utf8PathBuf, Vec<usize>>>,
+    /// Fixtures whose primary span multiset changed, even if no line went quiet.
+    pub branch_span_changes: BTreeMap<usize, std::collections::BTreeSet<Utf8PathBuf>>,
     pub warnings: Vec<(&'static str, String)>,
 }
 
@@ -390,6 +397,13 @@ mod tests {
         );
         let span = Span::new(5, 8);
         assert_eq!(file.snippet(span), Some("foo"));
+        let hit = file
+            .source()
+            .unwrap()
+            .lines()
+            .find_map(|line| line.find("foo"))
+            .unwrap();
+        assert_eq!(hit.span(), span);
         assert_eq!(
             file.location(span),
             Location {
@@ -403,6 +417,7 @@ mod tests {
     #[test]
     fn location_keeps_binary_offsets_without_inventing_coordinates() {
         let file = FileContext::from_bytes("/project/a.bin".into(), "a.bin".into(), vec![0, 255]);
+        assert!(file.source().is_none());
         let span = Span::new(1, 2);
         assert_eq!(
             file.location(span),

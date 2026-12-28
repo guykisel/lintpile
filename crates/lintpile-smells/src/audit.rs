@@ -71,7 +71,13 @@ fn inspect_variant(
         if !info.eligible.contains(&ctx.rel_path) {
             continue;
         }
-        if let Some(lines) = lost_lines(ctx, rule, other) {
+        if let Some((lines, spans_changed)) = branch_changes(ctx, rule, other) {
+            if spans_changed {
+                info.branch_span_changes
+                    .entry(branch)
+                    .or_default()
+                    .insert(ctx.rel_path.clone());
+            }
             let losses = info.branch_losses.entry(branch).or_default();
             if !lines.is_empty() {
                 losses.insert(ctx.rel_path.clone(), lines);
@@ -86,11 +92,11 @@ fn inspect_variant(
     }
 }
 
-fn lost_lines(
+fn branch_changes(
     ctx: &FileContext,
     rule: &CompiledYamlRule,
     other: &CompiledYamlRule,
-) -> Option<Vec<usize>> {
+) -> Option<(Vec<usize>, bool)> {
     let text = ctx.text()?;
     let grep = rule.config.language.ast_grep(text);
     let comments = std::cell::OnceCell::new();
@@ -110,7 +116,16 @@ fn lost_lines(
             .map(|hit| hit.location.line_col.map_or(1, |lc| lc.line))
             .collect::<BTreeSet<_>>()
     };
-    Some(lines(&before).difference(&lines(&after)).copied().collect())
+    let lost = lines(&before).difference(&lines(&after)).copied().collect();
+    let spans = |hits: &[lintpile_core::Diagnostic]| {
+        let mut spans: Vec<_> = hits
+            .iter()
+            .map(|hit| hit.location.span.map(|s| (s.start, s.end)))
+            .collect();
+        spans.sort_unstable();
+        spans
+    };
+    Some((lost, spans(&before) != spans(&after)))
 }
 
 // Restrict complement checks to direct siblings. Captures and enclosing

@@ -27,10 +27,6 @@ pub(super) struct Exact {
 }
 
 impl Exact {
-    pub(super) fn covers(&self, id: &str) -> bool {
-        self.rules.contains_key(id)
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.rules.is_empty() && self.malformed.is_empty()
     }
@@ -64,9 +60,15 @@ impl Exact {
         }
     }
 
-    pub(super) fn verify(self, path: &Utf8Path, report: &mut RuleTestReport) {
+    pub(super) fn verify(
+        self,
+        path: &Utf8Path,
+        report: &mut RuleTestReport,
+    ) -> super::BTreeSet<String> {
+        let mut verified = super::BTreeSet::new();
         for line in self.malformed {
             report.failures.push(RuleTestFailure {
+                mismatch: None,
                 fixture: path.to_owned(),
                 line: Some(line),
                 message: "Invalid lintpile-exact: expected an ID and UTF-8 byte ranges on the next target line (e.g. 0..7 9..16)".into(),
@@ -75,14 +77,17 @@ impl Exact {
         for (id, mut spans) in self.rules {
             spans.expected.sort_unstable();
             spans.actual.sort_unstable();
-            if !spans
+            if spans
                 .expected
                 .iter()
                 .copied()
                 .map(Some)
                 .eq(spans.actual.iter().copied())
             {
+                verified.insert(id);
+            } else {
                 report.failures.push(RuleTestFailure {
+                    mismatch: None,
                     fixture: path.to_owned(),
                     line: None,
                     message: format!(
@@ -92,6 +97,7 @@ impl Exact {
                 });
             }
         }
+        verified
     }
 }
 

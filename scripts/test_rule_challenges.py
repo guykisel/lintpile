@@ -10,6 +10,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
+from fixture_report import read_suite
 from rule_challenges import Challenge, challenge_rules, check_suite, weaken
 
 CASE = Challenge(
@@ -23,7 +24,26 @@ CASE = Challenge(
 )
 
 
+def suite_result(args, *failures):
+    report = {
+        "schema": "lintpile.rule-tests.v1",
+        "assertions_checked": 2,
+        "failures": failures,
+    }
+    return CompletedProcess(args, int(bool(failures)), json.dumps(report), "")
+
+
 class RuleChallenges(unittest.TestCase):
+    def test_report_needs_consistent_status_and_known_schema(self):
+        run = suite_result([])
+        run.returncode = 1
+        with self.assertRaisesRegex(ValueError, "Unexpected test-rules"):
+            read_suite(run)
+        run.returncode = 0
+        run.stdout = run.stdout.replace("rule-tests.v1", "rule-tests.v2")
+        with self.assertRaisesRegex(ValueError, "Unexpected test-rules"):
+            read_suite(run)
+
     def test_only_one_complete_pattern_changes(self):
         line = b"    - pattern: f($X, $X)\r\n"
         other = b"    - pattern: f($X, $X).other()\r\n"
@@ -36,19 +56,23 @@ class RuleChallenges(unittest.TestCase):
 
     def test_same_rule_same_count_wrong_line_is_not_protection(self):
         def check(suite_line, audit_line):
-            def message(line):
-                return f"expected `ok: demo/same` on line {line}, but rule `demo/same` fired"
-
             def invoke(root, command, *args):
+                mismatch = {"kind": "unexpected-hit", "rule_id": CASE.rule}
                 if command == "test-rules":
-                    fail = f"FAIL demo\\tests\\a.py:{suite_line}: {message(suite_line)}"
-                    return CompletedProcess(args, 1, "", fail)
+                    return suite_result(
+                        args,
+                        {
+                            "fixture": "demo\\tests\\a.py",
+                            "line": suite_line,
+                            "mismatch": mismatch,
+                        },
+                    )
                 error = {
                     "code": "rule-audit/fixture",
                     "severity": "error",
                     "fixture": "demo/tests/a.py",
                     "line": audit_line,
-                    "message": message(audit_line),
+                    "mismatch": mismatch,
                 }
                 return CompletedProcess(args, 1, json.dumps({"findings": [error]}), "")
 
@@ -76,29 +100,47 @@ class RuleChallenges(unittest.TestCase):
 
             def invoke(root, command, *args):
                 if command == "test-rules":
-                    return CompletedProcess(
-                        args, 0, "Rule tests: 1 fixture(s), 2 assertion(s),", ""
-                    )
+                    return suite_result(args)
                 if command == "lint-rules":
                     return CompletedProcess(args, 0, '{"findings":[]}', "")
                 mutated = definition.read_bytes() != original
                 if mutated and scenario == "invalid":
                     raise RuntimeError("loader error")
                 positive = (root / args[-1]).read_text(encoding="utf-8").strip() == CASE.positive
-                hit = {"rule_id": CASE.rule, "location": {"line_col": {"line": 1}}}
+                hit = {"rule_id": CASE.rule, "line": 1}
                 # Keep the contrast effective even when the positive control is lost.
                 if positive:
                     fires = scenario != ("lost positive" if mutated else "inactive")
                 else:
                     fires = mutated and scenario != "unchanged"
+                status = "violations" if fires else "clean"
+                if not positive and scenario == (
+                    "partial mutant" if mutated else "partial baseline"
+                ):
+                    status = "incomplete"
+                if scenario == "unknown":
+                    status = "unknown"
                 result = {
-                    "metrics": {"files_scanned": 0 if scenario == "skipped" else 1},
-                    "diagnostics": [hit] if fires else [],
+                    "summary": {
+                        "files_scanned": 0 if scenario == "skipped" else 1,
+                        "status": status,
+                    },
+                    "findings": [hit] if fires else [],
                 }
-                return CompletedProcess(args, 0, json.dumps(result), "")
+                return CompletedProcess(args, int(scenario == "failed"), json.dumps(result), "")
 
             with patch("rule_challenges.CASES", (CASE,)):
-                for scenario in ("inactive", "lost positive", "unchanged", "invalid", "skipped"):
+                for scenario in (
+                    "inactive",
+                    "lost positive",
+                    "unchanged",
+                    "invalid",
+                    "skipped",
+                    "failed",
+                    "partial baseline",
+                    "partial mutant",
+                    "unknown",
+                ):
                     with (
                         self.subTest(scenario=scenario),
                         self.assertRaisesRegex(ValueError, "inconclusive"),
