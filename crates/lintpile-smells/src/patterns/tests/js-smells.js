@@ -9,6 +9,16 @@ function example(work) {
   // debugger;
   // ruleid: smells/js-empty-catch
   try { work(); } catch (err) {}
+  // ruleid: smells/js-empty-catch
+  try { work(); } catch (err) { ; }
+  // ruleid: smells/js-empty-catch
+  try { work(); } catch (err) {
+    ; ;
+  }
+  // ok: smells/js-empty-catch
+  try { work(); } catch (err) { ; throw err; }
+  // ok: smells/js-empty-catch
+  try { work(); } catch (err) { /* Optional cleanup. */ ; }
   // ok: smells/js-empty-catch
   try { work(); } catch (err) { throw err; }
   // ok: smells/js-empty-catch

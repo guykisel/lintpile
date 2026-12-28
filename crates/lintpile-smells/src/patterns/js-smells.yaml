@@ -18,7 +18,9 @@ rule:
   kind: catch_clause
   has:
     kind: statement_block
-    pattern: "{}"
+    any:
+      - pattern: "{}"
+      - regex: '^\{\s*;[\s;]*\}$'
     not:
       has:
         kind: comment

@@ -8,7 +8,9 @@ rule:
   kind: catch_clause
   has:
     kind: compound_statement
-    pattern: "{}"
+    any:
+      - pattern: "{}"
+      - regex: '^\{\s*;[\s;]*\}$'
 lintpile:
   tags: [ai-smells, cpp, error-handling]
   hint:
