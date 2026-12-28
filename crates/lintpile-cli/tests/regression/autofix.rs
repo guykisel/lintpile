@@ -745,6 +745,14 @@ fn explicit_paths_never_collapse_a_directory_link_before_parent() {
         .unwrap()
         .status
         .success());
+    #[cfg(windows)]
+    {
+        run(root, &["fix", "link"], 0);
+        assert_eq!(
+            fs::read(root.join("sub/example.py")).unwrap(),
+            "# Café\ngame = 1 + 0\n".as_bytes()
+        );
+    }
     run(root, &["fix", "link/../example.py"], 2);
     assert_eq!(
         fs::read(root.join("example.py")).unwrap(),

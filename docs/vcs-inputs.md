@@ -6,7 +6,7 @@ The [provider](../crates/lintpile-vcs/src/lib.rs) selects inputs. The [engine](.
 
 `check` and `fix` resolve file and directory arguments from the invocation directory. [Working targets](../crates/lintpile-core/src/fs.rs) use the stored name of an ordinary project entry before applying workspace filters, selecting checks or replacing files. On a case-insensitive Windows checkout, `Assets/TOOL.py` selects the existing `Assets/tool.py` without renaming it. Selecting the same directory through `Source/../Assets` does not schedule another walk. Distinct case-sensitive names stay distinct.
 
-Use real directories in explicit paths. Lintpile refuses intermediate directory links and Windows junctions rather than guessing what `link/..` means. A final symbolic link stays a link, not an edit request for its target. These checks do not protect against concurrent directory replacement. Staged Git paths come from the proposed tree, not a lookup in the checkout.
+Use real directories in explicit paths. Lintpile refuses intermediate directory links (including Windows junctions) rather than guessing what `link/..` means. A final symbolic link stays a link, not an edit request for its target. These checks do not protect against concurrent directory replacement. Staged Git paths come from the proposed tree, not a lookup in the checkout.
 
 ## Git
 

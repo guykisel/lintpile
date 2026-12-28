@@ -800,6 +800,13 @@ mod tests {
     }
 
     #[test]
+    fn relative_working_root_stops_ancestor_checks_at_the_project() -> Result<()> {
+        let targets = working_targets(Utf8Path::new("."), &["Cargo.toml".into()])?;
+        assert!(targets.contains(&WorkingTarget::Entry("./Cargo.toml".into())));
+        Ok(())
+    }
+
+    #[test]
     fn directory_aliases_schedule_one_walk_and_leaf_links_stay_entries() -> Result<()> {
         let dir = tempdir()?;
         let root = Utf8Path::from_path(dir.path()).unwrap();
