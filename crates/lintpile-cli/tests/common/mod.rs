@@ -16,18 +16,30 @@ pub(super) fn project() -> TempDir {
     dir
 }
 
-/// Add root files to a fresh CLI project. A supplied lintpile.toml replaces the default.
+/// A supplied lintpile.toml replaces the default. Never initialize Git implicitly here.
 #[track_caller]
-pub(super) fn project_with(files: &[(&str, &str)]) -> TempDir {
+pub(super) fn project_with(files: &[(&str, impl AsRef<[u8]>)]) -> TempDir {
     let dir = project();
-    for &(name, contents) in files {
-        assert_eq!(
-            Path::new(name).file_name(),
-            Some(std::ffi::OsStr::new(name))
-        );
-        fs::write(dir.path().join(name), contents).expect("write project fixture");
-    }
+    write_files(dir.path(), files);
     dir
+}
+
+#[track_caller]
+fn write_files(root: &Path, files: &[(&str, impl AsRef<[u8]>)]) {
+    for (name, contents) in files {
+        let path = Path::new(name);
+        assert!(
+            path.file_name().is_some()
+                && path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "expected a relative fixture path: {name}"
+        );
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().expect("fixture parent"))
+            .expect("create fixture directory");
+        fs::write(file, contents).expect("write project fixture");
+    }
 }
 
 // Git hooks export repository paths that would redirect fixture commands to the parent checkout.
@@ -78,7 +90,10 @@ pub(super) fn run(root: &Path, args: &[&str], code: i32) -> String {
 
 #[track_caller]
 pub(super) fn run_json(root: &Path, args: &[&str], code: i32) -> Value {
-    serde_json::from_str(&run(root, args, code)).expect("CLI JSON report")
+    let stdout = run(root, args, code);
+    serde_json::from_str(&stdout)
+        .inspect_err(|_| eprintln!("invalid JSON from lintpile {args:?}:\n{stdout}"))
+        .expect("parse CLI JSON report")
 }
 
 // Only for tests of findings. Policy and coverage tests need the complete report.
@@ -98,22 +113,36 @@ pub(super) fn command(root: &Path) -> Command {
     fixture_command(root, env!("CARGO_BIN_EXE_lintpile"))
 }
 
+#[track_caller]
+fn git_output(root: &Path, args: &[&str]) -> Vec<u8> {
+    let out = fixture_command(root, "git")
+        .args(args)
+        .output()
+        .expect("run Git in temporary project");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    out.stdout
+}
+
+fn configure_git(root: &Path) {
+    git_output(root, &["init", "-q", "-b", "main"]);
+    git_output(root, &["config", "core.autocrlf", "false"]);
+}
+
+// Some scenarios need to exercise the same project before and after Git initialization.
 pub(super) fn init_git(root: &Path) -> impl Fn(&[&str]) + '_ {
-    let git = move |args: &[&str]| {
-        let status = fixture_command(root, "git")
-            .args(args)
-            .status()
-            .expect("run Git in temporary project");
-        assert!(status.success(), "git {args:?}: {status}");
-    };
-    git(&["init", "-q"]);
-    git(&["config", "core.autocrlf", "false"]);
-    git
+    configure_git(root);
+    move |args| {
+        git_output(root, args);
+    }
 }
 
 // Commit only what the caller staged. An unexpectedly empty index must still fail.
 pub(super) fn commit_fixture(git: &impl Fn(&[&str]), message: &str) {
-    git(&[
+    git(&commit_args(message));
+}
+
+fn commit_args(message: &str) -> [&str; 9] {
+    [
         "-c",
         "user.name=Test",
         "-c",
@@ -123,7 +152,40 @@ pub(super) fn commit_fixture(git: &impl Fn(&[&str]), message: &str) {
         "commit",
         "-qm",
         message,
-    ]);
+    ]
+}
+
+/// For scenarios that need a Git repository from the start. The index starts empty.
+pub(super) struct TestRepo {
+    dir: TempDir,
+}
+
+impl TestRepo {
+    #[track_caller]
+    pub(super) fn new(files: &[(&str, &[u8])]) -> Self {
+        let dir = project_with(files);
+        configure_git(dir.path());
+        Self { dir }
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    #[track_caller]
+    pub(super) fn write_files(&self, files: &[(&str, &[u8])]) {
+        write_files(self.root(), files);
+    }
+
+    #[track_caller]
+    pub(super) fn git(&self, args: &[&str]) -> String {
+        String::from_utf8(git_output(self.root(), args)).expect("Git text output")
+    }
+
+    #[track_caller]
+    pub(super) fn commit_fixture(&self, message: &str) {
+        self.git(&commit_args(message));
+    }
 }
 
 pub(super) fn rule(name: &str, pattern: &str, fix: &str) -> String {

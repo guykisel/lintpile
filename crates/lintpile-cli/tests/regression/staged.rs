@@ -1,5 +1,5 @@
 use super::registration::{catalog, registration};
-use super::{commit_fixture, fs, init_git, project, run, run_json, Value};
+use super::{commit_fixture, fs, init_git, project, run, run_json, TestRepo, Value};
 
 #[test]
 fn pending_changelist_is_a_perforce_only_read_only_scope() {
@@ -16,14 +16,12 @@ fn pending_changelist_is_a_perforce_only_read_only_scope() {
 
 #[test]
 fn check_staged_reads_index_including_snippets() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
     let name = "partial staged.py";
+    let repo = TestRepo::new(&[(name, b"breakpoint()\n")]);
+    let root = repo.root();
     let path = root.join(name);
-    fs::write(&path, "breakpoint()\n").unwrap();
-    git(&["add", "--", name, "lintpile.toml"]);
-    fs::write(&path, "pass\n").unwrap();
+    repo.git(&["add", "--", name, "lintpile.toml"]);
+    repo.write_files(&[(name, b"pass\n")]);
     let check = || {
         let json = run_json(root, &["check", "--staged", "--format", "agent"], 1);
         assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
@@ -35,6 +33,28 @@ fn check_staged_reads_index_including_snippets() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "pass\n");
     fs::remove_file(path).unwrap();
     check();
+}
+
+#[test]
+fn fixture_commits_only_the_staged_bytes() {
+    let repo = TestRepo::new(&[("Art/tile.bin", b"\xff\0\n")]);
+    assert_eq!(
+        fs::read(repo.root().join("Art/tile.bin")).unwrap(),
+        b"\xff\0\n"
+    );
+    repo.git(&["add", "Art/tile.bin"]);
+    let staged = repo.git(&["rev-parse", ":Art/tile.bin"]);
+    repo.write_files(&[
+        ("Art/tile.bin", b"working copy"),
+        ("notes.txt", b"untracked"),
+    ]);
+    repo.commit_fixture("base");
+    assert_eq!(repo.git(&["rev-parse", "HEAD:Art/tile.bin"]), staged);
+    assert_eq!(repo.git(&["ls-files"]), "Art/tile.bin\n");
+    assert_eq!(
+        fs::read(repo.root().join("Art/tile.bin")).unwrap(),
+        b"working copy"
+    );
 }
 
 #[test]
@@ -296,14 +316,12 @@ fn staged_gitlinks_cannot_be_hidden_by_diff_preferences() {
 
 #[test]
 fn staged_ignores_local_git_replacements_for_inventory_policy_and_blobs() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
-    fs::write(root.join("quiet.py"), "pass\n").unwrap();
-    git(&["add", "quiet.py", "lintpile.toml"]);
-    commit_fixture(&git, "base");
+    let repo = TestRepo::new(&[("quiet.py", b"pass\n")]);
+    let root = repo.root();
+    repo.git(&["add", "quiet.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
     fs::write(root.join("game.py"), "breakpoint()\n").unwrap();
-    git(&["add", "game.py"]);
+    repo.git(&["add", "game.py"]);
     let check = || {
         let json = run_json(root, &["check", "--staged", "--format", "agent"], 1);
         assert_eq!(json["findings"][0]["file"], "game.py");
@@ -311,23 +329,18 @@ fn staged_ignores_local_git_replacements_for_inventory_policy_and_blobs() {
     };
     check();
     // A substituted base tree would make the cached diff empty.
-    let proposed = super::fixture_command(root, "git")
-        .arg("write-tree")
-        .output()
-        .unwrap();
-    assert!(proposed.status.success());
-    let tree = String::from_utf8(proposed.stdout).unwrap();
-    git(&["replace", "HEAD^{tree}", tree.trim()]);
+    let tree = repo.git(&["write-tree"]);
+    repo.git(&["replace", "HEAD^{tree}", tree.trim()]);
     check();
-    git(&["replace", "-d", "HEAD^{tree}"]);
+    repo.git(&["replace", "-d", "HEAD^{tree}"]);
 
     // Read policy separately, then copy the selected blob alone and in a batch.
-    git(&["replace", ":lintpile.toml", ":quiet.py"]);
+    repo.git(&["replace", ":lintpile.toml", ":quiet.py"]);
     check();
-    git(&["replace", ":game.py", ":quiet.py"]);
+    repo.git(&["replace", ":game.py", ":quiet.py"]);
     check();
     fs::write(root.join("other.py"), "x = 1\n").unwrap();
-    git(&["add", "other.py"]);
+    repo.git(&["add", "other.py"]);
     check();
 }
 
@@ -492,22 +505,20 @@ fn png_findings(root: &std::path::Path) -> Vec<Value> {
 
 #[test]
 fn staged_git_text_checks_png_bytes_and_versioned_policy() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc```\0\0\0\x04\0\x01\xf6\x178U\0\0\0\0IEND\xaeB`\x82";
+    let repo = TestRepo::new(&[
+        (".gitattributes", b"*.png -text\n"),
+        ("Art/one tile.png", png),
+        ("Art/example.png", b"not an image\n"),
+        (
+            "Art/pointer.png",
+            b"version https://git-lfs.github.com/spec/v1\n",
+        ),
+    ]);
+    let root = repo.root();
     let attrs = root.join("Art/.gitattributes");
-    fs::create_dir(root.join("Art")).unwrap();
-    fs::write(root.join(".gitattributes"), "*.png -text\n").unwrap();
-    fs::write(root.join("Art/one tile.png"), png).unwrap();
-    fs::write(root.join("Art/example.png"), "not an image\n").unwrap();
-    fs::write(
-        root.join("Art/pointer.png"),
-        "version https://git-lfs.github.com/spec/v1\n",
-    )
-    .unwrap();
-    git(&["add", "."]);
-    commit_fixture(&git, "base");
+    repo.git(&["add", "."]);
+    repo.commit_fixture("base");
     fs::create_dir_all(root.join(".git/info")).unwrap();
     fs::write(root.join(".git/info/attributes"), "*.png -text !eol\n").unwrap();
     fs::write(root.join("Art/one tile.png"), "contrary checkout").unwrap();
@@ -522,7 +533,7 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         ("text working-tree-encoding=UTF-8", None),
     ] {
         fs::write(&attrs, format!("*.png {policy}\n")).unwrap();
-        git(&["add", "Art/.gitattributes"]);
+        repo.git(&["add", "Art/.gitattributes"]);
         fs::write(&attrs, "*.png -text\n").unwrap();
         eprintln!("staged PNG policy: {policy}");
         let findings = png_findings(root);
@@ -535,12 +546,12 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
     }
     // Git warns about an invalid attribute name but can still exit successfully.
     fs::write(&attrs, "*.png bad?name\n").unwrap();
-    git(&["add", "Art/.gitattributes"]);
+    repo.git(&["add", "Art/.gitattributes"]);
     run(root, &["check", "--staged"], 2);
     fs::remove_file(root.join(".git/info/attributes")).unwrap();
     fs::write(&attrs, "fresh.png text eol=lf\n").unwrap();
     fs::write(root.join("Art/fresh.png"), png).unwrap();
-    git(&[
+    repo.git(&[
         "-c",
         "core.safecrlf=false",
         "add",
@@ -637,27 +648,20 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
 
 #[test]
 fn staged_symlink_loss_requires_same_path_and_blob() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
-    let output = |args: &[&str]| {
-        let out = super::fixture_command(root, "git")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
+    let repo = TestRepo::new(&[]);
+    let root = repo.root();
     // Make real Git link entries without creating or resolving OS links.
     let blob = |bytes: &[u8]| {
         fs::write(root.join("input"), bytes).unwrap();
-        output(&["hash-object", "-w", "--no-filters", "input"])
+        repo.git(&["hash-object", "-w", "--no-filters", "input"])
+            .trim()
+            .to_owned()
     };
     let stage = |mode: &str, oid: &str, name: &str| {
-        git(&["update-index", "--add", "--cacheinfo", mode, oid, name]);
+        repo.git(&["update-index", "--add", "--cacheinfo", mode, oid, name]);
     };
     let target = blob(b"tile.raw");
-    git(&["add", "lintpile.toml"]);
+    repo.git(&["add", "lintpile.toml"]);
     for path in [
         "one tile.ref",
         "tool",
@@ -673,7 +677,7 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
         stage("120000", &target, path);
     }
     stage("100644", &target, "ordinary");
-    commit_fixture(&git, "base");
+    repo.commit_fixture("base");
     for path in ["one tile.ref", "excluded"] {
         stage("100644", &target, path);
     }
@@ -683,18 +687,18 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
     stage("100644", &blob(b"tile.txt"), "edited");
     stage("100644", &blob(b"tile.raw\n"), "lf");
     stage("100644", &blob(b"tile.raw\r\n"), "crlf");
-    git(&["update-index", "--force-remove", "removed", "moved"]);
+    repo.git(&["update-index", "--force-remove", "removed", "moved"]);
     stage("100644", &target, "new-name");
     fs::write(root.join("one tile.ref"), b"contrary checkout").unwrap();
     let config = |text: &str| {
         fs::write(root.join("lintpile.toml"), text).unwrap();
-        git(&["add", "lintpile.toml"]);
+        repo.git(&["add", "lintpile.toml"]);
     };
     config("[workspace]\nexclude = ['excluded']\n");
     let check = || {
-        let tree = output(&["write-tree"]);
+        let tree = repo.git(&["write-tree"]);
         let report = run_json(root, &["check", "--staged", "--format", "json"], 0);
-        assert_eq!(output(&["write-tree"]), tree);
+        assert_eq!(repo.git(&["write-tree"]), tree);
         report["diagnostics"]
             .as_array()
             .unwrap()

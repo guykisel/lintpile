@@ -353,21 +353,21 @@ fn graph_only_invalid_manifest_tracks_the_selected_snapshot() {
 
 #[cfg(feature = "arch")]
 fn graph_only_manifest(unavailable: &[u8], reason: &str) {
-    let dir = project();
-    let root = dir.path();
-    let git = super::init_git(root);
     // Isolate coverage from files/utf8-encoding when B is selected directly.
     let config = format!("[workspace]\ncache_dir='.cache'\nmax_text_read_bytes={GRAPH_LIMIT}\ninclude=['*.asmdef']\n\
                   [linters.files]\nenabled=false\n[linters.arch]\nenabled=true\n");
-    fs::write(root.join("lintpile.toml"), &config).expect("enable architecture checks");
+    let repo = super::TestRepo::new(&[
+        ("lintpile.toml", config.as_bytes()),
+        ("A.asmdef", b"{\"name\":\"A\"}\n"),
+        ("B.asmdef", unavailable),
+    ]);
+    let root = repo.root();
     let a = root.join("A.asmdef");
     let b = root.join("B.asmdef");
-    fs::write(&a, "{\"name\":\"A\"}\n").expect("write original A");
-    fs::write(&b, unavailable).expect("write companion");
-    git(&["add", "."]);
-    super::commit_fixture(&git, "fixture");
+    repo.git(&["add", "."]);
+    repo.commit_fixture("fixture");
     fs::write(&a, "{\"name\":\"A\",\"references\":[\"B\"]}\n").expect("stage edge from A");
-    git(&["add", "A.asmdef"]);
+    repo.git(&["add", "A.asmdef"]);
     let report = |args: &[&str], code| {
         let mut cmd = vec!["check", "--format", "agent"];
         cmd.extend_from_slice(args);

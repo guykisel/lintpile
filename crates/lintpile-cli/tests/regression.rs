@@ -8,11 +8,10 @@ use std::path::Path;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
-#[path = "regression/fixtures.rs"]
-mod fixtures;
-use fixtures::{
+mod common;
+use common::{
     command, commit_fixture, fixture_command, init_git, project, project_with, rule, run, run_json,
-    shadow_diagnostics, tool_command,
+    shadow_diagnostics, tool_command, TestRepo,
 };
 
 #[cfg(windows)]
