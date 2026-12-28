@@ -233,6 +233,7 @@ mod tests {
         for (lang, source, expected) in [
             (Python, "flagſ.ſet('a')", true),
             (Python, "ﬂags.set('a')", true),
+            (Python, "flags.ṣet('a')", false),
             (Python, "flags.reset('a')", false),
             (JavaScript, r"flags.\u0073\u{65}t('a')", true),
             (JavaScript, r"flags.\u{173}et('a')", false),

@@ -463,6 +463,46 @@ calls=[{{path="{script}", function="flags.get"}}]
 }
 
 #[test]
+fn equivalent_api_spellings_keep_reader_spans_and_writer_coverage() {
+    for (script, writer, reader) in [
+        ("calls.py", "flagſ.ſet", "flags.ｇet"),
+        ("calls.js", r"flag\u0073.\u{73}et", r"flags.\u0067et"),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        configure_key_checks(root, script);
+        for (value, missing) in [
+            ("'quest_finished'", true),
+            ("'harbour_repaired'", false),
+            ("key", false),
+        ] {
+            let source = format!("flags.set('harbor_repaired');\n{writer}({value});\n{reader}('harbour_repaired');\n");
+            fs::write(root.join(script), &source).unwrap();
+            let report: Value = serde_json::from_str(&run(
+                root,
+                &["check", "--shadow", "--format", "json", script],
+                0,
+            ))
+            .unwrap();
+            let hits = report["diagnostics"].as_array().unwrap();
+            let mut expected = vec![("identifiers/unknown", "'harbour_repaired'")];
+            if missing {
+                expected.push(("state-keys/possible-typo", "harbour_repaired"));
+            }
+            assert_eq!(hits.len(), expected.len(), "{source}: {hits:?}");
+            for (hit, (rule, text)) in hits.iter().zip(expected) {
+                assert_eq!(hit["rule_id"], rule);
+                let start = source.rfind(text).unwrap();
+                assert_eq!(
+                    hit["location"]["span"],
+                    serde_json::json!({"start":start,"end":start+text.len()})
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn python_generators_do_not_supply_game_keys() {
     let dir = project();
     let root = dir.path();
@@ -500,12 +540,7 @@ fn python_generators_do_not_supply_game_keys() {
 
 #[test]
 fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
-    for (script, comment, writer, reader) in [
-        ("calls.py", "# café\n", "flags.set", "flags.get"),
-        ("calls.js", "/* café */", "flags.set", "flags.get"),
-        ("calls.py", "", "flagſ.ſet", "flags.ｇet"),
-        ("calls.js", "", r"flag\u0073.\u{73}et", r"flags.\u0067et"),
-    ] {
+    for (script, comment) in [("calls.py", "# café\n"), ("calls.js", "/* café */")] {
         let dir = project();
         let root = dir.path();
         configure_key_checks(root, script);
@@ -525,7 +560,7 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        let source = format!("flags.set(('harbor_repaired'));\n{writer}(('quest_finished'));\n{reader}((({comment}'harbour_repaired')))\n");
+        let source = format!("flags.set(('harbor_repaired'));\nflags.set(('quest_finished'));\nflags.get((({comment}'harbour_repaired')))\n");
         let hits = check(&source);
         assert_eq!(hits.len(), 2, "{script}: {hits:?}");
         let assert_span = |location: &Value, text: &str| {
@@ -559,9 +594,6 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
             check(&source.replace("harbour", "harbor")),
             Vec::<Value>::new()
         );
-        let written = check(&source.replace("quest_finished", "harbour_repaired"));
-        assert_eq!(written.len(), 1);
-        assert_eq!(written[0]["rule_id"], "identifiers/unknown");
         let dynamic = check(&source.replace("'quest_finished'", "key"));
         assert_eq!(dynamic.len(), 1);
         assert_eq!(dynamic[0]["rule_id"], "identifiers/unknown");
