@@ -1,0 +1,5 @@
+-- lintpile-target: defold=1
+-- ruleid: smells/lua-todo-error
+error("TODO")
+-- ok: smells/lua-todo-error
+error("invalid slot")

@@ -10,9 +10,41 @@ use super::{
 
 #[derive(Clone, Copy)]
 enum Annotation {
-    Type,
+    Type(TypeRole),
     Property { transient: bool },
     Boilerplate,
+}
+
+#[derive(Clone, Copy)]
+enum TypeRole {
+    GcOwner,
+    Interface,
+}
+
+const INTERFACE: &str = "UINTERFACE";
+
+pub(super) fn may_match(text: &str, aliases: &UnrealAliasesConfig) -> bool {
+    text.contains(INTERFACE)
+        || aliases
+            .reflected_type_macros
+            .iter()
+            .any(|m| !m.is_empty() && text.contains(m))
+}
+
+fn annotation(word: &str, aliases: &UnrealAliasesConfig) -> Option<Annotation> {
+    if aliases.reflected_type_macros.iter().any(|v| v == word) {
+        return Some(Annotation::Type(TypeRole::GcOwner));
+    }
+    if aliases.property_macros.iter().any(|v| v == word) {
+        return Some(Annotation::Property { transient: false });
+    }
+    match word {
+        INTERFACE => Some(Annotation::Type(TypeRole::Interface)),
+        "GENERATED_BODY" | "GENERATED_UCLASS_BODY" | "GENERATED_USTRUCT_BODY" | "UFUNCTION" => {
+            Some(Annotation::Boilerplate)
+        }
+        _ => None,
+    }
 }
 
 fn identifier(node: Node<'_>) -> bool {
@@ -62,30 +94,20 @@ fn annotations(
             continue;
         }
         let word = &text[name.byte_range()];
-        let is_type = aliases.reflected_type_macros.iter().any(|v| v == word);
-        let is_property = aliases.property_macros.iter().any(|v| v == word);
-        if !is_type
-            && !is_property
-            && !matches!(
-                word,
-                "GENERATED_BODY" | "GENERATED_UCLASS_BODY" | "GENERATED_USTRUCT_BODY" | "UFUNCTION"
-            )
-        {
+        let Some(mut marker) = annotation(word, aliases) else {
             continue;
-        }
+        };
         tokens.next();
         let (end, transient) = arguments(&mut tokens, text)?;
-        source[name.start_byte()..end].fill(b' ');
-        let marker = if is_type {
-            Annotation::Type
-        } else if is_property {
-            Annotation::Property { transient }
-        } else {
-            Annotation::Boilerplate
-        };
         let next = *tokens.peek()?;
+        match &mut marker {
+            Annotation::Type(TypeRole::Interface) if next.kind() != "class" => continue,
+            Annotation::Property { transient: flag } => *flag = transient,
+            Annotation::Type(_) | Annotation::Boilerplate => {}
+        }
+        source[name.start_byte()..end].fill(b' ');
         markers.insert(next.start_byte(), marker);
-        if is_type && matches!(next.kind(), "class" | "struct") {
+        if matches!(marker, Annotation::Type(_)) && matches!(next.kind(), "class" | "struct") {
             tokens.next();
             let export = *tokens.peek()?;
             if identifier(export) && text[export.byte_range()].ends_with("_API") {
@@ -162,7 +184,7 @@ pub(super) fn check(
     };
     if !markers
         .values()
-        .any(|marker| matches!(marker, Annotation::Type))
+        .any(|marker| matches!(marker, Annotation::Type(_)))
     {
         return;
     }
@@ -175,7 +197,7 @@ pub(super) fn check(
         .is_some_and(|ext| ext.eq_ignore_ascii_case("h"))
         && root.named_children(&mut root.walk()).any(|node| {
             matches!(node.kind(), "class_specifier" | "struct_specifier")
-                && matches!(markers.get(&node.start_byte()), Some(Annotation::Type))
+                && matches!(markers.get(&node.start_byte()), Some(Annotation::Type(_)))
                 && node.child_by_field_name("body").is_some()
         })
     {
@@ -185,8 +207,10 @@ pub(super) fn check(
         let Some(class) = owner(field) else {
             continue;
         };
-        if !matches!(markers.get(&class.start_byte()), Some(Annotation::Type))
-            || field.has_error()
+        if !matches!(
+            markers.get(&class.start_byte()),
+            Some(Annotation::Type(TypeRole::GcOwner))
+        ) || field.has_error()
             || field
                 .named_children(&mut field.walk())
                 .any(|n| n.kind() == "storage_class_specifier")
