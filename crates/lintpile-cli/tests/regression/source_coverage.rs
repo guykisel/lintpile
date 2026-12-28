@@ -220,8 +220,7 @@ fn required_graph_links_are_unavailable_in_selected_and_companion_scopes() {
 
     let dir = project();
     let root = dir.path();
-    // Unix symlink mode bits can trigger a separate executable-file warning.
-    let config = "[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['*.asmdef','*.png']\n[linters.files]\ncheck_unexpected_executable=false\n";
+    let config = "[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['*.asmdef','*.png']\n";
     fs::write(root.join("lintpile.toml"), config).unwrap();
     fs::write(
         root.join("A.asmdef"),
@@ -344,6 +343,15 @@ fn late_nul_does_not_hide_file_only_findings() {
             .iter()
             .any(|d| d["rule_id"] == "smells/python-breakpoint"));
     }
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn graph_only_duplicate_references_track_the_selected_snapshot() {
+    graph_only_manifest(
+        br#"{"name":"B","references":["A"],"\u0072eferences":[]}"#,
+        "partial_inventories",
+    );
 }
 
 #[cfg(feature = "arch")]

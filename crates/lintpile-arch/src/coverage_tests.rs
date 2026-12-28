@@ -50,10 +50,38 @@ fn recovered_build_script_keeps_literal_edges_without_restoring_ratios() {
         reason: None,
         hint: None,
     });
-    let hits = ArchLinter.check_workspace(&ws, &cfg);
+    let analysis = ArchLinter.analyze_workspace(&ws, &cfg);
+    assert_eq!(analysis.inventory, Inventory::Partial);
+    let hits = analysis.diagnostics;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].rule_id, RULE_FORBIDDEN_DEPENDENCY);
     assert_eq!(hits[0].location.path, "Game.Build.cs");
+}
+
+#[test]
+fn only_active_consumers_require_an_inventory() {
+    let ws = workspace([("Game.asmdef", b"{".to_vec())]);
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.max_nccd = None;
+    cfg.linters.arch.check_circular_dependencies = false;
+    let status = |cfg: &LintpileConfig| ArchLinter.analyze_workspace(&ws, cfg).inventory;
+    assert_eq!(status(&cfg), Inventory::Complete);
+    cfg.linters.arch.check_stable_dependencies = true;
+    assert_eq!(status(&cfg), Inventory::Partial);
+    cfg.rules.insert(
+        RULE_UNSTABLE_DEPENDENCY.into(),
+        lintpile_core::RuleSeverityOverride::Off,
+    );
+    assert_eq!(status(&cfg), Inventory::Complete);
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "*".into(),
+        forbid: vec!["Editor".into()],
+        reason: None,
+        hint: None,
+    });
+    assert_eq!(status(&cfg), Inventory::Partial);
+    cfg.linters.arch.enabled = false;
+    assert_eq!(status(&cfg), Inventory::Complete);
 }
 
 #[test]
@@ -325,4 +353,51 @@ fn explicit_missing_path_does_not_select_a_unique_namesake() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].rule_id, RULE_FORBIDDEN_DEPENDENCY);
     assert_eq!(hits[0].related, Vec::new());
+}
+
+#[test]
+fn disabled_architecture_does_not_request_graph_inputs() {
+    let mut cfg = LintpileConfig::default();
+    let path = camino::Utf8Path::new("A.asmdef");
+    assert!(ArchLinter.needs_workspace_manifest(path, &cfg));
+    cfg.linters.arch.enabled = false;
+    assert!(!ArchLinter.needs_workspace_manifest(path, &cfg));
+}
+
+#[test]
+fn every_graph_reader_requires_the_complete_manifest() {
+    let mut cfg = LintpileConfig::default();
+    for (path, text) in [
+        ("Cargo.toml", "[package]\nname='A'"),
+        ("A.uplugin", r#"{"Plugins":[]}"#),
+        ("A.uplugin", "\u{feff}{\"Plugins\":[]}"),
+        ("A.asmdef", r#"{"name":"A"}"#),
+        ("A.asmdef", "\u{feff}{\"name\":\"A\"}"),
+        ("A.Build.cs", "class A {}"),
+    ] {
+        let ws = workspace([(path, text.as_bytes().to_vec())]);
+        cfg.workspace.max_text_read_bytes = text.len() as u64;
+        assert!(
+            load_workspace_module_deps(&ws, &cfg)
+                .domains
+                .values()
+                .any(|group| group.by_name.contains_key("A")),
+            "{path}"
+        );
+        assert_eq!(
+            ArchLinter.analyze_workspace(&ws, &cfg).inventory,
+            Inventory::Complete,
+            "{path}"
+        );
+        cfg.workspace.max_text_read_bytes -= 1;
+        assert_eq!(
+            ArchLinter.analyze_workspace(&ws, &cfg).inventory,
+            Inventory::Partial,
+            "{path}"
+        );
+        assert!(
+            load_workspace_module_deps(&ws, &cfg).domains.is_empty(),
+            "{path}"
+        );
+    }
 }
