@@ -194,6 +194,16 @@ fn run_single_fixture(
     Ok(())
 }
 
+// Ignore one UTF-8 signature only for directive recognition. Keep the original
+// lines for source spans, annotation masking and byte-for-byte golden checks.
+fn directive_line(index: usize, line: &str) -> &str {
+    if index == 0 {
+        line.strip_prefix('\u{feff}').unwrap_or(line)
+    } else {
+        line
+    }
+}
+
 /// Compare identical inputs in both modes. Mask annotation text so a rule ID
 /// cannot supply its own literal trigger. Keep byte offsets and line endings.
 fn verify_prefilters(
@@ -204,8 +214,8 @@ fn verify_prefilters(
     report: &mut RuleTestReport,
 ) {
     let mut masked = Vec::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let trimmed = directive_line(index, line).trim_start();
         let annotation = ["//", "#", "--", "/*"].iter().find_map(|prefix| {
             let body = trimmed.strip_prefix(prefix)?.trim_start();
             ["ruleid:", "ok:", "lintpile-target:", exact::MARKER]
@@ -481,6 +491,7 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
             }
         }
 
+        let line = directive_line(idx, line);
         if let Some(body) = exact::directive(line) {
             let target = lines
                 .get(target_line - 1)
@@ -499,6 +510,17 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
     }
 
     out
+}
+
+#[test]
+fn only_one_signature_at_byte_zero_can_precede_a_fixture_directive() {
+    assert!(parse_expectations("x = '# ok: test/demo'\ntrace()\n")
+        .ok
+        .is_empty());
+    for prefix in ["\u{feff}\u{feff}", " \u{feff}", "# note\n\u{feff}"] {
+        let text = format!("{prefix}# ok: test/demo\ntrace()\n");
+        assert!(parse_expectations(&text).ok.is_empty(), "{text:?}");
+    }
 }
 
 fn extract_rule_list(line: &str, marker: &str) -> Option<Vec<String>> {
