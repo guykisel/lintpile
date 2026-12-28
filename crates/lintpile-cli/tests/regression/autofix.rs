@@ -668,3 +668,82 @@ lintpile:
         }
     }
 }
+
+fn assert_selected_alias(directory: &str, file: &str) {
+    let dir = namesakes();
+    let root = dir.path();
+    let path = root.join("sub/example.py");
+    let original = fs::read(&path).unwrap();
+    let config = |filter: &str| {
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\nvcs='none'\n{filter}\n[policy]\nfail_on_categories=[]\n"),
+        )
+        .unwrap();
+    };
+    let check = |paths: &[&str], code| {
+        let mut args = vec!["check", "--no-cache", "--format", "json"];
+        args.extend(paths);
+        let report: Value = serde_json::from_str(&run(root, &args, code)).unwrap();
+        assert_eq!(report["metrics"]["files_scanned"], code);
+        report["diagnostics"].clone()
+    };
+    config("include=['sub/**']");
+    let direct = check(&["sub/example.py"], 1);
+    assert_eq!(check(&[file], 1), direct);
+    assert_eq!(check(&[directory], 1), direct);
+    assert_eq!(check(&[file, "sub/example.py", directory], 1), direct);
+    config("exclude=['sub/**']");
+    for alias in [directory, file] {
+        check(&[alias], 0);
+        run(root, &["fix", alias], 0);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+    config("");
+    run(root, &["fix", "--diff", file], 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    for _ in 0..2 {
+        run(root, &["fix", file], 0);
+        assert_eq!(fs::read(&path).unwrap(), "# Café\ngame = 1\n".as_bytes());
+        let entry = fs::read_dir(root.join("sub"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.file_name(), "example.py");
+    }
+}
+
+#[test]
+fn explicit_parent_aliases_share_selection_and_edits() {
+    assert_selected_alias("rules/../sub", "rules/../sub/example.py");
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_windows_aliases_preserve_stored_names() {
+    if namesakes().path().join("SUB/EXAMPLE.py").exists() {
+        assert_selected_alias("SUB", "SUB/EXAMPLE.py");
+    }
+}
+
+#[test]
+fn explicit_paths_never_collapse_a_directory_link_before_parent() {
+    let dir = namesakes();
+    let root = dir.path();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("sub"), root.join("link")).unwrap();
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd")
+        .current_dir(root)
+        .args(["/d", "/c", "mklink", "/J", "link", "sub"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    run(root, &["fix", "link/../example.py"], 2);
+    assert_eq!(
+        fs::read(root.join("example.py")).unwrap(),
+        b"base = 1 + 0\n"
+    );
+}

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
+use lintpile_core::fs::{working_targets, WorkingTarget};
 use lintpile_core::{
     Baseline, Diagnostic, FileContext, FileInput, FileMetadata, Linter, LintpileConfig, PathFilter,
     RuleMetadata, SuppressionIndex, WorkspaceFileSummary,
@@ -697,11 +698,7 @@ fn discover_files(
         return discover_vcs_changed(root, vcs, scope, &filter);
     }
 
-    let targets = resolve_discovery_targets(root, &options.paths);
-    let mut results = Vec::new();
-    for target in targets {
-        discover_walk_target(root, &target, &filter, &mut results)?;
-    }
+    let mut results = discover_targets(root, &options.paths, &filter)?;
     results.sort_by(|a, b| a.1.cmp(&b.1));
     results.dedup_by(|a, b| a.1 == b.1);
     Ok(results)
@@ -734,40 +731,29 @@ fn discover_vcs_changed(
     Ok(results)
 }
 
-fn resolve_discovery_targets(root: &Utf8Path, paths: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
-    if paths.is_empty() {
-        return vec![root.to_path_buf()];
+fn discover_targets(
+    root: &Utf8Path,
+    paths: &[Utf8PathBuf],
+    filter: &PathFilter,
+) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
+    let mut results = Vec::new();
+    let mut select = |path: Utf8PathBuf| {
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        if filter.matches(rel) {
+            let rel = rel.to_owned();
+            results.push((path, rel));
+        }
+    };
+    for target in working_targets(root, paths)? {
+        match target {
+            WorkingTarget::Entry(path) => select(path),
+            WorkingTarget::Walk(dir) => walk_directory(&dir, &mut select)?,
+        }
     }
-    paths
-        .iter()
-        .map(|p| {
-            if p.is_absolute() {
-                p.clone()
-            } else {
-                root.join(p)
-            }
-        })
-        .collect()
+    Ok(results)
 }
 
-fn discover_walk_target(
-    root: &Utf8Path,
-    target: &Utf8Path,
-    filter: &PathFilter,
-    results: &mut Vec<(Utf8PathBuf, Utf8PathBuf)>,
-) -> Result<()> {
-    let metadata =
-        fs::symlink_metadata(target).with_context(|| format!("cannot inspect {target}"))?;
-    if metadata.is_file() || metadata.is_symlink() {
-        let rel = target
-            .strip_prefix(root)
-            .map_or_else(|_| target.to_path_buf(), Utf8Path::to_path_buf);
-        if filter.matches(&rel) {
-            results.push((target.to_path_buf(), rel));
-        }
-        return Ok(());
-    }
-
+fn walk_directory(target: &Utf8Path, select: &mut impl FnMut(Utf8PathBuf)) -> Result<()> {
     let mut walker = WalkBuilder::new(target.as_std_path());
     walker
         .hidden(false)
@@ -783,12 +769,7 @@ fn discover_walk_target(
             continue;
         }
         let abs = Utf8PathBuf::try_from(entry.into_path()).context("non-UTF-8 workspace path")?;
-        let rel = abs
-            .strip_prefix(root)
-            .map_or_else(|_| abs.clone(), Utf8Path::to_path_buf);
-        if filter.matches(&rel) {
-            results.push((abs, rel));
-        }
+        select(abs);
     }
     Ok(())
 }
@@ -816,6 +797,25 @@ mod tests {
             panic!("creating symlink: {error}");
         }
         true
+    }
+
+    #[test]
+    fn directory_aliases_schedule_one_walk_and_leaf_links_stay_entries() -> Result<()> {
+        let dir = tempdir()?;
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let sub = root.join("sub");
+        fs::create_dir(&sub)?;
+        let targets = working_targets(root, &["sub".into(), "sub/../sub".into()])?;
+        assert_eq!(
+            targets.into_iter().collect::<Vec<_>>(),
+            [WorkingTarget::Walk(sub)]
+        );
+        let link = root.join("link");
+        if create_file_link(root.join("missing").as_std_path(), link.as_std_path()) {
+            let targets = working_targets(root, &["link".into()])?;
+            assert!(targets.contains(&WorkingTarget::Entry(link)));
+        }
+        Ok(())
     }
 
     #[test]

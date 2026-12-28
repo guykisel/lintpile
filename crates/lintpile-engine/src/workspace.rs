@@ -11,7 +11,7 @@ use lintpile_core::{
 };
 use tracing::info_span;
 
-use crate::{cache::TextState, discover_walk_target, Engine, SourceInput};
+use crate::{cache::TextState, discover_targets, Engine, SourceInput};
 
 #[derive(Clone, Copy)]
 pub(super) enum GraphScope<'a> {
@@ -114,8 +114,7 @@ fn scoped_graph_checks(
         .chain(deleted.iter().map(Utf8PathBuf::as_path))
         .collect();
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-    let mut paths = Vec::new();
-    discover_walk_target(&ctx.root, &ctx.root, &filter, &mut paths)?;
+    let paths = discover_targets(&ctx.root, &[], &filter)?;
     let mut files = ctx.files.clone();
     for (abs_path, rel_path) in paths {
         if !linter.needs_workspace_manifest(&rel_path, config)
