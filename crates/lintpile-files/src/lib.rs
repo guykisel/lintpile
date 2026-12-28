@@ -208,7 +208,7 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_NO_UNEXPECTED_EXECUTABLE,
                 "Forbid unexpected executable permissions on non-script files",
-                "Flags files with executable mode set when their extension indicates source code, config, or game assets.",
+                "Flags executable source, config, or game asset files by extension. Symlink permissions do not describe the target.",
                 Severity::Warning,
                 RuleCategory::Hygiene,
                 false,
@@ -284,6 +284,7 @@ impl FilesLinter {
 
         // rule-source: files/no-unexpected-executable metadata
         if cfg.check_unexpected_executable
+            && !ctx.metadata.is_symlink
             && ctx.metadata.is_executable
             && let Some(ext) = ctx.extension()
             && matches!(

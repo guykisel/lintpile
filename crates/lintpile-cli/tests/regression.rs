@@ -116,6 +116,16 @@ fn negative_rule_fixtures_require_known_rules_and_target_lines() {
 fn linux_workspace_checks_real_modes_links_and_case_collisions() {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
+    fn executable_paths(report: &Value) -> std::collections::BTreeSet<&str> {
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == "files/no-unexpected-executable")
+            .map(|f| f["file"].as_str().unwrap())
+            .collect()
+    }
+
     let dir = project();
     let root = dir.path();
     let path = root.join("Icon.txt");
@@ -128,14 +138,18 @@ fn linux_workspace_checks_real_modes_links_and_case_collisions() {
     );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     symlink("missing.txt", root.join("broken.txt")).unwrap();
-    let check = || {
-        let report = run(root, &["check", "--format", "agent", "--shadow"], 0);
+    for (name, mode) in [("plain.png", 0o644), ("exec.png", 0o755)] {
+        let asset = root.join(name);
+        fs::write(&asset, b"\0").unwrap();
+        fs::set_permissions(asset, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    symlink("plain.png", root.join("sprite.png")).unwrap();
+    for extra in [&["--no-cache"][..], &[], &[]] {
+        let mut args = vec!["check", "--format", "agent", "--shadow"];
+        args.extend_from_slice(extra);
+        let report = run(root, &args, 0);
         let json: Value = serde_json::from_str(&report).unwrap();
-        for id in [
-            "files/cross-platform-path",
-            "files/valid-symlinks",
-            "files/no-unexpected-executable",
-        ] {
+        for id in ["files/cross-platform-path", "files/valid-symlinks"] {
             assert!(
                 json["findings"]
                     .as_array()
@@ -145,9 +159,12 @@ fn linux_workspace_checks_real_modes_links_and_case_collisions() {
                 "{report}"
             );
         }
-    };
-    check();
-    check();
+        assert_eq!(executable_paths(&json), ["Icon.txt", "exec.png"].into());
+        args.extend(["plain.png", "exec.png", "sprite.png"]);
+        let selected: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        assert_eq!(selected["summary"]["files_scanned"], 3);
+        assert_eq!(executable_paths(&selected), ["exec.png"].into());
+    }
     assert_eq!(
         fs::read_link(root.join("broken.txt")).unwrap(),
         Path::new("missing.txt")
