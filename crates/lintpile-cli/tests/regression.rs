@@ -766,6 +766,10 @@ mod rule_audit;
 #[path = "regression/pack_policy.rs"]
 mod pack_policy;
 
+#[cfg(feature = "arch")]
+#[path = "regression/repository_policy.rs"]
+mod repository_policy;
+
 #[path = "regression/rule_overrides.rs"]
 mod rule_overrides;
 

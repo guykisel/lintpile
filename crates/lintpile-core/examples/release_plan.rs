@@ -44,15 +44,12 @@ fn report(ctx: &FileContext, hit: &Violation<&str, Span, &str>) -> Diagnostic {
 pub fn check(ctx: &FileContext) -> WorkspaceAnalysis {
     let mut plan = RELEASE.start();
     let mut result = WorkspaceAnalysis::default();
-    let Some(text) = ctx.text() else {
+    let Some(source) = ctx.source() else {
         result.inventory = Inventory::Partial;
         return result;
     };
-    let mut offset = 0;
-    for record in text.split_inclusive('\n') {
-        let start = offset;
-        offset += record.len();
-        let mut fields = record.split_whitespace();
+    for line in source.lines() {
+        let mut fields = line.text().split_whitespace();
         let (Some(action), Some(key), None) = (fields.next(), fields.next(), fields.next()) else {
             result.inventory = Inventory::Partial;
             return result;
@@ -67,7 +64,7 @@ pub fn check(ctx: &FileContext) -> WorkspaceAnalysis {
                 continue;
             }
         };
-        let at = Span::new(start, start + record.trim_end().len());
+        let at = line.span();
         if let Some(hit) = plan.observe(key, event, at) {
             result.diagnostics.push(report(ctx, &hit));
         }
