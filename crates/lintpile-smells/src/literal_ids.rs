@@ -53,12 +53,17 @@ pub(super) struct ScriptCall<'tree> {
     function: Node<'tree, StrDoc<SupportLang>>,
 }
 
+// Both comments and Python line continuations are named grammar extras.
+// Skip trivia, never a real operand (even when it isn't a literal).
+fn is_operand(node: &Node<'_, StrDoc<SupportLang>>) -> bool {
+    node.is_named() && !node.is_extra()
+}
+
 fn ungroup(mut node: Node<'_, StrDoc<SupportLang>>) -> Node<'_, StrDoc<SupportLang>> {
     while node.kind() == "parenthesized_expression" {
-        let inner = node
-            .children()
-            .find(|n| n.is_named() && n.kind() != "comment");
-        let Some(inner) = inner else { break };
+        let Some(inner) = node.children().find(is_operand) else {
+            break;
+        };
         node = inner;
     }
     node
@@ -110,10 +115,7 @@ impl<'tree> ScriptCall<'tree> {
         if args.kind() == "generator_expression" {
             return FirstArgument::Other;
         }
-        let Some(arg) = args
-            .children()
-            .find(|n| n.is_named() && n.kind() != "comment")
-        else {
+        let Some(arg) = args.children().find(is_operand) else {
             return FirstArgument::Absent;
         };
         // Strip only grouping around the selected argument, not a tuple,
@@ -254,11 +256,12 @@ mod tests {
     fn first_argument_keeps_token_and_content_byte_ranges() {
         use FirstArgument::{Absent, Other, Plain};
 
-        for (lang, comment) in [
+        for (lang, trivia) in [
             (SupportLang::Python, "# note\r\n"),
+            (SupportLang::Python, "\\\r\n  "),
             (SupportLang::JavaScript, "/* note */"),
         ] {
-            let prefix = format!("'é'\r\npress({comment}");
+            let prefix = format!("'é'\r\npress({trivia}");
             let start = prefix.len();
             let plain = |end| Plain {
                 token: Span::new(start, end),
