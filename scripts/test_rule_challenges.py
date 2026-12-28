@@ -1,0 +1,111 @@
+"""Challenge the evidence accepted by the rule quality task. Real CLI runs live in that task."""
+
+import json
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
+from rule_challenges import Challenge, challenge_rules, check_suite, weaken
+
+CASE = Challenge(
+    rule="demo/same",
+    fixture="demo/tests/a.py",
+    pattern="f($X, $X)",
+    weakened="f($X, $Y)",
+    positive="f(a,a)",
+    contrast="f(a,b)",
+    witness="f(a,b)",
+)
+
+
+class RuleChallenges(unittest.TestCase):
+    def test_only_one_complete_pattern_changes(self):
+        line = b"    - pattern: f($X, $X)\r\n"
+        other = b"    - pattern: f($X, $X).other()\r\n"
+        for source in (other, line + line):
+            with self.assertRaisesRegex(ValueError, "one exact pattern"):
+                weaken(source, CASE)
+        with self.assertRaisesRegex(ValueError, "single-line"):
+            weaken(line, replace(CASE, weakened="f($X, $Y)\npattern: g()"))
+        self.assertEqual(weaken(line + other, CASE), b"    - pattern: f($X, $Y)\r\n" + other)
+
+    def test_same_rule_same_count_wrong_line_is_not_protection(self):
+        def check(suite_line, audit_line):
+            def message(line):
+                return f"expected `ok: demo/same` on line {line}, but rule `demo/same` fired"
+
+            def invoke(root, command, *args):
+                if command == "test-rules":
+                    fail = f"FAIL demo\\tests\\a.py:{suite_line}: {message(suite_line)}"
+                    return CompletedProcess(args, 1, "", fail)
+                error = {
+                    "code": "rule-audit/fixture",
+                    "severity": "error",
+                    "fixture": "demo/tests/a.py",
+                    "line": audit_line,
+                    "message": message(audit_line),
+                }
+                return CompletedProcess(args, 1, json.dumps({"findings": [error]}), "")
+
+            return check_suite(root, invoke, CASE)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / "rules" / CASE.fixture
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text(
+                "# ok: demo/same\nf(a,b)\n# ok: demo/same\nf(a,c)\n", encoding="utf-8"
+            )
+            self.assertEqual(check(2, 2), "demo/tests/a.py:2")
+            for suite, audit in [(4, 2), (2, 4), (4, 4)]:
+                with self.assertRaisesRegex(ValueError, "expected both"):
+                    check(suite, audit)
+
+    def test_no_credit_without_activation_and_a_changed_contrast(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            definition = root / "rules/demo/a.yaml"
+            definition.parent.mkdir(parents=True)
+            original = b"pattern: f($X, $X)\r\n"
+            definition.write_bytes(original)
+
+            def invoke(root, command, *args):
+                if command == "test-rules":
+                    return CompletedProcess(
+                        args, 0, "Rule tests: 1 fixture(s), 2 assertion(s),", ""
+                    )
+                if command == "lint-rules":
+                    return CompletedProcess(args, 0, '{"findings":[]}', "")
+                mutated = definition.read_bytes() != original
+                if mutated and scenario == "invalid":
+                    raise RuntimeError("loader error")
+                positive = (root / args[-1]).read_text(encoding="utf-8").strip() == CASE.positive
+                hit = {"rule_id": CASE.rule, "location": {"line_col": {"line": 1}}}
+                # Keep the contrast effective even when the positive control is lost.
+                if positive:
+                    fires = scenario != ("lost positive" if mutated else "inactive")
+                else:
+                    fires = mutated and scenario != "unchanged"
+                result = {
+                    "metrics": {"files_scanned": 0 if scenario == "skipped" else 1},
+                    "diagnostics": [hit] if fires else [],
+                }
+                return CompletedProcess(args, 0, json.dumps(result), "")
+
+            with patch("rule_challenges.CASES", (CASE,)):
+                for scenario in ("inactive", "lost positive", "unchanged", "invalid", "skipped"):
+                    with (
+                        self.subTest(scenario=scenario),
+                        self.assertRaisesRegex(ValueError, "inconclusive"),
+                    ):
+                        challenge_rules(root, invoke)
+                    self.assertEqual(definition.read_bytes(), original)
+                scenario = "survivor"
+                with self.assertRaisesRegex(AssertionError, r"unprotected.*\nf\(a,b\)"):
+                    challenge_rules(root, invoke)
+                self.assertEqual(definition.read_bytes(), original)

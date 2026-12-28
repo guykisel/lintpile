@@ -89,7 +89,26 @@ Each mutation changed one requirement. An independent control file produced zero
 
 Inspect survivors individually. An equivalent mutant, a rule that failed to load and a real missed behavioral difference need different treatment. For native code use [cargo-mutants outcomes](https://mutants.rs/using-results.html) as a guide. Avoid a global mutation percentage as a promotion gate.
 
-The permanent fixtures now catch all four mutations. Each probe first verifies that the original accepts the control and the mutant reports it exactly once. It then requires a fixture failure naming that rule. A loading error or a failure for an unrelated rule cannot satisfy the probe.
+The permanent fixtures now catch all four mutations. Applying the operand mutation to Rust found another gap: changing only `assert_ne!($X, $X)` to `assert_ne!($X, $Y)` let different operands match while all 349 assertions passed at `104643f`. An `assert_eq!` negative did not protect the other macro. The [Rust fixture](../crates/lintpile-smells/src/patterns/tests/rust-smells.rs) now distinguishes both.
+
+### Challenge a new rule
+
+Build the default CLI once, then run just one rule's [seeded challenges](../experiments/rule_challenges.py):
+
+```sh
+mise exec -- cargo build --locked -p lintpile-cli
+mise exec -- python -B experiments/rule_quality.py --challenge project/expression-text-split
+```
+
+This checks Lintpile's own Rust analyzer policy. Relaxing the receiver should expose `source.split_once(op)`; relaxing the separator should expose `text.split_once(separator)`. Both failures have the same rule ID. The runner checks the different fixture locations in **both** `test-rules` and `lint-rules`. It also checks the rule on a production path, not just a specially named fixture.
+
+To try another requirement, add a local `Challenge` row to `CASES`:
+
+1. Name the rule and copied fixture, e.g. `ai-smells/tests/rust-smells.rs` for `ai-smells/rust-smells.yaml`. Give the exact original and weakened single-line `pattern:` values. If the original occurs twice, use `preceding` to require an exact preceding line. Ambiguous edits stop the probe.
+2. Supply separate, unannotated inputs: one hit on line one and a near miss. Use `probe_dir` for a path gate. The positive must keep firing and only the weakened matcher should fire on the near miss. Inactive, incomplete or unchanged controls are inconclusive.
+3. Identify the expected negative by a unique source fragment starting on its target line, without indentation. If both fixture commands still pass, the runner prints the unprotected contrast. Review it, add the missing assertion and update any golden companion. Rerun to prove the intended assertion catches the change. Keep only verified cases in the default suite.
+
+The probe restores the copied definition in a `finally` block. It never edits the source pack or infers semantic correctness from a surviving mutation. Use `mise run test-rule-quality` for all probes.
 
 ### Does the rule belong in YAML or Rust?
 
