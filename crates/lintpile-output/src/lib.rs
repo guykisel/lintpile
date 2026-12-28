@@ -62,7 +62,7 @@ pub fn render_report<W: Write>(
                 writeln!(
                     writer,
                     "::warning title=Incomplete source coverage::{}",
-                    github_data(&coverage_message(metrics))
+                    coverage_message(metrics)
                 )?;
             }
             render_github(writer, diagnostics)
