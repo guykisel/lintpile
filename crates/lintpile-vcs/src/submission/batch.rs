@@ -1,6 +1,6 @@
 //! Stream raw Git blobs in request order. Paths stay out of the line protocol.
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
@@ -24,9 +24,7 @@ pub(super) fn read<T>(
         writeln!(input, "{oid}").context("write Git batch input")?;
     }
     input.rewind().context("flush and rewind Git batch input")?;
-    let mut child = Command::new("git")
-        .current_dir(root)
-        .env("GIT_NO_LAZY_FETCH", "1")
+    let mut child = super::staged_git(root)
         .args(["cat-file", "--batch", "--buffer"])
         .stdin(input.into_inner()?)
         .stdout(Stdio::piped())
@@ -91,9 +89,7 @@ pub(super) fn copy(
     // spooling a request and piping the entire response through Lintpile.
     if let [(oid, (path, mode))] = requests.as_slice() {
         return write_file(&work.join(path), mode, |output| {
-            let status = Command::new("git")
-                .current_dir(root)
-                .env("GIT_NO_LAZY_FETCH", "1")
+            let status = super::staged_git(root)
                 .args(["cat-file", "blob", oid])
                 .stdout(output)
                 .status()
