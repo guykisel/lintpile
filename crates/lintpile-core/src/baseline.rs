@@ -194,11 +194,17 @@ mod tests {
         }
         let legacy = Baseline::parse(r#"{"version":1,"fingerprints":["a","a"]}"#).unwrap();
         assert_eq!(legacy.fingerprints["a"], 1);
+        let error = Baseline::parse(r#"{"version":2,"fingerprints":["x"]}"#).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("object of unique fingerprint counts"),
+            "{error}"
+        );
         for invalid in [
             r#"{"version":1,"fingerprints":[],"fingerprints":["x"]}"#,
             r#"{"version":3,"version":1,"fingerprints":[]}"#,
             r#"{"version":4,"fingerprints":{}}"#,
-            r#"{"version":2,"fingerprints":["x"]}"#,
             r#"{"version":1,"fingerprints":{"x":1}}"#,
         ] {
             assert!(Baseline::parse(invalid).is_err(), "{invalid}");
