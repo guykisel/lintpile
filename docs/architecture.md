@@ -95,6 +95,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
 | Ordered events per identity | [Protocol rules](rule-authoring.md#ordered-events-per-identity) | Feed a known linear history to `protocol::Rule`. Keep interleaved keys independent, retain evidence and invalidate uncertain histories. No inference of runtime order from source text. |
 | Cross-file lookup | `Linter::check_workspace`, `WorkspaceContext.files`, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
+| Resolve a reference | [Architecture pack provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
 | Dependency graphs | [`is_workspace_manifest` and architecture extraction](../crates/lintpile-arch/src/lib.rs), [C# module declarations](../crates/lintpile-arch/src/build_cs.rs) | Reuse the approach, not an assumed shared graph. Verify edge direction and unresolved names before cycle detection |
 | Engine formats | [INI reader](../crates/unreal-ini/README.md), [INI rules](../crates/lintpile-unreal/src/ini.rs), [BuildGraph](../crates/lintpile-unreal/src/buildgraph.rs), [package reader](../crates/lintpile-unreal/src/uasset.rs) | Extend the owning reader. Keep version, activation and partial-read limits visible |
 | One native check or several over shared input | [`Rule<I>` and `RuleContext`](rule-authoring.md#native-rules-over-typed-inputs) | Bind the catalog and findings once. `Rule::evaluate_all` requests evidence once for the active group, not once per ID. Packs still own path selection and scheduling. |
@@ -105,6 +106,16 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Rule and fixture review | [Audit](../crates/lintpile-smells/src/audit.rs), [fixture runner](../crates/lintpile-engine/src/rule_tests.rs) | Inline fixtures exercise file rules. Use workspace tests for joins and CLI tests for selection or writes |
 
 If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.
+
+### Resolve a reference
+
+A task named `Cook` has no visible registration. Was its provider removed from the target, or did the reader skip it? An index built from visible files alone can't tell.
+
+1. For one snapshot, target and namespace, get the active provider IDs independently of the records you could read. If membership is unknown, don't assume an empty target. Choose IDs at the unit that must be unique, such as a script sidecar or a task registration, not a whole assembly containing several registrations.
+2. Build [`ProviderIndex::for_target`](../crates/lintpile-arch/src/resolution.rs) once. Supply declarations with original locations. An inspected provider with no definitions returns `Some(vec![])`; unavailable evidence returns `None`. Rebuild when membership, records or coverage change.
+3. Keep the use location. The [script and task adapters](../crates/lintpile-arch/src/references.rs) reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
+
+The [paired examples](../crates/lintpile-arch/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
 
 ### Compose and test a local fact
 

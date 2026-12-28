@@ -2,6 +2,16 @@
 
 Use the simplest implementation that can express the evidence needed for a correct decision. A test should show where a rule applies, how it can be wrong and what the developer should do about it.
 
+## Should this test be a rule?
+
+Suppose a test scans every `Cargo.toml` to keep `game` from depending directly on `editor`. Searching the game manifest for `editor` misses a workspace dependency inherited under the alias `tools`. Banning `tools` instead rejects a real tools library. The question is which package the dependency names in the selected snapshot.
+
+- **Enforce the boundary with existing configuration.** For this case, set `from = "game"` and `forbid = ["editor"]` in a `[[linters.arch.boundaries]]` entry. The [workspace policy](../lintpile.toml) uses the same mechanism to keep rule packs independent. Don't add a parallel scanner. An unresolved alias doesn't prove a dependency on a package with the same name. An unreadable manifest limits what a clean result can establish.
+- **Reuse the parts that fit.** The [Cargo reader](../crates/lintpile-arch/src/cargo.rs) uses the existing `toml` crate to parse the selected bytes and standard library maps to look up names. It resolves inherited paths relative to the workspace manifest. Parsing TOML alone doesn't decide which manifest owns a path. Check the [capability inventory](architecture.md#capability-inventory) before writing that logic again.
+- **Keep an independent test of the rule.** The [alias regression](../crates/lintpile-cli/tests/regression/cargo_alias.rs) stages a workspace alias that points to `editor`, then changes the working copy to point to `tools`. The staged scan must report `arch/forbidden-dependency` in the game manifest and identify the editor manifest. The working copy must stay quiet. A scan of today's clean checkout wouldn't catch a reader that always uses disk.
+
+If the requirement is that the game builds without editor features, build that configuration. A declared edge and a successful build answer different questions. Keep both checks when both promises matter. Before retiring a scanner, compare coverage, including skipped inputs. For example, the Cargo reader skips optional dependencies. If your policy includes those, this rule alone isn't enough.
+
 ## Experiments on existing rules
 
 Reproduce from the project root with Python 3.10 or later. The [experiment](../experiments/rule_quality.py) runs the debug CLI on a temporary copy of the rules with embedded rules disabled, VCS disabled and Unreal 5.5 selected. It makes no changes to project rules. The probes are specific to the current rule definitions. Update the probes when those definitions change.
@@ -100,7 +110,7 @@ mise exec -- cargo build --locked -p lintpile-cli
 mise exec -- python -B experiments/rule_quality.py --challenge project/expression-text-split
 ```
 
-This checks Lintpile's own Rust analyzer policy. Relaxing the receiver should expose `source.split_once(op)`; relaxing the separator should expose `text.split_once(separator)`. Both failures have the same rule ID. The runner checks the different fixture locations in **both** `test-rules` and `lint-rules`. It also checks the rule on a production path, not just a specially named fixture.
+This checks Lintpile's own Rust analyzer policy. Relaxing the receiver should expose `source.split_once(op)`; relaxing the separator should expose `text.split_once(separator)`. Both failures have the same rule ID. The runner checks structured assertion failures at the different fixture locations in **both** `test-rules` and `lint-rules`. It also checks the rule on a production path, not just a specially named fixture.
 
 To try another requirement, add a local `Challenge` row to `CASES`:
 
@@ -257,7 +267,7 @@ mise exec -- python experiments/reduce_fixture.py "$scratch/case.ts" 3 smells/ts
 
 The output keeps the shadowing declaration, inserts `// ok: smells/ts-console-log` and keeps the call. Without the declaration both rules fire. For the seed, each proposed deletion and the final replay, the reducer also runs an uncached `check` on the unannotated source. Both modes must agree on which side fires at the selected line. Otherwise an inserted `// ok:` comment could create a difference or replace a necessary comment. A skipped or incomplete scan stops the experiment. `mise run test-rule-quality` exercises both directions. Use a new output path with the original filename. `--budget 0` just annotates and replays; the default allows 32 deletion attempts, not a guarantee of minimality.
 
-Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the current `test-rules` summary and failure format. Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
+Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the [structured fixture report](rule-audit.md#inspect-a-fixture-execution) (`test-rules --format json`). Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
 
 ### Compare clone checks across scopes
 
