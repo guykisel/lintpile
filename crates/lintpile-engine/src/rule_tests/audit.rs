@@ -262,7 +262,7 @@ fn check_controls(
     }
     for (positive, controls) in [(true, expected.ruleid), (false, expected.ok)] {
         for (line, ids) in controls {
-            for id in ids {
+            for (id, origin) in ids {
                 if let Some(problem) = control_problem(
                     &id,
                     registry.contains_key(&id),
@@ -270,7 +270,7 @@ fn check_controls(
                     path,
                     expected.dangling.contains(&line),
                 ) {
-                    report.findings.push(problem.at(path, Some(line - 1)));
+                    report.findings.push(problem.at(path, Some(origin.line)));
                     continue;
                 }
                 if let Some(coverage) = report.rules.get_mut(&id) {

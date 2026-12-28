@@ -175,7 +175,14 @@ fn run_single_fixture(
     expectations.exact.verify(&rel_path, report);
     verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
 
-    verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
+    verify_ruleid_assertions(
+        &rel_path,
+        &expectations.ruleid,
+        &expectations.dangling,
+        &actual_by_line,
+        registered,
+        report,
+    );
     verify_ok_assertions(
         &rel_path,
         &expectations.ok,
@@ -331,23 +338,31 @@ fn collect_actual_rules_by_line(
 
 fn verify_ruleid_assertions(
     rel_path: &Utf8Path,
-    expected: &BTreeMap<usize, BTreeSet<String>>,
+    expected: &Controls,
+    dangling_lines: &BTreeSet<usize>,
     actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
+    registered: &BTreeSet<String>,
     report: &mut RuleTestReport,
 ) {
     for (line, expected_rules) in expected {
-        for rule_id in expected_rules {
+        for (rule_id, origin) in expected_rules {
             report.assertions_checked += 1;
             let matched = actual_by_line
                 .get(line)
                 .is_some_and(|set| set.contains(rule_id));
             if !matched {
+                let failure_line = if !registered.contains(rule_id) || dangling_lines.contains(line)
+                {
+                    origin.line
+                } else {
+                    *line
+                };
                 let found: Vec<String> = actual_by_line
                     .get(line)
                     .map_or_default(|s| s.iter().cloned().collect());
                 report.failures.push(RuleTestFailure {
                     fixture: rel_path.to_path_buf(),
-                    line: Some(*line),
+                    line: Some(failure_line),
                     message: format!(
                         "expected `ruleid: {rule_id}` on line {line}, but found {found:?}"
                     ),
@@ -359,7 +374,7 @@ fn verify_ruleid_assertions(
 
 fn verify_ok_assertions(
     rel_path: &Utf8Path,
-    forbidden: &BTreeMap<usize, BTreeSet<String>>,
+    forbidden: &Controls,
     dangling_lines: &BTreeSet<usize>,
     actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
     registered: &BTreeSet<String>,
@@ -367,24 +382,24 @@ fn verify_ok_assertions(
 ) {
     for (line, forbidden_rules) in forbidden {
         let dangling = dangling_lines.contains(line);
-        let failure_line = if dangling { line - 1 } else { *line };
-        for rule_id in forbidden_rules {
+        for (rule_id, origin) in forbidden_rules {
             report.assertions_checked += 1;
             let triggered = actual_by_line
                 .get(line)
                 .is_some_and(|set| set.contains(rule_id));
             let failure = if !registered.contains(rule_id) {
-                Some(format!("unknown rule in `ok: {rule_id}`"))
+                Some((origin.line, format!("unknown rule in `ok: {rule_id}`")))
             } else if dangling {
-                Some(format!("missing target line after `ok: {rule_id}`: put a nonblank example immediately below"))
+                Some((origin.line, format!("missing target line after `ok: {rule_id}`: put a nonblank example immediately below")))
             } else if triggered {
-                Some(format!(
-                    "expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"
+                Some((
+                    *line,
+                    format!("expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"),
                 ))
             } else {
                 None
             };
-            if let Some(message) = failure {
+            if let Some((failure_line, message)) = failure {
                 report.failures.push(RuleTestFailure {
                     fixture: rel_path.to_path_buf(),
                     line: Some(failure_line),
@@ -464,11 +479,33 @@ fn verify_golden(
     Ok(())
 }
 
+// One assertion per example, polarity and ID. Keep the first directive on repeats.
+#[derive(Clone, Copy)]
+struct Directive {
+    line: usize,
+}
+
+impl Directive {
+    fn record(
+        self,
+        controls: &mut Controls,
+        example: usize,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        let by_id = controls.entry(example).or_default();
+        for id in ids {
+            by_id.entry(id).or_insert(self);
+        }
+    }
+}
+
+type Controls = BTreeMap<usize, BTreeMap<String, Directive>>;
+
 #[derive(Default)]
 struct FixtureExpectations {
     exact: exact::Exact,
-    ruleid: BTreeMap<usize, BTreeSet<String>>,
-    ok: BTreeMap<usize, BTreeSet<String>>,
+    ruleid: Controls,
+    ok: Controls,
     dangling: BTreeSet<usize>,
 }
 
@@ -494,21 +531,22 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
             }
         }
 
+        let directive = Directive { line: idx + 1 };
         let line = directive_line(idx, line);
         if let Some(body) = exact::directive(line) {
             let target = lines
                 .get(target_line - 1)
                 .map(|l| (*l, offsets[target_line - 1]));
-            if let Some(id) = out.exact.add(idx + 1, body, target) {
-                out.ruleid.entry(target_line).or_default().insert(id);
+            if let Some(id) = out.exact.add(directive.line, body, target) {
+                directive.record(&mut out.ruleid, target_line, [id]);
             }
             continue;
         }
         if let Some(rules) = extract_rule_list(line, "ruleid:") {
-            out.ruleid.entry(target_line).or_default().extend(rules);
+            directive.record(&mut out.ruleid, target_line, rules);
         }
         if let Some(rules) = extract_rule_list(line, "ok:") {
-            out.ok.entry(target_line).or_default().extend(rules);
+            directive.record(&mut out.ok, target_line, rules);
         }
     }
 

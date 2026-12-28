@@ -205,7 +205,12 @@ impl Case<'_> {
             *exact = false;
         }
         let expected = &self.expected;
-        if old.is_empty() && expected.ok.get(&line).is_some_and(|ids| ids.contains(id)) {
+        if old.is_empty()
+            && expected
+                .ok
+                .get(&line)
+                .is_some_and(|ids| ids.contains_key(id))
+        {
             assertions.push(Assertion::Ok {
                 fixture: fixture(),
                 line,
@@ -214,7 +219,7 @@ impl Case<'_> {
             && expected
                 .ruleid
                 .get(&line)
-                .is_some_and(|ids| ids.contains(id))
+                .is_some_and(|ids| ids.contains_key(id))
         {
             assertions.push(Assertion::Ruleid {
                 fixture: fixture(),
