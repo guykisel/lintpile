@@ -1,7 +1,8 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{candidates, script_language, valid_name, FirstArgument, ScriptCall};
+use crate::literal_ids::{candidates, script_language, valid_name};
+use crate::script::{ScriptCall, StringArgument};
 use anyhow::{ensure, Result};
 use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -174,7 +175,7 @@ impl Facts {
             if !writer && !reader {
                 continue;
             }
-            let FirstArgument::Plain { content: span, .. } = call.first_argument() else {
+            let StringArgument::Plain { content: span, .. } = call.string_argument(0) else {
                 if writer {
                     return false;
                 }

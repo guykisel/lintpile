@@ -34,14 +34,9 @@ language: JavaScript
 severity: hint
 message: Review a possible debugging call to console.log
 rule:
-  kind: call_expression
-  all:
-    - has:
-        field: function
-        pattern: console.log
-    - has:
-        field: arguments
-        kind: arguments
+  matches:
+    lintpile-script-call:
+      CALLEE: {pattern: console.log}
   not:
     inside:
       stopBy: end

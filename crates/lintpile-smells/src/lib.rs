@@ -9,6 +9,7 @@ mod literal_ids;
 pub use identifiers::IdentifierLinter;
 mod scan;
 mod schema_paths;
+pub mod script;
 mod state_keys;
 pub use godot::GodotLinter;
 pub use state_keys::StateKeysLinter;
