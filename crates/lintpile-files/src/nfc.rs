@@ -44,6 +44,14 @@ pub(super) fn check_collisions(
         if paths.len() < 2 {
             continue;
         }
+        // Fingerprint the sorted witnesses, not the shared NFC key or just
+        // their count. NUL cannot occur in a path and protects trailing spaces
+        // from the context fingerprint's trimming.
+        let mut identity = String::from("NFC\0");
+        for path in &paths {
+            identity.push_str(&path.as_str().replace(std::path::MAIN_SEPARATOR, "/"));
+            identity.push('\0');
+        }
         let mut diag = Diagnostic::new(
             RULE_CROSS_PLATFORM_PATH,
             LINTER_NAME,
@@ -51,6 +59,7 @@ pub(super) fn check_collisions(
             "Distinct paths become identical under Unicode NFC normalization",
             Location::file(paths[0]),
         )
+        .with_context_fingerprint(&identity)
         .with_category(RuleCategory::Hygiene)
         .with_hint(Hint::new(
             "Rename the conflicting assets so their NFC names differ, then update references before packaging.",
@@ -113,6 +122,31 @@ mod tests {
         assert!(d.fix.is_none());
         let single = workspace(&["Art/Cafe\u{301}.png"]);
         assert_eq!(files.check_workspace(&single, &config).len(), 0);
+    }
+
+    #[test]
+    fn nfc_allowance_tracks_original_spellings_not_just_count() {
+        let mut config = LintpileConfig::default();
+        config.linters.files.check_nfc_collisions = true;
+        let fingerprint = |paths: &[&str]| {
+            let hits = FilesLinter::new().check_workspace(&workspace(paths), &config);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].related.len(), paths.len() - 1);
+            hits[0].fingerprint.clone()
+        };
+        let a = "Art/e\u{301}n\u{303}.txt";
+        let b = "Art/e\u{301}ñ.txt";
+        let c = "Art/éñ.txt";
+        let pair = fingerprint(&[a, b]);
+        let triple = fingerprint(&[a, b, c]);
+        assert_ne!(pair, triple);
+        assert_ne!(pair, fingerprint(&[a, c]));
+        assert_eq!(triple, fingerprint(&[c, b, a]));
+        #[cfg(windows)]
+        assert_eq!(
+            pair,
+            fingerprint(&["Art\\e\u{301}n\u{303}.txt", "Art\\e\u{301}ñ.txt"])
+        );
     }
 
     #[test]
