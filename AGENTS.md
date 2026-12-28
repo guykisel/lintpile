@@ -11,7 +11,7 @@ skill loader is required to read them.
   for the integrated result. Work solo on straightforward changes. When help
   is authorized, split independent questions or fixtures, agree on shared
   interfaces and check all intended changes together.
-- When choosing what to work on next, [favor changes that speed up future work](docs/principles.md#accelerate-lintpiles-own-development). Look for recurring obstacles to writing, testing and dogfooding checks across projects.
+- For unassigned work, use the [current roadmap](docs/roadmap.md#which-change-to-pick-next). Check existing issues, claims and changes before starting. Keep one lead through adoption and verification.
 - Before adding an abstraction or algorithm, check the [capability inventory](docs/architecture.md#capability-inventory) for reusable code and test support.
 - For substantive recommendations and design choices, follow the
   [research and evaluation workflow](docs/research-workflow.md). Check prior
