@@ -309,12 +309,12 @@ mod tests {
             let script = "flags.get('bad')\nflags.has('bad')\nother.has('bad')\n";
             let issues = check(Some(script));
             assert_eq!(issues.len(), 4);
-            for pair in issues.chunks_exact(2) {
+            for pair in issues.as_chunks::<2>().0 {
                 assert!(pair.iter().all(|d| d.rule_id == UNKNOWN));
                 assert_eq!(pair[0].location.line_col.unwrap().line, 1);
                 assert_eq!(pair[1].location.line_col.unwrap().line, 2);
             }
-            assert!(check(Some(&script.replace("bad", "jump"))).is_empty());
+            assert_eq!(check(Some(&script.replace("bad", "jump"))), []);
         }
         Ok(())
     }
