@@ -86,15 +86,19 @@ class RuleChallenges(unittest.TestCase):
                     raise RuntimeError("loader error")
                 positive = (root / args[-1]).read_text(encoding="utf-8").strip() == CASE.positive
                 hit = {"rule_id": CASE.rule, "location": {"line_col": {"line": 1}}}
-                fires = positive and scenario != "inactive" or mutated and scenario == "survivor"
+                # Keep the contrast effective even when the positive control is lost.
+                if positive:
+                    fires = scenario != ("lost positive" if mutated else "inactive")
+                else:
+                    fires = mutated and scenario != "unchanged"
                 result = {
-                    "metrics": {"files_scanned": 1},
+                    "metrics": {"files_scanned": 0 if scenario == "skipped" else 1},
                     "diagnostics": [hit] if fires else [],
                 }
                 return CompletedProcess(args, 0, json.dumps(result), "")
 
             with patch("rule_challenges.CASES", (CASE,)):
-                for scenario in ("inactive", "unchanged", "invalid"):
+                for scenario in ("inactive", "lost positive", "unchanged", "invalid", "skipped"):
                     with (
                         self.subTest(scenario=scenario),
                         self.assertRaisesRegex(ValueError, "inconclusive"),
