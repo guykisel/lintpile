@@ -20,7 +20,7 @@ use camino::Utf8PathBuf;
 pub use lintpile_core::{Diagnostic, Severity, VcsSetting};
 pub use lintpile_runner::{Advisories, Advisory, Gate};
 use lintpile_runner::{Invocation, Options, Selection};
-pub use lintpile_telemetry::{Enforcement, RunMetrics, SourceCoverage};
+pub use lintpile_telemetry::{Enforcement, RuleOccurrences, RunMetrics, SourceCoverage};
 pub use lintpile_vcs::ChangeScope;
 
 /// Owned results. Inspect both `metrics.enforcement` and `metrics.source_coverage`.
