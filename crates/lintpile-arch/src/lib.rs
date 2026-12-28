@@ -328,9 +328,9 @@ fn check_dependency_boundaries(
             continue;
         };
 
-        for (mod_name, info) in modules
+        for (mod_name, path, info) in modules
             .declarations()
-            .filter(|(name, _)| from_m.is_match(name))
+            .filter(|(name, ..)| from_m.is_match(name))
         {
             for dep in info.deps.iter().filter(|dep| forbid_m.is_match(dep)) {
                 let reason = boundary
@@ -339,8 +339,7 @@ fn check_dependency_boundaries(
                     .unwrap_or("violates configured architectural layer boundary");
                 let hint_text = boundary.hint.clone().unwrap_or_else(|| {
                     format!(
-                        "Remove `{dep}` from `{}` or extract shared types into a lower-layer module.",
-                        info.manifest_path
+                        "Remove `{dep}` from `{path}` or extract shared types into a lower-layer module."
                     )
                 });
                 let mut diag = Diagnostic::new(
@@ -351,7 +350,7 @@ fn check_dependency_boundaries(
                     info.locations
                         .get(dep)
                         .cloned()
-                        .unwrap_or_else(|| Location::file(info.manifest_path.clone())),
+                        .unwrap_or_else(|| Location::file(path.clone())),
                 )
                 .with_category(RuleCategory::Architecture)
                 .with_confidence(Confidence::High)
@@ -375,12 +374,11 @@ type ModuleGraph<'a> = DiGraph<(&'a str, &'a Utf8PathBuf), ()>;
 fn build_module_graph(modules: &DomainModules) -> ModuleGraph<'_> {
     let mut graph = ModuleGraph::new();
     let mut nodes = BTreeMap::new();
-    for (name, info) in modules.declarations() {
-        let path = &info.manifest_path;
+    for (name, path, _) in modules.declarations() {
         nodes.insert(path, graph.add_node((name, path)));
     }
-    for (_, info) in modules.declarations() {
-        let from = nodes[&info.manifest_path];
+    for (_, path, info) in modules.declarations() {
+        let from = nodes[path];
         for dep in &info.deps {
             for target in modules.targets(info, dep) {
                 graph.add_edge(from, nodes[target], ());
@@ -568,7 +566,6 @@ fn martin_instability<N>(graph: &DiGraph<N, ()>) -> BTreeMap<NodeIndex, f64> {
 
 #[derive(Debug)]
 struct ModuleDepInfo {
-    manifest_path: Utf8PathBuf,
     deps: BTreeSet<String>,
     locations: BTreeMap<String, Location>,
     inherited: BTreeMap<String, Utf8PathBuf>,
@@ -612,22 +609,27 @@ enum Domain {
 /// only if there is one candidate in this domain.
 #[derive(Default)]
 struct DomainModules {
-    by_name: BTreeMap<String, Vec<ModuleDepInfo>>,
+    by_name: BTreeMap<String, BTreeMap<Utf8PathBuf, ModuleDepInfo>>,
 }
 
 impl DomainModules {
-    fn insert(&mut self, name: String, info: ModuleDepInfo) {
-        self.by_name.entry(name).or_default().push(info);
+    fn insert(&mut self, name: String, path: &Utf8PathBuf, info: ModuleDepInfo) {
+        self.by_name
+            .entry(name)
+            .or_default()
+            .insert(path.clone(), info);
     }
 
     fn has_collisions(&self) -> bool {
         self.by_name.values().any(|group| group.len() > 1)
     }
 
-    fn declarations(&self) -> impl Iterator<Item = (&str, &ModuleDepInfo)> {
-        self.by_name
-            .iter()
-            .flat_map(|(name, group)| group.iter().map(move |info| (name.as_str(), info)))
+    fn declarations(&self) -> impl Iterator<Item = (&str, &Utf8PathBuf, &ModuleDepInfo)> {
+        self.by_name.iter().flat_map(|(name, group)| {
+            group
+                .iter()
+                .map(move |(path, info)| (name.as_str(), path, info))
+        })
     }
 
     fn targets<'a>(
@@ -635,15 +637,19 @@ impl DomainModules {
         source: &'a ModuleDepInfo,
         name: &str,
     ) -> impl Iterator<Item = &'a Utf8PathBuf> {
-        let candidates = self.by_name.get(name).map_or(&[][..], Vec::as_slice);
+        let candidates = self.by_name.get(name);
+        // An explicit but missing path never falls back to the sole namesake.
         let paths = source.paths.get(name);
-        candidates
-            .iter()
-            .filter(move |target| match paths {
-                Some(paths) => paths.contains(&target.manifest_path),
-                None => candidates.len() == 1,
-            })
-            .map(|target| &target.manifest_path)
+        let unique = candidates
+            .filter(|group| paths.is_none() && group.len() == 1)
+            .and_then(|group| group.keys().next());
+        unique
+            .into_iter()
+            .chain(paths.into_iter().flatten().filter_map(move |path| {
+                candidates?
+                    .get_key_value(path)
+                    .map(|(manifest, _)| manifest)
+            }))
     }
 }
 
@@ -674,7 +680,7 @@ fn load_workspace_module_deps(ctx: &WorkspaceContext, config: &LintpileConfig) -
                 .domains
                 .entry(domain)
                 .or_default()
-                .insert(name, info);
+                .insert(name, path, info);
         } else {
             inventory.partial = true;
         }
@@ -732,7 +738,6 @@ impl ModuleInventory {
             domain,
             name,
             ModuleDepInfo {
-                manifest_path: rel_path.to_owned(),
                 deps,
                 locations,
                 inherited: BTreeMap::new(),

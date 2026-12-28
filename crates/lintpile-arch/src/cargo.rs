@@ -73,7 +73,6 @@ pub(super) fn collect(
     for (path, package, dependencies) in members {
         let root = workspace_path(path, package.workspace.as_deref(), &roots);
         let mut info = ModuleDepInfo {
-            manifest_path: path.clone(),
             deps: BTreeSet::new(),
             locations: BTreeMap::new(),
             inherited: BTreeMap::new(),
@@ -112,7 +111,7 @@ pub(super) fn collect(
             .domains
             .entry(Domain::Cargo)
             .or_default()
-            .insert(package.name, info);
+            .insert(package.name, path, info);
     }
 }
 

@@ -142,9 +142,10 @@ fn skipped_inner_workspace_cannot_resolve_an_outer_alias() {
         let mut cfg = LintpileConfig::default();
         cfg.workspace.max_text_read_bytes = 64;
         let inventory = load_workspace_module_deps(&ws, &cfg);
-        inventory.domains[&Domain::Cargo].by_name["client"][0]
-            .deps
-            .clone()
+        inventory.domains[&Domain::Cargo].by_name["client"]
+            [camino::Utf8Path::new("game/client/Cargo.toml")]
+        .deps
+        .clone()
     };
     let inner = "[workspace.dependencies]\nlib={package='Inner'}";
     assert!(deps(inner).contains("Inner"));
@@ -299,4 +300,29 @@ fn cargo_cycles_follow_the_same_target_as_direct_policy() {
             assert_eq!(hits[1].related[0].location.path, "Runtime/Cargo.toml");
         }
     }
+}
+
+#[test]
+fn explicit_missing_path_does_not_select_a_unique_namesake() {
+    let ws = workspace([
+        (
+            "Cargo.toml",
+            b"[package]\nname='Client'\n[dependencies]\nEditor={path='missing'}".to_vec(),
+        ),
+        (
+            "tools/Cargo.toml",
+            b"[package]\nname='Editor'\n[dependencies]\nClient={path='..'}".to_vec(),
+        ),
+    ]);
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "Client".into(),
+        forbid: vec!["Editor".into()],
+        reason: None,
+        hint: None,
+    });
+    let hits = ArchLinter.check_workspace(&ws, &cfg);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].rule_id, RULE_FORBIDDEN_DEPENDENCY);
+    assert_eq!(hits[0].related, Vec::new());
 }
