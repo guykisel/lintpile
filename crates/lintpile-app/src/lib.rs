@@ -1,5 +1,6 @@
 mod baseline_diff;
 pub mod corpus;
+mod destination;
 mod gate;
 mod rule_overrides;
 #[cfg(test)]
@@ -743,6 +744,14 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
+    if let (Some(output), Some(baseline)) = (
+        args.output.as_deref(),
+        args.write_baseline
+            .as_deref()
+            .or(project.baseline_path.as_deref()),
+    ) {
+        destination::require_distinct(output, baseline)?;
+    }
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {

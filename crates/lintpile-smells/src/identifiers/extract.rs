@@ -74,7 +74,7 @@ fn toml(text: &str, source: &IdentifierField) -> Option<Values> {
     }
 }
 
-pub(super) fn calls(text: &str, path: &str, function: &str) -> Option<Values> {
+pub(super) fn calls(text: &str, path: &str, functions: &[&str]) -> Option<Values> {
     let lang = script_language(path)?;
     let tree = lang.ast_grep(text);
     let root = tree.root();
@@ -90,7 +90,7 @@ pub(super) fn calls(text: &str, path: &str, function: &str) -> Option<Values> {
         let Some(call) = ScriptCall::from_statement(&statement) else {
             continue;
         };
-        if !call.matches_api(function) {
+        if !functions.iter().any(|function| call.matches_api(function)) {
             continue;
         }
         if let FirstArgument::Plain { token, content } = call.first_argument() {
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn grouped_statements_keep_only_direct_catalog_calls() {
         for (path, comment) in [("menu.py", "# café\n"), ("menu.js", "/* café */")] {
-            let extract = |source: &str| calls(source, path, "flags.get");
+            let extract = |source: &str| calls(source, path, &["flags.get"]);
             let call = "flags.get('missing')";
             for source in [format!("({call});"), format!("(({comment}{call}));")] {
                 let start = source.find("'missing'").unwrap();

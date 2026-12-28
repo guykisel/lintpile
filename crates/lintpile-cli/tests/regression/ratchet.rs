@@ -1,4 +1,118 @@
-use super::{fs, init_git, project, rule, run, Value};
+use super::{command, fs, init_git, project, rule, run, run_json, Value};
+
+#[test]
+fn reports_cannot_replace_active_or_new_baselines() {
+    let dir = project();
+    let root = dir.path();
+    let cwd = root.join("Source");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("hero.txt"), "hero").unwrap();
+    let base = root.join("approved.json");
+    run(
+        root,
+        &[
+            "check",
+            "Source/hero.txt",
+            "--shadow",
+            "--write-baseline",
+            "approved.json",
+        ],
+        0,
+    );
+    let original = fs::read(&base).unwrap();
+    fs::hard_link(&base, root.join("alias.json")).unwrap();
+    let reject = |flags: &[&str], report: &str| {
+        let result = command(&cwd)
+            .args(["check", "hero.txt", "--shadow", "--format", "json"])
+            .args(flags)
+            .args(["--output", report])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{flags:?} {report}: {error}");
+        assert!(
+            error.contains("--output") && error.contains("baseline"),
+            "{error}"
+        );
+        assert!(!error.contains("Wrote baseline"));
+        assert_eq!(fs::read(&base).unwrap(), original);
+        assert_eq!(fs::read(root.join("alias.json")).unwrap(), original);
+    };
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("Source", root.join("linked")).unwrap();
+        reject(&["--write-baseline", "new.json"], "../linked/new.json");
+        std::os::unix::fs::symlink("new.json", cwd.join("dangling")).unwrap();
+        reject(&["--write-baseline", "new.json"], "dangling");
+    }
+    #[cfg(windows)]
+    for report in ["NEW.json", "new.json.", "new.json::$DATA", "NEW~1.JSO"] {
+        reject(&["--write-baseline", "new.json"], report);
+        assert!(!cwd.join("new.json").exists());
+    }
+    for report in ["new.json", "../Source/new.json"] {
+        reject(&["--write-baseline", "new.json"], report);
+        assert!(!cwd.join("new.json").exists());
+    }
+    for (snapshot, report) in [
+        ("new.json", "../new.json"),
+        ("base2.json", "hero~report.json"),
+    ] {
+        run(
+            &cwd,
+            &[
+                "check",
+                "hero.txt",
+                "--shadow",
+                "--format",
+                "json",
+                "--write-baseline",
+                snapshot,
+                "--output",
+                report,
+            ],
+            0,
+        );
+        let fresh: Value = serde_json::from_slice(&fs::read(cwd.join(snapshot)).unwrap()).unwrap();
+        assert_eq!(fresh["fingerprints"].as_object().unwrap().len(), 1);
+        let output: Value = serde_json::from_slice(&fs::read(cwd.join(report)).unwrap()).unwrap();
+        assert_eq!(output["diagnostics"][0]["rule_id"], "files/final-newline");
+    }
+    for flags in [
+        &["--write-baseline", "../approved.json"][..],
+        &["--baseline", "approved.json"],
+        &[],
+    ] {
+        if flags.is_empty() {
+            fs::write(
+                root.join("lintpile.toml"),
+                "[workspace]\nbaseline='approved.json'\n",
+            )
+            .unwrap();
+        }
+        for report in [
+            "../approved.json",
+            "../Source/../approved.json",
+            "../alias.json",
+        ] {
+            reject(flags, report);
+        }
+        if flags.contains(&"--write-baseline") {
+            // A successful refresh can legitimately change inventory provenance.
+            // The distinct-output write above uses a separate, fresh baseline.
+            continue;
+        }
+        let mut args = vec!["check", "hero.txt", "--shadow", "--format", "json"];
+        args.extend(flags);
+        args.extend(["--output", "approved.json"]);
+        run(&cwd, &args, 0);
+        let report: Value =
+            serde_json::from_slice(&fs::read(cwd.join("approved.json")).unwrap()).unwrap();
+        assert_eq!(report["metrics"]["diagnostics_baselined"], 1);
+        assert_eq!(fs::read(&base).unwrap(), original);
+    }
+    assert_eq!(fs::read(cwd.join("hero.txt")).unwrap(), b"hero");
+}
 
 // The Kelvin sign and ASCII K coexist on NTFS and Linux but lowercase to k.
 #[cfg(all(feature = "files", any(windows, target_os = "linux")))]
@@ -12,15 +126,7 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     let paths = ["Art/K.txt", "Art/\u{212a}.txt"];
     fs::write(root.join(paths[0]), "one\n").unwrap();
     git(&["add", "lintpile.toml", paths[0]]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    super::commit_fixture(&git, "base");
     fs::write(root.join(paths[0]), "updated\n").unwrap();
     fs::write(root.join(paths[1]), "two\n").unwrap();
     git(&["add", "Art"]);
@@ -29,9 +135,7 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     let baseline = outside.path().join("approved.json");
     let baseline = baseline.to_str().unwrap();
     let args = ["check", "--no-cache", "--format", "json"];
-    let scan = |extra: &[&str], code| -> Value {
-        serde_json::from_str(&run(root, &[&args[..], extra].concat(), code)).unwrap()
-    };
+    let scan = |extra: &[&str], code| run_json(root, &[&args[..], extra].concat(), code);
     let full = scan(&["--write-baseline", baseline], 1);
     for scope in [&[][..], &paths, &["--staged"]] {
         let report = scan(scope, 1);
@@ -96,7 +200,7 @@ fn nfc_allowance_only_suppresses_the_reviewed_group() {
     run(root, &["check", "--write-baseline", baseline], 1);
     let filtered = ["check", "--baseline", baseline, "--format", "json"];
     let visible = |others| {
-        let report: Value = serde_json::from_str(&run(root, &filtered, 1)).unwrap();
+        let report = run_json(root, &filtered, 1);
         let hits = report["diagnostics"].as_array().unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["rule_id"], "files/cross-platform-path");
@@ -135,14 +239,14 @@ fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
         "--format",
         "json",
     ];
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let report = run_json(root, &args, 1);
     assert_eq!(report["unseen"], serde_json::json!({"a":1,"gone":1}));
     assert!(report.get("resolved").is_none());
     args.extend(["--write-ratchet", "next.json"]);
     run(root, &args, 2);
     assert!(!root.join("next.json").exists());
     args.push("--complete");
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let report = run_json(root, &args, 1);
     assert_eq!(report["resolved"], serde_json::json!({"a":1,"gone":1}));
     assert_eq!(report["introduced"], serde_json::json!({"b":1,"new":1}));
     let next: Value = serde_json::from_slice(&fs::read(root.join("next.json")).unwrap()).unwrap();
