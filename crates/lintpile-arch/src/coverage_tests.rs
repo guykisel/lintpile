@@ -57,7 +57,7 @@ fn recovered_build_script_keeps_literal_edges_without_restoring_ratios() {
 }
 
 #[test]
-fn failed_manifest_reads_and_parses_withhold_both_ratios() {
+fn incomplete_or_ambiguous_graphs_withhold_both_ratios() {
     // Three callers make Core stable; four outgoing edges make Hot volatile.
     let files = [
         (
@@ -108,6 +108,7 @@ fn failed_manifest_reads_and_parses_withhold_both_ratios() {
         complete
     );
     for (path, bytes) in [
+        ("other/D.asmdef", br#"{"name":"D"}"#.to_vec()),
         ("E.asmdef", b"{".to_vec()),
         ("E.asmdef", vec![0]),
         ("E.asmdef", vec![0xff]),
@@ -141,11 +142,161 @@ fn skipped_inner_workspace_cannot_resolve_an_outer_alias() {
         let mut cfg = LintpileConfig::default();
         cfg.workspace.max_text_read_bytes = 64;
         let inventory = load_workspace_module_deps(&ws, &cfg);
-        inventory.domains[&Domain::Cargo]["client"].deps.clone()
+        inventory.domains[&Domain::Cargo].by_name["client"][0]
+            .deps
+            .clone()
     };
     let inner = "[workspace.dependencies]\nlib={package='Inner'}";
     assert!(deps(inner).contains("Inner"));
     assert!(deps(&format!("{inner:>65}")).is_empty());
     assert!(deps("[workspace!").is_empty());
     assert!(deps("[package]\nname='game'").contains("Outer"));
+}
+
+#[test]
+fn ambiguous_assembly_names_preserve_declarations_not_invented_cycles() {
+    // Neither game has a cycle. Joining their Clients would close Client -> UI -> Client.
+    let files = [
+        (
+            "Game/Client.asmdef",
+            br#"{"name":"Client","references":["UI"]}"#.to_vec(),
+        ),
+        ("Tools/Client.asmdef", br#"{"name":"Client"}"#.to_vec()),
+        (
+            "Tools/UI.asmdef",
+            br#"{"name":"UI","references":["Client"]}"#.to_vec(),
+        ),
+        (
+            "Standalone.asmdef",
+            br#"{"name":"Client","references":["UI"]}"#.to_vec(),
+        ),
+        ("A.asmdef", br#"{"name":"A","references":["B"]}"#.to_vec()),
+        ("B.asmdef", br#"{"name":"B","references":["A"]}"#.to_vec()),
+    ];
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.max_nccd = Some(0.0);
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "*".into(),
+        forbid: vec!["UI".into(), "Client".into()],
+        reason: None,
+        hint: None,
+    });
+    let mut reversed = files.clone();
+    reversed.reverse();
+    for order in [files, reversed] {
+        let ws = workspace(order);
+        let hits = ArchLinter.check_workspace(&ws, &cfg);
+        let mut paths: Vec<_> = hits
+            .iter()
+            .filter(|d| d.rule_id == RULE_FORBIDDEN_DEPENDENCY)
+            .map(|d| {
+                (
+                    d.location.path.as_str(),
+                    d.related
+                        .iter()
+                        .map(|r| r.location.path.as_str())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                ("Game/Client.asmdef", vec!["Tools/UI.asmdef"]),
+                ("Standalone.asmdef", vec!["Tools/UI.asmdef"]),
+                ("Tools/UI.asmdef", vec![])
+            ]
+        );
+        assert_eq!(hits.len(), 4);
+        let cycle = hits
+            .iter()
+            .find(|d| d.rule_id == RULE_NO_CIRCULAR_DEPENDENCIES)
+            .unwrap();
+        assert_eq!(cycle.location.path, "A.asmdef");
+        assert_eq!(cycle.related[0].location.path, "B.asmdef");
+    }
+}
+
+#[test]
+fn cargo_namesakes_keep_declaring_paths_and_only_evidenced_targets() {
+    let ws = workspace([
+        (
+            "Cargo.toml",
+            b"[workspace.dependencies]\nfirst={package='Runtime',path='./a'}".to_vec(),
+        ),
+        (
+            "one/Cargo.toml",
+            b"[package]\nname='Game'\n[dependencies]\nfirst.workspace=true".to_vec(),
+        ),
+        (
+            "two/Cargo.toml",
+            b"[package]\nname='Game'\n[dependencies]\nRuntime={path='../z'}".to_vec(),
+        ),
+        (
+            "other/Cargo.toml",
+            b"[package]\nname='Game'\n[dependencies]\nRuntime='1'".to_vec(),
+        ),
+        ("a/Cargo.toml", b"[package]\nname='Runtime'".to_vec()),
+        ("z/Cargo.toml", b"[package]\nname='Runtime'".to_vec()),
+    ]);
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "Game".into(),
+        forbid: vec!["Runtime".into()],
+        reason: None,
+        hint: None,
+    });
+    let hits = ArchLinter.check_workspace(&ws, &cfg);
+    assert_eq!(hits.len(), 3);
+    for (source, targets) in [
+        ("one/Cargo.toml", vec!["a/Cargo.toml", "Cargo.toml"]),
+        ("two/Cargo.toml", vec!["z/Cargo.toml"]),
+        ("other/Cargo.toml", vec![]),
+    ] {
+        let hit = hits.iter().find(|d| d.location.path == source).unwrap();
+        assert_eq!(hit.rule_id, RULE_FORBIDDEN_DEPENDENCY);
+        assert_eq!(
+            hit.related
+                .iter()
+                .map(|r| r.location.path.as_str())
+                .collect::<Vec<_>>(),
+            targets
+        );
+    }
+}
+
+#[test]
+fn cargo_cycles_follow_the_same_target_as_direct_policy() {
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "Runtime".into(),
+        forbid: vec!["Client".into()],
+        reason: None,
+        hint: None,
+    });
+    for (path, target, cyclic) in [
+        ("../A", Some("A/Cargo.toml"), false),
+        ("../Z", Some("Z/Cargo.toml"), true),
+        ("../missing", None, false),
+        ("../../Z", None, false),
+    ] {
+        let ws=workspace([
+            ("A/Cargo.toml",b"[package]\nname='Client'\nversion='0.2.0'".to_vec()),
+            ("Z/Cargo.toml",b"[package]\nname='Client'\nversion='0.1.0'\n[dependencies]\nRuntime={path='../Runtime'}".to_vec()),
+            ("Runtime/Cargo.toml",format!("[package]\nname='Runtime'\n[dependencies]\nClient={{path='{path}'}}").into_bytes()),
+        ]);
+        let hits = ArchLinter.check_workspace(&ws, &cfg);
+        assert_eq!(hits.len(), 1 + usize::from(cyclic), "{path}");
+        assert_eq!(hits[0].rule_id, RULE_FORBIDDEN_DEPENDENCY);
+        assert_eq!(
+            hits[0].related.first().map(|r| r.location.path.as_str()),
+            target
+        );
+        if cyclic {
+            assert_eq!(hits[1].rule_id, RULE_NO_CIRCULAR_DEPENDENCIES);
+            assert_eq!(hits[1].location.path, "Z/Cargo.toml");
+            assert_eq!(hits[1].related[0].location.path, "Runtime/Cargo.toml");
+        }
+    }
 }

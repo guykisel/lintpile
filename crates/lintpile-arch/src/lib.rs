@@ -226,14 +226,19 @@ impl Linter for ArchLinter {
         let mut ccd = 0;
         // Names resolve only within their own manifest domain. Reachability
         // adds across disjoint graphs; normalize once for the whole workspace.
+        let partial = inventory.partial
+            || inventory
+                .domains
+                .values()
+                .any(DomainModules::has_collisions);
         for modules in inventory.domains.into_values() {
             check_dependency_boundaries(&modules, &cfg.boundaries, &mut diags);
-            let (graph, nodes) = build_module_graph(&modules);
+            let graph = build_module_graph(&modules);
             if cfg.check_circular_dependencies {
-                check_dependency_cycles(&graph, &modules, &mut diags);
+                check_dependency_cycles(&graph, &mut diags);
             }
             // Positive edges still stand, but ratios depend on the missing modules.
-            if inventory.partial {
+            if partial {
                 continue;
             }
             if cfg.max_nccd.is_some() {
@@ -241,7 +246,7 @@ impl Linter for ArchLinter {
                 ccd += cumulative_dependencies(&graph);
             }
             if cfg.check_stable_dependencies {
-                check_martin_stability(&graph, &nodes, &modules, &mut diags);
+                check_martin_stability(&graph, &mut diags);
             }
         }
         if let Some(max_nccd) = cfg.max_nccd {
@@ -312,7 +317,7 @@ fn import_diagnostic(
 
 // rule-source: arch/forbidden-dependency edges
 fn check_dependency_boundaries(
-    modules: &BTreeMap<String, ModuleDepInfo>,
+    modules: &DomainModules,
     boundaries: &[lintpile_core::DependencyBoundary],
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -323,7 +328,10 @@ fn check_dependency_boundaries(
             continue;
         };
 
-        for (mod_name, info) in modules.iter().filter(|(name, _)| from_m.is_match(name)) {
+        for (mod_name, info) in modules
+            .declarations()
+            .filter(|(name, _)| from_m.is_match(name))
+        {
             for dep in info.deps.iter().filter(|dep| forbid_m.is_match(dep)) {
                 let reason = boundary
                     .reason
@@ -348,11 +356,8 @@ fn check_dependency_boundaries(
                 .with_category(RuleCategory::Architecture)
                 .with_confidence(Confidence::High)
                 .with_hint(Hint::new(hint_text));
-                if let Some(target) = modules.get(dep) {
-                    diag = diag.with_related(
-                        Location::file(target.manifest_path.clone()),
-                        "dependency target",
-                    );
+                for target in modules.targets(info, dep) {
+                    diag = diag.with_related(Location::file(target.clone()), "dependency target");
                 }
                 // A root-only edit can change the edge without touching either package.
                 if let Some(root) = info.inherited.get(dep) {
@@ -364,43 +369,33 @@ fn check_dependency_boundaries(
     }
 }
 
-fn build_module_graph(
-    modules: &BTreeMap<String, ModuleDepInfo>,
-) -> (DiGraph<String, ()>, BTreeMap<String, NodeIndex>) {
-    let mut graph = DiGraph::<String, ()>::new();
+// Keep the display name and manifest together even when the name is not unique.
+type ModuleGraph<'a> = DiGraph<(&'a str, &'a Utf8PathBuf), ()>;
+
+fn build_module_graph(modules: &DomainModules) -> ModuleGraph<'_> {
+    let mut graph = ModuleGraph::new();
     let mut nodes = BTreeMap::new();
-    for name in modules.keys() {
-        nodes.insert(name.clone(), graph.add_node(name.clone()));
+    for (name, info) in modules.declarations() {
+        let path = &info.manifest_path;
+        nodes.insert(path, graph.add_node((name, path)));
     }
-    for (name, info) in modules {
-        if let Some(&from_idx) = nodes.get(name) {
-            for dep in &info.deps {
-                if let Some(&to_idx) = nodes.get(dep) {
-                    graph.add_edge(from_idx, to_idx, ());
-                }
+    for (_, info) in modules.declarations() {
+        let from = nodes[&info.manifest_path];
+        for dep in &info.deps {
+            for target in modules.targets(info, dep) {
+                graph.add_edge(from, nodes[target], ());
             }
         }
     }
-    (graph, nodes)
+    graph
 }
 
 // rule-source: arch/no-circular-dependencies tarjan
-fn check_dependency_cycles(
-    graph: &DiGraph<String, ()>,
-    modules: &BTreeMap<String, ModuleDepInfo>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_dependency_cycles(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>) {
     for scc in tarjan_scc(graph).into_iter().filter(|c| c.len() > 1) {
-        let mut names: Vec<String> = scc
-            .iter()
-            .filter_map(|idx| graph.node_weight(*idx).cloned())
-            .collect();
-        names.sort();
-        let primary = &names[0];
-        let manifest_path = modules.get(primary).map_or_else(
-            || Utf8PathBuf::from("Cargo.toml"),
-            |i| i.manifest_path.clone(),
-        );
+        let mut members: Vec<_> = scc.into_iter().map(|idx| graph[idx]).collect();
+        members.sort_unstable();
+        let names: Vec<_> = members.iter().map(|&(name, _)| name).collect();
         let mut diag = Diagnostic::new(
             RULE_NO_CIRCULAR_DEPENDENCIES,
             LINTER_NAME,
@@ -409,7 +404,7 @@ fn check_dependency_cycles(
                 "circular dependency cycle detected; group members: {}",
                 names.join(", ")
             ),
-            Location::file(manifest_path),
+            Location::file(members[0].1.clone()),
         )
         .with_category(RuleCategory::Architecture)
         .with_confidence(Confidence::High)
@@ -422,13 +417,11 @@ fn check_dependency_cycles(
                 "Move those types into a shared core module that both depend on.",
             ]),
         );
-        for other in &names[1..] {
-            if let Some(other_info) = modules.get(other) {
-                diag = diag.with_related(
-                    Location::file(other_info.manifest_path.clone()),
-                    "Member of the same cyclic dependency group",
-                );
-            }
+        for &(_, path) in &members[1..] {
+            diag = diag.with_related(
+                Location::file(path.clone()),
+                "Member of the same cyclic dependency group",
+            );
         }
         diags.push(diag);
     }
@@ -463,26 +456,17 @@ fn check_lakos_nccd_budget(count: usize, ccd: usize, max_nccd: f64, diags: &mut 
     }
 }
 
-fn check_martin_stability(
-    graph: &DiGraph<String, ()>,
-    nodes: &BTreeMap<String, NodeIndex>,
-    modules: &BTreeMap<String, ModuleDepInfo>,
-    diags: &mut Vec<Diagnostic>,
-) {
-    let instability = compute_martin_instability(graph);
-    for (name, info) in modules {
-        let Some(&from_idx) = nodes.get(name) else {
-            continue;
-        };
-        let from_i = instability.get(&from_idx).copied().unwrap_or(0.5);
+fn check_martin_stability(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>) {
+    let instability = martin_instability(graph);
+    for from in graph.node_indices() {
+        let (name, path) = graph[from];
+        let from_i = instability[&from];
         if from_i > 0.3 {
             continue;
         }
-        for dep in &info.deps {
-            let Some(&to_idx) = nodes.get(dep) else {
-                continue;
-            };
-            let to_i = instability.get(&to_idx).copied().unwrap_or(0.5);
+        for to in graph.neighbors(from) {
+            let (dep, target) = graph[to];
+            let to_i = instability[&to];
             if to_i >= 0.8 {
                 diags.push(
                     Diagnostic::new(
@@ -492,9 +476,9 @@ fn check_martin_stability(
                         format!(
                             "stable module `{name}` (I={from_i:.2}) depends on volatile module `{dep}` (I={to_i:.2})"
                         ),
-                        Location::file(info.manifest_path.clone()),
+                        Location::file(path.clone()),
                     )
-                    .with_related(Location::file(modules[dep].manifest_path.clone()), "dependency target")
+                    .with_related(Location::file(target.clone()), "dependency target")
                     .with_category(RuleCategory::Architecture)
                     .with_confidence(Confidence::Medium)
                     .with_hint(Hint::new(
@@ -515,7 +499,7 @@ pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
     (ccd, normalized_ccd(graph.node_count(), ccd))
 }
 
-fn cumulative_dependencies(graph: &DiGraph<String, ()>) -> usize {
+fn cumulative_dependencies<N>(graph: &DiGraph<N, ()>) -> usize {
     let mut ccd = 0usize;
     for start in graph.node_indices() {
         let mut visited = BTreeSet::new();
@@ -556,9 +540,13 @@ fn balanced_binary_tree_ccd(n: usize) -> f64 {
 }
 
 /// Computes Robert C. Martin's Instability `I = Ce / (Ca + Ce)` per node.
+pub fn compute_martin_instability(graph: &DiGraph<String, ()>) -> BTreeMap<NodeIndex, f64> {
+    martin_instability(graph)
+}
+
 #[allow(clippy::cast_precision_loss)]
 // rule-source: arch/unstable-dependency martin
-pub fn compute_martin_instability(graph: &DiGraph<String, ()>) -> BTreeMap<NodeIndex, f64> {
+fn martin_instability<N>(graph: &DiGraph<N, ()>) -> BTreeMap<NodeIndex, f64> {
     let mut out = BTreeMap::new();
     for node in graph.node_indices() {
         let ce = graph
@@ -584,6 +572,7 @@ struct ModuleDepInfo {
     deps: BTreeSet<String>,
     locations: BTreeMap<String, Location>,
     inherited: BTreeMap<String, Utf8PathBuf>,
+    paths: BTreeMap<String, BTreeSet<Utf8PathBuf>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -619,9 +608,48 @@ enum Domain {
     Plugin,
 }
 
+/// Direct policy sees every declaration. A name alone identifies a target
+/// only if there is one candidate in this domain.
+#[derive(Default)]
+struct DomainModules {
+    by_name: BTreeMap<String, Vec<ModuleDepInfo>>,
+}
+
+impl DomainModules {
+    fn insert(&mut self, name: String, info: ModuleDepInfo) {
+        self.by_name.entry(name).or_default().push(info);
+    }
+
+    fn has_collisions(&self) -> bool {
+        self.by_name.values().any(|group| group.len() > 1)
+    }
+
+    fn declarations(&self) -> impl Iterator<Item = (&str, &ModuleDepInfo)> {
+        self.by_name
+            .iter()
+            .flat_map(|(name, group)| group.iter().map(move |info| (name.as_str(), info)))
+    }
+
+    fn targets<'a>(
+        &'a self,
+        source: &'a ModuleDepInfo,
+        name: &str,
+    ) -> impl Iterator<Item = &'a Utf8PathBuf> {
+        let candidates = self.by_name.get(name).map_or(&[][..], Vec::as_slice);
+        let paths = source.paths.get(name);
+        candidates
+            .iter()
+            .filter(move |target| match paths {
+                Some(paths) => paths.contains(&target.manifest_path),
+                None => candidates.len() == 1,
+            })
+            .map(|target| &target.manifest_path)
+    }
+}
+
 #[derive(Default)]
 struct ModuleInventory {
-    domains: BTreeMap<Domain, BTreeMap<String, ModuleDepInfo>>,
+    domains: BTreeMap<Domain, DomainModules>,
     partial: bool,
 }
 
@@ -708,6 +736,7 @@ impl ModuleInventory {
                 deps,
                 locations,
                 inherited: BTreeMap::new(),
+                paths: BTreeMap::new(),
             },
         ))
     }
@@ -769,7 +798,7 @@ mod tests {
                 load_workspace_module_deps(&ws, &cfg)
                     .domains
                     .values()
-                    .any(|group| group.contains_key("A")),
+                    .any(|group| group.by_name.contains_key("A")),
                 "{path}"
             );
             cfg.workspace.max_text_read_bytes -= 1;

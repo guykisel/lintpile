@@ -77,6 +77,7 @@ pub(super) fn collect(
             deps: BTreeSet::new(),
             locations: BTreeMap::new(),
             inherited: BTreeMap::new(),
+            paths: BTreeMap::new(),
         };
         for (key, value) in dependencies {
             if value.get("optional").and_then(toml::Value::as_bool) == Some(true) {
@@ -97,6 +98,11 @@ pub(super) fn collect(
                 .get("package")
                 .and_then(toml::Value::as_str)
                 .map_or(key, str::to_owned);
+            if let Some(relative) = spec.get("path").and_then(toml::Value::as_str) {
+                // Inherited paths are relative to the workspace manifest, not the member.
+                let paths = info.paths.entry(name.clone()).or_default();
+                paths.extend(relative_manifest(source.unwrap_or(path), relative));
+            }
             if let Some(owner) = source.filter(|p| *p != path) {
                 info.inherited.insert(name.clone(), owner.clone());
             }
@@ -110,6 +116,22 @@ pub(super) fn collect(
     }
 }
 
+fn relative_manifest(path: &Utf8Path, relative: &str) -> Option<Utf8PathBuf> {
+    let dir = path.parent()?;
+    let mut owner = dir.to_owned();
+    for part in Utf8Path::new(relative).components() {
+        match part {
+            Utf8Component::CurDir => (),
+            Utf8Component::Normal(name) => owner.push(name),
+            Utf8Component::ParentDir if owner.pop() => (),
+            Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::ParentDir => {
+                return None
+            }
+        }
+    }
+    Some(owner.join("Cargo.toml"))
+}
+
 fn workspace_path<'a>(
     path: &Utf8Path,
     explicit: Option<&str>,
@@ -117,19 +139,8 @@ fn workspace_path<'a>(
 ) -> Option<&'a Utf8PathBuf> {
     let dir = path.parent()?;
     if let Some(relative) = explicit {
-        let mut owner = dir.to_owned();
-        for part in Utf8Path::new(relative).components() {
-            match part {
-                Utf8Component::CurDir => (),
-                Utf8Component::Normal(name) => owner.push(name),
-                Utf8Component::ParentDir if owner.pop() => (),
-                Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::ParentDir => {
-                    return None
-                }
-            }
-        }
         return roots
-            .get_key_value(&owner.join("Cargo.toml"))
+            .get_key_value(&relative_manifest(path, relative)?)
             .map(|(&p, _)| p);
     }
     dir.ancestors().find_map(|dir| {
