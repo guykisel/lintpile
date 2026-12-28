@@ -1,9 +1,9 @@
 //! Only compile and execute programs authored in this test, never external rule fixtures.
-use super::{fixture_command, fs, project, run, Path, Value};
+use super::{fs, project, run, tool_command, Path, Value};
 use std::process::Output;
 
 fn build(root: &Path) -> Output {
-    fixture_command(root, "rustc")
+    tool_command(root, "rustc")
         .args(["--edition=2021", "main.rs", "-o"])
         .arg(root.join(format!("probe{}", std::env::consts::EXE_SUFFIX)))
         .output()
@@ -18,7 +18,7 @@ fn observe(root: &Path) -> Vec<u8> {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let binary = root.join(format!("probe{}", std::env::consts::EXE_SUFFIX));
-    let result = fixture_command(root, binary.to_str().expect("UTF-8 fixture path"))
+    let result = tool_command(root, binary)
         .output()
         .expect("execute compiled fixture");
     assert!(result.status.success(), "{result:?}");
