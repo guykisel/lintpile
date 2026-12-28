@@ -40,11 +40,13 @@ When a failure exposes a recurring question, look for another check that already
 
 Start with a real failure. A useful first step can be a local fix and a counterexample another contributor can reuse. Don't delay the fix to design a general interface. If the two checks need different facts, share the examples and keep the implementations separate.
 
+Before claiming broader support, try an application that didn't shape the design. Identify what worked unchanged, what needed an adapter and what the evidence couldn't establish. Until then, describe further uses as candidates.
+
 ## Accelerate Lintpile's own development
 
 When choosing between worthwhile issues, favor work that helps contributors deliver and verify many future changes. Run Lintpile on its own code, configuration, documentation and build scripts. Look for repeated manual steps and mistakes that reach review despite passing tests.
 
-Judge the benefit by the time from reproducing a failure to verifying the correction. Show which step a contributor can skip next time or which mistake they can now catch earlier. For example, showing which findings changed on a pinned project can save more review time than a faster scan that still leaves contributors comparing reports by hand.
+Judge the benefit by the time from reproducing a failure to verifying the correction. On the next independent change, compare with the simplest previous approach. Separate setup from recurring effort. Show which step a contributor could skip or which mistake they caught earlier without losing coverage. For example, showing which findings changed on a pinned project can save more review time than a faster scan that still leaves contributors comparing reports by hand.
 
 Pair tooling improvements with real checks. A clean run on Lintpile tells us little about an Unreal rule if the repository never exercises it. Try the same workflow on a representative game project and use the results to improve the rule.
 
@@ -58,7 +60,7 @@ Turn useful research into tools other contributors can use. Before implementing 
 
 Keep rule crates independent. Don't add a dependency from one rule crate to another. If several packs need the same analysis, promote the tested primitive to a focused, rule-free utility module or crate. Keep the dependency one-way and keep pack-specific reporting and policy in each caller. See the [current boundaries](architecture.md#boundaries).
 
-Use Lintpile on its own source, rules and fixtures. A suspicious match or a passing test suggests what to try next. Challenge it with a valid lookalike and independent evidence, even when two checks agree. Keep the smallest regression that would catch the mistake. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).
+Test the [self-check itself](roadmap.md#make-the-next-rule-easier-to-verify). In a disposable copy, introduce a known mistake where the policy should apply and keep a valid neighbor. Then weaken the detector or narrow its scope. Which test fails? Set expectations independently of the policy under test; a clean checkout alone cannot show that the protection still works. A compiler or engine can help establish the expected answer during development without becoming a prerequisite for a local scan. See the [worked comparison](rule-testing-strategy.md#compare-checks-that-ask-the-same-question).
 
 ## Eliminate recurring work
 
