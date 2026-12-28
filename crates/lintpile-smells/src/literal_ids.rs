@@ -2,9 +2,20 @@
 use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::SupportLang;
 use camino::Utf8Path;
-use lintpile_core::Span;
+use lintpile_core::{LintpileConfig, Severity, Span};
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::UnicodeNormalization;
+
+/// One inventory serves all its outputs, including those downgraded to hints.
+pub(super) fn inventory_enabled(
+    cfg: &LintpileConfig,
+    ids: impl IntoIterator<Item = &'static str>,
+) -> bool {
+    cfg.linters.yaml.enabled
+        && ids
+            .into_iter()
+            .any(|id| cfg.effective_severity(id, Severity::Warning).is_some())
+}
 
 pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
     !s.is_empty()

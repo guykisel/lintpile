@@ -1,7 +1,9 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{candidates, script_language, valid_name, FirstArgument, ScriptCall};
+use crate::literal_ids::{
+    candidates, inventory_enabled, script_language, valid_name, FirstArgument, ScriptCall,
+};
 use anyhow::{ensure, Result};
 use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -20,7 +22,7 @@ pub struct StateKeysLinter {
 impl StateKeysLinter {
     pub fn new(cfg: &LintpileConfig) -> Result<Self> {
         let mut sources = BTreeSet::new();
-        if cfg.linters.yaml.enabled && cfg.effective_severity(ID, Severity::Warning).is_some() {
+        if inventory_enabled(cfg, [ID]) {
             for (name, spec) in &cfg.linters.state_keys {
                 ensure!(
                     valid_name(name, false)

@@ -265,3 +265,50 @@ fn identifiers_report_bad_selectors_and_keep_other_consumers() {
     .unwrap();
     run(root, &["rules"], 2);
 }
+
+#[test]
+fn identifiers_require_the_catalog_if_either_output_is_active() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("actions.json"), b"\x81\n").unwrap();
+    fs::write(root.join("player.py"), "input.press('dash')\n").unwrap();
+    git(&["add", "actions.json", "player.py"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    fs::write(root.join("player.py"), "input.press('jump')\n").unwrap();
+    git(&["add", "player.py"]);
+    for (unknown, incomplete, required) in [
+        ("off", "off", false),
+        ("hint", "off", true),
+        ("off", "warning", true),
+    ] {
+        let config = format!(
+            r#"[rules]
+"identifiers/unknown" = "{unknown}"
+"identifiers/incomplete" = "{incomplete}"
+{CFG}
+"#
+        );
+        fs::write(root.join("lintpile.toml"), config).unwrap();
+        git(&["add", "lintpile.toml"]);
+        for scope in ["player.py", "--staged"] {
+            let args = ["check", "--require-source", "--format", "json", scope];
+            let output = run(root, &args, i32::from(required));
+            let report: Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(
+                report["metrics"]["source_coverage"]["invalid_utf8"],
+                usize::from(required)
+            );
+        }
+    }
+}
