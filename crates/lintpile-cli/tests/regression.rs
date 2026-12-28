@@ -790,6 +790,9 @@ fn privacy_pack_omits_source_even_for_a_second_finding_on_the_line() {
     assert_eq!(fs::read_to_string(path).unwrap(), source);
 }
 
+#[path = "regression/required_inputs.rs"]
+mod required_inputs;
+
 #[path = "regression/source_coverage.rs"]
 mod source_coverage;
 

@@ -99,7 +99,12 @@ Use `lintpile check --require-source --format agent` to block when an enabled pa
 
 Agent output uses `lintpile.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` reports `max_text_read_bytes` and mutually exclusive file counts: `over_limit`, `binary`, `invalid_utf8` and `symlink` (required graph text only; absent in older reports). All four counts include unchanged graph inputs declared as required text by an active check. Each path counts once, even when multiple checks need it. For required graph text, `binary` also counts otherwise valid UTF-8 containing a NUL anywhere in the file. File-only checks keep their usual binary detection and can still report findings on that text. For example, selecting `A.asmdef` can report one file scanned but incomplete coverage because `B.asmdef` exceeds the limit or contains invalid UTF-8. Earlier v2 reports counted binary and invalid UTF-8 files only in the selection or omitted those counters. Coverage does not establish that every file parsed successfully. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.
 
-The check covers the text size limit for source paths recognized by enabled packs. Metadata-only assets do not count as missed source. This flag cannot verify missing dependencies, unsupported syntax or the completeness of a partial checkout. See [product requirements](requirements-review.md).
+The gate also checks required bytes and workspace inventories:
+
+- The files pack requires text for JavaScript and TypeScript modules including `.mjs`, `.cjs`, `.mts` and `.cts`, even without YAML rules. For Unreal localization archives and manifests, active encoding checks need bytes to decide whether an exemption applies. A readable UTF-16LE envelope can satisfy that requirement; skipping an oversized file cannot. Metadata-only assets do not count as missed source.
+- `partial_inventories` counts workspace analyses missing required facts, **not files**. It can overlap with file gaps and is absent in older reports. For example, duplicate dependency fields can prevent the architecture pack from interpreting a manifest. It keeps proven edges from other manifests but cannot certify the inventory. Check manifest syntax, duplicate fields and ambiguous module names before retrying.
+
+This flag cannot verify every dependency, unsupported syntax or the completeness of a partial checkout. See [product requirements](requirements-review.md).
 
 ## Migrating an existing checkout or integration
 

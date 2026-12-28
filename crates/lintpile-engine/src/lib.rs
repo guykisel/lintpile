@@ -15,7 +15,7 @@ use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
 use lintpile_core::{
-    Baseline, Diagnostic, FileContext, FileMetadata, Linter, LintpileConfig, PathFilter,
+    Baseline, Diagnostic, FileContext, FileInput, FileMetadata, Linter, LintpileConfig, PathFilter,
     RuleMetadata, SuppressionIndex, WorkspaceFileSummary,
 };
 use lintpile_telemetry::{FileTiming, RunMetrics, SourceCoverage};
@@ -57,6 +57,23 @@ enum SourceInput {
 }
 
 impl SourceInput {
+    /// A graph reader rejects links and NUL anywhere. File-only checks
+    /// operate on regular files and may use UTF-8 containing a late NUL.
+    fn missing(self, required: FileInput, graph: impl FnOnce() -> bool) -> bool {
+        match required {
+            FileInput::Metadata => false,
+            FileInput::Bytes | FileInput::Text => match self {
+                Self::Symlink => graph(),
+                Self::Bytes(TextState::OverLimit) => true,
+                Self::Bytes(TextState::Available) => false,
+                Self::Bytes(TextState::Binary | TextState::InvalidUtf8) => {
+                    required == FileInput::Text
+                }
+                Self::Bytes(TextState::Utf8WithNul) => required == FileInput::Text && graph(),
+            },
+        }
+    }
+
     fn record(self, coverage: &mut SourceCoverage) {
         match self {
             Self::Symlink => coverage.symlink += 1,
@@ -277,7 +294,7 @@ impl Engine {
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
         all_diagnostics.extend(staged_diagnostics);
-        let companions = self.run_workspace_checks(
+        let evidence = self.run_workspace_checks(
             root,
             ws_summaries,
             scoped.then(|| {
@@ -296,9 +313,7 @@ impl Engine {
             &mut all_diagnostics,
         )?;
 
-        for state in companions.into_values() {
-            state.record(&mut metrics.source_coverage);
-        }
+        evidence.record(&mut metrics.source_coverage);
 
         apply_baseline_and_sort(
             &mut all_diagnostics,
@@ -364,6 +379,8 @@ impl Engine {
         );
         let text_state = if skipped_large {
             ctx.is_binary = true;
+            ctx.text = None;
+            ctx.line_index = None;
             TextState::OverLimit
         } else if ctx.is_binary {
             TextState::Binary
@@ -426,14 +443,10 @@ impl Engine {
             } else {
                 SourceInput::Bytes(out.text_state)
             };
-            // File-only checks do not follow links and can consume UTF-8 with NUL.
-            let graph_only = matches!(
-                source,
-                SourceInput::Symlink | SourceInput::Bytes(TextState::Utf8WithNul)
-            );
             if self.linters.iter().any(|linter| {
-                linter.expects_source(path, config)
-                    && (!graph_only || linter.needs_workspace_manifest(path, config))
+                source.missing(linter.file_input(path, config), || {
+                    linter.needs_workspace_manifest(path, config)
+                })
             }) {
                 source.record(&mut coverage);
             }

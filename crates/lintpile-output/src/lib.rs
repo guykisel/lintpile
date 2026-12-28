@@ -215,7 +215,8 @@ fn render_source_snippet<W: Write>(
     Ok(())
 }
 
-fn coverage_message(metrics: &RunMetrics) -> String {
+/// Explain only observed gaps, including on refused baseline writes.
+pub fn coverage_message(metrics: &RunMetrics) -> String {
     let coverage = metrics.source_coverage;
     let mut reasons = Vec::new();
     if coverage.over_limit != 0 {
@@ -240,6 +241,12 @@ fn coverage_message(metrics: &RunMetrics) -> String {
         reasons.push(format!(
             "{} required graph source(s) are symlinks. Provide regular files; links are not followed.",
             coverage.symlink
+        ));
+    }
+    if coverage.partial_inventories != 0 {
+        reasons.push(format!(
+            "{} workspace inventory check(s) incomplete. Check for missing inputs, parse failures or ambiguous declarations.",
+            coverage.partial_inventories
         ));
     }
     reasons.join(" ")

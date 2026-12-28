@@ -29,7 +29,7 @@ pub enum Enforcement {
     Shadow,
 }
 
-/// Mutually exclusive reasons source files lacked usable text. Over-limit counts include graph companions.
+/// File gaps count distinct paths, including graph companions. Inventory gaps count consumers.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct SourceCoverage {
     pub over_limit: usize,
@@ -40,12 +40,19 @@ pub struct SourceCoverage {
     /// Required graph sources deliberately not followed.
     #[serde(default)]
     pub symlink: usize,
+    /// Workspace analyses missing required facts, independent of findings or file gaps.
+    #[serde(default)]
+    pub partial_inventories: usize,
     pub max_text_read_bytes: u64,
 }
 
 impl SourceCoverage {
     pub fn incomplete(self) -> bool {
-        self.over_limit != 0 || self.binary != 0 || self.invalid_utf8 != 0 || self.symlink != 0
+        self.over_limit != 0
+            || self.binary != 0
+            || self.invalid_utf8 != 0
+            || self.symlink != 0
+            || self.partial_inventories != 0
     }
 }
 
