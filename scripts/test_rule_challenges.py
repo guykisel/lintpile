@@ -107,20 +107,40 @@ class RuleChallenges(unittest.TestCase):
                 if mutated and scenario == "invalid":
                     raise RuntimeError("loader error")
                 positive = (root / args[-1]).read_text(encoding="utf-8").strip() == CASE.positive
-                hit = {"rule_id": CASE.rule, "location": {"line_col": {"line": 1}}}
+                hit = {"rule_id": CASE.rule, "line": 1}
                 # Keep the contrast effective even when the positive control is lost.
                 if positive:
                     fires = scenario != ("lost positive" if mutated else "inactive")
                 else:
                     fires = mutated and scenario != "unchanged"
+                status = "violations" if fires else "clean"
+                if not positive and scenario == (
+                    "partial mutant" if mutated else "partial baseline"
+                ):
+                    status = "incomplete"
+                if scenario == "unknown":
+                    status = "unknown"
                 result = {
-                    "metrics": {"files_scanned": 0 if scenario == "skipped" else 1},
-                    "diagnostics": [hit] if fires else [],
+                    "summary": {
+                        "files_scanned": 0 if scenario == "skipped" else 1,
+                        "status": status,
+                    },
+                    "findings": [hit] if fires else [],
                 }
-                return CompletedProcess(args, 0, json.dumps(result), "")
+                return CompletedProcess(args, int(scenario == "failed"), json.dumps(result), "")
 
             with patch("rule_challenges.CASES", (CASE,)):
-                for scenario in ("inactive", "lost positive", "unchanged", "invalid", "skipped"):
+                for scenario in (
+                    "inactive",
+                    "lost positive",
+                    "unchanged",
+                    "invalid",
+                    "skipped",
+                    "failed",
+                    "partial baseline",
+                    "partial mutant",
+                    "unknown",
+                ):
                     with (
                         self.subTest(scenario=scenario),
                         self.assertRaisesRegex(ValueError, "inconclusive"),

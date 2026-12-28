@@ -148,20 +148,21 @@ def check_controls(root, invoke, case, *, weakened):
             root,
             "check",
             "--shadow",
-            "--require-source",
             "--no-cache",
             "--format",
-            "json",
+            "agent",
             str(probe.relative_to(root)),
         )
         report = json.loads(run.stdout)
-        if run.returncode or report["metrics"]["files_scanned"] != 1:
+        # Shadow mode can exit successfully even when the source was unreadable.
+        summary = report["summary"]
+        if (
+            run.returncode
+            or summary["files_scanned"] != 1
+            or summary["status"] not in ("clean", "violations")
+        ):
             raise ValueError(f"incomplete scan of {probe.name}: {run.stderr}")
-        actual = [
-            hit["location"]["line_col"]["line"]
-            for hit in report["diagnostics"]
-            if hit["rule_id"] == case.rule
-        ]
+        actual = [hit["line"] for hit in report["findings"] if hit["rule_id"] == case.rule]
         if actual != expected:
             raise ValueError(
                 f"{source!r}: expected lines {expected}, got {actual} (weakened={weakened})"
