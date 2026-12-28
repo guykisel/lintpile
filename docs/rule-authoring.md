@@ -34,6 +34,18 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Ordered events per identity
+
+Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
+
+Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `game: verify again after changes`. The [example pass](../crates/lintpile-core/examples/release_plan.rs) points at publication and relates the latest change. It is not a stock check.
+
+1. Define the event, state and violation types. Write `transition` and `unfinished`. `Enter` saves the current evidence, `Stay` keeps the old evidence and `Complete` releases the key. `Reject` reports without accepting the event. The [game effect rule](../crates/lintpile-core/tests/protocol.rs) uses that distinction to point repeated starts back to the original start.
+2. Call `start` once per independent scope. Feed each trace from the pack's existing pass with `observe(key, event, span)`. Translate returned violations into diagnostics in the pack. Use a composite key when receivers can reuse the same operation ID.
+3. Call `finish` only at a known end. For a gap affecting one key, `invalidate` it until a proven reset. For an unknown set of affected keys, stop the trace. Preserve proven findings and report incomplete coverage separately. Never infer execution order from the order of branches in a source file.
+
+For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
+
 ## Version requirements
 
 Use `lintpile.requires` to limit a rule to a target, for example `requires: { unreal: ">=5.4, <6" }` under `lintpile`. Every comma-separated comparison must hold. Use `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. A bare version means equality, not a compatible release range.
