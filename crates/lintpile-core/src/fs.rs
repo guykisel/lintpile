@@ -236,8 +236,7 @@ pub fn working_targets(root: &Utf8Path, paths: &[Utf8PathBuf]) -> Result<BTreeSe
         .iter()
         .map(|path| {
             let target = root.join(path);
-            // A trailing slash must not make lstat follow a directory link.
-            working_target(root, &stored_root, target.components().as_path())
+            working_target(root, &stored_root, &target)
                 .with_context(|| format!("cannot inspect {target}"))
         })
         .collect()
@@ -264,7 +263,14 @@ fn working_target(
             bail!("expected a real directory at {parent}");
         }
     }
-    let meta = fs::symlink_metadata(target)?;
+    // A trailing slash must not follow a directory link or turn a file
+    // supplied as a directory into an edit request.
+    let entry = target.components().as_path();
+    let meta = fs::symlink_metadata(entry)?;
+    if entry.as_str() != target.as_str() && !meta.is_dir() {
+        bail!("expected a directory at {target}");
+    }
+    let target = entry;
     let stored = if meta.is_symlink() {
         // Preserve even a dangling link as a link for the engine's source policy.
         let parent = target.parent().context("link has no parent")?;

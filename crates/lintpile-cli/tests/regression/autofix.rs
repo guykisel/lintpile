@@ -673,18 +673,19 @@ fn assert_selected_alias(directory: &str, file: &str) {
     let dir = namesakes();
     let root = dir.path();
     let path = root.join("sub/example.py");
-    let original = fs::read(&path).unwrap();
+    let original = fs::read(&path).expect("read original");
     let config = |filter: &str| {
         fs::write(
             root.join("lintpile.toml"),
             format!("[workspace]\nvcs='none'\n{filter}\n[policy]\nfail_on_categories=[]\n"),
         )
-        .unwrap();
+        .expect("configure workspace filter");
     };
     let check = |paths: &[&str], code| {
         let mut args = vec!["check", "--no-cache", "--format", "json"];
         args.extend(paths);
-        let report: Value = serde_json::from_str(&run(root, &args, code)).unwrap();
+        let report: Value =
+            serde_json::from_str(&run(root, &args, code)).expect("parse check report");
         assert_eq!(report["metrics"]["files_scanned"], code);
         report["diagnostics"].clone()
     };
@@ -697,19 +698,22 @@ fn assert_selected_alias(directory: &str, file: &str) {
     for alias in [directory, file] {
         check(&[alias], 0);
         run(root, &["fix", alias], 0);
-        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&path).expect("read excluded file"), original);
     }
     config("");
     run(root, &["fix", "--diff", file], 0);
-    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(&path).expect("read previewed file"), original);
     for _ in 0..2 {
         run(root, &["fix", file], 0);
-        assert_eq!(fs::read(&path).unwrap(), "# Café\ngame = 1\n".as_bytes());
+        assert_eq!(
+            fs::read(&path).expect("read edited file"),
+            "# Café\ngame = 1\n".as_bytes()
+        );
         let entry = fs::read_dir(root.join("sub"))
-            .unwrap()
+            .expect("list selected directory")
             .next()
-            .unwrap()
-            .unwrap();
+            .expect("find selected entry")
+            .expect("read entry");
         assert_eq!(entry.file_name(), "example.py");
     }
 }
@@ -746,4 +750,21 @@ fn explicit_paths_never_collapse_a_directory_link_before_parent() {
         fs::read(root.join("example.py")).unwrap(),
         b"base = 1 + 0\n"
     );
+}
+
+#[test]
+fn explicit_paths_require_real_directories_before_parent_steps() {
+    let dir = namesakes();
+    let root = dir.path();
+    for path in [
+        "missing/../example.py",
+        "example.py/../example.py",
+        "example.py/",
+    ] {
+        run(root, &["fix", path], 2);
+        assert_eq!(
+            fs::read(root.join("example.py")).unwrap(),
+            b"base = 1 + 0\n"
+        );
+    }
 }
