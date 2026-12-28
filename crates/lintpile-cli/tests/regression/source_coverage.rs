@@ -220,7 +220,8 @@ fn required_graph_links_are_unavailable_in_selected_and_companion_scopes() {
 
     let dir = project();
     let root = dir.path();
-    let config = "[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['*.asmdef','*.png']\n";
+    // Unix symlink mode bits can trigger a separate executable-file warning.
+    let config = "[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['*.asmdef','*.png']\n[linters.files]\ncheck_unexpected_executable=false\n";
     fs::write(root.join("lintpile.toml"), config).unwrap();
     fs::write(
         root.join("A.asmdef"),
