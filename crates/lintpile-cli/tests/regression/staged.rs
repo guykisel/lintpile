@@ -843,6 +843,14 @@ fn staged_dot_policy_uses_only_the_proposed_baseline() {
     };
     fs::write(&baseline, r#"{"version":1,"fingerprints":[]}"#).unwrap();
     check(0, 1);
+    let working = fs::read(&baseline).unwrap();
+    run(
+        root,
+        &[&staged[..], &["--output", "known.json"]].concat(),
+        2,
+    );
+    assert_eq!(fs::read(&baseline).unwrap(), working);
+    check(0, 1);
     git(&["add", "known.json"]);
     fs::write(&baseline, approved).unwrap();
     check(1, 0);
