@@ -467,7 +467,11 @@ script = ExtResource("1")
                 Some(Span::new(start, start + "_on_apply_pressed".len()))
             );
             assert!(hit.fix.is_none());
-            assert!(dock_findings(header, "_on_apply_pressed", uid).is_empty());
+            assert_eq!(
+                dock_findings(header, "_on_apply_pressed", uid),
+                Vec::<Diagnostic>::new(),
+                "{header}"
+            );
         }
     }
 
@@ -487,7 +491,11 @@ script = ExtResource("1")
             );
         }
         for uid in [None, Some("uid://other")] {
-            assert!(dock_findings("@tool\nextends Panel", "_on_apply_renamed", uid).is_empty());
+            assert_eq!(
+                dock_findings("@tool\nextends Panel", "_on_apply_renamed", uid),
+                Vec::<Diagnostic>::new(),
+                "{uid:?}"
+            );
         }
     }
 }
