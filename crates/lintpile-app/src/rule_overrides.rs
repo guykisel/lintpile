@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use anyhow::{bail, Result};
@@ -13,19 +12,7 @@ pub(super) fn validate(
     linters: &[Box<dyn Linter>],
     strict: bool,
 ) -> Result<()> {
-    if cfg.rules.is_empty() {
-        return Ok(());
-    }
-    let registered: BTreeSet<_> = linters
-        .iter()
-        .flat_map(|l| l.rules())
-        .map(|r| r.id)
-        .collect();
-    let missing: Vec<_> = cfg
-        .rules
-        .keys()
-        .filter(|id| !registered.contains(*id))
-        .collect();
+    let (registered, missing) = lintpile_runner::rule_overrides(cfg, linters);
     if missing.is_empty() {
         return Ok(());
     }

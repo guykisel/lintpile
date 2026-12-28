@@ -15,6 +15,7 @@ members = [
     "crates/lintpile-engine",
     "crates/lintpile-runner",
     "crates/lintpile-app",
+    "crates/lintpile",
     "crates/lintpile-cli",
 ]
 
@@ -107,4 +108,5 @@ unreal-ini = { version = "0.1.0", path = "crates/unreal-ini" }
 lintpile-unreal = { version = "0.1.0", path = "crates/lintpile-unreal" }
 lintpile-engine = { version = "0.1.0", path = "crates/lintpile-engine" }
 lintpile-runner = { version = "0.1.0", path = "crates/lintpile-runner" }
+lintpile = { version = "0.1.0", path = "crates/lintpile", default-features = false }
 lintpile-app = { version = "0.1.0", path = "crates/lintpile-app" }

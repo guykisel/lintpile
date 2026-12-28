@@ -106,6 +106,22 @@ fn disabled_yaml_skips_optional_files_but_rejects_explicit_requests() {
         &["rules", "--rule-dir", "studio"],
         "YAML linter enabled",
     );
+    rejected(
+        root,
+        &["rules", "--no-builtin-rules"],
+        "YAML linter enabled",
+    );
+    for (dirs, expected) in [("", 0), ("studio", 2)] {
+        let out = command(root)
+            .env("LINTPILE_RULE_DIRS", dirs)
+            .arg("rules")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(expected), "{dirs:?} {out:?}");
+        if expected == 2 {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("YAML linter enabled"));
+        }
+    }
     fs::write(
         &config,
         format!("{disabled}required_rule_dirs=['studio']\n"),

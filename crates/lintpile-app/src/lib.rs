@@ -377,14 +377,11 @@ where
     let cfg_arg = &cli.rules;
     let build_linters = &|root: &Utf8Path, cfg: &LintpileConfig| {
         let linters = build_linters(root, cfg)?;
-        let requested_yaml = !cfg.linters.yaml.required_rule_dirs.is_empty()
-            || !cfg_arg.rule_dir.is_empty()
+        let requested_yaml = !cfg_arg.rule_dir.is_empty()
             || !cfg_arg.rule.is_empty()
             || cfg_arg.no_builtin_rules
             || env::var_os("LINTPILE_RULE_DIRS").is_some_and(|paths| !paths.is_empty());
-        if requested_yaml && !linters.iter().any(|linter| linter.name() == "yaml") {
-            bail!("YAML rule options require a build with the YAML linter enabled");
-        }
+        lintpile_runner::require_yaml(cfg, &linters, requested_yaml)?;
         rule_overrides::validate(cfg, &linters, cfg_arg.strict_rule_ids)?;
         Ok(linters)
     };

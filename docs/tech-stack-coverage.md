@@ -71,8 +71,9 @@ The warning is evidence of a missing **name**, not a simulation of dispatch.
 It checks simple editor-written connections with ASCII `_on_` names. The
 receiver must be the root (`.`) or a local node identified by its full path
 from that root, without crossing scene instances. The attached external
-`res://` script must start with `extends Node`,
-`Node2D`, `Node3D` or `Control`. A script resource UID needs a matching
+`res://` script must extend `Node`, `Node2D`, `Node3D` or `Control` directly.
+Only blank lines, comments and one simple `class_name SettingsPanel` declaration
+(ASCII identifier on its own line) may precede `extends`. A script resource UID needs a matching
 `.gd.uid`. Even a comment mentioning the name can hide a stale connection.
 Script replacement elsewhere can invalidate the inference. Use editor and
 runtime checks for inherited scenes, instanced receivers, C#, binds, payloads,
