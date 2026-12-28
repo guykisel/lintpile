@@ -14,7 +14,7 @@ Both `test-rules` and `lint-rules` accept multiple fixture directories. Each roo
 
 Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with literal triggers enabled and bypassed on a second copy with directive text masked. A rule name in a comment can otherwise make a broken trigger pass. Keep each tricky positive in its own file when another example could supply the trigger. The comparison works at file scope and both modes can still agree on an incorrect answer.
 
-Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
+Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
@@ -112,7 +112,7 @@ lintpile:
     message: Remove the log or route it through the project logger.
 ```
 
-Place the YAML under a configured rule directory. Put a fixture under its tests directory with the directive immediately before the target. Use a target directive in the first 20 lines for engine-gated examples.
+Place the YAML under a configured rule directory. Put a fixture under its tests directory with the directive immediately before the target. Both `test-rules` and `lint-rules` reject an `ok:` assertion if the line after the directive stack is blank or missing. Use a target directive in the first 20 lines for engine-gated examples.
 
 ```ts
 // ruleid: team/debug-log

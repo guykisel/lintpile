@@ -33,6 +33,8 @@ fn tautology_example() {
     assert_eq!(val, 42);
     // ruleid: smells/rust-tautological-assert
     assert_ne!(val, val);
+    // ok: smells/rust-tautological-assert
+    assert_ne!(val, 0);
 }
 
 fn contains_value(values: &[u32], needle: u32) {
