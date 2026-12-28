@@ -1,4 +1,4 @@
-use super::{fs, project, run, Value};
+use super::{fs, project, run, run_json, Value};
 
 #[test]
 fn oversized_source_has_independent_coverage_findings_and_policy() {
@@ -15,7 +15,7 @@ fn oversized_source_has_independent_coverage_findings_and_policy() {
     let agent = |args: &[&str], code| {
         let mut command = vec!["check", "--format", "agent"];
         command.extend_from_slice(args);
-        serde_json::from_str::<Value>(&run(root, &command, code)).unwrap()
+        run_json(root, &command, code)
     };
     let report = agent(&["skip.py"], 0);
     assert_eq!(report["schema_version"], "lintpile.agent.v2");
@@ -75,7 +75,7 @@ fn unavailable_source_blocks_strict_checks_and_preserves_baselines() {
     let agent = |args: &[&str], code| {
         let mut command = vec!["check", "--format", "agent"];
         command.extend_from_slice(args);
-        serde_json::from_str::<Value>(&run(root, &command, code)).unwrap()
+        run_json(root, &command, code)
     };
     let advisory = agent(&["case.py"], 0);
     assert_eq!(advisory["summary"]["status"], "incomplete");
@@ -241,7 +241,7 @@ fn required_graph_links_are_unavailable_in_selected_and_companion_scopes() {
     let agent = |extra: &[&str], code| {
         let mut args = vec!["check", "--format", "agent", "--require-source"];
         args.extend_from_slice(extra);
-        serde_json::from_str::<Value>(&run(root, &args, code)).unwrap()
+        run_json(root, &args, code)
     };
     for (args, files) in [
         (&["--no-cache"][..], 3),
@@ -328,12 +328,11 @@ fn late_nul_does_not_hide_file_only_findings() {
     let text = format!("breakpoint()\n#{}\0\n", " ".repeat(1024));
     fs::write(root.join("check.py"), text).unwrap();
     for hits in [0, 1] {
-        let report: Value = serde_json::from_str(&run(
+        let report = run_json(
             root,
             &["check", "check.py", "--format", "json", "--shadow"],
             0,
-        ))
-        .unwrap();
+        );
         assert_eq!(report["metrics"]["cache_hits"], hits);
         assert_eq!(report["metrics"]["source_coverage"]["binary"], 0);
         assert_eq!(report["metrics"]["files_skipped_binary"], 0);
@@ -362,35 +361,25 @@ fn graph_only_invalid_manifest_tracks_the_selected_snapshot() {
 
 #[cfg(feature = "arch")]
 fn graph_only_manifest(unavailable: &[u8], reason: &str) {
-    let dir = project();
-    let root = dir.path();
-    let git = super::init_git(root);
     // Isolate coverage from files/utf8-encoding when B is selected directly.
     let config = format!("[workspace]\ncache_dir='.cache'\nmax_text_read_bytes={GRAPH_LIMIT}\ninclude=['*.asmdef']\n\
                   [linters.files]\nenabled=false\n[linters.arch]\nenabled=true\n");
-    fs::write(root.join("lintpile.toml"), &config).expect("enable architecture checks");
+    let repo = super::TestRepo::new(&[
+        ("lintpile.toml", config.as_bytes()),
+        ("A.asmdef", b"{\"name\":\"A\"}\n"),
+        ("B.asmdef", unavailable),
+    ]);
+    let root = repo.root();
     let a = root.join("A.asmdef");
     let b = root.join("B.asmdef");
-    fs::write(&a, "{\"name\":\"A\"}\n").expect("write original A");
-    fs::write(&b, unavailable).expect("write companion");
-    git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-    ]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("fixture");
     fs::write(&a, "{\"name\":\"A\",\"references\":[\"B\"]}\n").expect("stage edge from A");
-    git(&["add", "A.asmdef"]);
+    repo.git(&["add", "A.asmdef"]);
     let report = |args: &[&str], code| {
         let mut cmd = vec!["check", "--format", "agent"];
         cmd.extend_from_slice(args);
-        serde_json::from_str::<Value>(&run(root, &cmd, code)).expect("decode agent report")
+        run_json(root, &cmd, code)
     };
     let incomplete = |out: Value, files| {
         assert_eq!(out["summary"]["status"], "incomplete", "{out}");
@@ -405,8 +394,7 @@ fn graph_only_manifest(unavailable: &[u8], reason: &str) {
         assert_eq!(out["findings"], serde_json::json!([]));
     };
     incomplete(report(&[], 0), 2);
-    let warm: Value =
-        serde_json::from_str(&run(root, &["check", "--format", "json"], 0)).expect("warm report");
+    let warm = run_json(root, &["check", "--format", "json"], 0);
     assert_eq!(warm["metrics"]["cache_hits"], 2);
     assert_eq!(warm["metrics"]["source_coverage"][reason], 1);
     incomplete(report(&["A.asmdef", "--no-cache"], 0), 1);
@@ -514,12 +502,11 @@ fn unreadable_defold_scripts_count_only_for_declared_projects() {
     }
     for (config, expected) in [("", 0), ("[targets]\ndefold='1'\n", 3)] {
         fs::write(root.join("lintpile.toml"), config).unwrap();
-        let report: Value = serde_json::from_str(&run(
+        let report = run_json(
             root,
             &["check", "--shadow", "--format", "json", "--require-source"],
             0,
-        ))
-        .unwrap();
+        );
         assert_eq!(
             report["metrics"]["source_coverage"]["invalid_utf8"],
             expected

@@ -1,5 +1,5 @@
 use super::registration::{catalog, registration};
-use super::{fs, init_git, project, run, Value};
+use super::{commit_fixture, fs, init_git, project, run, run_json, TestRepo, Value};
 
 #[test]
 fn pending_changelist_is_a_perforce_only_read_only_scope() {
@@ -16,17 +16,14 @@ fn pending_changelist_is_a_perforce_only_read_only_scope() {
 
 #[test]
 fn check_staged_reads_index_including_snippets() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
     let name = "partial staged.py";
+    let repo = TestRepo::new(&[(name, b"breakpoint()\n")]);
+    let root = repo.root();
     let path = root.join(name);
-    fs::write(&path, "breakpoint()\n").unwrap();
-    git(&["add", "--", name, "lintpile.toml"]);
-    fs::write(&path, "pass\n").unwrap();
+    repo.git(&["add", "--", name, "lintpile.toml"]);
+    repo.write_files(&[(name, b"pass\n")]);
     let check = || {
-        let report = run(root, &["check", "--staged", "--format", "agent"], 1);
-        let json: Value = serde_json::from_str(&report).unwrap();
+        let json = run_json(root, &["check", "--staged", "--format", "agent"], 1);
         assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
         assert_eq!(json["findings"][0]["file"], name);
     };
@@ -36,6 +33,35 @@ fn check_staged_reads_index_including_snippets() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "pass\n");
     fs::remove_file(path).unwrap();
     check();
+}
+
+#[test]
+fn fixture_commits_only_the_staged_bytes() {
+    let repo = TestRepo::new(&[("Art/tile.bin", b"\xff\0\n")]);
+    assert_eq!(
+        fs::read(repo.root().join("Art/tile.bin")).unwrap(),
+        b"\xff\0\n"
+    );
+    repo.git(&["add", "Art/tile.bin"]);
+    repo.write_files(&[
+        ("Art/tile.bin", b"working copy"),
+        ("notes.txt", b"untracked"),
+    ]);
+    repo.commit_fixture("base");
+    assert_eq!(
+        repo.git_bytes(&[
+            "--no-replace-objects",
+            "cat-file",
+            "blob",
+            "HEAD:Art/tile.bin"
+        ]),
+        b"\xff\0\n"
+    );
+    assert_eq!(repo.git(&["ls-files"]), "Art/tile.bin\n");
+    assert_eq!(
+        fs::read(repo.root().join("Art/tile.bin")).unwrap(),
+        b"working copy"
+    );
 }
 
 #[test]
@@ -136,8 +162,7 @@ fn staged_batch_keeps_repeated_blobs_at_distinct_paths_after_binary_and_empty_fi
     for path in paths {
         fs::write(root.join(path), "pass\n").unwrap();
     }
-    let report = run(root, &["check", "--staged", "--format", "agent"], 1);
-    let json: Value = serde_json::from_str(&report).unwrap();
+    let json = run_json(root, &["check", "--staged", "--format", "agent"], 1);
     let hits: Vec<_> = json["findings"]
         .as_array()
         .unwrap()
@@ -145,7 +170,7 @@ fn staged_batch_keeps_repeated_blobs_at_distinct_paths_after_binary_and_empty_fi
         .filter(|hit| hit["snippet"] == "breakpoint()")
         .map(|hit| hit["file"].as_str().unwrap())
         .collect();
-    assert_eq!(hits, paths, "{report}");
+    assert_eq!(hits, paths, "{json}");
     assert_eq!(fs::read(index).unwrap(), before);
 }
 
@@ -168,24 +193,13 @@ fn staged_case_move_deletion_and_policy_inputs_use_proposed_bytes() {
     fs::write(root.join("old.py"), "breakpoint()\n").unwrap();
     fs::write(root.join("gone.py"), "breakpoint()\n").unwrap();
     git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    commit_fixture(&git, "base");
     git(&["mv", "old.py", "tmp.py"]);
     git(&["mv", "tmp.py", "Old.py"]);
     git(&["rm", "gone.py"]);
     fs::write(root.join("rules/local.yaml"), "broken: [").unwrap();
     fs::write(root.join("baseline.json"), "invalid").unwrap();
-    let report = run(root, &["check", "--staged", "--format", "agent"], 1);
-    let json: Value = serde_json::from_str(&report).unwrap();
+    let json = run_json(root, &["check", "--staged", "--format", "agent"], 1);
     assert_eq!(json["findings"][0]["file"], "Old.py");
     assert_eq!(json["summary"]["files_scanned"], 1);
     git(&["add", "rules/local.yaml"]);
@@ -290,7 +304,7 @@ fn staged_gitlinks_cannot_be_hidden_by_diff_preferences() {
     // A dirty checkout alone must not change the proposed commit.
     fs::write(child.join("dirty.py"), "breakpoint()\n").unwrap();
     let check = ["check", "--staged", "--format", "json"];
-    let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
+    let report = run_json(root, &check, 0);
     assert_eq!(report["metrics"]["files_scanned"], 0);
     tools(&["add", "dirty.py"]);
     tools(&commit);
@@ -303,59 +317,37 @@ fn staged_gitlinks_cannot_be_hidden_by_diff_preferences() {
     rejects_link();
 
     git(&["update-index", "--force-remove", "Tools"]);
-    let report: Value = serde_json::from_str(&run(root, &check, 0)).unwrap();
+    let report = run_json(root, &check, 0);
     assert_eq!(report["metrics"]["files_scanned"], 1);
-}
-
-fn commit_fixture(git: &impl Fn(&[&str])) {
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "base",
-    ]);
 }
 
 #[test]
 fn staged_ignores_local_git_replacements_for_inventory_policy_and_blobs() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
-    fs::write(root.join("quiet.py"), "pass\n").unwrap();
-    git(&["add", "quiet.py", "lintpile.toml"]);
-    commit_fixture(&git);
+    let repo = TestRepo::new(&[("quiet.py", b"pass\n")]);
+    let root = repo.root();
+    repo.git(&["add", "quiet.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
     fs::write(root.join("game.py"), "breakpoint()\n").unwrap();
-    git(&["add", "game.py"]);
+    repo.git(&["add", "game.py"]);
     let check = || {
-        let report = run(root, &["check", "--staged", "--format", "agent"], 1);
-        let json: Value = serde_json::from_str(&report).unwrap();
+        let json = run_json(root, &["check", "--staged", "--format", "agent"], 1);
         assert_eq!(json["findings"][0]["file"], "game.py");
         assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
     };
     check();
     // A substituted base tree would make the cached diff empty.
-    let proposed = super::fixture_command(root, "git")
-        .arg("write-tree")
-        .output()
-        .unwrap();
-    assert!(proposed.status.success());
-    let tree = String::from_utf8(proposed.stdout).unwrap();
-    git(&["replace", "HEAD^{tree}", tree.trim()]);
+    let tree = repo.git(&["write-tree"]);
+    repo.git(&["replace", "HEAD^{tree}", tree.trim()]);
     check();
-    git(&["replace", "-d", "HEAD^{tree}"]);
+    repo.git(&["replace", "-d", "HEAD^{tree}"]);
 
     // Read policy separately, then copy the selected blob alone and in a batch.
-    git(&["replace", ":lintpile.toml", ":quiet.py"]);
+    repo.git(&["replace", ":lintpile.toml", ":quiet.py"]);
     check();
-    git(&["replace", ":game.py", ":quiet.py"]);
+    repo.git(&["replace", ":game.py", ":quiet.py"]);
     check();
     fs::write(root.join("other.py"), "x = 1\n").unwrap();
-    git(&["add", "other.py"]);
+    repo.git(&["add", "other.py"]);
     check();
 }
 
@@ -395,12 +387,12 @@ fn unity_cycle_with_preamble(preamble: &str) -> Value {
     write(more, "B", &["C"]);
     write(editable, "C", &["A"]);
     git(&["add", "Assets", "lintpile.toml"]);
-    commit_fixture(&git);
+    commit_fixture(&git, "base");
 
     let check = |scope: &[&str], exit| {
         let mut args = vec!["check", "--no-cache", "--format", "json"];
         args.extend_from_slice(scope);
-        let report: Value = serde_json::from_str(&run(root, &args, exit)).expect("check JSON");
+        let report = run_json(root, &args, exit);
         if !scope.is_empty() {
             assert_eq!(report["metrics"]["files_scanned"], 1, "{scope:?}");
         }
@@ -508,9 +500,7 @@ fn staged_snapshot_failure_names_operation_and_preserves_input() {
 }
 
 fn png_findings(root: &std::path::Path) -> Vec<Value> {
-    let report: Value =
-        serde_json::from_str(&run(root, &["check", "--staged", "--format", "json"], 0))
-            .expect("staged JSON");
+    let report = run_json(root, &["check", "--staged", "--format", "json"], 0);
     report["diagnostics"]
         .as_array()
         .expect("diagnostics array")
@@ -522,22 +512,20 @@ fn png_findings(root: &std::path::Path) -> Vec<Value> {
 
 #[test]
 fn staged_git_text_checks_png_bytes_and_versioned_policy() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc```\0\0\0\x04\0\x01\xf6\x178U\0\0\0\0IEND\xaeB`\x82";
+    let repo = TestRepo::new(&[
+        (".gitattributes", b"*.png -text\n"),
+        ("Art/one tile.png", png),
+        ("Art/example.png", b"not an image\n"),
+        (
+            "Art/pointer.png",
+            b"version https://git-lfs.github.com/spec/v1\n",
+        ),
+    ]);
+    let root = repo.root();
     let attrs = root.join("Art/.gitattributes");
-    fs::create_dir(root.join("Art")).unwrap();
-    fs::write(root.join(".gitattributes"), "*.png -text\n").unwrap();
-    fs::write(root.join("Art/one tile.png"), png).unwrap();
-    fs::write(root.join("Art/example.png"), "not an image\n").unwrap();
-    fs::write(
-        root.join("Art/pointer.png"),
-        "version https://git-lfs.github.com/spec/v1\n",
-    )
-    .unwrap();
-    git(&["add", "."]);
-    commit_fixture(&git);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("base");
     fs::create_dir_all(root.join(".git/info")).unwrap();
     fs::write(root.join(".git/info/attributes"), "*.png -text !eol\n").unwrap();
     fs::write(root.join("Art/one tile.png"), "contrary checkout").unwrap();
@@ -552,7 +540,7 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         ("text working-tree-encoding=UTF-8", None),
     ] {
         fs::write(&attrs, format!("*.png {policy}\n")).unwrap();
-        git(&["add", "Art/.gitattributes"]);
+        repo.git(&["add", "Art/.gitattributes"]);
         fs::write(&attrs, "*.png -text\n").unwrap();
         eprintln!("staged PNG policy: {policy}");
         let findings = png_findings(root);
@@ -565,12 +553,12 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
     }
     // Git warns about an invalid attribute name but can still exit successfully.
     fs::write(&attrs, "*.png bad?name\n").unwrap();
-    git(&["add", "Art/.gitattributes"]);
+    repo.git(&["add", "Art/.gitattributes"]);
     run(root, &["check", "--staged"], 2);
     fs::remove_file(root.join(".git/info/attributes")).unwrap();
     fs::write(&attrs, "fresh.png text eol=lf\n").unwrap();
     fs::write(root.join("Art/fresh.png"), png).unwrap();
-    git(&[
+    repo.git(&[
         "-c",
         "core.safecrlf=false",
         "add",
@@ -610,7 +598,7 @@ fn staged_apng_checks_new_assets_and_unchanged_animation_headers() {
     .unwrap();
     git(&["-c", "core.safecrlf=false", "add", "."]);
     assert_eq!(png_findings(root).len(), 0);
-    commit_fixture(&git);
+    commit_fixture(&git, "base");
 
     // A new file alone must activate the check under an existing policy.
     fs::write(root.join("run.apng"), header).unwrap();
@@ -623,7 +611,7 @@ fn staged_apng_checks_new_assets_and_unchanged_animation_headers() {
         .unwrap()
         .contains("normalized"));
     assert_eq!(fs::read(root.join("run.apng")).unwrap(), header);
-    commit_fixture(&git);
+    commit_fixture(&git, "base");
 
     // Changing only the policy can damage a previously safe animation on export.
     fs::write(&policy, "*.apng text eol=lf\nidle.APNG text eol=crlf\n").unwrap();
@@ -646,7 +634,7 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
     fs::write(root.join("Art/.gitattributes"), "*.png -text\n").unwrap();
     fs::write(root.join("Art/tile.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
     git(&["add", "."]);
-    commit_fixture(&git);
+    commit_fixture(&git, "base");
     git(&["rm", "-q", "Art/.gitattributes"]);
     assert_eq!(png_findings(root).len(), 1);
     for config in [
@@ -659,7 +647,7 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
         assert_eq!(png_findings(root).len(), 0);
     }
     git(&["reset", "-q", "HEAD", "--", "lintpile.toml"]);
-    commit_fixture(&git);
+    commit_fixture(&git, "base");
     fs::write(&policy, "*.png text eol=crlf\n*.txt text\n").unwrap();
     git(&["add", ".gitattributes"]);
     assert_eq!(png_findings(root).len(), 0);
@@ -667,27 +655,20 @@ fn staged_png_policy_compares_inherited_attributes_and_respects_scope() {
 
 #[test]
 fn staged_symlink_loss_requires_same_path_and_blob() {
-    let dir = project();
-    let root = dir.path();
-    let git = init_git(root);
-    let output = |args: &[&str]| {
-        let out = super::fixture_command(root, "git")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
+    let repo = TestRepo::new(&[]);
+    let root = repo.root();
     // Make real Git link entries without creating or resolving OS links.
     let blob = |bytes: &[u8]| {
         fs::write(root.join("input"), bytes).unwrap();
-        output(&["hash-object", "-w", "--no-filters", "input"])
+        repo.git(&["hash-object", "-w", "--no-filters", "input"])
+            .trim()
+            .to_owned()
     };
     let stage = |mode: &str, oid: &str, name: &str| {
-        git(&["update-index", "--add", "--cacheinfo", mode, oid, name]);
+        repo.git(&["update-index", "--add", "--cacheinfo", mode, oid, name]);
     };
     let target = blob(b"tile.raw");
-    git(&["add", "lintpile.toml"]);
+    repo.git(&["add", "lintpile.toml"]);
     for path in [
         "one tile.ref",
         "tool",
@@ -703,7 +684,7 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
         stage("120000", &target, path);
     }
     stage("100644", &target, "ordinary");
-    commit_fixture(&git);
+    repo.commit_fixture("base");
     for path in ["one tile.ref", "excluded"] {
         stage("100644", &target, path);
     }
@@ -713,20 +694,18 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
     stage("100644", &blob(b"tile.txt"), "edited");
     stage("100644", &blob(b"tile.raw\n"), "lf");
     stage("100644", &blob(b"tile.raw\r\n"), "crlf");
-    git(&["update-index", "--force-remove", "removed", "moved"]);
+    repo.git(&["update-index", "--force-remove", "removed", "moved"]);
     stage("100644", &target, "new-name");
     fs::write(root.join("one tile.ref"), b"contrary checkout").unwrap();
     let config = |text: &str| {
         fs::write(root.join("lintpile.toml"), text).unwrap();
-        git(&["add", "lintpile.toml"]);
+        repo.git(&["add", "lintpile.toml"]);
     };
     config("[workspace]\nexclude = ['excluded']\n");
     let check = || {
-        let tree = output(&["write-tree"]);
-        let report: Value =
-            serde_json::from_str(&run(root, &["check", "--staged", "--format", "json"], 0))
-                .unwrap();
-        assert_eq!(output(&["write-tree"]), tree);
+        let tree = repo.git(&["write-tree"]);
+        let report = run_json(root, &["check", "--staged", "--format", "json"], 0);
+        assert_eq!(repo.git(&["write-tree"]), tree);
         report["diagnostics"]
             .as_array()
             .unwrap()
@@ -774,7 +753,7 @@ fn staged_dot_policy_keeps_the_tracked_studio_rule() {
     let source = root.join("cook.py");
     fs::write(&source, "pass\n").unwrap();
     git(&["add", "."]);
-    commit_fixture(&git);
+    commit_fixture(&git, "base");
     let configure = |path: &str| {
         fs::write(
             root.join("lintpile.toml"),
@@ -787,8 +766,7 @@ fn staged_dot_policy_keeps_the_tracked_studio_rule() {
     git(&["add", "cook.py"]);
     configure("studio-rules");
     let scan = |scope: &str, code| -> Value {
-        let report: Value =
-            serde_json::from_str(&run(root, &["check", "--format", "json", scope], code)).unwrap();
+        let report = run_json(root, &["check", "--format", "json", scope], code);
         report["diagnostics"].clone()
     };
     let expected = scan("cook.py", 1);
@@ -838,7 +816,7 @@ fn staged_dot_policy_uses_only_the_proposed_baseline() {
     git(&["add", "lintpile.toml", "hero.txt", "known.json"]);
     let staged = [&args[..], &["--staged"]].concat();
     let check = |code, count: usize| {
-        let report: Value = serde_json::from_str(&run(root, &staged, code)).unwrap();
+        let report = run_json(root, &staged, code);
         assert_eq!(report["metrics"]["diagnostics_baselined"], count);
     };
     fs::write(&baseline, r#"{"version":1,"fingerprints":[]}"#).unwrap();

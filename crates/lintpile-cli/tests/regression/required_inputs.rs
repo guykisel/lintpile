@@ -1,9 +1,10 @@
 //! A missing prerequisite is not a repair, even with a warm cache or other findings.
-use super::{fs, project, run, Path, Value};
+use super::{fs, project, run, run_json, Path, Value};
 
+#[track_caller]
 fn scan(root: &Path, extra: &[&str], code: i32) -> Value {
     let args = ["check", "--require-source", "--format", "json"];
-    serde_json::from_str(&run(root, &[&args[..], extra].concat(), code)).expect("parse JSON check")
+    run_json(root, &[&args[..], extra].concat(), code)
 }
 
 fn verify_recovery(

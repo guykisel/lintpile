@@ -34,7 +34,7 @@ fn cargo_workspace_alias_uses_the_selected_snapshot() {
     let check = |extra: &[&str], code| {
         let mut args = vec!["check", "--no-cache", "--format", "agent"];
         args.extend(extra);
-        let report: Value = serde_json::from_str(&run(root, &args, code)).unwrap();
+        let report = run_json(root, &args, code);
         let findings = report["findings"].as_array().unwrap();
         assert_eq!(findings.len(), usize::from(code == 1));
         if let Some(hit) = findings.first() {
@@ -51,17 +51,7 @@ fn cargo_workspace_alias_uses_the_selected_snapshot() {
     check(&[], 0);
     member("workspace=true");
     git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-    ]);
+    commit_fixture(&git, "fixture");
     workspace("editor");
     check(&[], 1);
     git(&["add", "Cargo.toml"]);
@@ -102,17 +92,7 @@ fn namesake_target_selection_follows_the_path_in_the_index() {
     };
     caller("a");
     git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-    ]);
+    commit_fixture(&git, "fixture");
     caller("z");
     let staged = |path: &str, expected| {
         fs::write(
@@ -121,12 +101,11 @@ fn namesake_target_selection_follows_the_path_in_the_index() {
         )
         .unwrap();
         git(&["add", path]);
-        let report: Value = serde_json::from_str(&run(
+        let report = run_json(
             root,
             &["check", "--no-cache", "--format", "agent", "--staged"],
             expected,
-        ))
-        .unwrap();
+        );
         let findings = report["findings"].as_array().unwrap();
         assert_eq!(findings.len(), usize::from(expected == 1));
         if let Some(hit) = findings.first() {
