@@ -200,3 +200,8 @@ pub(super) fn prepare(
     }
     Ok(dest)
 }
+
+#[test]
+fn invalid_metadata_path_is_not_an_absent_cache_entry() {
+    assert!(check_link(Path::new("invalid\0sample")).is_err());
+}

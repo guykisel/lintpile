@@ -63,15 +63,22 @@ impl Fixture {
     }
 
     fn run(&self, inherited: bool, code: i32) {
+        self.run_from(
+            &self.root.path().join("source").display().to_string(),
+            inherited,
+            code,
+        );
+    }
+
+    fn run_from(&self, source: &str, inherited: bool, code: i32) {
         let root = self.root.path();
         let manifest = root.join("cases.toml");
-        let source = root.join("source");
         fs::write(
             &manifest,
             format!(
                 "cache_dir='{}'\n[[targets]]\nkind='git'\nname='sample'\nurl='{}'\nrev='{}'\n",
                 self.caller.join("cache").display(),
-                source.display(),
+                source,
                 self.first
             ),
         )
@@ -233,10 +240,12 @@ fn linked_sample_directory_cannot_redirect_checkout() {
 #[test]
 fn failed_fetch_does_not_fall_back_to_a_local_revision() {
     let mut f = Fixture::new();
-    f.run(false, 0);
     let root = f.root.path();
+    let path = root.join("source").display().to_string().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+    f.run_from(&url, false, 0);
     f.first = git(&root.join("source"), &["rev-parse", "HEAD"]);
     fs::rename(root.join("source"), root.join("offline")).unwrap();
-    f.run(false, 2);
+    f.run_from(&url, false, 2);
     assert_eq!(fs::read(f.sample.join("file.txt")).unwrap(), b"one");
 }
