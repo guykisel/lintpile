@@ -1,5 +1,7 @@
 use super::{LINTER_NAME, RULE_AI_PLACEHOLDER_COMMENT};
-use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, Span};
+use lintpile_core::{
+    Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, SourceSlice, Span,
+};
 
 /// Common AI-generated code omission/truncation markers that accidentally get pasted into commits.
 const AI_PLACEHOLDER_PHRASES: &[&str] = &[
@@ -21,6 +23,9 @@ pub(super) fn check_comments(
     diags: &mut Vec<Diagnostic>,
 ) {
     for span in comments {
+        let Some(comment) = SourceSlice::new(text).get(span.start..span.end) else {
+            continue;
+        };
         let before = &text[..span.start];
         if before
             .chars()
@@ -28,7 +33,7 @@ pub(super) fn check_comments(
             .take_while(|c| *c != '\n')
             .all(char::is_whitespace)
         {
-            check_marker(ctx, &text[span.start..span.end], span.start, diags);
+            check_marker(ctx, comment, diags);
         }
     }
 }
@@ -159,30 +164,31 @@ pub(super) fn fallback_comments(ctx: &FileContext, text: &str, diags: &mut Vec<D
         return;
     }
     // Retain the legacy standalone-line heuristic for unsupported languages.
-    let mut offset = 0;
     // lintpile-ignore-next-line[project/physical-line-syntax]: Compatibility for files without a comment grammar.
-    for raw in text.split_inclusive('\n') {
-        let line = raw.trim_end_matches(['\r', '\n']);
+    for source in SourceSlice::new(text).lines() {
+        let line = source.text();
         if ["//", "#", "--", "/*"]
             .iter()
             .any(|prefix| line.trim_start().starts_with(prefix))
         {
-            check_marker(ctx, line, offset, diags);
+            check_marker(ctx, source, diags);
         }
-        offset += raw.len();
     }
 }
 
 // rule-source: smells/ai-placeholder-comment scan
-fn check_marker(ctx: &FileContext, line: &str, offset: usize, diags: &mut Vec<Diagnostic>) {
+fn check_marker(ctx: &FileContext, source: SourceSlice<'_>, diags: &mut Vec<Diagnostic>) {
+    let line = source.text();
     if !line.contains("...") {
         return;
     }
     let lower = line.to_ascii_lowercase();
     for phrase in AI_PLACEHOLDER_PHRASES {
         if let Some(pos) = lower.find(phrase) {
-            let span = Span::new(offset + pos, offset + pos + phrase.len());
-            let loc = ctx.location(span);
+            let Some(found) = source.get(pos..pos + phrase.len()) else {
+                continue;
+            };
+            let loc = ctx.location(found.span());
             diags.push(
                 Diagnostic::new(
                     RULE_AI_PLACEHOLDER_COMMENT,
