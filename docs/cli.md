@@ -82,12 +82,34 @@ See the [workspace configuration](../lintpile.toml) and [generated schema](../sc
 
 `fix --dry-run --format agent` returns `lintpile.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 
+## Where did the findings go?
+
+Run `lintpile check --format json` and inspect `metrics.rule_occurrences`. Each rule
+with at least one eligible finding has a row. For example:
+
+```json
+{"smells/python-breakpoint": {"eligible": 3, "suppressed": 1, "baselined": 1, "emitted": 1}}
+```
+
+Three calls matched after rule selection and severity overrides. An inline directive
+hid one, the baseline covered one more and the last appears in `diagnostics`.
+Duplicates count separately. Disabled rules contribute nothing. Workspace findings
+count once per diagnostic, not once per related file. Only file checks use inline
+suppressions. File cache hits restore that breakdown, then apply the current baseline.
+
+`eligible = suppressed + baselined + emitted`. The existing `diagnostics_by_rule`
+counts only emitted findings, including advisory ones. Read `enforcement` separately.
+An absent rule does not prove it ran or that an earlier finding was fixed.
+[Local telemetry](telemetry-research.md#measuring-rule-value) has the same breakdown.
+
 ## SARIF fixes
 
 `check --format sarif` keeps findings with unsafe fixes but omits their `fixes` entries.
 Only edits classified as safe for that particular match are offered. For example, a
 rewrite that would remove a comment can be withheld even when the same rule offers
-an edit elsewhere. These are suggestions, not a conflict-checked edit plan.
+an edit elsewhere. If edits within one fix overlap or share a starting byte,
+SARIF omits that entire fix and keeps the finding. Separate findings can still
+offer competing edits. These are suggestions, not a conflict-checked edit plan.
 Use `check --format json` to inspect both safety levels and `fix --diff --unsafe-fixes`
 to review opt-in edits without writing files.
 

@@ -14,6 +14,141 @@ fn scan(root: &Path, workers: &str, second: &str, cached: bool) -> Value {
     serde_json::from_slice(&output.stdout).expect("JSON report")
 }
 
+fn check_game(root: &Path, extra: &[&str], code: i32) -> Value {
+    let args = [&["check", "--format", "json", "game.py"][..], extra].concat();
+    serde_json::from_str(&super::run(root, &args, code)).expect("JSON report")
+}
+
+#[test]
+fn rule_occurrences_follow_consumed_suppressions_on_cache_hits() {
+    let dir = super::project();
+    let root = dir.path();
+    let path = root.join("game.py");
+    let scan = |extra: &[&str]| check_game(root, extra, 0);
+    // Identical grants, length and aggregates. Only the consumed rule changes.
+    for (source, id) in [
+        ("breakpoint()\n", "smells/python-breakpoint"),
+        ("x = 123456789", "files/final-newline"),
+    ] {
+        fs::write(
+            &path,
+            format!(
+                "# lintpile-ignore-file[smells/python-breakpoint,files/final-newline]\n{source}"
+            ),
+        )
+        .unwrap();
+        for (extra, hits) in [(&[][..], 0), (&[], 1), (&["--no-cache"], 0)] {
+            let report = scan(extra);
+            let metrics = &report["metrics"];
+            assert_eq!(metrics["cache_hits"], hits);
+            assert_eq!(metrics["diagnostics_suppressed"], 1);
+            assert_eq!(metrics["diagnostics_by_rule"], json!({}));
+            assert_eq!(
+                metrics["rule_occurrences"],
+                json!({
+                    (id): {"eligible":1,"suppressed":1,"baselined":0,"emitted":0}
+                })
+            );
+        }
+    }
+
+    fs::write(
+        &path,
+        "# lintpile-ignore-file[smells/python-breakpoint]\nbreakpoint()\nbreakpoint()\n",
+    )
+    .unwrap();
+    for hits in [0, 1] {
+        let report = scan(&[]);
+        let metrics = &report["metrics"];
+        assert_eq!(metrics["cache_hits"], hits);
+        assert_eq!(metrics["diagnostics_suppressed"], 2);
+        assert_eq!(
+            metrics["rule_occurrences"]["smells/python-breakpoint"]["suppressed"],
+            2
+        );
+    }
+
+    // Even with a matching analysis key, an aggregate-only entry cannot identify the rule.
+    let cache = fs::read_dir(root.join(".cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+    legacy["entries"]["game.py"]
+        .as_object_mut()
+        .unwrap()
+        .remove("suppressed_by_rule")
+        .unwrap();
+    fs::write(&cache, legacy.to_string()).unwrap();
+    assert_eq!(scan(&[])["metrics"]["cache_misses"], 1);
+
+    fs::write(
+        root.join("lintpile.toml"),
+        "[rules]\n'smells/python-breakpoint'='off'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        scan(&["--no-cache"])["metrics"]["rule_occurrences"],
+        json!({})
+    );
+}
+
+#[test]
+fn rule_occurrences_recompute_duplicate_budgets_without_changing_eligibility() {
+    let dir = super::project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        concat!(
+            "[workspace]\ncache_dir='.cache'\n",
+            "[rules]\n'smells/python-breakpoint'='warning'\n",
+            "[policy]\nfail_on_categories=[]\nfail_on_severity='warning'\n",
+            "[telemetry]\nenabled=true\njsonl_path='metrics.jsonl'\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("game.py"),
+        concat!(
+            "# lintpile-ignore-next-line[smells/python-breakpoint,files/final-newline]\n",
+            "breakpoint()\nbreakpoint()\nbreakpoint()\nx=1",
+        ),
+    )
+    .unwrap();
+    let scan = |extra: &[&str], code| check_game(root, extra, code);
+    let first = scan(&[], 1);
+    let findings = &first["diagnostics"];
+    let fingerprint = |i: usize| findings[i]["fingerprint"].as_str().unwrap();
+    assert_eq!(fingerprint(0), fingerprint(1));
+    assert_eq!(findings[0]["severity"], "warning");
+    assert_eq!(findings[2]["rule_id"], "files/final-newline");
+    for (calls, lines, code) in [(1, 0, 1), (0, 1, 1), (2, 1, 0)] {
+        let budget = json!({"version":2,"fingerprints":{
+            (fingerprint(0)): calls, (fingerprint(2)): lines
+        }});
+        fs::write(root.join("known.json"), budget.to_string()).unwrap();
+        let warm = scan(&["--baseline", "known.json"], code);
+        let bypass = scan(&["--baseline", "known.json", "--no-cache"], code);
+        assert_eq!(warm["diagnostics"], bypass["diagnostics"]);
+        assert_eq!(warm["metrics"]["cache_hits"], 1);
+        let expected = json!({
+            "smells/python-breakpoint": {"eligible":3,"suppressed":1,"baselined":calls,"emitted":2-calls},
+            "files/final-newline": {"eligible":1,"suppressed":0,"baselined":lines,"emitted":1-lines}
+        });
+        for report in [warm, bypass] {
+            let metrics = &report["metrics"];
+            assert_eq!(metrics["rule_occurrences"], expected);
+            assert_eq!(metrics["diagnostics_baselined"], calls + lines);
+            assert_eq!(metrics["diagnostics_total"], 3 - calls - lines);
+        }
+        let log = fs::read_to_string(root.join("metrics.jsonl")).unwrap();
+        let row: Value = serde_json::from_str(log.lines().next_back().unwrap()).unwrap();
+        assert_eq!(row["rule_occurrences"], expected);
+    }
+}
+
 #[test]
 fn diagnostics_fixes_and_coverage_survive_cache_and_worker_changes() {
     // Independent caches give each worker count a cold start. Keep both across mutations.

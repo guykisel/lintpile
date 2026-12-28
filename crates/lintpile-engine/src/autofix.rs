@@ -381,9 +381,7 @@ pub(crate) fn group_changes_bytes(
             "Invalid byte range or UTF-8 boundary",
         ));
     }
-    if group.windows(2).any(|pair| {
-        pair[0].span.end > pair[1].span.start || pair[0].span.start == pair[1].span.start
-    }) {
+    if TextEdit::group_overlaps(group) {
         return Err((
             FixReason::OverlappingEdits,
             "Edits within a single fix overlap",

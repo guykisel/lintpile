@@ -749,7 +749,7 @@ where
         if result.metrics.source_coverage.incomplete() {
             bail!(
                 "refusing to write baseline with incomplete source coverage. {}",
-                lintpile_output::coverage_message(&result.metrics)
+                lintpile_output::coverage_message(result.metrics.source_coverage)
             );
         }
         let mut base = Baseline::from_diagnostics(&result.diagnostics);
