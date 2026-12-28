@@ -79,6 +79,16 @@ impl<'tree> ScriptCall<'tree> {
         Some(Self { call, function })
     }
 
+    // Only statement-level callers should unwrap the whole expression. A tree
+    // walk already visits the inner call and must not count it again.
+    pub(super) fn from_statement(statement: &Node<'tree, StrDoc<SupportLang>>) -> Option<Self> {
+        // Python can put a bare tuple's commas directly under the statement.
+        if statement.children().any(|child| child.kind() == ",") {
+            return None;
+        }
+        Self::from_node(ungroup(statement.child(0)?))
+    }
+
     // Walk the parsed chain, not the source spelling: whitespace and comments
     // are immaterial, but calls, subscripts and extra qualifiers are not.
     pub(super) fn matches_api(&self, api: &str) -> bool {
