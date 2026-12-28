@@ -18,6 +18,14 @@ Run `mise run test-rule-quality` for the [seeded mutations and comparison probes
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
+## Rule or test?
+
+If a test walks the checkout looking for violations, ask what evidence it needs. A rule can check a forbidden import from source. A test should still prove the [configured rule](development.md#check-lintpiles-own-policy) fires in a rule pack and stays quiet in an allowed crate. A clean checkout alone cannot prove the rule ran.
+
+Prefer an existing analyzer or project rule. Keep one-off repository conventions local: the [guide index check](../scripts/check_guide_index.py) checks the real links in CI; its [tests](../scripts/test_guide_index.py) use temporary guides with valid and broken links. When moving policy out of a test, keep the check in verification and try a deliberate violation through the real entry point.
+
+Look for these checks in other projects' tests too. For example, a game test might require every sprite state on the selected layer. A complete export can support a name lookup, but a state on another layer must not count. Keep the engine test for runtime layer selection unless the analyzer has equivalent evidence.
+
 ## Decide what to reuse
 
 For a substantial rule, name the fact you need and check the [capability inventory](architecture.md#capability-inventory) for a reader, context or test that supplies it. Can you [isolate and test it](architecture.md#compose-and-test-a-local-fact) even if this is its first use? Which other check might need it? What would make its decision wrong here? A sentence in the existing PR or research note is enough. For example:
@@ -86,7 +94,7 @@ Lintpile loads sources in the following order. Later sources replace earlier rul
 4. Repeated `--rule-dir` directories, in order.
 5. Repeated `--rule` files, in order, even when a directory flag appears later.
 
-CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Duplicate IDs within one source are errors.
+CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Every rule document needs a nonblank string `id`. Empty documents are skipped. Duplicate IDs within one source are errors.
 
 To require a studio layer and allow just one intentional replacement:
 
