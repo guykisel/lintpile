@@ -74,3 +74,68 @@ fn cargo_workspace_alias_uses_the_selected_snapshot() {
     fs::remove_file(root.join("Cargo.toml")).unwrap();
     check(&[], 0);
 }
+
+#[test]
+fn namesake_target_selection_follows_the_path_in_the_index() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(
+        root.join("lintpile.toml"),
+        "[[linters.arch.boundaries]]\nfrom='game'\nforbid=['editor']\n",
+    )
+    .unwrap();
+    for name in ["a", "z"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(
+            root.join(name).join("Cargo.toml"),
+            "[package]\nname='editor'\n",
+        )
+        .unwrap();
+    }
+    let caller = |name: &str| {
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname='game'\n[dependencies]\neditor={{path='{name}'}}\n"),
+        )
+        .unwrap();
+    };
+    caller("a");
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+    caller("z");
+    let staged = |path: &str, expected| {
+        fs::write(
+            root.join(path),
+            "[package]\nname='editor'\nversion='0.1.0'\n",
+        )
+        .unwrap();
+        git(&["add", path]);
+        let report: Value = serde_json::from_str(&run(
+            root,
+            &["check", "--no-cache", "--format", "agent", "--staged"],
+            expected,
+        ))
+        .unwrap();
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), usize::from(expected == 1));
+        if let Some(hit) = findings.first() {
+            assert_eq!(hit["rule_id"], "arch/forbidden-dependency");
+            assert_eq!(hit["file"], "Cargo.toml");
+            assert_eq!(hit["related"][0]["file"], "a/Cargo.toml");
+        }
+        git(&["restore", "--staged", path]);
+    };
+    staged("z/Cargo.toml", 0);
+    staged("a/Cargo.toml", 1);
+}

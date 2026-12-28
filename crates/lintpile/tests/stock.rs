@@ -124,7 +124,12 @@ fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> 
             }
         }
         let result = child
-            .env(CHILD, "1")
+            // Git reads XDG ignore and attribute files even without global config.
+            .env(CHILD, temp.path())
+            .env("HOME", temp.path())
+            .env("USERPROFILE", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path())
+            .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", temp.path().join("no-global"))
             .env("GIT_TEMPLATE_DIR", temp.path())
@@ -142,13 +147,18 @@ fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> 
         return Ok(());
     }
     // A stray marker in the parent environment must not bypass isolation.
+    let home = std::env::var_os(CHILD).unwrap();
+    for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "GIT_TEMPLATE_DIR"] {
+        assert_eq!(std::env::var_os(key).as_ref(), Some(&home), "{key}");
+    }
     for (key, _) in std::env::vars_os() {
         let key = key.to_string_lossy().to_ascii_uppercase();
         assert!(
             !key.starts_with("GIT_")
                 || matches!(
                     key.as_str(),
-                    "GIT_CONFIG_NOSYSTEM"
+                    "GIT_ATTR_NOSYSTEM"
+                        | "GIT_CONFIG_NOSYSTEM"
                         | "GIT_CONFIG_GLOBAL"
                         | "GIT_TEMPLATE_DIR"
                         | "GIT_CEILING_DIRECTORIES"
