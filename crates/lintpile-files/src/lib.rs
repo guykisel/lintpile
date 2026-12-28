@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(fix.safety, FixSafety::Unsafe);
         assert_eq!(fix.edits.len(), 1);
         assert_eq!(fix.edits[0].span, span);
-        assert!(fix.edits[0].replacement.is_empty());
+        assert_eq!(fix.edits[0].replacement, "");
     }
 
     #[test]
