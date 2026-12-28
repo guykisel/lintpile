@@ -354,3 +354,30 @@ fn graph_only_manifest(unavailable: &[u8], reason: &str) {
         "clean"
     );
 }
+
+#[test]
+fn unreadable_defold_scripts_count_only_for_declared_projects() {
+    let dir = project();
+    let root = dir.path();
+    for file in [
+        "hero.script",
+        "menu.gui_script",
+        "world.render_script",
+        "other.script.data",
+    ] {
+        fs::write(root.join(file), b"--\xff\n").unwrap();
+    }
+    for (config, expected) in [("", 0), ("[targets]\ndefold='1'\n", 3)] {
+        fs::write(root.join("lintpile.toml"), config).unwrap();
+        let report: Value = serde_json::from_str(&run(
+            root,
+            &["check", "--shadow", "--format", "json", "--require-source"],
+            0,
+        ))
+        .unwrap();
+        assert_eq!(
+            report["metrics"]["source_coverage"]["invalid_utf8"],
+            expected
+        );
+    }
+}
