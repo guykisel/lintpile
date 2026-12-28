@@ -1,5 +1,6 @@
 mod baseline_diff;
 pub mod corpus;
+mod destination;
 mod gate;
 mod rule_overrides;
 #[cfg(test)]
@@ -743,11 +744,22 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
+    if let (Some(output), Some(baseline)) = (
+        args.output.as_deref(),
+        args.write_baseline
+            .as_deref()
+            .or(project.baseline_path.as_deref()),
+    ) {
+        destination::require_distinct(output, baseline)?;
+    }
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
         if result.metrics.source_coverage.incomplete() {
-            bail!("refusing to write baseline with incomplete source coverage. Check the text read limit, binary classification, UTF-8 encoding and symlinked graph sources before retrying");
+            bail!(
+                "refusing to write baseline with incomplete source coverage. {}",
+                lintpile_output::coverage_message(result.metrics.source_coverage)
+            );
         }
         let mut base = Baseline::from_diagnostics(&result.diagnostics);
         base.provenance = result.provenance.take();

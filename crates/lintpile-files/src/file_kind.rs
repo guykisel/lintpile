@@ -13,7 +13,9 @@ impl FileKind {
             "rs", "c", "inl", "cs", "ts", "tsx", "js", "jsx", "json", "toml", "yaml", "yml", "xml",
             "ini", "cfg", "md", "txt", "uplugin", "uproject", "tscn", "tres",
         ];
-        const SCRIPTS: &[&str] = &["py", "gd", "gml", "bff", "sh", "ps1", "lua"];
+        const SCRIPTS: &[&str] = &[
+            "py", "gd", "gml", "bff", "sh", "ps1", "lua", "mjs", "cjs", "mts", "cts",
+        ];
         const ASSETS: &[&str] = &[
             "uasset", "umap", "unity", "prefab", "meta", "png", "jpg", "jpeg", "tga", "dds", "wav",
             "ogg",

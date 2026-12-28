@@ -242,6 +242,12 @@ pub fn coverage_message(coverage: SourceCoverage) -> String {
             coverage.symlink
         ));
     }
+    if coverage.partial_inventories != 0 {
+        reasons.push(format!(
+            "{} workspace inventory check(s) incomplete. Check for missing inputs, parse failures or ambiguous declarations.",
+            coverage.partial_inventories
+        ));
+    }
     reasons.join(" ")
 }
 
