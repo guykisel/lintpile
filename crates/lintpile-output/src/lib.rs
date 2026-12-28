@@ -8,7 +8,7 @@ use camino::Utf8Path;
 use lintpile_core::{
     Diagnostic, FixSafety, LineCol, LineIndex, OutputFormat, RuleMetadata, Severity,
 };
-use lintpile_telemetry::RunMetrics;
+use lintpile_telemetry::{RunMetrics, SourceCoverage};
 use owo_colors::OwoColorize;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -62,7 +62,7 @@ pub fn render_report<W: Write>(
                 writeln!(
                     writer,
                     "::warning title=Incomplete source coverage::{}",
-                    coverage_message(metrics)
+                    coverage_message(metrics.source_coverage)
                 )?;
             }
             render_github(writer, diagnostics)
@@ -215,8 +215,8 @@ fn render_source_snippet<W: Write>(
     Ok(())
 }
 
-fn coverage_message(metrics: &RunMetrics) -> String {
-    let coverage = metrics.source_coverage;
+/// Describe unavailable source inputs without deciding whether they block a run.
+pub fn coverage_message(coverage: SourceCoverage) -> String {
     let mut reasons = Vec::new();
     if coverage.over_limit != 0 {
         reasons.push(format!(
@@ -248,7 +248,7 @@ fn render_human_summary<W: Write>(
         writeln!(
             w,
             "Incomplete source coverage. {}",
-            coverage_message(metrics)
+            coverage_message(metrics.source_coverage)
         )?;
         if diagnostics.is_empty() {
             return Ok(());

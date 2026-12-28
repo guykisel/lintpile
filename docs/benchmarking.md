@@ -200,6 +200,18 @@ mise exec -- python -B scripts/setup_corpus.py --problems-only
 mise run corpus-problems
 ```
 
+A quiet script is not the same as one the scanner could not read. The source-only
+[problem targets](../corpus/problems.toml) set `require_source = true` in
+`[targets.expect]`. Oversized, binary or invalid UTF-8 inputs at expected
+source paths then fail the run before it writes a snapshot, even when another
+file supplies the expected finding count. Metadata-only assets do not need text.
+
+Other targets report incomplete coverage without failing by default. Snapshots
+record each target's `source_coverage` separately from fix convergence.
+`--compare` flags missing historical coverage as unknown and previous gaps
+as incomplete. A zero diagnostic delta does not establish that the same inputs
+were read or parsed successfully.
+
 The runner checks the file count and selected rule counts per target. Missing inputs, unknown target names, unregistered rules, rules explicitly set to off and mismatched counts fail the run. Edit `expect` only after reviewing the changed findings. Equal counts can still hide location changes. For a single target, run `mise exec -- cargo run --locked -q -p lintpile-cli -- corpus --manifest corpus/problems.toml --only ruff-cases`.
 
 | Source | Files | Observation on the pinned input |

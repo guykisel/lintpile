@@ -97,3 +97,80 @@ fn corpus_controls_reject_missing_findings_unknown_rules_and_incomplete_inputs()
         2,
     );
 }
+
+#[test]
+fn corpus_keeps_source_gaps_separate_from_expected_counts() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ncache=false\nmax_text_read_bytes=64\n",
+    )
+    .unwrap();
+    let game = root.join("game");
+    fs::create_dir(&game).unwrap();
+    let source = game.join("score.lua");
+    let snapshot = root.join("out.json");
+    let args = [
+        "corpus",
+        "--manifest",
+        "cases.toml",
+        "--snapshot",
+        "out.json",
+    ];
+    let configure = |files, count, extra: &str| {
+        fs::write(root.join("cases.toml"), format!(
+            "[[targets]]\nname='game'\nkind='local'\npath='game'\n[targets.expect]\nfiles={files}\n{extra}\n[targets.expect.rules]\n'smells/lua-todo-error'={count}\n"
+        )).unwrap();
+    };
+    let read = || serde_json::from_slice::<Value>(&fs::read(&snapshot).unwrap()).unwrap();
+    configure(1, 0, "");
+    fs::write(&source, b"error(\"TODO\")\n--\0\n").unwrap();
+    let report = run(root, &args, 0);
+    assert!(report.contains("incomplete source"), "{report}");
+    let mut old = read();
+    assert_eq!(old["targets"]["game"]["source_coverage"]["binary"], 1);
+    old["targets"]["game"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_coverage");
+    fs::write(root.join("legacy.json"), old.to_string()).unwrap();
+
+    configure(1, 0, "require_source=true");
+    let before = fs::read(&snapshot).unwrap();
+    let reject = || {
+        let result = command(root).args(args).output().unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("game") && error.contains("incomplete source"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&snapshot).unwrap(), before);
+    };
+    reject();
+    fs::write(&source, b"--\xff\n").unwrap();
+    reject();
+    fs::write(&source, [b'x'; 65]).unwrap();
+    reject();
+    fs::write(game.join("other.lua"), b"error(\"TODO\")\n").unwrap();
+    configure(2, 1, "require_source=true");
+    reject();
+    fs::write(&source, b"error(\"invalid input\")\n").unwrap();
+    fs::write(game.join("icon.png"), [0; 65]).unwrap();
+    configure(3, 1, "require_source=true");
+    let compare = |path| {
+        run(
+            root,
+            &["corpus", "--manifest", "cases.toml", "--compare", path],
+            0,
+        )
+    };
+    assert!(compare("legacy.json").contains("previous source coverage unknown"));
+    assert!(compare("out.json").contains("previous source coverage incomplete"));
+    run(root, &args, 0);
+    assert_eq!(read()["targets"]["game"]["source_coverage"]["binary"], 0);
+    let unchanged = compare("out.json");
+    assert!(unchanged.contains("(delta +0)"));
+    assert!(!unchanged.contains("previous source coverage"));
+}
