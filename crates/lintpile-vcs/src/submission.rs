@@ -13,7 +13,19 @@ use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::PathFilter;
 
-use super::run_vcs_cmd;
+// Replacement refs can substitute both the base tree and blob bytes, even
+// when cat-file --batch echoes the requested object ID in its header.
+fn staged_git(root: &Utf8Path) -> Command {
+    let mut git = Command::new("git");
+    git.current_dir(root)
+        .arg("--no-replace-objects")
+        .env("GIT_NO_LAZY_FETCH", "1");
+    git
+}
+
+pub(super) fn git_output(root: &Utf8Path, args: &[&str]) -> Result<String> {
+    super::run_vcs_output(&mut staged_git(root), args)
+}
 
 /// What a provider can supply for a staged check, independent of its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +60,7 @@ impl Blob {
                     matches!(mode.as_str(), "100644" | "100755"),
                     "unsupported staged file mode {mode}"
                 );
-                let output = Command::new("git")
-                    .current_dir(root)
+                let output = staged_git(root)
                     .args(["cat-file", "blob", oid])
                     .output()
                     .context("run git cat-file for staged input")?;
@@ -199,8 +210,7 @@ impl Submission {
 
     pub(super) fn git(root: &Utf8Path) -> Result<Self> {
         // Pin the base before reading the diff. Never run write-tree or refresh the index.
-        let head = Command::new("git")
-            .current_dir(root)
+        let head = staged_git(root)
             .args(["rev-parse", "--verify", "--quiet", "HEAD"])
             .output()
             .context("run git rev-parse for staged base")?;
@@ -219,7 +229,7 @@ impl Submission {
         let revision = std::str::from_utf8(&head.stdout)?.trim();
         if head.status.success() {
             args.push(revision);
-            let tree = run_vcs_cmd("git", root, &["ls-tree", "-r", "-z", revision])?;
+            let tree = git_output(root, &["ls-tree", "-r", "-z", revision])?;
             for record in tree.split_terminator('\0') {
                 let (header, path) = record.split_once('\t').context("missing base path")?;
                 let mut fields = header.split_whitespace();
@@ -234,11 +244,11 @@ impl Submission {
             }
         } else {
             ensure!(head.status.code() == Some(1), "cannot resolve Git HEAD");
-            run_vcs_cmd("git", root, &["symbolic-ref", "HEAD"])?;
+            git_output(root, &["symbolic-ref", "HEAD"])?;
         }
         let base_id = identity(&files);
         args.push("--");
-        let raw = run_vcs_cmd("git", root, &args)?;
+        let raw = git_output(root, &args)?;
         let mut records = raw.split_terminator('\0');
         let mut changes = PathMap::new();
         let mut replaced_symlinks = BTreeSet::new();

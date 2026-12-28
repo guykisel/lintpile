@@ -95,6 +95,71 @@ mod tests {
     }
 
     #[test]
+    fn interface_header_uses_include_order_but_not_class_field_policy() {
+        let interface = "UINTERFACE(MinimalAPI)\nclass UTile : public UInterface { GENERATED_BODY() };\nclass ITile { GENERATED_BODY() };\n";
+        let source = format!("{OWN}{LATE}{interface}");
+        let ds = hits("Tile.h", &source);
+        assert_eq!(ds.len(), 1);
+        let span = ds[0].location.span.unwrap();
+        assert_eq!(&source[span.start..span.end], LATE.trim());
+        for prefix in [
+            format!("{LATE}{OWN}"),
+            format!("{OWN}#if FLAG\n{LATE}#endif\n"),
+            format!("#include \"Other.generated.h\"\n{LATE}"),
+        ] {
+            assert_eq!(hits("Tile.h", &format!("{prefix}{interface}")).len(), 0);
+        }
+
+        // A synthetic member distinguishes the built-in interface from an explicit
+        // project opt-in to the existing reflected class field policy.
+        let ctx = FileContext::from_bytes(
+            "Tile.h".into(),
+            "Tile.h".into(),
+            source
+                .replacen("GENERATED_BODY()", "GENERATED_BODY() UObject* Item;", 1)
+                .into_bytes(),
+        );
+        let mut cfg = LintpileConfig::default();
+        let ids = |cfg: &LintpileConfig| {
+            check_cpp_file(&ctx, cfg)
+                .into_iter()
+                .map(|d| d.rule_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&cfg), ["unreal/cpp-generated-include-order"]);
+        cfg.linters
+            .unreal
+            .aliases
+            .reflected_type_macros
+            .push("UINTERFACE".into());
+        assert_eq!(
+            ids(&cfg),
+            [
+                "unreal/cpp-generated-include-order",
+                "unreal/cpp-raw-uobject-member"
+            ]
+        );
+    }
+
+    #[test]
+    fn interface_does_not_change_field_ownership_in_a_mixed_header() {
+        let source = format!(
+            "{OWN}{LATE}UINTERFACE()\n\
+             class GAME_API UTile : public UInterface {{ GENERATED_BODY() }};\n\
+             class ITile {{ GENERATED_BODY() UObject* Companion; }};\n\
+             UCLASS()\nclass UBoard : public UObject {{ GENERATED_BODY() UObject* Tile; }};\n"
+        );
+        let ctx =
+            FileContext::from_bytes("Tile.h".into(), "Tile.h".into(), source.as_bytes().to_vec());
+        let ds = check_cpp_file(&ctx, &LintpileConfig::default());
+        assert_eq!(ds.len(), 2);
+        assert_eq!(ds[0].rule_id, "unreal/cpp-generated-include-order");
+        assert_eq!(ds[1].rule_id, "unreal/cpp-raw-uobject-member");
+        let span = ds[1].location.span.unwrap();
+        assert_eq!(&source[span.start..span.end], "UObject* Tile;");
+    }
+
+    #[test]
     fn generated_include_requires_matching_top_level_evidence() {
         for prefix in [
             format!("{LATE}{OWN}"),
@@ -116,6 +181,9 @@ mod tests {
             );
         }
         for tail in [
+            "UINTERFACE()\nstruct FTile {};\n",
+            "UINTERFACE()\nclass UTile;\nclass ITile {};\n",
+            "// UINTERFACE()\nclass UTile {};\n",
             "UCLASS()\nclass UTile {\n",
             "// UCLASS()\n",
             "UCLASS()\nclass UTile;\nclass Unrelated {};\n",

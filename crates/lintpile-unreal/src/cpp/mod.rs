@@ -11,7 +11,7 @@ mod reflection;
 
 use lintpile_core::{
     version_satisfies, Confidence, Diagnostic, FileContext, Hint, LintpileConfig, Location,
-    RuleCategory, Severity, Span, UnrealLinterConfig,
+    RuleCategory, Severity, Span,
 };
 
 use crate::{
@@ -66,7 +66,7 @@ pub fn is_unreal_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> bool {
         return false;
     };
     if UNREAL_MARKERS.iter().any(|m| text.contains(m))
-        || has_reflection(text, &config.linters.unreal)
+        || reflection::may_match(text, &config.linters.unreal.aliases)
     {
         return true;
     }
@@ -89,13 +89,6 @@ pub fn check_cpp_file(ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnos
     let mut diagnostics = Vec::new();
     check_syntax(ctx, text, config, &mut diagnostics);
     diagnostics
-}
-
-fn has_reflection(text: &str, cfg: &UnrealLinterConfig) -> bool {
-    cfg.aliases
-        .reflected_type_macros
-        .iter()
-        .any(|m| !m.is_empty() && text.contains(m))
 }
 
 fn emit_raw_uobject_member(
@@ -314,7 +307,7 @@ fn check_syntax(
     let loaders = may_have_loader_path(text);
     let assertions = text.contains("check");
     let containers = text.contains("std") && STL_CONTAINERS.iter().any(|s| text.contains(s));
-    let reflected = has_reflection(text, &config.linters.unreal);
+    let reflected = reflection::may_match(text, &config.linters.unreal.aliases);
     if !reflected && !loaders && !assertions && !containers {
         return;
     }

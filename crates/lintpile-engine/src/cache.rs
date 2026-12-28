@@ -116,6 +116,14 @@ pub struct DiskCache {
     pub entries: BTreeMap<String, CachedFileEntry>,
 }
 
+// Only an absent entry or a writable regular file is ours to replace.
+fn can_publish(entry: io::Result<fs::Metadata>) -> bool {
+    match entry {
+        Ok(meta) => meta.is_file() && !meta.permissions().readonly(),
+        Err(err) => err.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 impl DiskCache {
     pub fn empty(config_hash: String) -> Self {
         Self {
@@ -155,8 +163,15 @@ impl DiskCache {
         {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(json) = serde_json::to_string(self) {
-            let _ = fs::write(path, json);
+        // Never truncate another name for the same file. Keep cache failures
+        // non-fatal and do not replace a read-only file or a link to one.
+        if !can_publish(fs::symlink_metadata(path)) {
+            return;
+        }
+        if let Ok(json) = serde_json::to_vec(self)
+            && let Ok(tmp) = crate::stage_replacement(path, &json)
+        {
+            let _ = tmp.persist(path);
         }
     }
 
@@ -227,6 +242,88 @@ mod tests {
             assert_eq!(result, Err("invalid rule"));
             assert!(IMAGE.get().is_some());
         }
+    }
+
+    #[test]
+    fn cache_refresh_preserves_hard_linked_snapshots_and_unrecognized_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let path = root.join("cache/entries.json");
+        let old = DiskCache::empty("old".into());
+        old.save(&path);
+        for (i, bytes) in [
+            serde_json::to_vec(&old).unwrap(),
+            br#"{"line":"Ready"}"#.to_vec(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fs::write(&path, &bytes).unwrap();
+            let snapshot = root.join(format!("snapshot-{i}"));
+            fs::hard_link(&path, &snapshot).unwrap();
+            let next = DiskCache::empty("new".into());
+            next.save(&path);
+            assert_eq!(fs::read(&snapshot).unwrap(), bytes);
+            assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&next).unwrap());
+        }
+    }
+
+    #[test]
+    fn failed_metadata_lookup_is_not_evidence_of_absence() {
+        assert!(!can_publish(Err(io::ErrorKind::PermissionDenied.into())));
+        assert!(can_publish(Err(io::ErrorKind::NotFound.into())));
+    }
+
+    #[test]
+    fn cache_save_respects_read_only_destinations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Utf8Path::from_path(dir.path())
+            .unwrap()
+            .join("entries.json");
+        fs::write(&path, b"original").unwrap();
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        DiskCache::empty("new".into()).save(&path);
+        fs::set_permissions(&path, original).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"original");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn cache_save_preserves_symbolic_link_and_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let target = root.join("dialogue.json");
+        let path = root.join("entries.json");
+        fs::write(&target, b"original").unwrap();
+        if !crate::tests::create_file_link(target.as_std_path(), path.as_std_path()) {
+            return;
+        }
+        DiskCache::empty("new".into()).save(&path);
+        assert!(path.is_symlink());
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_cache_replacement_preserves_bytes_and_removes_temporary_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = Utf8Path::from_path(dir.path())
+            .unwrap()
+            .join("entries.json");
+        fs::write(&path, b"original").unwrap();
+        // Allow reads and writes but deny deletion, so only publication fails.
+        let _reader = fs::File::options()
+            .read(true)
+            .share_mode(3)
+            .open(&path)
+            .unwrap();
+        DiskCache::empty("new".into()).save(&path);
+        assert_eq!(fs::read(path).unwrap(), b"original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
