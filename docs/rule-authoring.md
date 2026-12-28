@@ -34,6 +34,15 @@ Use `lintpile.requires` to limit a rule to a target, for example `requires: { un
 
 Write one to three decimal components with an optional `v` prefix. Missing components count as zero. A `-prerelease` or `+build` suffix may contain dot-separated names made of ASCII letters, digits and hyphens. Comparisons ignore these suffixes. Empty or malformed clauses fail rule loading even if the project has no matching target.
 
+## Defold scripts
+
+Declare `defold` in `[targets]` (for example, `defold = "1"`) to run Lua rules on
+`.script`, `.gui_script` and `.render_script` files. This uses the existing Lua
+grammar, not a Defold runtime. File filters see the original path: a rule
+limited to `**/*.lua` still excludes these files. Without that target, a
+`.script` suffix alone does not select Lua. See the [GUI fixture](../crates/lintpile-smells/src/patterns/tests/menu.gui_script)
+for a test-local declaration.
+
 ## Loading extra rules
 
 Use the default CLI or `lintpile-smells`. For a one-off check or a preview of the active rules, run:
@@ -108,6 +117,7 @@ console.info(value);
 
 - Prefer structural constraints such as `kind`, `inside`, `has` and `not`. Use regexes to refine text on a structurally selected node, not to parse a statement. Examples include names, string contents, [Bash option words](../crates/lintpile-smells/src/patterns/bash-smells.yaml) and [C# unary operators](../crates/lintpile-smells/src/patterns/csharp-smells.yaml). Test a similar node that should not match. A prefilter must be necessary for every match. Check spaces, comments and line endings.
 - Register new built-in files in the [smells registry](../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Lintpile metadata must fail loading.
+- `test-rules` and `lint-rules` recognize first-line assertions after one leading UTF-8 BOM. The signature still counts toward file byte offsets and stays in the input for golden comparisons.
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Move or rename both together: `test-rules` and `lint-rules` reject a companion without its input in the same directory. Only the marker immediately before the extension counts, so `case.fixed.debug.py` is an input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p lintpile-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
 

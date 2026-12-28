@@ -86,6 +86,21 @@ fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(char::is_whitespace))
 }
 
+/// Language evidence available even when source bytes cannot be read.
+fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<SupportLang> {
+    if matches!(
+        path.extension(),
+        Some("script" | "gui_script" | "render_script")
+    ) && config
+        .targets
+        .keys()
+        .any(|key| key.eq_ignore_ascii_case("defold"))
+    {
+        return Some(SupportLang::Lua);
+    }
+    SupportLang::from_path(path.as_std_path())
+}
+
 /// Resolves the `tree-sitter` language for a file, upgrading ambiguous `.h` headers
 /// to `Cpp` when C++/Unreal syntax or `[targets]` indicate C++.
 fn detect_ast_lang(
@@ -96,7 +111,7 @@ fn detect_ast_lang(
     if is_xml_tsx(rel_path, text) {
         return None;
     }
-    let lang = SupportLang::from_path(rel_path.as_std_path()).or_else(|| {
+    let lang = path_language(rel_path, config).or_else(|| {
         if rel_path.extension().is_some() {
             return None;
         }
@@ -514,7 +529,7 @@ impl Linter for SmellsLinter {
         config.linters.yaml.enabled
             && (path.extension().is_none()
                 || placeholder::is_powershell(path)
-                || SupportLang::from_path(path.as_std_path()).is_some())
+                || path_language(path, config).is_some())
     }
 
     fn name(&self) -> &str {
