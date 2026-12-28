@@ -35,6 +35,10 @@ run = "cargo check --locked --workspace --all-targets"
 description = "Run workspace unit, property, and snapshot tests with cargo-nextest"
 run = "cargo nextest run --locked --workspace --profile lintpile"
 
+[tasks.test-policy]
+description = "Exercise this repository's architecture and project rule contracts"
+run = "cargo nextest run --locked --profile lintpile -p lintpile-cli --test regression --no-tests fail repository_policy::"
+
 [tasks.test-rules]
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
 run = "cargo run --quiet --locked -p lintpile-cli -- test-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules"

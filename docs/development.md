@@ -44,6 +44,22 @@ potential owner for each file even when the active configuration is unknown.
 Exit 0 covers only supported declarations, not custom harnesses, generated
 tests, files missing from the checkout or other Cargo feature combinations.
 
+## Check Lintpile's own policy
+
+Run `mise run test-policy` after editing [layer boundaries](../lintpile.toml)
+or [project rules](../crates/lintpile-cli/rules/project). This selects the
+[repository policy tests](../crates/lintpile-cli/tests/regression/repository_policy.rs)
+from the normal CLI suite. Unlike a clean self-scan, these checks require
+known violations to fire under the real configuration.
+
+- For a new `project/` rule, add a positive path and a quiet control to the
+  route table. Use production filenames, not just inline fixture names.
+  Expected rule IDs and lines come from the cases, not the YAML selectors.
+- For a new layer, update the crate groups and expected bans. Synthetic
+  manifests exercise both directions of each pair. A quiet edge means no
+  **direct ban**, not approval of the dependency. Still review optional and
+  target-specific dependencies separately.
+
 ## Check the rule you just edited
 
 For repeated **native** edits, start with the owning pack's library test
