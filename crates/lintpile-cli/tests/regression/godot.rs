@@ -292,3 +292,31 @@ fn godot_direct_base_allows_trivia_not_other_bases() {
         assert_eq!(findings(root, &[]), Vec::<Value>::new());
     }
 }
+
+#[test]
+fn godot_signal_gate_uses_application_features() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let hits = findings(root, &[]);
+    assert_eq!(hits.len(), 1);
+    let target = |settings: &str| {
+        fs::write(root.join("project.godot"), settings).unwrap();
+        let context: Value = serde_json::from_str(&run(root, &["context"], 0)).unwrap();
+        context["targets"]["godot"].clone()
+    };
+    let app = "[application]\nconfig/features = PackedStringArray(\"4.3\", \"Mobile\")\n";
+    let other = "[addons]\nconfig/features=PackedStringArray(\"3.5\")\n";
+    for settings in [format!("{other}{app}"), format!("{app}{other}")] {
+        assert_eq!(target(&settings), "4.3");
+        assert_eq!(findings(root, &[]), hits);
+    }
+    assert!(target(&other.replace("3.5", "4.3")).is_null());
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+
+    fs::write(root.join("lintpile.toml"), "[targets]\ngodot='4.3'\n").unwrap();
+    assert_eq!(target(&app.replace("4.3", "3.5")), "4.3");
+    assert_eq!(findings(root, &[]), hits);
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+}
