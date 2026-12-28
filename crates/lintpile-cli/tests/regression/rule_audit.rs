@@ -631,3 +631,36 @@ fn exact_spans_check_the_whole_fixture_for_selected_rules_only() {
     fs::write(&fixture, "# ruleid: test/demo\ntrace(); trace()\ntrace()\n").unwrap();
     run(root, &args, 0);
 }
+
+#[test]
+fn fixture_signature_preserves_first_assertion_and_raw_spans() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    let path = root.join("tests/game.py");
+    let check = |text: &str, code, count| {
+        fs::write(&path, text).unwrap();
+        let summary = run(root, &["test-rules", "tests"], code);
+        assert!(
+            summary.contains(&format!("{count} assertion(s)")),
+            "{summary}"
+        );
+        let audit = run(root, &["lint-rules", "tests", "--format", "json"], code);
+        assert_eq!(audit.contains("rule-audit/fixture"), code == 1, "{audit}");
+        assert_eq!(fs::read(&path).unwrap(), text.as_bytes());
+    };
+    for (first, target, code) in [
+        ("ok", "breakpoint()", 1),
+        ("ok", "pass", 0),
+        ("ruleid", "pass", 1),
+    ] {
+        let fixture = format!(
+            "\u{feff}# {first}: smells/python-breakpoint\r\n{target}\r\n\
+             # ruleid: smells/python-breakpoint\r\nbreakpoint()\r\n"
+        );
+        check(&fixture, code, 2);
+    }
+    let exact = "\u{feff}# lintpile-exact: smells/python-breakpoint 0..12\r\nbreakpoint()\r\n";
+    fs::write(root.join("tests/game.unchanged.py"), exact).unwrap();
+    check(exact, 0, 1);
+}

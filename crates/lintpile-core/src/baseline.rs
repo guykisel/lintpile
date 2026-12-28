@@ -162,6 +162,15 @@ impl Baseline {
 
     /// Consume at most the recorded number of occurrences in diagnostic order.
     pub fn filter(&self, diagnostics: &mut Vec<Diagnostic>) {
+        self.filter_with(diagnostics, |_| {});
+    }
+
+    /// Observe each occurrence removed by the baseline, not just distinct fingerprints.
+    pub fn filter_with(
+        &self,
+        diagnostics: &mut Vec<Diagnostic>,
+        mut on_match: impl FnMut(&Diagnostic),
+    ) {
         let mut seen = BTreeMap::new();
         diagnostics.retain(|diag| {
             let Some((key, limit)) = self.fingerprints.get_key_value(&diag.fingerprint) else {
@@ -169,7 +178,11 @@ impl Baseline {
             };
             let count = seen.entry(key).or_insert(0);
             *count += 1;
-            *count > *limit
+            let keep = *count > *limit;
+            if !keep {
+                on_match(diag);
+            }
+            keep
         });
     }
 }

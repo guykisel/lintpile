@@ -62,7 +62,7 @@ pub enum Selection {
     Changes(ChangeScope),
 }
 
-/// Resolve paths from an absolute directory, without changing the host process.
+/// Resolve paths from an existing absolute directory, without changing the host process.
 /// None for vcs honors project settings. Use `VcsSetting::None` for filesystem only.
 pub struct Invocation<'a> {
     pub cwd: &'a Utf8Path,
@@ -138,8 +138,8 @@ pub fn prepare(
         selection,
     } = invocation;
     ensure!(
-        cwd.is_absolute(),
-        "expected an absolute invocation directory"
+        cwd.is_absolute() && cwd.is_dir(),
+        "expected an existing absolute invocation directory: {cwd}"
     );
     let (paths, change_scope) = match selection {
         Selection::Workspace => (vec![], None),

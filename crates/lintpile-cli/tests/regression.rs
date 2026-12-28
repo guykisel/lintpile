@@ -732,17 +732,20 @@ fn fixture_annotations_cannot_supply_a_missing_literal_trigger() {
     let fixture = "# ruleid: demo/debug\r\ntrace()\r\n# ok: demo/debug\r\nother()\r\n";
     fs::create_dir(root.join("tests")).unwrap();
     let source = root.join("tests/demo.py");
+    for prefix in ["\u{feff}", ""] {
+        fs::write(&source, format!("{prefix}{fixture}")).unwrap();
+        let output = command(root)
+            .args(["test-rules", "tests"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("demo.py:2: prefilter changed diagnostics for demo/debug"),
+            "{error}"
+        );
+    }
     fs::write(&source, fixture).unwrap();
-    let output = command(root)
-        .args(["test-rules", "tests"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        error.contains("demo.py:2: prefilter changed diagnostics for demo/debug"),
-        "{error}"
-    );
     fs::write(path, rule.replace("[debug]", "[trace]")).unwrap();
     run(root, &["test-rules", "tests"], 0);
     assert_eq!(fs::read_to_string(source).unwrap(), fixture);

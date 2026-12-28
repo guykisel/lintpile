@@ -210,6 +210,95 @@ const GRAPH_LIMIT: usize = 1100;
 #[cfg(feature = "arch")]
 const EDGE: &str = "{\"name\":\"B\",\"references\":[\"A\"]}\n";
 
+#[cfg(all(feature = "arch", any(unix, windows)))]
+#[test]
+fn required_graph_links_are_unavailable_in_selected_and_companion_scopes() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    let dir = project();
+    let root = dir.path();
+    // Unix symlink mode bits can trigger a separate executable-file warning.
+    let config = "[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['*.asmdef','*.png']\n[linters.files]\ncheck_unexpected_executable=false\n";
+    fs::write(root.join("lintpile.toml"), config).unwrap();
+    fs::write(
+        root.join("A.asmdef"),
+        "{\"name\":\"A\",\"references\":[\"B\"]}\n",
+    )
+    .unwrap();
+    fs::write(root.join("target"), EDGE).unwrap();
+    let b = root.join("B.asmdef");
+    if let Err(error) = symlink("target", &b) {
+        #[cfg(windows)]
+        if error.raw_os_error() == Some(1314) {
+            eprintln!("Skipping symlink test: {error}");
+            return;
+        }
+        panic!("creating symlink: {error}");
+    }
+    symlink("target", root.join("sprite.png")).unwrap();
+    let agent = |extra: &[&str], code| {
+        let mut args = vec!["check", "--format", "agent", "--require-source"];
+        args.extend_from_slice(extra);
+        serde_json::from_str::<Value>(&run(root, &args, code)).unwrap()
+    };
+    for (args, files) in [
+        (&["--no-cache"][..], 3),
+        (&[][..], 3),
+        (&[][..], 3),
+        (&["A.asmdef"][..], 1),
+        (&["B.asmdef"][..], 1),
+    ] {
+        let report = agent(args, 1);
+        let summary = &report["summary"];
+        assert_eq!(summary["status"], "incomplete");
+        assert_eq!(summary["files_scanned"], files);
+        assert_eq!(summary["source_coverage"]["symlink"], 1);
+        assert_eq!(report["findings"], serde_json::json!([]));
+    }
+    let human = run(root, &["check", "--format", "human"], 0);
+    assert!(
+        human.contains("required graph source(s) are symlinks"),
+        "{human}"
+    );
+    assert_eq!(agent(&["sprite.png"], 0)["summary"]["status"], "clean");
+    let shadow = agent(&["--shadow"], 0);
+    assert_eq!(shadow["summary"]["status"], "incomplete");
+    assert_eq!(shadow["summary"]["enforcement"], "shadow");
+    let baseline = root.join("approved.json");
+    let write = ["check", "--shadow", "--write-baseline", "approved.json"];
+    run(root, &write, 2);
+    assert!(!baseline.exists());
+    run(
+        root,
+        &["check", "A.asmdef", "--write-baseline", "approved.json"],
+        2,
+    );
+    assert!(!baseline.exists());
+    fs::write(&baseline, "keep").unwrap();
+    run(root, &write, 2);
+    assert_eq!(fs::read(&baseline).unwrap(), b"keep");
+    fs::write(
+        root.join("lintpile.toml"),
+        format!("{config}[linters.arch]\nenabled=false\n"),
+    )
+    .unwrap();
+    assert_eq!(agent(&[], 0)["summary"]["status"], "clean");
+    fs::write(root.join("lintpile.toml"), config).unwrap();
+    fs::remove_file(&b).unwrap();
+    fs::write(&b, EDGE).unwrap();
+    assert_eq!(
+        agent(&[], 1)["findings"][0]["rule_id"],
+        "arch/no-circular-dependencies"
+    );
+    fs::write(&b, "{\"name\":\"B\"}\n").unwrap();
+    assert_eq!(agent(&[], 0)["summary"]["status"], "clean");
+    run(root, &write, 0);
+    assert_ne!(fs::read(&baseline).unwrap(), b"keep");
+}
+
 #[cfg(feature = "arch")]
 #[test]
 fn graph_only_manifest_budget_tracks_the_selected_snapshot() {

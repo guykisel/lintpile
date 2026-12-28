@@ -55,6 +55,20 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
         }
         let filtered = scan(&[&["--baseline", baseline], scope].concat(), 0);
         assert_eq!(filtered["metrics"]["diagnostics_baselined"], 1);
+        // A workspace finding consumes one allowance, not one per participant.
+        let rule = "files/cross-platform-path";
+        assert_eq!(
+            report["metrics"]["rule_occurrences"][rule],
+            serde_json::json!({
+                "eligible":1,"suppressed":0,"baselined":0,"emitted":1
+            })
+        );
+        assert_eq!(
+            filtered["metrics"]["rule_occurrences"][rule],
+            serde_json::json!({
+                "eligible":1,"suppressed":0,"baselined":1,"emitted":0
+            })
+        );
     }
 }
 

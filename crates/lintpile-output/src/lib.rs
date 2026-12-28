@@ -6,9 +6,9 @@ use std::io::Write;
 use anyhow::Result;
 use camino::Utf8Path;
 use lintpile_core::{
-    Diagnostic, FixSafety, LineCol, LineIndex, OutputFormat, RuleMetadata, Severity,
+    Diagnostic, FixSafety, LineCol, LineIndex, OutputFormat, RuleMetadata, Severity, TextEdit,
 };
-use lintpile_telemetry::RunMetrics;
+use lintpile_telemetry::{RunMetrics, SourceCoverage};
 use owo_colors::OwoColorize;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -62,7 +62,7 @@ pub fn render_report<W: Write>(
                 writeln!(
                     writer,
                     "::warning title=Incomplete source coverage::{}",
-                    coverage_message(metrics)
+                    coverage_message(metrics.source_coverage)
                 )?;
             }
             render_github(writer, diagnostics)
@@ -215,8 +215,8 @@ fn render_source_snippet<W: Write>(
     Ok(())
 }
 
-fn coverage_message(metrics: &RunMetrics) -> String {
-    let coverage = metrics.source_coverage;
+/// Describe unavailable source inputs without deciding whether they block a run.
+pub fn coverage_message(coverage: SourceCoverage) -> String {
     let mut reasons = Vec::new();
     if coverage.over_limit != 0 {
         reasons.push(format!(
@@ -236,6 +236,12 @@ fn coverage_message(metrics: &RunMetrics) -> String {
             coverage.invalid_utf8
         ));
     }
+    if coverage.symlink != 0 {
+        reasons.push(format!(
+            "{} required graph source(s) are symlinks. Provide regular files; links are not followed.",
+            coverage.symlink
+        ));
+    }
     reasons.join(" ")
 }
 
@@ -248,7 +254,7 @@ fn render_human_summary<W: Write>(
         writeln!(
             w,
             "Incomplete source coverage. {}",
-            coverage_message(metrics)
+            coverage_message(metrics.source_coverage)
         )?;
         if diagnostics.is_empty() {
             return Ok(());
@@ -540,7 +546,11 @@ fn diagnostic_to_sarif_result(d: &Diagnostic) -> Value {
     }
 
     // SARIF consumers may offer every replacement without reading custom properties.
-    if let Some(fix) = d.fix.as_ref().filter(|fix| fix.safety == FixSafety::Safe) {
+    if let Some(fix) = d
+        .fix
+        .as_ref()
+        .filter(|fix| fix.safety == FixSafety::Safe && !TextEdit::group_overlaps(&fix.edits))
+    {
         let replacements: Vec<Value> = fix
             .edits
             .iter()
@@ -682,6 +692,57 @@ mod tests {
                     " ".repeat(padding)
                 )
             );
+        }
+    }
+
+    #[test]
+    fn sarif_withholds_the_whole_conflicting_group_but_keeps_independent_fixes() {
+        use lintpile_core::Fix;
+
+        let diagnostic = |ranges: &[(usize, usize)]| {
+            Diagnostic::new(
+                "test/edit",
+                "test",
+                Severity::Warning,
+                "rewrite",
+                Location::file("a.py"),
+            )
+            .with_fix(Fix {
+                message: "replace".into(),
+                safety: FixSafety::Safe,
+                edits: ranges
+                    .iter()
+                    .map(|&(start, end)| TextEdit {
+                        span: Span::new(start, end),
+                        replacement: "x".into(),
+                    })
+                    .collect(),
+            })
+        };
+        let diagnostics = [
+            diagnostic(&[(1, 5), (1, 5)]),
+            diagnostic(&[(3, 6), (8, 9), (1, 4)]),
+            diagnostic(&[(1, 1), (1, 4)]),
+            diagnostic(&[(1, 5), (2, 2)]),
+            diagnostic(&[(4, 6), (1, 4), (6, 6)]),
+            diagnostic(&[(1, 5)]),
+        ];
+        let log = serde_json::to_value(build_sarif(&[], &diagnostics).unwrap()).unwrap();
+        let results = log["runs"][0]["results"].as_array().unwrap();
+        assert_eq!(results.len(), diagnostics.len());
+        for result in &results[..4] {
+            assert_eq!(result["ruleId"], "test/edit");
+            assert!(result.get("fixes").is_none(), "{result}");
+        }
+        for (result, expected) in results[4..].iter().zip([vec![4, 1, 6], vec![1]]) {
+            let edits = &result["fixes"][0]["artifactChanges"][0]["replacements"];
+            let offsets: Vec<_> = edits
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edit| &edit["deletedRegion"]["byteOffset"])
+                .collect();
+            assert_eq!(json!(offsets), json!(expected));
         }
     }
 
