@@ -109,6 +109,47 @@ pub(super) fn shadow_diagnostics(root: &Path, args: &[&str]) -> Vec<Value> {
     )
 }
 
+// Run one sample through real discovery and compare rule locations, not totals.
+// Keep expected owners independent of the selectors under test.
+pub(super) type RouteCase<'a> = (&'a str, &'a [(&'a str, u64)]);
+
+#[track_caller]
+pub(super) fn assert_rule_routes(root: &Path, sample: &str, exit: i32, cases: &[RouteCase<'_>]) {
+    let mut args = vec![
+        "check",
+        "--no-cache",
+        "--require-source",
+        "--format",
+        "agent",
+    ];
+    for &(path, _) in cases {
+        write_files(root, &[(path, sample)]);
+        args.push(path);
+    }
+    let report = run_json(root, &args, exit);
+    assert_eq!(report["summary"]["files_scanned"], cases.len(), "{report}");
+    let mut expected = Vec::new();
+    for &(path, hits) in cases {
+        for &(rule, line) in hits {
+            expected.push((path.to_owned(), rule, line));
+        }
+    }
+    let mut actual = Vec::new();
+    for finding in report["findings"].as_array().expect("agent findings") {
+        let rule = finding["rule_id"].as_str().expect("finding rule ID");
+        if expected.iter().any(|(_, id, _)| *id == rule) {
+            let path = finding["file"]
+                .as_str()
+                .expect("finding file")
+                .replace('\\', "/");
+            actual.push((path, rule, finding["line"].as_u64().expect("finding line")));
+        }
+    }
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+}
+
 pub(super) fn command(root: &Path) -> Command {
     fixture_command(root, env!("CARGO_BIN_EXE_lintpile"))
 }
