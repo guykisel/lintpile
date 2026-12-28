@@ -38,6 +38,63 @@ fn numeric_version(raw: &str) -> Option<String> {
         .then(|| raw.to_owned())
 }
 
+// Only consider complete single-line settings. A multiline description can
+// contain section headers; a semicolon outside a string starts a comment.
+fn setting_line<'a>(line: &'a str, quoted: &mut bool) -> Option<&'a str> {
+    let continued = *quoted;
+    let mut chars = line.char_indices();
+    let mut content = line;
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' if *quoted => {
+                chars.next();
+            }
+            '"' => *quoted = !*quoted,
+            ';' if !*quoted => {
+                content = &line[..index];
+                break;
+            }
+            _ => {}
+        }
+    }
+    (!continued && !*quoted).then(|| content.trim())
+}
+
+fn godot_version(text: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut section = None;
+    let mut shorthand = None;
+    let mut features = None;
+    for line in text
+        .lines()
+        .filter_map(|line| setting_line(line, &mut quoted))
+    {
+        if let Some(header) = line.strip_prefix('[') {
+            section = Some(header.strip_suffix(']')?.trim());
+            shorthand = None;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        // Godot joins the section and key with '/'. Retain Lintpile's
+        // abbreviated config/features only for entirely sectionless inputs.
+        match (section, key.trim_end()) {
+            (Some("application"), "config/features") | (None, "application/config/features") => {
+                features = Some(value);
+            }
+            (None, "config/features") => shorthand = Some(value),
+            _ => {}
+        }
+    }
+    let value = features.or(shorthand)?;
+    let items = value
+        .trim()
+        .strip_prefix("PackedStringArray(")?
+        .strip_suffix(')')?;
+    numeric_version(items.trim_start().strip_prefix('"')?.split_once('"')?.0)
+}
+
 fn source_build(root: &Utf8Path) -> Option<String> {
     for parent in root.ancestors() {
         let version_file = parent.join("Engine/Build/Build.version");
@@ -148,13 +205,7 @@ pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
             .insert("unity".into(), version.to_owned());
     }
     if let Some(text) = read_small(&root.join("project.godot"))
-        && let Some(version) = text
-            .lines()
-            .find_map(|line| {
-                line.trim()
-                    .strip_prefix("config/features=PackedStringArray(\"")
-            })
-            .and_then(|value| numeric_version(value.split_once('"')?.0))
+        && let Some(version) = godot_version(&text)
     {
         project.detected_targets.insert("godot".into(), version);
     }
@@ -168,4 +219,39 @@ pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
         }
     }
     project
+}
+
+#[cfg(test)]
+mod tests {
+    use super::godot_version;
+
+    #[test]
+    fn settings_inside_descriptions_and_comments_are_not_features() {
+        let text = r#"[ application ] ; editor settings "
+config/description="A \"quoted\" name; not a comment
+[addons]
+config/features=PackedStringArray(\"3.5\")
+more text"
+config/features = PackedStringArray( "4.3", "Mobile") ; build target
+"#;
+        assert_eq!(godot_version(text).as_deref(), Some("4.3"));
+        assert_eq!(
+            godot_version(&text.replace("[ application ]", "[other]")),
+            None
+        );
+    }
+
+    #[test]
+    fn only_sectionless_projects_accept_the_shorthand() {
+        let setting = "config/features=PackedStringArray(\"4.2\")";
+        assert_eq!(godot_version(setting).as_deref(), Some("4.2"));
+        assert_eq!(godot_version(&format!("{setting}\n[audio]")), None);
+        let qualified = format!("application/{setting}\n[audio]");
+        assert_eq!(godot_version(&qualified).as_deref(), Some("4.2"));
+        assert_eq!(godot_version(&format!("[other]\n{qualified}")), None);
+        assert_eq!(
+            godot_version("[application]\nconfig/features=PackedStringArray(\"Mobile\")"),
+            None
+        );
+    }
 }
