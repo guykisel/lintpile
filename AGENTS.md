@@ -11,7 +11,7 @@ skill loader is required to read them.
   for the integrated result. Work solo on straightforward changes. When help
   is authorized, split independent questions or fixtures, agree on shared
   interfaces and check all intended changes together.
-- For unassigned work, use the [current roadmap](docs/roadmap.md#which-change-to-pick-next). Check existing issues, claims and changes before starting. Keep one lead through adoption and verification.
+- Match the [requested outcome](docs/roadmap.md#which-change-to-pick-next) before ranking issues. For shared capabilities that enable new rules, implement an analysis operation a rule can call. Use tests and audits to verify it, not as substitutes. Check claims and changes before starting.
 - Before adding an abstraction or algorithm, check the [capability inventory](docs/architecture.md#capability-inventory) for reusable code and test support.
 - For substantive recommendations and design choices, follow the
   [research and evaluation workflow](docs/research-workflow.md). Check prior

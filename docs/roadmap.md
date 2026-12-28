@@ -8,20 +8,32 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 
 ## Which change to pick next
 
-The next [platform priority](https://github.com/guykisel/lintpile/issues/1049) is to [make a native rule easier to write](#make-the-next-rule-easier-to-write). Use [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73) to test the design. Don't make urgent fixes wait for it.
+**Choose the outcome before comparing priorities.** If asked to build shared capabilities for new rules, start with [analysis operations](https://github.com/guykisel/lintpile/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22analysis%20capability%22). Rank available work within that set. If a change is taken, choose an independent operation. If none can proceed, explain the blocker rather than switching to a rule audit.
 
-Choose the next change by what it will let a rule author or user do. Continue a useful trial through its next consumer before starting another investigation. If someone owns that change, coordinate on the existing issue or pick an independent gap. Switch when the trial stops helping, a prerequisite is missing or more serious harm needs attention.
+| What does the next author need? | What to deliver |
+|---|---|
+| A fact the rule can't get yet | [Build a reusable analysis](#build-a-reusable-analysis). Start with reference resolution or lexical binding. |
+| Less work to declare and run the rule | [Improve native authoring](#make-the-next-rule-easier-to-write) under [the platform goal](https://github.com/guykisel/lintpile/issues/1049). |
+| Evidence that the rule actually works | [Improve verification](#make-the-next-rule-easier-to-verify), such as comparing results across scopes. |
+
+Keep one lead through adoption and verification. Follow explicit research requests on their own terms. Don't make urgent fixes wait for platform work.
 
 For example, a report that [overwrites a baseline](https://github.com/guykisel/lintpile/pull/1124) warrants a fix even if few people choose that path. Another spelling of a grouped script call might instead belong in the [shared call tests](architecture.md#compose-and-test-a-local-fact). Does it expose a new failure in both identifier and state checks? Test both callers before deciding whether to change the shared parser, one rule or neither. A fixture establishes behavior, not frequency.
 
 Preserve the [checkout refusal tests](https://github.com/guykisel/lintpile/pull/781) and [interruption test](quality-standards.md#what-qualifies-as-safe) when changing writes.
 Preserve the [explicit path fix](https://github.com/guykisel/lintpile/pull/776) when changing input selection. Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
 
-For a [broadly useful first step](principles.md#prefer-broadly-useful-foundations), try the same edit in a full and a scoped scan. Remove a required input, then restore it. Can a contributor tell whether a warning disappeared because the defect was fixed, the input was unavailable or the result was outside the reporting scope? Try a copy of Lintpile with a forbidden import in a rule crate and a game project with an unchanged dependency. Compare coverage as well as findings on the same snapshot. Reuse the comparison where the evidence agrees; let each check decide which inputs it requires.
+## Build a reusable analysis
+
+Name the question and two uses. Implement the smallest operation that returns evidence a caller can inspect **without running another rule**. Show the first caller and what the second no longer has to implement. Test a positive case, a near miss and unavailable evidence. Record the working example and its limits in the [capability inventory](architecture.md#capability-inventory).
+
+For instance, [reference resolution](https://github.com/guykisel/lintpile/issues/129) asks which active provider defines a key. A script GUID and an XML task name need different parsing, but both can use [the same lookup](architecture.md#resolve-a-reference). A benchmark comparing their answers doesn't supply the lookup.
+
+An independent next operation is [lexical binding](https://github.com/guykisel/lintpile/issues/76). A debugger check and a game API check both need the declaration behind a Python name. Have the lookup return a declaration site or uncertainty. Leave the meaning of that call to the rule.
 
 ## Make the next rule easier to write
 
-The [current `Linter` trait](../crates/lintpile-core/src/rule.rs) describes a pack. Try a [smaller interface for one native rule](https://github.com/guykisel/lintpile/issues/1059) inside a pack first. Compare a Rust trait, a typed declaration with a function and the existing direct code. Keep project YAML rules simple.
+The [current `Linter` trait](../crates/lintpile-core/src/rule.rs) describes a pack. The [files pack](https://github.com/guykisel/lintpile/pull/1130) now binds checks to declarations. [Try a second pack](https://github.com/guykisel/lintpile/issues/1059) against its existing direct code. Keep project YAML rules simple.
 
 1. **Declare once.** Start with [file size and encoding](../crates/lintpile-files/src/lib.rs). Use one declaration for the catalog entry and diagnostic defaults. Preserve [the BOM distinction](../crates/lintpile-cli/tests/regression/registration.rs): the same rule can warn and offer an unsafe edit for UTF-8 but report an error without an edit for UTF-16.
 2. **Ask for evidence.** Let each rule's selection determine what it needs. Reuse the [pack's `FileInput` contract](architecture.md#capability-inventory) for metadata, bytes or text. Extend the [localization regression](../crates/lintpile-cli/tests/regression/required_inputs.rs): set the size budget below the read limit and grow the UTF-16LE archive from exactly the limit to just over it. Keep the size finding, report the missing bytes and protect the previous baseline. Restore the original bytes, then try a real repair. Test with and without a neighboring pack.
@@ -30,6 +42,8 @@ The [current `Linter` trait](../crates/lintpile-core/src/rule.rs) describes a pa
 Use the [measurements below](#make-the-next-rule-easier-to-verify) to decide. If the example saves work without losing coverage or repeating analysis, teach it in the [rule guide](rule-authoring.md) and migrate compatible checks as they change. Otherwise keep the simpler path and record what got in the way.
 
 ## Make the next rule easier to verify
+
+For [scoped parity](https://github.com/guykisel/lintpile/issues/73), remove and restore a required input in both full and scoped scans. Distinguish repair from unavailable evidence and out-of-scope findings. Try a forbidden import in a rule crate and a game project with an unchanged dependency.
 
 Start with a mistake Lintpile can catch in its own code. For example, [splitting expression text](rule-audit.md#does-the-rule-reparse-an-expression-it-already-has) can mistake a quoted `===` for an operator. Replay the failure and a lookalike that should stay quiet. Then check a [sibling rule](rule-validation.md#finding-valuable-sibling-rules) that didn't supply the original example.
 

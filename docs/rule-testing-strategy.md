@@ -100,7 +100,7 @@ mise exec -- cargo build --locked -p lintpile-cli
 mise exec -- python -B experiments/rule_quality.py --challenge project/expression-text-split
 ```
 
-This checks Lintpile's own Rust analyzer policy. Relaxing the receiver should expose `source.split_once(op)`; relaxing the separator should expose `text.split_once(separator)`. Both failures have the same rule ID. The runner checks the different fixture locations in **both** `test-rules` and `lint-rules`. It also checks the rule on a production path, not just a specially named fixture.
+This checks Lintpile's own Rust analyzer policy. Relaxing the receiver should expose `source.split_once(op)`; relaxing the separator should expose `text.split_once(separator)`. Both failures have the same rule ID. The runner checks structured assertion failures at the different fixture locations in **both** `test-rules` and `lint-rules`. It also checks the rule on a production path, not just a specially named fixture.
 
 To try another requirement, add a local `Challenge` row to `CASES`:
 
@@ -257,7 +257,7 @@ mise exec -- python experiments/reduce_fixture.py "$scratch/case.ts" 3 smells/ts
 
 The output keeps the shadowing declaration, inserts `// ok: smells/ts-console-log` and keeps the call. Without the declaration both rules fire. For the seed, each proposed deletion and the final replay, the reducer also runs an uncached `check` on the unannotated source. Both modes must agree on which side fires at the selected line. Otherwise an inserted `// ok:` comment could create a difference or replace a necessary comment. A skipped or incomplete scan stops the experiment. `mise run test-rule-quality` exercises both directions. Use a new output path with the original filename. `--budget 0` just annotates and replays; the default allows 32 deletion attempts, not a guarantee of minimality.
 
-Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the current `test-rules` summary and failure format. Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
+Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the [structured fixture report](rule-audit.md#inspect-a-fixture-execution) (`test-rules --format json`). Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
 
 ### Compare clone checks across scopes
 
