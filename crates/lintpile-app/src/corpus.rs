@@ -6,6 +6,7 @@ use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::LintpileConfig;
 use lintpile_engine::{Engine, RunOptions};
+use lintpile_telemetry::SourceCoverage;
 use lintpile_vcs::FsProvider;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +48,8 @@ pub struct CorpusTarget {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CorpusExpectations {
+    #[serde(default)]
+    pub require_source: bool,
     pub files: usize,
     pub rules: BTreeMap<String, usize>,
 }
@@ -109,6 +112,8 @@ pub struct CorpusSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TargetMetrics {
+    /// Snapshots written before source coverage was recorded have unknown coverage.
+    pub source_coverage: Option<SourceCoverage>,
     pub files_scanned: usize,
     pub total_duration_ms: u64,
     pub diagnostics_total: usize,
@@ -195,7 +200,9 @@ pub fn run_corpus(
         )?;
 
         let all_converged = run.fix_summaries.iter().all(|s| s.converged);
+        let coverage = run.metrics.source_coverage;
         let tm = TargetMetrics {
+            source_coverage: Some(coverage),
             files_scanned: run.metrics.files_scanned,
             total_duration_ms: run.metrics.total_duration_ms,
             diagnostics_total: run.metrics.diagnostics_total,
@@ -211,7 +218,12 @@ pub fn run_corpus(
             .map_or_else(String::new, |prev| {
                 let d_diff = isize::try_from(tm.diagnostics_total).unwrap_or(0)
                     - isize::try_from(prev.diagnostics_total).unwrap_or(0);
-                format!(" (delta {d_diff:+})")
+                let previous = match prev.source_coverage {
+                    None => " (previous source coverage unknown)",
+                    Some(c) if c.incomplete() => " (previous source coverage incomplete)",
+                    Some(_) => "",
+                };
+                format!(" (delta {d_diff:+}){previous}")
             });
 
         println!(
@@ -225,6 +237,16 @@ pub fn run_corpus(
             delta_str
         );
 
+        if coverage.incomplete() {
+            let detail = lintpile_output::coverage_message(coverage);
+            if target.expect.as_ref().is_some_and(|e| e.require_source) {
+                bail!(
+                    "corpus {}: incomplete source coverage. {detail}",
+                    target.name
+                );
+            }
+            println!("  incomplete source coverage. {detail}");
+        }
         if let Some(expected) = &target.expect {
             expected.validate(&target.name, &tm, engine, &cfg)?;
         }

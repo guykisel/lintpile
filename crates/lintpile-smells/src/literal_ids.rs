@@ -4,6 +4,7 @@ use ast_grep_language::SupportLang;
 use camino::Utf8Path;
 use lintpile_core::Span;
 use std::collections::{BTreeMap, BTreeSet};
+use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
     !s.is_empty()
@@ -102,7 +103,7 @@ impl<'tree> ScriptCall<'tree> {
             };
             if node
                 .field(field)
-                .is_none_or(|property| property.text() != name)
+                .is_none_or(|property| !matches_segment(&property, name))
             {
                 return false;
             }
@@ -112,7 +113,7 @@ impl<'tree> ScriptCall<'tree> {
             node = ungroup(object);
             path = prefix;
         }
-        matches!(node.kind().as_ref(), "identifier" | "this") && node.text() == path
+        matches!(node.kind().as_ref(), "identifier" | "this") && matches_segment(&node, path)
     }
 
     /// Never search later arguments or decode escapes.
@@ -140,6 +141,45 @@ impl<'tree> ScriptCall<'tree> {
             content: Span::new(range.start + 1, range.end - 1),
         }
     }
+}
+
+// Tree-sitter has already delimited an identifier. Compare each escape to
+// one configured ASCII byte; never decode a dot into a path separator.
+fn javascript_name(mut raw: &str, expected: &str) -> bool {
+    for byte in expected.bytes() {
+        if let Some(rest) = raw.strip_prefix(char::from(byte)) {
+            raw = rest;
+            continue;
+        }
+        let Some(escape) = raw.strip_prefix(r"\u") else {
+            return false;
+        };
+        let digits = match escape.strip_prefix('{') {
+            Some(braced) => braced.split_once('}'),
+            None => escape.split_at_checked(4),
+        };
+        let Some((hex, rest)) = digits else {
+            return false;
+        };
+        if u8::from_str_radix(hex, 16) != Ok(byte) {
+            return false;
+        }
+        raw = rest;
+    }
+    raw.is_empty()
+}
+
+fn matches_segment(node: &Node<'_, StrDoc<SupportLang>>, expected: &str) -> bool {
+    let raw = node.text();
+    if raw == expected {
+        return true;
+    }
+    if matches!(node.lang(), SupportLang::Python) {
+        return !raw.is_ascii() && raw.nfkc().eq(expected.chars());
+    }
+    matches!(node.lang(), SupportLang::JavaScript)
+        && raw.contains('\\')
+        && javascript_name(&raw, expected)
 }
 
 fn literal(text: &str) -> bool {
@@ -198,6 +238,31 @@ pub(super) fn script_language(path: &str) -> Option<SupportLang> {
 mod tests {
     use super::*;
     use ast_grep_language::LanguageExt;
+
+    #[test]
+    fn api_segments_follow_the_script_language_not_key_string_rules() {
+        use SupportLang::{JavaScript, Python};
+        for (lang, source, expected) in [
+            (Python, "flagſ.ſet('a')", true),
+            (Python, "ﬂags.set('a')", true),
+            (Python, "flags.ṣet('a')", false),
+            (Python, "flags.reset('a')", false),
+            (JavaScript, r"flags.\u0073\u{65}t('a')", true),
+            (JavaScript, r"flags.\u{173}et('a')", false),
+            (JavaScript, "flags.ſet('a')", false),
+            (JavaScript, r"flag\u0073.\u{000073}et('a')", true),
+            (JavaScript, r"flags.\u017fet('a')", false),
+            (JavaScript, r"flags.\u0073etMore('a')", false),
+            (JavaScript, r"other.flag\u0073.set('a')", false),
+            (JavaScript, r"flags['\u0073et']('a')", false),
+        ] {
+            let tree = lang.ast_grep(source);
+            let root = tree.root();
+            assert!(!crate::node_has_error(&root), "{source}");
+            let call = root.dfs().find_map(ScriptCall::from_node).unwrap();
+            assert_eq!(call.matches_api("flags.set"), expected, "{source}");
+        }
+    }
 
     #[test]
     fn configured_scripts_require_literal_paths_and_exact_extensions() {

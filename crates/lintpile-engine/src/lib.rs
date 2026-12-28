@@ -46,13 +46,24 @@ impl TextState {
             Self::Available
         }
     }
+}
 
+/// Link metadata is available even on cache hits. Keep it separate from the
+/// cached classification of the bytes supplied to file checks.
+#[derive(Clone, Copy)]
+enum SourceInput {
+    Symlink,
+    Bytes(TextState),
+}
+
+impl SourceInput {
     fn record(self, coverage: &mut SourceCoverage) {
         match self {
-            Self::Available => {}
-            Self::OverLimit => coverage.over_limit += 1,
-            Self::Binary | Self::Utf8WithNul => coverage.binary += 1,
-            Self::InvalidUtf8 => coverage.invalid_utf8 += 1,
+            Self::Symlink => coverage.symlink += 1,
+            Self::Bytes(TextState::Available) => {}
+            Self::Bytes(TextState::OverLimit) => coverage.over_limit += 1,
+            Self::Bytes(TextState::Binary | TextState::Utf8WithNul) => coverage.binary += 1,
+            Self::Bytes(TextState::InvalidUtf8) => coverage.invalid_utf8 += 1,
         }
     }
 }
@@ -409,14 +420,23 @@ impl Engine {
         };
         for out in outputs {
             let path = &out.summary.rel_path;
-            if out.text_state != TextState::Available
-                && self.linters.iter().any(|linter| {
-                    linter.expects_source(path, config)
-                        && (out.text_state != TextState::Utf8WithNul
-                            || linter.needs_workspace_manifest(path, config))
-                })
-            {
-                out.text_state.record(&mut coverage);
+            let source = if out.summary.metadata.is_symlink {
+                SourceInput::Symlink
+            } else if out.text_state == TextState::Available {
+                continue;
+            } else {
+                SourceInput::Bytes(out.text_state)
+            };
+            // File-only checks do not follow links and can consume UTF-8 with NUL.
+            let graph_only = matches!(
+                source,
+                SourceInput::Symlink | SourceInput::Bytes(TextState::Utf8WithNul)
+            );
+            if self.linters.iter().any(|linter| {
+                linter.expects_source(path, config)
+                    && (!graph_only || linter.needs_workspace_manifest(path, config))
+            }) {
+                source.record(&mut coverage);
             }
         }
         coverage

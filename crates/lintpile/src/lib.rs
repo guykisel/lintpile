@@ -105,10 +105,6 @@ impl Check {
     }
 
     pub fn run(self) -> Result<Report> {
-        ensure!(
-            self.cwd.is_absolute() && self.cwd.is_dir(),
-            "expected an existing absolute invocation directory"
-        );
         let mut unregistered_overrides = Vec::new();
         let checked = lintpile_runner::check(
             Invocation {
