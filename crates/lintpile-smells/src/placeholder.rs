@@ -142,12 +142,17 @@ fn comment_ranges(tree: &tree_sitter::Tree) -> Vec<Span> {
     }
 }
 
-pub(super) fn fallback_comments(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) {
-    if ctx.extension().is_some_and(|ext| {
+/// Source paths handled by the dedicated PowerShell parser, not ast-grep.
+pub(super) fn is_powershell(path: &camino::Utf8Path) -> bool {
+    path.extension().is_some_and(|ext| {
         ["ps1", "psm1", "psd1"]
             .iter()
             .any(|e| ext.eq_ignore_ascii_case(e))
-    }) {
+    })
+}
+
+pub(super) fn fallback_comments(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) {
+    if is_powershell(&ctx.rel_path) {
         if let Some(spans) = powershell_comments(text) {
             check_comments(ctx, text, &spans, diags);
         }
@@ -289,7 +294,7 @@ mod tests {
             let broken = format!("$s = @{quote}\n# ... existing code ...\n");
             assert_eq!(marker_offsets("a.ps1", &broken), Vec::<usize>::new());
         }
-        for file in ["a.PS1", "a.psm1", "a.psd1"] {
+        for file in ["a.PS1", "a.psm1", "a.PsM1", "a.psd1", "a.PSD1"] {
             let text = "$s = \"\n# ... existing code ...\n\"\n# normal\n$x = 1 # ... existing code ...\n<# ... existing code ... #>\n<#\n ... existing code ...\n#>\n";
             let expected: Vec<_> = text
                 .match_indices("... existing code ...")
