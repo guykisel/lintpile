@@ -21,7 +21,7 @@ pub(super) fn metadata() -> RuleMetadata {
 pub(super) fn rule(config: &LintpileConfig) -> Option<lintpile_core::rule::GitTextRule> {
     (config.linters.files.enabled && config.effective_severity(RULE, Severity::Warning).is_some())
         .then_some(lintpile_core::rule::GitTextRule {
-            extensions: &["png"],
+            extensions: &["png", "apng"],
             check,
         })
 }

@@ -292,3 +292,82 @@ fn godot_direct_base_allows_trivia_not_other_bases() {
         assert_eq!(findings(root, &[]), Vec::<Value>::new());
     }
 }
+
+#[test]
+fn godot_signal_gate_uses_application_features() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let hits = findings(root, &[]);
+    assert_eq!(hits.len(), 1);
+    let target = |settings: &str| {
+        fs::write(root.join("project.godot"), settings).unwrap();
+        let context: Value = serde_json::from_str(&run(root, &["context"], 0)).unwrap();
+        context["targets"]["godot"].clone()
+    };
+    let app = "[application]\nconfig/features = PackedStringArray(\"4.3\", \"Mobile\")\n";
+    let other = "[addons]\nconfig/features=PackedStringArray(\"3.5\")\n";
+    for settings in [format!("{other}{app}"), format!("{app}{other}")] {
+        assert_eq!(target(&settings), "4.3");
+        assert_eq!(findings(root, &[]), hits);
+    }
+    assert!(target(&other.replace("3.5", "4.3")).is_null());
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+
+    fs::write(root.join("lintpile.toml"), "[targets]\ngodot='4.3'\n").unwrap();
+    assert_eq!(target(&app.replace("4.3", "3.5")), "4.3");
+    assert_eq!(findings(root, &[]), hits);
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &[]), Vec::<Value>::new());
+}
+
+#[test]
+fn target_layers_agree_for_native_and_yaml_gates_on_disk_and_in_the_index() {
+    let dir = project();
+    let root = dir.path();
+    setup(root);
+    let git = init_git(root);
+    fs::write(root.join("probe.py"), "report(1)\n").unwrap();
+    fs::write(
+        root.join("gate.yaml"),
+        super::rule("v4", "report($A)", "pass") + "  requires: { godot: '>=4, <5' }\n",
+    )
+    .unwrap();
+    let policy = root.join("lintpile.toml");
+    let configure = |parent: &str, child: &str| {
+        fs::write(
+            root.join("base.toml"),
+            format!("[targets]\nGodot='{parent}'\n"),
+        )
+        .unwrap();
+        fs::write(
+            &policy,
+            format!("extends=['base.toml']\n[targets]\ngodot='{child}'\n"),
+        )
+        .unwrap();
+    };
+    let check = |scope: &[&str], expected| {
+        let mut args = vec![
+            "check",
+            "--shadow",
+            "--format",
+            "json",
+            "--rule",
+            "gate.yaml",
+        ];
+        args.extend_from_slice(scope);
+        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let hits = report["diagnostics"].as_array().unwrap();
+        for id in [RULE, "test/v4"] {
+            let count = hits.iter().filter(|hit| hit["rule_id"] == id).count();
+            assert_eq!(count, expected, "{id}: {report}");
+        }
+    };
+    configure("3.5", "4.3");
+    git(&["add", "."]);
+    let files = ["menu.tscn", "receiver.gd", "probe.py"];
+    check(&files, 1);
+    configure("4.3", "3.5");
+    check(&files, 0);
+    check(&["--staged"], 1);
+}
