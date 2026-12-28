@@ -17,6 +17,7 @@ fn named_fixture() -> Result<(), Error> {
 
 fn inline() {
     let dir = tempfile::tempdir().unwrap();
+    /* game checkout */
     let cwd = dir.path();
     // ruleid: project/git-fixture-env
     Command::new("git").current_dir(cwd).arg("init").status().unwrap();
@@ -112,4 +113,16 @@ fn unrelated_process() -> Result<(), Error> {
     // ruleid: project/git-fixture-env
     Command::new("git").current_dir(cwd).arg("init").output()?;
     Ok(())
+}
+
+fn cleaned_runner() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path();
+    let git = |args: &[&str]| {
+        let output = Command::new("git").current_dir(path)
+            .env_clear().args(args).output().unwrap();
+        assert!(output.status.success());
+    };
+    // ok: project/git-fixture-env
+    git(&["init"]);
 }
