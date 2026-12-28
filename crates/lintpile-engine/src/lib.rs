@@ -26,6 +26,18 @@ use tracing::{debug, info_span};
 use crate::autofix::{FixAction, FixNotice, DEFAULT_MAX_FIX_PASSES};
 use crate::cache::TextState;
 
+/// Stage complete bytes beside the destination. Callers decide whether to sync,
+/// validate the destination and publish with `persist`; dropping aborts the write.
+fn stage_replacement(path: &Utf8Path, bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing file parent"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    Ok(tmp)
+}
+
 impl TextState {
     fn decoded(text: &str) -> Self {
         if text.as_bytes().contains(&0) {
@@ -755,6 +767,22 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    pub(super) fn create_file_link(target: &std::path::Path, link: &std::path::Path) -> bool {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_file(target, link) {
+            if error.raw_os_error() == Some(1314) {
+                // ERROR_PRIVILEGE_NOT_HELD
+                eprintln!("Skipping symlink test: {error}");
+                return false;
+            }
+            panic!("creating symlink: {error}");
+        }
+        true
+    }
 
     #[test]
     fn offline_submission_matches_filesystem_without_editing_local_bytes() -> Result<()> {

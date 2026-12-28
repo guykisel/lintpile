@@ -540,7 +540,11 @@ fn python_generators_do_not_supply_game_keys() {
 
 #[test]
 fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
-    for (script, comment) in [("calls.py", "# café\n"), ("calls.js", "/* café */")] {
+    for (script, trivia) in [
+        ("calls.py", "# café\n"),
+        ("calls.py", "\\\n  "),
+        ("calls.js", "/* café */"),
+    ] {
         let dir = project();
         let root = dir.path();
         configure_key_checks(root, script);
@@ -560,7 +564,7 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        let source = format!("flags.set(('harbor_repaired'));\nflags.set(('quest_finished'));\nflags.get((({comment}'harbour_repaired')))\n");
+        let source = format!("flags.set(('harbor_repaired'));\nflags.set(('quest_finished'));\n({trivia}flags).get((({trivia}'harbour_repaired')))\n");
         let hits = check(&source);
         assert_eq!(hits.len(), 2, "{script}: {hits:?}");
         let assert_span = |location: &Value, text: &str| {
@@ -594,6 +598,10 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
             check(&source.replace("harbour", "harbor")),
             Vec::<Value>::new()
         );
+        let exact_writer = format!("({trivia}flags.set)('harbour_repaired');\n{source}");
+        let remaining = check(&exact_writer);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["rule_id"], "identifiers/unknown");
         let dynamic = check(&source.replace("'quest_finished'", "key"));
         assert_eq!(dynamic.len(), 1);
         assert_eq!(dynamic[0]["rule_id"], "identifiers/unknown");
