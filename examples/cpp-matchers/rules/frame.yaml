@@ -1,0 +1,20 @@
+id: project/tick-rebuild
+language: Cpp
+severity: warning
+message: Review rebuilding the cache in a frame callback
+rule:
+  pattern: $CACHE.Rebuild()
+  matches: lintpile-unreal-tick-site
+lintpile:
+  triggers: [Rebuild]
+---
+id: project/blocking-flush
+language: Cpp
+severity: warning
+message: Review direct flush calls in any function
+rule:
+  matches:
+    lintpile-cpp-direct-call:
+      CALLEE: {regex: '^FlushAsyncLoading$'}
+lintpile:
+  triggers: [FlushAsyncLoading]
