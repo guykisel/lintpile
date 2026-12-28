@@ -249,3 +249,21 @@ fn failed_fetch_does_not_fall_back_to_a_local_revision() {
     f.run_from(&url, false, 2);
     assert_eq!(fs::read(f.sample.join("file.txt")).unwrap(), b"one");
 }
+
+#[test]
+fn isolating_repository_paths_preserves_transport_restrictions() {
+    let f = Fixture::new();
+    f.run(false, 0);
+    git(&f.sample, &["checkout", "--detach", "origin/HEAD"]);
+    let out = command(&f.caller)
+        .args(["corpus", "--manifest"])
+        .arg(f.root.path().join("cases.toml"))
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", f.root.path().join("no-global"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git fetch failed"));
+    assert_eq!(fs::read(f.sample.join("file.txt")).unwrap(), b"two");
+}
