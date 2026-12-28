@@ -197,6 +197,8 @@ fn project_context_respects_vcs_and_engine_overrides() {
     assert_eq!(context()["targets"], serde_json::json!({}));
 }
 
+#[path = "regression/corpus_git.rs"]
+mod corpus_git;
 #[path = "regression/engine_versions.rs"]
 mod engine_versions;
 
