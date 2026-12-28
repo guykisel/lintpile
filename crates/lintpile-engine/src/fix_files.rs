@@ -143,12 +143,7 @@ fn replace_file(
     bytes: &[u8],
     vcs: &dyn VcsProvider,
 ) -> Result<(), WriteFailure> {
-    use std::io::Write;
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("missing file parent"))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(bytes)?;
+    let tmp = crate::stage_replacement(path, bytes)?;
     tmp.as_file().sync_all()?;
     let changed = || {
         WriteFailure(
