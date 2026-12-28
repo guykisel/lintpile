@@ -1,4 +1,4 @@
-use super::{command, fs, init_git, project, rule, run, run_json, Path, Value};
+use super::{command, fs, init_git, project, project_with, rule, run, run_json, Path, Value};
 
 fn rejected(root: &Path, args: &[&str], reason: &str) {
     let out = command(root).args(args).output().expect("run lintpile");
@@ -397,4 +397,46 @@ local note = "-- lintpile-ignore-file[*]"
     fs::write(config, "").unwrap();
     assert_eq!(check(&[]), Vec::<Value>::new());
     assert_eq!(check(&["--staged"]), hits);
+}
+
+#[test]
+fn project_cpp_rules_use_tick_scope_and_direct_calls_independently() {
+    let source = include_str!("../../../../examples/cpp-matchers/tests/frame.cpp");
+    let dir = project_with(&[
+        (
+            "lintpile.toml",
+            include_str!("../../../../examples/cpp-matchers/lintpile.toml"),
+        ),
+        (
+            "rules/frame.yaml",
+            include_str!("../../../../examples/cpp-matchers/rules/frame.yaml"),
+        ),
+        ("tests/frame.cpp", source),
+    ]);
+    run(dir.path(), &["test-rules", "tests"], 0);
+    let report = run_json(dir.path(), &["check", "--no-cache", "--format", "json"], 0);
+    let calls: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| {
+            let span: lintpile_core::Span =
+                serde_json::from_value(hit["location"]["span"].clone()).unwrap();
+            (
+                hit["rule_id"].as_str().unwrap(),
+                &source[span.start..span.end],
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("project/tick-rebuild", "cache.Rebuild()"),
+            ("project/blocking-flush", "FlushAsyncLoading()"),
+            (
+                "project/blocking-flush",
+                ":: /* global */ FlushAsyncLoading()"
+            ),
+        ]
+    );
 }

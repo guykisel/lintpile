@@ -1,4 +1,4 @@
-//! Register the embedded C++ utility once per load, including project-only loads.
+//! Register embedded C++ utilities once per load, including project-only loads.
 use anyhow::{ensure, Result};
 use ast_grep_config::{
     DeserializeEnv, GlobalRules, RuleConfig, SerializableGlobalRule, SerializableRuleConfig,
@@ -7,19 +7,26 @@ use ast_grep_language::SupportLang;
 
 pub(super) struct Utilities {
     cpp: GlobalRules,
-    name: String,
+    names: Vec<String>,
     empty: GlobalRules,
 }
 
 impl Utilities {
     pub(super) fn embedded(inputs: &mut blake3::Hasher) -> Result<Self> {
-        let source = include_str!("utilities/unreal-tick-call.yaml.inc");
-        inputs.update(blake3::hash(source.as_bytes()).as_bytes());
-        let utility: SerializableGlobalRule<SupportLang> = ast_grep_config::from_str(source)?;
-        ensure!(utility.language == SupportLang::Cpp, "expected C++ utility");
+        let mut utilities = Vec::new();
+        for source in [
+            include_str!("utilities/cpp-direct-call.yaml.inc"),
+            include_str!("utilities/unreal-tick-site.yaml.inc"),
+            include_str!("utilities/unreal-tick-call.yaml.inc"),
+        ] {
+            inputs.update(blake3::hash(source.as_bytes()).as_bytes());
+            let utility: SerializableGlobalRule<SupportLang> = ast_grep_config::from_str(source)?;
+            ensure!(utility.language == SupportLang::Cpp, "expected C++ utility");
+            utilities.push(utility);
+        }
         Ok(Self {
-            name: utility.id.clone(),
-            cpp: DeserializeEnv::parse_global_utils(vec![utility])?,
+            names: utilities.iter().map(|u| u.id.clone()).collect(),
+            cpp: DeserializeEnv::parse_global_utils(utilities)?,
             empty: GlobalRules::default(),
         })
     }
@@ -32,12 +39,13 @@ impl Utilities {
         // to its own grammar, so select a registry per document.
         let registry = if rule.language == SupportLang::Cpp {
             if let Some(locals) = &rule.core.utils {
-                ensure!(
-                    !locals.contains_key(&self.name),
-                    "reserved C++ utility {} in {}",
-                    self.name,
-                    rule.id
-                );
+                for name in &self.names {
+                    ensure!(
+                        !locals.contains_key(name),
+                        "reserved C++ utility {name} in {}",
+                        rule.id
+                    );
+                }
             }
             &self.cpp
         } else {
