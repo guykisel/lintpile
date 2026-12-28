@@ -236,6 +236,12 @@ fn coverage_message(metrics: &RunMetrics) -> String {
             coverage.invalid_utf8
         ));
     }
+    if coverage.symlink != 0 {
+        reasons.push(format!(
+            "{} required graph source(s) are symlinks. Provide regular files; links are not followed.",
+            coverage.symlink
+        ));
+    }
     reasons.join(" ")
 }
 

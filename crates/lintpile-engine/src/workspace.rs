@@ -11,7 +11,7 @@ use lintpile_core::{
 };
 use tracing::info_span;
 
-use crate::{cache::TextState, discover_walk_target, Engine};
+use crate::{cache::TextState, discover_walk_target, Engine, SourceInput};
 
 #[derive(Clone, Copy)]
 pub(super) enum GraphScope<'a> {
@@ -29,7 +29,7 @@ impl Engine {
         config: &LintpileConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<BTreeMap<Utf8PathBuf, TextState>> {
+    ) -> Result<BTreeMap<Utf8PathBuf, SourceInput>> {
         let mut sources = BTreeMap::new();
         let _ws_span = info_span!("lintpile::workspace").entered();
         let ws_ctx = WorkspaceContext {
@@ -65,7 +65,7 @@ fn scoped_graph_checks(
     config: &LintpileConfig,
     linter: &dyn Linter,
     scope: &GraphScope<'_>,
-    sources: &mut BTreeMap<Utf8PathBuf, TextState>,
+    sources: &mut BTreeMap<Utf8PathBuf, SourceInput>,
 ) -> Result<Vec<Diagnostic>> {
     let deleted = match scope {
         GraphScope::Paths => &[][..],
@@ -106,12 +106,15 @@ fn scoped_graph_checks(
             is_binary: false,
         };
         // Selected files were counted earlier. Several packs can need the same companion.
-        if !file.metadata.is_symlink && linter.expects_source(&file.rel_path, config) {
+        if linter.expects_source(&file.rel_path, config) {
             let state = match sources.entry(file.rel_path.clone()) {
                 Entry::Occupied(entry) => *entry.get(),
                 Entry::Vacant(entry) => *entry.insert(companion_state(ctx, &file, config)?),
             };
-            file.is_binary = matches!(state, TextState::Binary | TextState::OverLimit);
+            file.is_binary = matches!(
+                state,
+                SourceInput::Bytes(TextState::Binary | TextState::OverLimit)
+            );
         }
         files.push(file);
     }
@@ -144,14 +147,19 @@ fn companion_state(
     ctx: &WorkspaceContext,
     file: &WorkspaceFileSummary,
     config: &LintpileConfig,
-) -> Result<TextState> {
+) -> Result<SourceInput> {
+    if file.metadata.is_symlink {
+        return Ok(SourceInput::Symlink);
+    }
     if file.metadata.size > config.workspace.max_text_read_bytes {
-        return Ok(TextState::OverLimit);
+        return Ok(SourceInput::Bytes(TextState::OverLimit));
     }
     let bytes = ctx.read_source_bytes(file, config)?;
-    Ok(if FileContext::is_binary_content(&bytes) {
-        TextState::Binary
-    } else {
-        std::str::from_utf8(&bytes).map_or(TextState::InvalidUtf8, TextState::decoded)
-    })
+    Ok(SourceInput::Bytes(
+        if FileContext::is_binary_content(&bytes) {
+            TextState::Binary
+        } else {
+            std::str::from_utf8(&bytes).map_or(TextState::InvalidUtf8, TextState::decoded)
+        },
+    ))
 }
