@@ -116,6 +116,9 @@ impl<'tree> ScriptCall<'tree> {
         else {
             return FirstArgument::Absent;
         };
+        // Strip only grouping around the selected argument, not a tuple,
+        // sequence, generator or call that happens to contain a string.
+        let arg = ungroup(arg);
         if arg.kind() != "string" || !literal(&arg.text()) {
             return FirstArgument::Other;
         }
@@ -267,6 +270,11 @@ mod tests {
                 ("\"雪\", 'later'", plain(start + "\"雪\"".len())),
                 ("key, 'later'", Other),
                 ("lookup('nested')", Other),
+                ("(lookup('nested'))", Other),
+                ("('first', 'second')", Other),
+                ("(key), 'later'", Other),
+                ("('a' + 'b')", Other),
+                (r"('a\nb')", Other),
                 (r"'a\nb'", Other),
                 ("'a' + 'b'", Other),
             ] {
