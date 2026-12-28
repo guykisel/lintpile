@@ -440,27 +440,33 @@ calls=[{{path="{script}", function="flags.set"}}]
     }
 }
 
-#[test]
-fn python_generators_do_not_supply_game_keys() {
-    let dir = project();
-    let root = dir.path();
+fn configure_key_checks(root: &Path, script: &str) {
     fs::write(
         root.join("lintpile.toml"),
-        r#"[linters.state_keys.quest]
-sources=["calls.py"]
+        format!(
+            r#"[linters.state_keys.quest]
+sources=["{script}"]
 readers=["flags.get"]
 writers=["flags.set"]
 [linters.identifiers.actions]
-catalog={path="actions.json", records="actions", field="name"}
-calls=[{path="calls.py", function="flags.get"}]
-"#,
+catalog={{path="actions.json", records="actions", field="name"}}
+calls=[{{path="{script}", function="flags.get"}}]
+"#
+        ),
     )
-    .unwrap();
+    .expect("write shared key configuration");
     fs::write(
         root.join("actions.json"),
         r#"{"actions":[{"name":"harbor_repaired"}]}"#,
     )
-    .unwrap();
+    .expect("write action catalog");
+}
+
+#[test]
+fn python_generators_do_not_supply_game_keys() {
+    let dir = project();
+    let root = dir.path();
+    configure_key_checks(root, "calls.py");
     let check = |read: &str, extra: &str| {
         let source = format!("flags.set('harbor_repaired')\nflags.get({read})\n{extra}\n");
         fs::write(root.join("calls.py"), source).unwrap();
@@ -490,4 +496,66 @@ calls=[{path="calls.py", function="flags.get"}]
         check(read, "flags.set('store_ready' for _ in ())"),
         ["identifiers/unknown"]
     );
+}
+
+#[test]
+fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
+    for (script, comment) in [("calls.py", "# café\n"), ("calls.js", "/* café */")] {
+        let dir = project();
+        let root = dir.path();
+        configure_key_checks(root, script);
+        let check = |source: &str| {
+            fs::write(root.join(script), source).unwrap();
+            let report: Value = serde_json::from_str(&run(
+                root,
+                &["check", "--shadow", "--format", "json", script],
+                0,
+            ))
+            .unwrap();
+            report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| matches!(d["linter"].as_str(), Some("identifiers" | "state-keys")))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let source = format!("flags.set(('harbor_repaired'));\nflags.set(('quest_finished'));\nflags.get((({comment}'harbour_repaired')))\n");
+        let hits = check(&source);
+        assert_eq!(hits.len(), 2, "{script}: {hits:?}");
+        let assert_span = |location: &Value, text: &str| {
+            let start = source.find(text).unwrap();
+            assert_eq!(location["path"], script);
+            assert_eq!(location["span"]["start"], start);
+            assert_eq!(location["span"]["end"], start + text.len());
+        };
+        for (d, owner, rule, text) in [
+            (
+                &hits[0],
+                "identifiers",
+                "identifiers/unknown",
+                "'harbour_repaired'",
+            ),
+            (
+                &hits[1],
+                "state-keys",
+                "state-keys/possible-typo",
+                "harbour_repaired",
+            ),
+        ] {
+            assert_eq!(d["linter"], owner);
+            assert_eq!(d["rule_id"], rule);
+            assert_eq!(d["confidence"], "medium");
+            assert!(d["fix"].is_null());
+            assert_span(&d["location"], text);
+        }
+        assert_span(&hits[1]["related"][0]["location"], "harbor_repaired");
+        assert_eq!(
+            check(&source.replace("harbour", "harbor")),
+            Vec::<Value>::new()
+        );
+        let dynamic = check(&source.replace("'quest_finished'", "key"));
+        assert_eq!(dynamic.len(), 1);
+        assert_eq!(dynamic[0]["rule_id"], "identifiers/unknown");
+    }
 }
