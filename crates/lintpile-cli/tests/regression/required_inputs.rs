@@ -1,4 +1,5 @@
 //! A missing prerequisite is not a repair, even with a warm cache or other findings.
+use super::registration::{catalog, registration};
 use super::{fs, project, run, Path, Value};
 
 fn scan(root: &Path, extra: &[&str], code: i32) -> Value {
@@ -14,12 +15,12 @@ struct Gap<'a> {
     remaining: &'a [&'a str],
 }
 
-fn ids(report: &Value) -> Vec<&str> {
+fn registered_ids<'a>(catalog: &'a [Value], report: &Value) -> Vec<&'a str> {
     report["diagnostics"]
         .as_array()
         .expect("diagnostic array")
         .iter()
-        .map(|d| d["rule_id"].as_str().expect("rule ID"))
+        .map(|hit| registration(catalog, hit)["id"].as_str().expect("rule ID"))
         .collect()
 }
 
@@ -37,7 +38,8 @@ fn verify_recovery(
     fs::create_dir_all(input.parent().expect("project path")).expect("create fixture directory");
     fs::write(&input, violation).expect("write original");
     let original = scan(root, &save, 0);
-    assert_eq!(ids(&original), rules);
+    let entries = catalog(root);
+    assert_eq!(registered_ids(&entries, &original), rules);
     let saved = fs::read(&baseline).expect("read original baseline");
     let snapshot: Value = serde_json::from_slice(&saved).expect("parse baseline");
     assert_eq!(
@@ -58,7 +60,7 @@ fn verify_recovery(
             warm["metrics"]["files_scanned"]
         );
         assert_eq!(cold["metrics"]["source_coverage"][gap.counter], 1, "{cold}");
-        assert_eq!(ids(&uncached), gap.remaining);
+        assert_eq!(registered_ids(&entries, &uncached), gap.remaining);
         assert_eq!(uncached["diagnostics"], cold["diagnostics"]);
         assert_eq!(
             uncached["metrics"]["source_coverage"],
