@@ -143,3 +143,56 @@ fn empty_paths_cannot_select_the_project() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn stale_invocation_cannot_select_an_ancestor_workspace() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = Utf8Path::from_path(temp.path()).expect("UTF-8 temp path");
+    let game = root.join("game");
+    let hero = root.join("hero.txt");
+    let config = root.join("lintpile.toml");
+    fs::write(&hero, "hero")?;
+    let workspace = |cwd| Invocation {
+        cwd,
+        config: None,
+        vcs: Some(VcsSetting::None),
+        selection: Selection::Workspace,
+    };
+    let reject_invalid = || {
+        for cwd in [game.as_path(), hero.as_path(), Utf8Path::new(".")] {
+            let err = check(
+                workspace(cwd),
+                Options::default(),
+                Gate::default(),
+                |_| panic!("invalid directory reached configuration"),
+                |_, _| panic!("invalid directory reached pack registration"),
+            )
+            .err()
+            .expect("invalid invocation must not return a policy result");
+            assert!(err.to_string().contains("invocation directory"), "{err}");
+        }
+    };
+    reject_invalid();
+    fs::write(&config, "invalid TOML")?;
+    reject_invalid();
+    for (pattern, expected) in [("*.txt", Enforcement::Block), ("*.lua", Enforcement::Pass)] {
+        fs::write(
+            &config,
+            format!(
+                "[workspace]\ninclude = ['{pattern}']\n[policy]\nfail_on_severity = 'warning'\n"
+            ),
+        )?;
+        fs::create_dir(&game)?;
+        let valid = check(
+            workspace(&game),
+            Options::default(),
+            Gate::default(),
+            |_| Ok(()),
+            |_, _| Ok(vec![Box::new(Probe)]),
+        )?;
+        assert_eq!(valid.result.metrics.enforcement, expected);
+        fs::remove_dir(&game)?;
+        reject_invalid();
+    }
+    Ok(())
+}
