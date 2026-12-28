@@ -13,6 +13,7 @@ from collections import Counter
 from pathlib import Path
 
 from reduce_fixture import reduce_fixture
+from rule_challenges import challenge_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
@@ -256,70 +257,6 @@ def reduction(root):
     print("Fixture reduction: shadow guard, both directions and refusal controls passed")
 
 
-def mutations(root):
-    suite = invoke(root, "test-rules", "rules")
-    if suite.returncode or ", 0 assertion(s)," in suite.stdout:
-        raise RuntimeError((suite.stdout, suite.stderr))
-    print("Baseline", suite.stdout.strip())
-    cases = [
-        (
-            "python",
-            "pattern: $DICT[$KEY]",
-            "pattern: $DICT[$OTHER]",
-            "py",
-            "if key in data:\n    use(data[other])\n",
-            "smells/python-lbyl-dict-lookup",
-        ),
-        (
-            "csharp",
-            "pattern: $DICT[$KEY]",
-            "pattern: $DICT[$OTHER]",
-            "cs",
-            "class C { void F(){ if (d.ContainsKey(k)) { Use(d[j]); } } }\n",
-            "smells/csharp-lbyl-contains-key",
-        ),
-        (
-            "python",
-            "pattern: assert $X == $X",
-            "pattern: assert $X == $Y",
-            "py",
-            "assert a == b\n",
-            "smells/python-tautological-assert",
-        ),
-        (
-            "ts",
-            "pattern: console.log",
-            "pattern: $OBJ.log",
-            "ts",
-            "logger.log(value);\n",
-            "smells/ts-console-log",
-        ),
-    ]
-    for lang, original, mutant, ext, control, rule in cases:
-        path = root / "rules/ai-smells" / f"{lang}-smells.yaml"
-        body = path.read_text(encoding="utf-8")
-        if body.count(original) != 1:
-            raise ValueError(f"Update the mutation for {rule}")
-        probe = root / f"control.{ext}"
-        write(probe, control)
-
-        def hits():
-            return [d["line"] for d in findings(root, probe.name) if d["rule_id"] == rule]
-
-        before = hits()
-        write(path, body.replace(original, mutant))
-        try:
-            after = hits()
-            result = invoke(root, "test-rules", "rules")
-            if before or after != [1]:
-                raise ValueError((rule, before, after))
-            if result.returncode != 1 or f"rule `{rule}` fired" not in result.stderr:
-                raise RuntimeError((rule, "mutation survived", result.stdout, result.stderr))
-            print(rule, "caught", before, after)
-        finally:
-            write(path, body)
-
-
 def loader(root):
     write(
         root / "rules/sample.yaml",
@@ -525,8 +462,13 @@ def release_comparison(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--release-comparison", action="store_true")
-    release = parser.parse_args().release_comparison
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--release-comparison", action="store_true")
+    mode.add_argument(
+        "--challenge", metavar="RULE_ID", help="run only this rule's seeded challenges"
+    )
+    args = parser.parse_args()
+    release = args.release_comparison
     CLI = TARGET / ("release" if release else "debug") / EXE
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         project = Path(tmp)
@@ -541,13 +483,15 @@ if __name__ == "__main__":
             '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
             '[linters.yaml]\nuse_builtins=false\nrule_dirs=["rules"]\n',
         )
-        if release:
+        if args.challenge is not None:
+            challenge_rules(project, invoke, args.challenge)
+        elif release:
             release_comparison(project)
         else:
             boundary_checks(project / "boundaries")
             expression_layout(project)
             layout(project)
-            mutations(project)
+            challenge_rules(project, invoke)
             reduction(project)
             comment_reduction(project / "comments")
             loader(project)
