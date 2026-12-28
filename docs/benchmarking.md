@@ -203,7 +203,8 @@ mise run corpus-problems
 A quiet script is not the same as one the scanner could not read. The source-only
 [problem targets](../corpus/problems.toml) set `require_source = true` in
 `[targets.expect]`. Oversized, binary or invalid UTF-8 inputs at expected
-source paths then fail the run before it writes a snapshot, even when another
+source paths and symlinked required graph inputs then fail the run before it
+writes a snapshot, even when another
 file supplies the expected finding count. Metadata-only assets do not need text.
 
 Other targets report incomplete coverage without failing by default. Snapshots
