@@ -44,6 +44,40 @@ fn required_pack_is_checked_before_cache_and_staged_checks_use_index_policy() {
 }
 
 #[test]
+fn unnamed_yaml_cannot_bypass_selectors_or_replace_a_baseline() {
+    let sibling = rule("save", "save()", "pass");
+    let gated = "language: Python
+severity: warning
+message: debug
+rule: {pattern: 'debug()'}
+files: ['Editor/*.py']
+lintpile:
+  requires: {unreal: '>=5.4'}
+";
+    let named = format!("{sibling}---\nid: team/debug\n{gated}");
+    let dir = super::project_with(&[
+        ("game.py", "debug()\n"),
+        ("approved.json", "original"),
+        ("rules/checks.yaml", &named),
+    ]);
+    let root = dir.path();
+    run(root, &["check", "game.py"], 0);
+
+    fs::write(
+        root.join("rules/checks.yaml"),
+        format!("{sibling}---\n{gated}"),
+    )
+    .unwrap();
+    rejected(root, &["rules"], "nonblank");
+    rejected(
+        root,
+        &["check", "--write-baseline", "approved.json", "game.py"],
+        "nonblank",
+    );
+    assert_eq!(fs::read(root.join("approved.json")).unwrap(), b"original");
+}
+
+#[test]
 fn override_policy_explains_the_winner_and_rechecks_changed_layers() {
     let dir = project();
     let root = dir.path();
