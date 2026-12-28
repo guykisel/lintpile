@@ -37,12 +37,15 @@ pub struct SourceCoverage {
     pub binary: usize,
     #[serde(default)]
     pub invalid_utf8: usize,
+    /// Required graph sources deliberately not followed.
+    #[serde(default)]
+    pub symlink: usize,
     pub max_text_read_bytes: u64,
 }
 
 impl SourceCoverage {
     pub fn incomplete(self) -> bool {
-        self.over_limit != 0 || self.binary != 0 || self.invalid_utf8 != 0
+        self.over_limit != 0 || self.binary != 0 || self.invalid_utf8 != 0 || self.symlink != 0
     }
 }
 
