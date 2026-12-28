@@ -1,4 +1,5 @@
 //! A missing prerequisite is not a repair, even with a warm cache or other findings.
+use super::registration::{catalog, registration};
 use super::{fs, project, run, run_json, Path, Value};
 
 #[track_caller]
@@ -7,11 +8,28 @@ fn scan(root: &Path, extra: &[&str], code: i32) -> Value {
     run_json(root, &[&args[..], extra].concat(), code)
 }
 
+// A gap can leave independent diagnostics on the same input. Specify them
+// at the fixture, not by inferring them from a coverage counter.
+struct Gap<'a> {
+    bytes: &'a [u8],
+    counter: &'a str,
+    remaining: &'a [&'a str],
+}
+
+fn registered_ids<'a>(catalog: &'a [Value], report: &Value) -> Vec<&'a str> {
+    report["diagnostics"]
+        .as_array()
+        .expect("diagnostic array")
+        .iter()
+        .map(|hit| registration(catalog, hit)["id"].as_str().expect("rule ID"))
+        .collect()
+}
+
 fn verify_recovery(
     root: &Path,
     path: &str,
     violation: &[u8],
-    gaps: &[(&[u8], &str)],
+    gaps: &[Gap<'_>],
     repair: impl FnOnce(&Path),
     rules: &[&str],
 ) {
@@ -21,13 +39,8 @@ fn verify_recovery(
     fs::create_dir_all(input.parent().expect("project path")).expect("create fixture directory");
     fs::write(&input, violation).expect("write original");
     let original = scan(root, &save, 0);
-    let ids: Vec<_> = original["diagnostics"]
-        .as_array()
-        .expect("diagnostic array")
-        .iter()
-        .map(|d| d["rule_id"].as_str().expect("rule ID"))
-        .collect();
-    assert_eq!(ids, rules);
+    let entries = catalog(root);
+    assert_eq!(registered_ids(&entries, &original), rules);
     let saved = fs::read(&baseline).expect("read original baseline");
     let snapshot: Value = serde_json::from_slice(&saved).expect("parse baseline");
     assert_eq!(
@@ -38,25 +51,27 @@ fn verify_recovery(
         rules.len()
     );
 
-    for &(bytes, reason) in gaps {
-        fs::write(&input, bytes).expect("write unavailable case");
+    for gap in gaps {
+        fs::write(&input, gap.bytes).expect("write unavailable case");
+        let uncached = scan(root, &["--no-cache"], 1);
         let cold = scan(root, &[], 1);
         let warm = scan(root, &[], 1);
         assert_eq!(
             warm["metrics"]["cache_hits"],
             warm["metrics"]["files_scanned"]
         );
-        assert_eq!(cold["metrics"]["source_coverage"][reason], 1, "{cold}");
+        assert_eq!(cold["metrics"]["source_coverage"][gap.counter], 1, "{cold}");
+        assert_eq!(registered_ids(&entries, &uncached), gap.remaining);
+        assert_eq!(uncached["diagnostics"], cold["diagnostics"]);
+        assert_eq!(
+            uncached["metrics"]["source_coverage"],
+            cold["metrics"]["source_coverage"]
+        );
         assert_eq!(
             warm["metrics"]["source_coverage"],
             cold["metrics"]["source_coverage"]
         );
         assert_eq!(warm["diagnostics"], cold["diagnostics"]);
-        if reason == "invalid_utf8" {
-            assert_eq!(warm["diagnostics"][0]["rule_id"], "files/utf8-encoding");
-        } else {
-            assert_eq!(warm["diagnostics"], serde_json::json!([]));
-        }
         run(
             root,
             &["check", "--shadow", "--write-baseline", "saved.json"],
@@ -86,16 +101,20 @@ fn localization_needs_bytes_not_utf8_even_to_decide_the_default_exemption() {
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>()
     };
-    for (path, policy, text) in [
+    let manifest = "Plugins/P/Content/Localization/Game/Game.manifest";
+    for (path, policy, text, remaining) in [
         (
             "Content/Localization/Game/fr/Game.archive",
             "[rules]\n'files/no-bom'='error'\n'files/utf8-encoding'='error'\n",
             json.to_owned(),
+            &[][..],
         ),
+        (manifest, "", json.replace("Format", "format"), &[][..]),
         (
-            "Plugins/P/Content/Localization/Game/Game.manifest",
-            "",
+            manifest,
+            "[linters.files]\nmax_file_size_bytes=98\n",
             json.replace("Format", "format"),
+            &["files/max-file-size"][..],
         ),
     ] {
         let dir = project();
@@ -106,7 +125,11 @@ fn localization_needs_bytes_not_utf8_even_to_decide_the_default_exemption() {
             root,
             path,
             &encode(&text),
-            &[(&encode(&format!("{text} ")), "over_limit")],
+            &[Gap {
+                bytes: &encode(&format!("{text} ")),
+                counter: "over_limit",
+                remaining,
+            }],
             |file| fs::write(file, format!("{text}\n")).unwrap(),
             &["files/no-bom", "files/utf8-encoding"],
         );
@@ -114,15 +137,6 @@ fn localization_needs_bytes_not_utf8_even_to_decide_the_default_exemption() {
         fs::write(root.join("lintpile.toml"), &config).unwrap();
         fs::write(root.join(path), encode(json)).unwrap();
         assert_eq!(scan(root, &[], 0)["diagnostics"], serde_json::json!([]));
-        fs::write(root.join(path), encode(&format!("{json} "))).unwrap();
-        fs::write(
-            root.join("lintpile.toml"),
-            format!("{config}[linters.files]\nmax_file_size_bytes=98\n"),
-        )
-        .unwrap();
-        let partial = scan(root, &[], 1);
-        assert_eq!(partial["metrics"]["source_coverage"]["over_limit"], 1);
-        assert_eq!(partial["diagnostics"][0]["rule_id"], "files/max-file-size");
     }
 }
 
@@ -142,9 +156,21 @@ fn module_coverage_does_not_depend_on_a_neighboring_pack() {
             "cook.mjs",
             conflict,
             &[
-                (&[conflict.as_slice(), b"\n"].concat(), "over_limit"),
-                (&binary, "binary"),
-                (&invalid, "invalid_utf8"),
+                Gap {
+                    bytes: &[conflict.as_slice(), b"\n"].concat(),
+                    counter: "over_limit",
+                    remaining: &[],
+                },
+                Gap {
+                    bytes: &binary,
+                    counter: "binary",
+                    remaining: &[],
+                },
+                Gap {
+                    bytes: &invalid,
+                    counter: "invalid_utf8",
+                    remaining: &["files/utf8-encoding"],
+                },
             ],
             |file| fs::write(file, b"const hp = 1;\n").unwrap(),
             &["files/no-merge-conflicts"],
@@ -231,11 +257,16 @@ fn an_unparsed_tool_is_not_a_reduction_in_game_coupling() {
         "Cargo.toml",
         tool,
         &[
-            (
-                b"[package]\nname='cook'\n[package.metadata]\nasset={kind='mesh',}\n",
-                "partial_inventories",
-            ),
-            (b"[package\n", "partial_inventories"),
+            Gap {
+                bytes: b"[package]\nname='cook'\n[package.metadata]\nasset={kind='mesh',}\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+            Gap {
+                bytes: b"[package\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
         ],
         |_| {
             fs::write(
