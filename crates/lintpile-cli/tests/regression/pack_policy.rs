@@ -237,9 +237,8 @@ fn assert_rule_routes(root: &Path, sample: &str, cases: &[RouteCase<'_>]) {
         fs::write(file, sample).unwrap();
         args.push(path);
     }
-    let out = run(root, &args, 1);
-    let report: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(report["summary"]["files_scanned"], cases.len(), "{out}");
+    let report = run_json(root, &args, 1);
+    assert_eq!(report["summary"]["files_scanned"], cases.len(), "{report}");
     let mut expected = Vec::new();
     for &(path, hits) in cases {
         for &(rule, line) in hits {
@@ -314,8 +313,8 @@ fn unreal_namespace_policy_distinguishes_headers_from_implementation_files() {
             ("Source/Game/Api.h", &header),
             ("Source/Game/Api.hh", &header),
             ("Source/Game/Api.hpp", &header),
-            // Add .hxx when language detection supports it (#1009).
             ("Source/Game/Api.cpp", &[]),
+            // Add .hxx when language detection supports it (#1009).
         ],
     );
 }
