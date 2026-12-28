@@ -110,20 +110,25 @@ fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> 
 
     // Hooks can redirect both fixture setup and the in-process provider to the
     // caller's index. Isolate the whole test without mutating shared process state.
-    let keys: Vec<_> = std::env::vars_os()
-        .map(|(key, _)| key)
-        .filter(|key| {
-            key.to_string_lossy()
+    const CHILD: &str = "LINTPILE_STOCK_GIT_FIXTURE";
+    let temp = tempfile::tempdir()?;
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = Command::new(std::env::current_exe()?);
+        for (key, _) in std::env::vars_os() {
+            if key
+                .to_string_lossy()
                 .to_ascii_uppercase()
                 .starts_with("GIT_")
-        })
-        .collect();
-    if !keys.is_empty() {
-        let mut child = Command::new(std::env::current_exe()?);
-        for key in keys {
-            child.env_remove(key);
+            {
+                child.env_remove(key);
+            }
         }
         let result = child
+            .env(CHILD, "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", temp.path().join("no-global"))
+            .env("GIT_TEMPLATE_DIR", temp.path())
+            .env("GIT_CEILING_DIRECTORIES", temp.path().parent().unwrap())
             .args([
                 "--exact",
                 "staged_and_explicit_checks_use_different_saved_inputs",
@@ -136,7 +141,20 @@ fn staged_and_explicit_checks_use_different_saved_inputs() -> Result<(), Error> 
         );
         return Ok(());
     }
-    let temp = tempfile::tempdir()?;
+    // A stray marker in the parent environment must not bypass isolation.
+    for (key, _) in std::env::vars_os() {
+        let key = key.to_string_lossy().to_ascii_uppercase();
+        assert!(
+            !key.starts_with("GIT_")
+                || matches!(
+                    key.as_str(),
+                    "GIT_CONFIG_NOSYSTEM"
+                        | "GIT_CONFIG_GLOBAL"
+                        | "GIT_TEMPLATE_DIR"
+                        | "GIT_CEILING_DIRECTORIES"
+                )
+        );
+    }
     let root = temp.path().to_str().unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git")
