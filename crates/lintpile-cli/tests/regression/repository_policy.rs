@@ -1,0 +1,262 @@
+//! Exercise the checkout's policy, not a second configuration assembled in tests.
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use super::common::{assert_rule_routes, RouteCase};
+use super::registration::{catalog, registration};
+use super::{fs, project_with, run_json, Path, TempDir, Value};
+
+fn repository(files: &[(&str, &str)]) -> TempDir {
+    let dir = project_with(files);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = vec![repo.join("lintpile.toml")];
+    lintpile_core::collect_files_recursive(
+        &repo.join("crates/lintpile-cli/rules"),
+        &lintpile_core::rule_sources::is_yaml,
+        &mut sources,
+    )
+    .expect("enumerate project rules");
+    for source in sources {
+        let dest = dir
+            .path()
+            .join(source.strip_prefix(&repo).expect("repository policy path"));
+        fs::create_dir_all(dest.parent().expect("policy directory")).expect("create directory");
+        fs::copy(source, dest).expect("copy repository policy");
+    }
+    dir
+}
+
+#[test]
+fn project_rules_reach_their_intended_paths() {
+    let dir = repository(&[]);
+    let root = dir.path();
+    // A fixture basename would match the test-only globs even if a production
+    // selector disappeared. Exercise both direct and nested source files.
+    let sample = r#"fn scan(text: &str, expr: Node) {
+    // std::fs::read("comment")
+    let _ = std::fs::read("sample");
+    for line in text.lines() { inspect(line); }
+    let _ = expr.text().split_once("==");
+}
+"#;
+    let host = ("arch/forbidden-import", 3);
+    let syntax = [
+        host,
+        ("project/expression-text-split", 5),
+        ("project/physical-line-syntax", 4),
+    ];
+    let paths: &[RouteCase<'_>] = &[
+        ("crates/lintpile-arch/src/lib.rs", &syntax),
+        ("crates/lintpile-smells/src/nested/scan.rs", &syntax),
+        ("crates/lintpile-unreal/src/nested/scan.rs", &syntax),
+        ("crates/lintpile-files/src/nested/scan.rs", &[host]),
+        ("crates/unreal-ini/src/lib.rs", &[host]),
+        ("crates/lintpile-engine/src/lib.rs", &[]),
+    ];
+
+    let threshold = "fn check(version: i32) {
+    if version >= 1016 {}
+    if version >= UE5_PACKAGE_SAVED_HASH {}
+}
+";
+    let version = [("project/rust-version-threshold", 2)];
+    let version_paths: &[RouteCase<'_>] = &[
+        ("crates/lintpile-cli/tests/version.rs", &version),
+        ("crates/lintpile-unreal/src/version.rs", &version),
+    ];
+
+    // A hint should reach test code without blocking the check.
+    let fixture = r#"fn setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    Command::new("git").current_dir(cwd).arg("init").status().unwrap();
+}
+"#;
+    let git = [("project/git-fixture-env", 4)];
+    let fixture_paths: &[RouteCase<'_>] = &[
+        ("crates/lintpile-cli/tests/setup.rs", &git),
+        ("crates/lintpile-cli/tests/nested/setup.rs", &git),
+        ("crates/lintpile-cli/src/setup.rs", &[]),
+    ];
+
+    let mut covered = BTreeSet::new();
+    for (source, cases, exit) in [
+        (sample, paths, 1),
+        (threshold, version_paths, 1),
+        (fixture, fixture_paths, 0),
+    ] {
+        assert_rule_routes(root, source, exit, cases);
+        for (_, hits) in cases {
+            covered.extend(hits.iter().map(|&(id, _)| id));
+        }
+    }
+    for rule in catalog(root) {
+        let id = rule["id"].as_str().expect("registered ID");
+        if id.starts_with("project/") {
+            assert!(covered.contains(id), "add a positive path for {id}");
+        }
+    }
+}
+
+fn architecture_hits(files: &[(&str, &str)]) -> Vec<Value> {
+    let dir = repository(files);
+    let root = dir.path();
+    let rules = catalog(root);
+    let mut args = vec![
+        "check",
+        "--no-cache",
+        "--require-source",
+        "--format",
+        "json",
+    ];
+    args.extend(files.iter().map(|&(path, _)| path));
+    let mut report = run_json(root, &args, 1);
+    assert_eq!(report["metrics"]["files_scanned"], files.len());
+    let mut hits = std::mem::take(
+        report["diagnostics"]
+            .as_array_mut()
+            .expect("diagnostics array"),
+    );
+    // A dense fixture also trips unrelated heuristics such as high coupling.
+    hits.retain(|hit| {
+        matches!(
+            hit["rule_id"].as_str(),
+            Some(
+                "arch/forbidden-import"
+                    | "arch/forbidden-dependency"
+                    | "arch/no-circular-dependencies"
+            )
+        )
+    });
+    for hit in &hits {
+        assert_eq!(hit["linter"], "arch");
+        assert_eq!(registration(&rules, hit)["fixable"], false);
+    }
+    hits
+}
+
+fn path(hit: &Value) -> String {
+    hit["location"]["path"]
+        .as_str()
+        .expect("diagnostic path")
+        .replace('\\', "/")
+}
+
+#[test]
+fn rule_pack_inputs_come_from_the_context() {
+    let read = "fn load() { let _ = std::fs::read(\"sample\"); }\n";
+    let hits = architecture_hits(&[
+        ("crates/lintpile-smells/src/lib.rs", read),
+        ("crates/lintpile-smells/src/nested/check.rs", read),
+        ("crates/lintpile-smells/src/rule_sources.rs", read),
+        ("crates/lintpile-smells/src/nested/quiet.rs", "// std::fs::read is not a snapshot read\nfn load(ctx: &WorkspaceContext) { let _ = ctx.fs.read_bytes(path); }\n"),
+        ("crates/lintpile-files/src/lib.rs", "fn load() { let _ = std::env::var(\"MODE\"); }\n"),
+        ("crates/lintpile-unreal/src/lib.rs", "use std::process::Command;\n"),
+        ("crates/lintpile-arch/src/lib.rs", "use std::env::var_os;\n"),
+        ("crates/lintpile-cli/src/lib.rs", "use std::process::Command;\n"),
+        ("crates/lintpile-smells/src/main.rs", "// std::env::var\nuse std::process::ExitCode;\nuse std::env::consts::OS;\n"),
+        ("crates/lintpile-smells/src/all.rs", "use std::env::vars;\n"),
+        ("crates/lintpile-smells/src/native.rs", "use std::env::vars_os;\n"),
+    ]);
+    for hit in &hits {
+        assert_eq!(hit["rule_id"], "arch/forbidden-import");
+    }
+    assert_eq!(
+        hits.iter().map(path).collect::<Vec<_>>(),
+        [
+            "crates/lintpile-arch/src/lib.rs",
+            "crates/lintpile-files/src/lib.rs",
+            "crates/lintpile-smells/src/all.rs",
+            "crates/lintpile-smells/src/lib.rs",
+            "crates/lintpile-smells/src/native.rs",
+            "crates/lintpile-smells/src/nested/check.rs",
+            "crates/lintpile-smells/src/rule_sources.rs",
+            "crates/lintpile-unreal/src/lib.rs"
+        ]
+    );
+}
+
+#[test]
+fn direct_dependencies_respect_layers() {
+    const PACKS: [&str; 4] = [
+        "lintpile-files",
+        "lintpile-arch",
+        "lintpile-smells",
+        "lintpile-unreal",
+    ];
+    const PRESENTATION: [&str; 4] = ["lintpile-cli", "lintpile-app", "lintpile-output", "clap"];
+    let mut crates = vec![
+        "lintpile-core",
+        "lintpile-runner",
+        "lintpile",
+        "lintpile-engine",
+        "lintpile-vcs",
+        "lintpile-telemetry",
+    ];
+    crates.extend(PACKS);
+    crates.extend(PRESENTATION);
+
+    // One synthetic manifest per name, every direction except self. In particular
+    // the stock library selects packs, while the runner must not do so.
+    let manifest = |name| format!("crates/{name}/Cargo.toml");
+    let mut expected = BTreeSet::new();
+    let mut files = Vec::new();
+    for &from in &crates {
+        let mut source = format!("[package]\nname='{from}'\nversion='0.1.0'\n[dependencies]\n");
+        for &to in &crates {
+            if from == to {
+                continue;
+            }
+            writeln!(source, "{to}='1'").unwrap();
+            let forbidden = match from {
+                "lintpile-core" => to != "clap",
+                "lintpile" => PRESENTATION.contains(&to),
+                "lintpile-runner" => {
+                    PRESENTATION.contains(&to) || PACKS.contains(&to) || to == "lintpile"
+                }
+                _ if PACKS.contains(&from) => {
+                    PACKS.contains(&to)
+                        || matches!(
+                            to,
+                            "lintpile"
+                                | "lintpile-runner"
+                                | "lintpile-engine"
+                                | "lintpile-vcs"
+                                | "lintpile-cli"
+                        )
+                }
+                _ => false,
+            };
+            if forbidden {
+                expected.insert((manifest(from), manifest(to)));
+            }
+        }
+        files.push((manifest(from), source));
+    }
+    let inputs: Vec<_> = files
+        .iter()
+        .map(|(p, s)| (p.as_str(), s.as_str()))
+        .collect();
+    let mut cycles = Vec::new();
+    for hit in architecture_hits(&inputs) {
+        let related = hit["related"].as_array().expect("related manifests");
+        if hit["rule_id"] == "arch/no-circular-dependencies" {
+            let mut group = vec![path(&hit)];
+            group.extend(related.iter().map(path));
+            group.sort_unstable();
+            cycles.push(group);
+            continue;
+        }
+        assert_eq!(hit["rule_id"], "arch/forbidden-dependency");
+        assert_eq!(related.len(), 1, "{hit}");
+        let edge = (path(&hit), path(&related[0]));
+        assert!(
+            expected.remove(&edge),
+            "unexpected or duplicate ban: {edge:?}"
+        );
+    }
+    assert!(expected.is_empty(), "missing bans: {expected:?}");
+    let mut members: Vec<_> = crates.into_iter().map(manifest).collect();
+    members.sort_unstable();
+    assert_eq!(cycles, [members], "expected a single cycle group");
+}
