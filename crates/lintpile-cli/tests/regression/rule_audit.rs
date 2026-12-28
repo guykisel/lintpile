@@ -1,4 +1,4 @@
-use super::{command, fs, project, rule, run, Value};
+use super::{command, fs, project, rule, run, run_json, Value};
 
 fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
     // Close before spawn so even a one-line report hits the broken pipe.
@@ -342,8 +342,7 @@ fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
         ),
     ] {
         fs::write(&source, format!("# ruleid: test/demo\n{example}\n")).unwrap();
-        let audit: Value =
-            serde_json::from_str(&run(root, &["lint-rules", "--format", "json"], 0)).unwrap();
+        let audit = run_json(root, &["lint-rules", "--format", "json"], 0);
         let warnings: Vec<_> = audit["findings"]
             .as_array()
             .unwrap()
@@ -390,7 +389,7 @@ fn exclusion_probes_distinguish_assertions_from_changed_matches() {
     let args = ["lint-rules", "--exclusions", "--format", "json"];
     let check = |input: &str, code: &str, detail: &str, line: Value| {
         fs::write(&fixture, input).unwrap();
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         let findings: Vec<_> = report["findings"]
             .as_array()
             .unwrap()
@@ -573,12 +572,7 @@ rule:
         "# ruleid: test/demo\ntrace(1)\n",
     )
     .unwrap();
-    let report: Value = serde_json::from_str(&run(
-        root,
-        &["lint-rules", "--exclusions", "--format", "json"],
-        0,
-    ))
-    .unwrap();
+    let report = run_json(root, &["lint-rules", "--exclusions", "--format", "json"], 0);
     assert!(
         report["findings"]
             .as_array()

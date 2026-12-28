@@ -14,9 +14,10 @@ fn scan(root: &Path, workers: &str, second: &str, cached: bool) -> Value {
     serde_json::from_slice(&output.stdout).expect("JSON report")
 }
 
+#[track_caller]
 fn check_game(root: &Path, extra: &[&str], code: i32) -> Value {
     let args = [&["check", "--format", "json", "game.py"][..], extra].concat();
-    serde_json::from_str(&super::run(root, &args, code)).expect("JSON report")
+    super::run_json(root, &args, code)
 }
 
 #[test]

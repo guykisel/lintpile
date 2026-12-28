@@ -693,6 +693,7 @@ dependencies = [
  "lintpile-runner",
  "lintpile-telemetry",
  "lintpile-vcs",
+ "same-file",
  "serde",
  "serde_json",
  "strsim",

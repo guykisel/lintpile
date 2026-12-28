@@ -102,3 +102,63 @@ fn unreal_localization_encoding_is_format_specific() {
     );
     assert_eq!(check(archive, &bytes, &config), [RULE_UTF8_ENCODING]);
 }
+
+#[test]
+fn encoding_switches_select_their_own_callback_and_share_the_byte_requirement() {
+    let ctx = ctx_from("Content/Localization/Game/Game.archive", b"\xff\xfe{\0}\0");
+    let mut config = LintpileConfig::default();
+    config.linters.files.max_file_size_bytes = Some(5);
+    for (bom, utf8, expected) in [
+        (true, false, "files/no-bom"),
+        (false, true, "files/utf8-encoding"),
+    ] {
+        config.linters.files.forbid_bom = bom;
+        config.linters.files.check_utf8 = utf8;
+        assert_eq!(
+            FilesLinter.file_input(&ctx.rel_path, &config),
+            FileInput::Bytes
+        );
+        let hits = FilesLinter.check_file(&ctx, &config);
+        assert_eq!(
+            hits.iter()
+                .map(|hit| hit.rule_id.as_str())
+                .collect::<Vec<_>>(),
+            ["files/max-file-size", expected]
+        );
+        assert_eq!(hits[0].severity, Severity::Warning);
+        assert_eq!(hits[1].severity, Severity::Error);
+        assert!(hits.iter().all(|hit| hit.fix.is_none()));
+        config
+            .rules
+            .insert(expected.into(), lintpile_core::RuleSeverityOverride::Off);
+        assert_eq!(
+            FilesLinter.file_input(&ctx.rel_path, &config),
+            FileInput::Metadata
+        );
+        config.rules.clear();
+    }
+}
+
+#[test]
+fn size_limit_uses_metadata_when_bytes_are_unavailable() {
+    let mut ctx = ctx_from("Map.uasset", b"");
+    ctx.metadata.size = 10;
+    ctx.is_binary = true;
+    let mut config = LintpileConfig::default();
+    for limit in [None, Some(10), Some(11)] {
+        config.linters.files.max_file_size_bytes = limit;
+        assert_eq!(FilesLinter.check_file(&ctx, &config), Vec::new());
+    }
+    config.linters.files.max_file_size_bytes = Some(9);
+    assert_eq!(
+        FilesLinter.file_input(&ctx.rel_path, &config),
+        FileInput::Metadata
+    );
+    let hits = FilesLinter.check_file(&ctx, &config);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].rule_id, "files/max-file-size");
+    assert_eq!(
+        hits[0].message,
+        "file size (10 bytes) exceeds configured limit (9 bytes)"
+    );
+}

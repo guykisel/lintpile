@@ -84,6 +84,8 @@ pub struct Prepared {
     pub vcs: Box<dyn lintpile_vcs::VcsProvider>,
     pub engine: Engine,
     pub options: RunOptions,
+    /// Working path of the active baseline, even when read from staged policy.
+    pub baseline_path: Option<Utf8PathBuf>,
     // Keep staged rules and baseline alive through rendering.
     _policy: Option<lintpile_vcs::Snapshot>,
 }
@@ -194,6 +196,7 @@ pub fn prepare(
         bail!("cannot use --write-baseline with an active baseline. Remove --baseline and unset workspace.baseline so the snapshot includes existing findings");
     }
     let baseline = baseline_path
+        .as_ref()
         .map(|p| Baseline::load(&baseline_root.join(p)))
         .transpose()?;
     let options = RunOptions {
@@ -208,7 +211,9 @@ pub fn prepare(
         record_provenance: options.record_provenance,
         ..RunOptions::default()
     };
+    let baseline_path = baseline_path.map(|path| root.join(path));
     Ok(Prepared {
+        baseline_path,
         cfg,
         root,
         vcs,

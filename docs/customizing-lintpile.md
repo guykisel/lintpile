@@ -102,6 +102,8 @@ external_keys = ["imported_save"]
 
 Run `lintpile check --shadow --format json`. Expect one `state-keys/possible-typo` warning on the read with a related location at the write. Correct the spelling or add an exact writer and rerun: the warning should disappear. Use `external_keys` only for real outside providers, such as save migrations. Add another table (for example `linters.state_keys.badges`) for an independent namespace. No project code runs. Both the standard CLI and `lintpile-smells` support this with the YAML pack enabled.
 
+The stock Rust library, umbrella CLI and `lintpile-smells` reject configured `linters.state_keys` or `linters.identifiers` inventories if the YAML pack is disabled or absent from the build. Enable the pack to check those inventories. Empty tables do not require it.
+
 For methods, name the entire receiver path in the same table. For example, to check calls to `save.flags.get("harbour_repaired")` against `save.flags.set("harbor_repaired", true)`, replace the two lists:
 
 ```toml

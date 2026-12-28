@@ -23,8 +23,7 @@ fn readme_boundary_example() {
     let assembly = block("`Game.Runtime.asmdef`\n\n```json\n");
     let check = |text: &str, exit| {
         fs::write(root.join("Game.Runtime.asmdef"), text).unwrap();
-        let report: Value =
-            serde_json::from_str(&run(root, &["check", "--format", "agent"], exit)).unwrap();
+        let report = run_json(root, &["check", "--format", "agent"], exit);
         report["findings"].clone()
     };
     let findings = check(assembly, 1);

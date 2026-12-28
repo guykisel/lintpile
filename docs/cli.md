@@ -72,6 +72,8 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. For example, `--fail-on error` changes only the severity threshold: the default policy still excludes the `smell` category, so `smells/python-breakpoint` alone exits 0. The human report counts advisory errors by reason (shadow mode first, then excluded category, then confidence below the threshold). Other findings can still block outside shadow mode.
 
+Keep the report (`--output`) separate from the active baseline (`--baseline` or `workspace.baseline`) and from `--write-baseline`. Lintpile refuses a detected collision before writing either file. Baseline inputs resolve from the project root; report and new baseline paths resolve from the invocation directory. Staged checks protect the working path of the proposed baseline. Use ordinary filenames: when both names are new in one Windows directory, stream syntax and possible DOS aliases (a tilde followed by a digit) are refused conservatively. This preflight does not guard against concurrent path changes or protect arbitrary project files.
+
 See the [workspace configuration](../lintpile.toml) and [generated schema](../schemas/lintpile.config.schema.json). Unknown configuration fields fail loading. Version 3 baselines track duplicate occurrences and scan provenance. Versions 1 and 2 still work for enforcement and read-only comparisons. [Reducing allowances](ratcheting.md) requires comparable full scans.
 
 ## Previewing and applying fixes

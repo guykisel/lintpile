@@ -1,4 +1,7 @@
-use super::{fs, init_git, project, run, Path, Value};
+use super::{
+    commit_fixture, fs, init_git, project, project_with, run, shadow_diagnostics, Path, TempDir,
+    Value,
+};
 
 const CFG: &str = r#"[linters.identifiers.actions]
 catalog = { path = "actions.json", records = "actions", field = "name" }
@@ -9,39 +12,31 @@ external_ids = ["mod_jump"]
 const ACTIONS: &str = r#"{"actions":[{"name":"jump_heavy"},{"name":"dash"}]}"#;
 const SCRIPT: &str = "# menué\ninput.press('jump_haevy')\ninput.press('dash')\ninput.press('mod_jump')\ninput.press(runtime)\nother.press('unknown')\ndef preview(input):\n    input.press('unknown')\n";
 
-fn setup(root: &Path) {
-    for (file, text) in [
+fn catalog_project() -> TempDir {
+    project_with(&[
         ("lintpile.toml", CFG),
         ("actions.json", ACTIONS),
         ("bindings.toml", "action = 'jump_haevy'\n"),
         ("player.py", SCRIPT),
-    ] {
-        fs::write(root.join(file), text).expect("write fixture");
-    }
+    ])
 }
 
+#[track_caller]
 fn hits(root: &Path, args: &[&str]) -> Vec<Value> {
-    let mut cmd = vec!["check", "--shadow", "--format", "json"];
-    cmd.extend_from_slice(args);
-    let report: Value = serde_json::from_str(&run(root, &cmd, 0)).expect("report");
-    report["diagnostics"]
-        .as_array()
-        .expect("diagnostics")
-        .iter()
+    shadow_diagnostics(root, args)
+        .into_iter()
         .filter(|d| {
             d["rule_id"]
                 .as_str()
                 .is_some_and(|x| x.starts_with("identifiers/"))
         })
-        .cloned()
         .collect()
 }
 
 #[test]
 fn identifiers_resolve_data_and_script_references_and_preserve_source_spans() {
-    let dir = project();
+    let dir = catalog_project();
     let root = dir.path();
-    setup(root);
     let full = hits(root, &["--no-cache"]);
     assert_eq!(full.len(), 2, "{full:?}");
     for (d, file) in full.iter().zip(["bindings.toml", "player.py"]) {
@@ -70,9 +65,8 @@ fn identifiers_resolve_data_and_script_references_and_preserve_source_spans() {
 
 #[test]
 fn identifiers_keep_unknowns_without_guessing_through_ties_or_partial_catalogs() {
-    let dir = project();
+    let dir = catalog_project();
     let root = dir.path();
-    setup(root);
     let catalog = root.join("actions.json");
     for data in [
         r#"{"actions":[{"name":"jump_heavy"},{"name":"jump_haevyy"}]}"#,
@@ -114,25 +108,14 @@ fn identifiers_keep_unknowns_without_guessing_through_ties_or_partial_catalogs()
 
 #[test]
 fn identifiers_provider_only_stage_rechecks_unchanged_consumers_against_the_index() {
-    let dir = project();
+    let dir = catalog_project();
     let root = dir.path();
-    setup(root);
     let git = init_git(root);
     let catalog = root.join("actions.json");
     let valid = ACTIONS.replace("heavy", "haevy");
     fs::write(&catalog, &valid).unwrap();
     git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    commit_fixture(&git, "base");
     fs::write(&catalog, ACTIONS.replace("jump_heavy", "sprint")).unwrap();
     git(&["add", "actions.json"]);
     fs::write(&catalog, &valid).unwrap();
@@ -151,9 +134,8 @@ fn identifiers_provider_only_stage_rechecks_unchanged_consumers_against_the_inde
 
 #[test]
 fn identifiers_separate_namespaces_and_decode_data_but_not_script_expressions() {
-    let dir = project();
+    let dir = catalog_project();
     let root = dir.path();
-    setup(root);
     fs::write(
         root.join("lintpile.toml"),
         format!(
@@ -220,24 +202,13 @@ fn identifiers_reject_unsafe_paths_and_undeclared_consumer_shapes() {
 
 #[test]
 fn identifiers_staged_consumer_uses_index_catalog_not_working_copy() {
-    let dir = project();
+    let dir = catalog_project();
     let root = dir.path();
-    setup(root);
     let git = init_git(root);
     let binding = root.join("bindings.toml");
     fs::write(&binding, "action='dash'\n").unwrap();
     git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    commit_fixture(&git, "base");
     fs::write(&binding, "action='jump_haevy'\n").unwrap();
     git(&["add", "bindings.toml"]);
     fs::write(root.join("actions.json"), ACTIONS.replace("heavy", "haevy")).unwrap();
@@ -250,9 +221,8 @@ fn identifiers_staged_consumer_uses_index_catalog_not_working_copy() {
 
 #[test]
 fn identifiers_report_bad_selectors_and_keep_other_consumers() {
-    let dir = project();
+    let dir = catalog_project();
     let root = dir.path();
-    setup(root);
     fs::write(root.join("bindings.toml"), "field='dash'\n").unwrap();
     let ds = hits(root, &[]);
     assert_eq!(ds.len(), 2);
