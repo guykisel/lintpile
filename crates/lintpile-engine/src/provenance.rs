@@ -51,7 +51,7 @@ pub(super) fn capture(
     for file in outputs {
         let path = file.summary.rel_path.as_str().as_bytes();
         inventory.update(path).update(&[0]);
-        if file.suppressed_count != 0 {
+        if !file.suppressed_by_rule.is_empty() {
             // A suppression can move to a different finding without changing totals.
             filters
                 .update(path)

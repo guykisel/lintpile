@@ -373,7 +373,8 @@ impl Engine {
         };
         let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
-        let (kept, suppressed_count) = filter_diagnostics(raw_diags, config, suppressions.as_ref());
+        let (kept, suppressed_by_rule) =
+            filter_diagnostics(raw_diags, config, suppressions.as_ref());
 
         let has_applicable_fix = kept.iter().any(|d| d.fix.is_some());
         let summary = WorkspaceFileSummary {
@@ -392,14 +393,14 @@ impl Engine {
                 &summary,
                 text_state,
                 kept.clone(),
-                suppressed_count,
+                suppressed_by_rule.clone(),
             );
         }
 
         Ok(FileAnalysisOutput {
             summary,
             diagnostics: kept,
-            suppressed_count,
+            suppressed_by_rule,
             duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
             content_hash,
             has_applicable_fix,
@@ -517,13 +518,13 @@ fn lookup_cache_hit(
             &summary,
             cached.text_state,
             cached.diagnostics.clone(),
-            cached.suppressed_count,
+            cached.suppressed_by_rule.clone(),
         );
     }
     Some(FileAnalysisOutput {
         summary,
         diagnostics: cached.diagnostics.clone(),
-        suppressed_count: cached.suppressed_count,
+        suppressed_by_rule: cached.suppressed_by_rule.clone(),
         duration_ms: u64::try_from(file_start.elapsed().as_millis()).unwrap_or(u64::MAX),
         content_hash: content_hash.to_owned(),
         has_applicable_fix: cached.diagnostics.iter().any(|d| d.fix.is_some()),
@@ -551,9 +552,9 @@ fn filter_diagnostics(
     raw_diags: Vec<Diagnostic>,
     config: &LintpileConfig,
     suppressions: Option<&SuppressionIndex>,
-) -> (Vec<Diagnostic>, usize) {
+) -> (Vec<Diagnostic>, BTreeMap<String, usize>) {
     let mut kept = Vec::new();
-    let mut suppressed_count = 0usize;
+    let mut suppressed_by_rule = BTreeMap::new();
     for mut diag in raw_diags {
         let Some(effective_sev) = config.effective_severity(&diag.rule_id, diag.severity) else {
             continue;
@@ -561,12 +562,12 @@ fn filter_diagnostics(
         diag.severity = effective_sev;
         let line = diag.location.line_col.map(|lc| lc.line);
         if suppressions.is_some_and(|s| s.is_suppressed(&diag.rule_id, line)) {
-            suppressed_count += 1;
+            *suppressed_by_rule.entry(diag.rule_id).or_default() += 1;
             continue;
         }
         kept.push(diag);
     }
-    (kept, suppressed_count)
+    (kept, suppressed_by_rule)
 }
 
 type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata, String);
@@ -595,7 +596,9 @@ fn aggregate_file_outputs(
         } else {
             metrics.cache_misses += 1;
         }
-        metrics.diagnostics_suppressed += out.suppressed_count;
+        for (rule, count) in out.suppressed_by_rule {
+            metrics.record_suppressed(rule, count);
+        }
         file_timings.push(FileTiming {
             path: out.summary.rel_path.to_string(),
             duration_ms: out.duration_ms,
@@ -624,9 +627,7 @@ fn apply_baseline_and_sort(
     metrics: &mut RunMetrics,
 ) {
     if let Some(base) = baseline {
-        let before = all_diagnostics.len();
-        base.filter(all_diagnostics);
-        metrics.diagnostics_baselined = before - all_diagnostics.len();
+        base.filter_with(all_diagnostics, |d| metrics.record_baselined(&d.rule_id));
     }
     all_diagnostics.sort_by(|a, b| {
         a.location
@@ -663,7 +664,7 @@ fn finalize_metrics(
 struct FileAnalysisOutput {
     summary: WorkspaceFileSummary,
     diagnostics: Vec<Diagnostic>,
-    suppressed_count: usize,
+    suppressed_by_rule: BTreeMap<String, usize>,
     duration_ms: u64,
     content_hash: String,
     has_applicable_fix: bool,
