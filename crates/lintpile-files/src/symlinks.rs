@@ -71,3 +71,28 @@ pub(super) fn check_workspace_symlinks(ctx: &WorkspaceContext, diags: &mut Vec<D
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{tests::ctx_from, FilesLinter, RULE_NO_UNEXPECTED_EXECUTABLE};
+    use lintpile_core::{Linter, LintpileConfig};
+
+    #[test]
+    fn executable_mode_on_a_link_is_not_an_executable_file() {
+        for path in ["sprite.png", "notes.txt"] {
+            let mut ctx = ctx_from(path, b"");
+            ctx.metadata.is_executable = true;
+            for is_link in [false, true] {
+                ctx.metadata.is_symlink = is_link;
+                let diags = FilesLinter::new().check_file(&ctx, &LintpileConfig::default());
+                assert_eq!(
+                    diags
+                        .iter()
+                        .any(|d| d.rule_id == RULE_NO_UNEXPECTED_EXECUTABLE),
+                    !is_link,
+                    "{path}, symlink={is_link}"
+                );
+            }
+        }
+    }
+}

@@ -6,6 +6,14 @@ For example, if a build script names a missing input, show the reference and the
 
 Use these principles to choose work, design features and review changes. They describe the direction of the project. For current behavior see the [architecture](architecture.md). For evidence required to claim support see the [product requirements](requirements-review.md).
 
+## Build an analysis platform for rule authors
+
+**For inputs and facts Lintpile already supports, adding a check should mostly mean writing the rule and its examples.** Give each rule a clear interface. Declare its identity and defaults once, say when it applies and what evidence it needs, then describe the finding and any proposed fix. A contributor should be able to test that decision without running the CLI.
+
+For example, a file can exceed a size budget even when it's too large to read. The size rule needs metadata. An encoding rule needs bytes. Report the size violation and say which check couldn't run. Neither author should have to choose a Git snapshot, manage a cache or teach the baseline writer about a file format.
+
+Treat the rule as the unit of authorship and testing. Let a pack run many rules over one parse or use many files to answer one question. Share compatible evidence without making rules depend on each other. In review, ask **which decision did this rule add, and which decisions did its author have to repeat?** Try the [authoring path](roadmap.md#make-the-next-rule-easier-to-write) on a different pack before making it the default.
+
 ## Use Lintpile as a research platform
 
 A useful check can start with a problem someone needs to fix today. An investigation can start with curiosity about how a program works or an idea borrowed from another field. You don't need to propose a feature. A counterexample, a smaller test case or a result that rules out an approach can answer the [research question](research-workflow.md#start-with-a-question).

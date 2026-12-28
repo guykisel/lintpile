@@ -28,6 +28,12 @@ For a substantial rule, name the fact you need and check the [capability invento
 
 Share [distinguishing examples](rule-testing-strategy.md#compare-checks-that-ask-the-same-question) first when the contracts differ. A second consumer is a reason to compare, not a requirement to build a framework.
 
+### Adding a file rule to an existing pass
+
+In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.
+
+Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
+
 ## Version requirements
 
 Use `lintpile.requires` to limit a rule to a target, for example `requires: { unreal: ">=5.4, <6" }` under `lintpile`. Every comma-separated comparison must hold. Use `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. A bare version means equality, not a compatible release range.
@@ -117,6 +123,7 @@ console.info(value);
 
 - Prefer structural constraints such as `kind`, `inside`, `has` and `not`. Use regexes to refine text on a structurally selected node, not to parse a statement. Examples include names, string contents, [Bash option words](../crates/lintpile-smells/src/patterns/bash-smells.yaml) and [C# unary operators](../crates/lintpile-smells/src/patterns/csharp-smells.yaml). Test a similar node that should not match. A prefilter must be necessary for every match. Check spaces, comments and line endings.
 - Register new built-in files in the [smells registry](../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Lintpile metadata must fail loading.
+- `test-rules` and `lint-rules` recognize first-line assertions after one leading UTF-8 BOM. The signature still counts toward file byte offsets and stays in the input for golden comparisons.
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Move or rename both together: `test-rules` and `lint-rules` reject a companion without its input in the same directory. Only the marker immediately before the extension counts, so `case.fixed.debug.py` is an input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p lintpile-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
 

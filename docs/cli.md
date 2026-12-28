@@ -72,6 +72,8 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. For example, `--fail-on error` changes only the severity threshold: the default policy still excludes the `smell` category, so `smells/python-breakpoint` alone exits 0. The human report counts advisory errors by reason (shadow mode first, then excluded category, then confidence below the threshold). Other findings can still block outside shadow mode.
 
+Keep the report (`--output`) separate from the active baseline (`--baseline` or `workspace.baseline`) and from `--write-baseline`. Lintpile refuses a detected collision before writing either file. Baseline inputs resolve from the project root; report and new baseline paths resolve from the invocation directory. Staged checks protect the working path of the proposed baseline. Use ordinary filenames: when both names are new in one Windows directory, stream syntax and possible DOS aliases (a tilde followed by a digit) are refused conservatively. This preflight does not guard against concurrent path changes or protect arbitrary project files.
+
 See the [workspace configuration](../lintpile.toml) and [generated schema](../schemas/lintpile.config.schema.json). Unknown configuration fields fail loading. Version 3 baselines track duplicate occurrences and scan provenance. Versions 1 and 2 still work for enforcement and read-only comparisons. [Reducing allowances](ratcheting.md) requires comparable full scans.
 
 ## Previewing and applying fixes
@@ -82,12 +84,34 @@ See the [workspace configuration](../lintpile.toml) and [generated schema](../sc
 
 `fix --dry-run --format agent` returns `lintpile.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 
+## Where did the findings go?
+
+Run `lintpile check --format json` and inspect `metrics.rule_occurrences`. Each rule
+with at least one eligible finding has a row. For example:
+
+```json
+{"smells/python-breakpoint": {"eligible": 3, "suppressed": 1, "baselined": 1, "emitted": 1}}
+```
+
+Three calls matched after rule selection and severity overrides. An inline directive
+hid one, the baseline covered one more and the last appears in `diagnostics`.
+Duplicates count separately. Disabled rules contribute nothing. Workspace findings
+count once per diagnostic, not once per related file. Only file checks use inline
+suppressions. File cache hits restore that breakdown, then apply the current baseline.
+
+`eligible = suppressed + baselined + emitted`. The existing `diagnostics_by_rule`
+counts only emitted findings, including advisory ones. Read `enforcement` separately.
+An absent rule does not prove it ran or that an earlier finding was fixed.
+[Local telemetry](telemetry-research.md#measuring-rule-value) has the same breakdown.
+
 ## SARIF fixes
 
 `check --format sarif` keeps findings with unsafe fixes but omits their `fixes` entries.
 Only edits classified as safe for that particular match are offered. For example, a
 rewrite that would remove a comment can be withheld even when the same rule offers
-an edit elsewhere. These are suggestions, not a conflict-checked edit plan.
+an edit elsewhere. If edits within one fix overlap or share a starting byte,
+SARIF omits that entire fix and keeps the finding. Separate findings can still
+offer competing edits. These are suggestions, not a conflict-checked edit plan.
 Use `check --format json` to inspect both safety levels and `fix --diff --unsafe-fixes`
 to review opt-in edits without writing files.
 
@@ -95,11 +119,16 @@ to review opt-in edits without writing files.
 
 With YAML rules enabled, oversized extensionless files count as incomplete because the skipped bytes could contain a supported interpreter shebang. This conservative check can include extensionless data files.
 
-Use `lintpile check --require-source --format agent` to block when an enabled pack expects source text but the file exceeds `workspace.max_text_read_bytes`, is classified as binary or cannot be decoded as UTF-8. Without the flag, the gap is reported and ordinary finding policy determines the exit code. Shadow mode reports the gap and permits the check. Baseline creation refuses any of these gaps with exit 2, including in shadow mode.
+Use `lintpile check --require-source --format agent` to block when an enabled pack expects source text but the file exceeds `workspace.max_text_read_bytes`, is classified as binary or cannot be decoded as UTF-8. The gate also blocks when a required graph source is a symlink. For example, a linked Unity assembly definition cannot establish that a cycle is gone. Supply a regular file to verify the graph. Metadata-only links do not count as missed graph text. Without the flag, the gap is reported and ordinary finding policy determines the exit code. Shadow mode reports the gap and permits the check. Baseline creation refuses any of these gaps with exit 2, including in shadow mode.
 
-Agent output uses `lintpile.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` reports `max_text_read_bytes` and mutually exclusive file counts: `over_limit`, `binary` and `invalid_utf8`. All three counts include unchanged graph inputs declared as required text by an active check. Each path counts once, even when multiple checks need it. For required graph text, `binary` also counts otherwise valid UTF-8 containing a NUL anywhere in the file. File-only checks keep their usual binary detection and can still report findings on that text. For example, selecting `A.asmdef` can report one file scanned but incomplete coverage because `B.asmdef` exceeds the limit or contains invalid UTF-8. Earlier v2 reports counted binary and invalid UTF-8 files only in the selection or omitted those counters. Coverage does not establish that every file parsed successfully. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.
+Agent output uses `lintpile.agent.v2`. Consumers of v1 should accept the new `summary.status` value `incomplete`, check `summary.enforcement` for `pass`, `block` or `shadow`, and continue processing `findings` even when incomplete. The new `summary.source_coverage` reports `max_text_read_bytes` and mutually exclusive file counts: `over_limit`, `binary`, `invalid_utf8` and `symlink` (required graph text only; absent in older reports). All four counts include unchanged graph inputs declared as required text by an active check. Each path counts once, even when multiple checks need it. For required graph text, `binary` also counts otherwise valid UTF-8 containing a NUL anywhere in the file. File-only checks keep their usual binary detection and can still report findings on that text. For example, selecting `A.asmdef` can report one file scanned but incomplete coverage because `B.asmdef` exceeds the limit or contains invalid UTF-8. Earlier v2 reports counted binary and invalid UTF-8 files only in the selection or omitted those counters. Coverage does not establish that every file parsed successfully. JSON carries coverage and enforcement under `metrics`, SARIF under `runs[0].properties`. Human and GitHub output warn about the gap.
 
-The check covers the text size limit for source paths recognized by enabled packs. Metadata-only assets do not count as missed source. This flag cannot verify missing dependencies, unsupported syntax or the completeness of a partial checkout. See [product requirements](requirements-review.md).
+The gate also checks required bytes and workspace inventories:
+
+- The files pack requires text for JavaScript and TypeScript modules including `.mjs`, `.cjs`, `.mts` and `.cts`, even without YAML rules. For Unreal localization archives and manifests, active encoding checks need bytes to decide whether an exemption applies. A readable UTF-16LE envelope can satisfy that requirement; skipping an oversized file cannot. Metadata-only assets do not count as missed source.
+- `partial_inventories` counts workspace analyses missing required facts, **not files**. It can overlap with file gaps and is absent in older reports. For example, duplicate dependency fields can prevent the architecture pack from interpreting a manifest. It keeps proven edges from other manifests but cannot certify the inventory. Check manifest syntax, duplicate fields and ambiguous module names before retrying.
+
+This flag cannot verify every dependency, unsupported syntax or the completeness of a partial checkout. See [product requirements](requirements-review.md).
 
 ## Migrating an existing checkout or integration
 

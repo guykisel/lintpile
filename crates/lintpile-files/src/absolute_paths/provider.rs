@@ -43,6 +43,13 @@ impl Linter for WithPathExamples {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         FilesLinter.expects_source(path, config)
     }
+    fn file_input(
+        &self,
+        path: &camino::Utf8Path,
+        config: &LintpileConfig,
+    ) -> lintpile_core::FileInput {
+        FilesLinter.file_input(path, config)
+    }
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
         FilesLinter.check_workspace(ctx, config)
     }

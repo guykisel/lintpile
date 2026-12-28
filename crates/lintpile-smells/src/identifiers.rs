@@ -195,10 +195,19 @@ impl Inputs<'_> {
                 self.extract(&s.path, |text| extract::data(text, s)),
             )
         });
-        let calls = spec.calls.iter().map(|s| {
+        // A script can fail as a whole, but data selectors on one file can
+        // fail independently. Only group calls, within this namespace.
+        let mut scripts = BTreeMap::<_, Vec<_>>::new();
+        for call in &spec.calls {
+            scripts
+                .entry(&call.path)
+                .or_default()
+                .push(call.function.as_str());
+        }
+        let calls = scripts.into_iter().map(|(path, functions)| {
             (
-                &s.path,
-                self.extract(&s.path, |text| extract::calls(text, &s.path, &s.function)),
+                path,
+                self.extract(path, |text| extract::calls(text, path, &functions)),
             )
         });
         for (path, result) in data.chain(calls) {
@@ -246,5 +255,67 @@ impl Inputs<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lintpile_core::config::{IdentifierCall, IdentifierField};
+    use lintpile_test_support::workspace;
+
+    #[test]
+    fn unavailable_script_is_one_gap_per_namespace_not_per_function() -> Result<()> {
+        for path in ["game.py", "game.js"] {
+            let mut cfg = LintpileConfig::default();
+            for name in ["actions", "quests"] {
+                cfg.linters.identifiers.insert(
+                    name.into(),
+                    IdentifierConfig {
+                        catalog: IdentifierField {
+                            path: "ids.json".into(),
+                            records: None,
+                            field: "name".into(),
+                        },
+                        references: vec![],
+                        calls: ["flags.has", "flags.get"]
+                            .map(|function| IdentifierCall {
+                                path: path.into(),
+                                function: function.into(),
+                            })
+                            .into(),
+                        external_ids: vec![],
+                    },
+                );
+            }
+            let linter = IdentifierLinter::new(&cfg)?;
+            let check = |script: Option<&str>| {
+                let catalog = ("ids.json", br#"{"name":"jump"}"#.to_vec());
+                let ctx = workspace(
+                    std::iter::once(catalog).chain(script.map(|s| (path, s.as_bytes().to_vec()))),
+                );
+                linter.check_workspace(&ctx, &cfg)
+            };
+            for source in [None, Some("flags.get('bad')\n("), Some("\0")] {
+                let issues = check(source);
+                assert_eq!(issues.len(), 2, "{path}: {source:?}");
+                for (issue, name) in issues.iter().zip(["actions", "quests"]) {
+                    assert_eq!(issue.rule_id, INCOMPLETE);
+                    assert!(issue.message.contains(name));
+                    assert_eq!(issue.location.path, path);
+                    assert_eq!(issue.related[0].location.path, "ids.json");
+                }
+            }
+            let script = "flags.get('bad')\nflags.has('bad')\nother.has('bad')\n";
+            let issues = check(Some(script));
+            assert_eq!(issues.len(), 4);
+            for pair in issues.as_chunks::<2>().0 {
+                assert!(pair.iter().all(|d| d.rule_id == UNKNOWN));
+                assert_eq!(pair[0].location.line_col.unwrap().line, 1);
+                assert_eq!(pair[1].location.line_col.unwrap().line, 2);
+            }
+            assert_eq!(check(Some(&script.replace("bad", "jump"))), []);
+        }
+        Ok(())
     }
 }

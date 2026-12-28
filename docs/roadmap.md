@@ -8,10 +8,22 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 
 ## Which change to pick next
 
-Prioritize [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73). Preserve the [checkout refusal tests](https://github.com/guykisel/lintpile/pull/781) and [interruption test](quality-standards.md#what-qualifies-as-safe) when changing writes.
+The next [platform priority](https://github.com/guykisel/lintpile/issues/1049) is to [make a native rule easier to write](#make-the-next-rule-easier-to-write). Use [missing inputs](https://github.com/guykisel/lintpile/issues/174) and [scoped parity](https://github.com/guykisel/lintpile/issues/73) to test the design. Don't make urgent fixes wait for it.
+
+Preserve the [checkout refusal tests](https://github.com/guykisel/lintpile/pull/781) and [interruption test](quality-standards.md#what-qualifies-as-safe) when changing writes.
 Preserve the [explicit path fix](https://github.com/guykisel/lintpile/pull/776) when changing input selection. Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
 
 For a [broadly useful first step](principles.md#prefer-broadly-useful-foundations), try the same edit in a full and a scoped scan. Remove a required input, then restore it. Can a contributor tell whether a warning disappeared because the defect was fixed, the input was unavailable or the result was outside the reporting scope? Try a copy of Lintpile with a forbidden import in a rule crate and a game project with an unchanged dependency. Compare coverage as well as findings on the same snapshot. Reuse the comparison where the evidence agrees; let each check decide which inputs it requires.
+
+## Make the next rule easier to write
+
+The [current `Linter` trait](../crates/lintpile-core/src/rule.rs) describes a pack. Try a [smaller interface for one native rule](https://github.com/guykisel/lintpile/issues/1059) inside a pack first. Compare a Rust trait, a typed declaration with a function and the existing direct code. Keep project YAML rules simple.
+
+1. **Declare once.** Start with [file size and encoding](../crates/lintpile-files/src/lib.rs). Use one declaration for the catalog entry and diagnostic defaults. Preserve [the BOM distinction](../crates/lintpile-cli/tests/regression/registration.rs): the same rule can warn and offer an unsafe edit for UTF-8 but report an error without an edit for UTF-16.
+2. **Ask for evidence.** Let each rule's selection determine what it needs. Reuse the [pack's `FileInput` contract](architecture.md#capability-inventory) for metadata, bytes or text. Extend the [localization regression](../crates/lintpile-cli/tests/regression/required_inputs.rs): set the size budget below the read limit and grow the UTF-16LE archive from exactly the limit to just over it. Keep the size finding, report the missing bytes and protect the previous baseline. Restore the original bytes, then try a real repair. Test with and without a neighboring pack.
+3. **Hand the example to another contributor.** Add a rule in a different pack using an existing input and fact. Can the author supply the decision, diagnostic and fixtures without editing the engine, cache, reporters or baseline logic? Test a hit and a near miss. Disconnect the check while keeping its ID registered and show that a [production path test](https://github.com/guykisel/lintpile/issues/1011) fails.
+
+Use the [measurements below](#make-the-next-rule-easier-to-verify) to decide. If the example saves work without losing coverage or repeating analysis, teach it in the [rule guide](rule-authoring.md) and migrate compatible checks as they change. Otherwise keep the simpler path and record what got in the way.
 
 ## Make the next rule easier to verify
 

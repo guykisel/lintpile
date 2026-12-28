@@ -1,7 +1,10 @@
 mod absolute_paths;
 use absolute_paths::check_absolute_paths;
+#[cfg(test)]
+mod coverage_tests;
 mod file_kind;
 mod git_text;
+mod native;
 mod nfc;
 mod symlinks;
 
@@ -9,7 +12,7 @@ use file_kind::FileKind;
 use std::collections::BTreeMap;
 
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Fix, FixSafety, Hint, LineEndingStyle, Linter,
+    Confidence, Diagnostic, FileContext, FileInput, Fix, FixSafety, Hint, LineEndingStyle, Linter,
     LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, TextEdit,
     WorkspaceContext,
 };
@@ -48,6 +51,8 @@ impl FilesLinter {
     }
 }
 
+const DEFAULT_CONFIDENCE: Confidence = Confidence::High;
+
 fn rule_meta(
     id: &str,
     name: &str,
@@ -64,7 +69,7 @@ fn rule_meta(
         description: description.to_string(),
         default_severity,
         category,
-        confidence: Confidence::High,
+        confidence: DEFAULT_CONFIDENCE,
         fixable,
         tags: tags.iter().map(|t| (*t).to_string()).collect(),
         requires: BTreeMap::new(),
@@ -98,32 +103,22 @@ impl Linter for FilesLinter {
             )
     }
 
+    fn file_input(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> FileInput {
+        if self.expects_source(path, config) {
+            FileInput::Text
+        } else {
+            native::encoding_input(path, config)
+        }
+    }
+
     fn name(&self) -> &str {
         LINTER_NAME
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
-        vec![
-            git_text::metadata(),
-            symlinks::metadata(),
-            rule_meta(
-                RULE_NO_BOM,
-                "Forbid Byte Order Mark (BOM)",
-                "Detects UTF-8 and UTF-16 BOM headers. Recognized Unreal UTF-16LE localization files are exempt unless this rule is explicitly configured.",
-                Severity::Warning,
-                RuleCategory::Hygiene,
-                true,
-                &["files", "encoding", "cross-platform"],
-            ),
-            rule_meta(
-                RULE_UTF8_ENCODING,
-                "Require valid UTF-8 text encoding",
-                "Detects non-UTF-8 text. Recognized Unreal UTF-16LE localization files are exempt unless this rule is explicitly configured.",
-                Severity::Error,
-                RuleCategory::Hygiene,
-                false,
-                &["files", "encoding"],
-            ),
+        let mut rules = vec![git_text::metadata(), symlinks::metadata()];
+        rules.extend(native::encoding_rules());
+        rules.extend([
             rule_meta(
                 RULE_LINE_ENDINGS,
                 "Consistent line endings",
@@ -169,15 +164,9 @@ impl Linter for FilesLinter {
                 false,
                 &["files", "portability", "cross-platform"],
             ),
-            rule_meta(
-                RULE_MAX_FILE_SIZE,
-                "Maximum file size limit",
-                "Flags oversized files that should be tracked in Git LFS, Perforce typemap, or external asset storage.",
-                Severity::Warning,
-                RuleCategory::Hygiene,
-                false,
-                &["files", "vcs", "performance"],
-            ),
+        ]);
+        rules.extend(native::metadata_rules());
+        rules.extend([
             rule_meta(
                 RULE_VALID_SYMLINKS,
                 "Valid repository-local symlinks",
@@ -208,13 +197,14 @@ impl Linter for FilesLinter {
             rule_meta(
                 RULE_NO_UNEXPECTED_EXECUTABLE,
                 "Forbid unexpected executable permissions on non-script files",
-                "Flags files with executable mode set when their extension indicates source code, config, or game assets.",
+                "Flags executable source, config, or game asset files by extension. Symlink permissions do not describe the target.",
                 Severity::Warning,
                 RuleCategory::Hygiene,
                 false,
                 &["files", "permissions", "cross-platform"],
             ),
-        ]
+        ]);
+        rules
     }
 
     fn check_file(&self, ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
@@ -256,34 +246,11 @@ impl FilesLinter {
         // Path portability and metadata checks apply to all files (binary, large, and text alike).
         check_path_portability(ctx, cfg.max_path_length, &mut diags);
 
-        // rule-source: files/max-file-size limit
-        if let Some(limit) = cfg.max_file_size_bytes
-            && ctx.metadata.size > limit
-        {
-            diags.push(
-                    Diagnostic::new(
-                        RULE_MAX_FILE_SIZE,
-                        LINTER_NAME,
-                        Severity::Warning,
-                        format!(
-                            "file size ({} bytes) exceeds configured limit ({limit} bytes)",
-                            ctx.metadata.size
-                        ),
-                        Location::file(ctx.rel_path.clone()),
-                    )
-                    .with_category(RuleCategory::Hygiene)
-                    .with_hint(
-                        Hint::new("Store large binary/media files in Git LFS, Perforce binary typemap, or external artifact storage.")
-                            .with_steps([
-                                "Verify whether this large file belongs in source control.",
-                                "If required, track it with Git LFS or increase `linters.files.max_file_size_bytes` in `lintpile.toml`.",
-                            ]),
-                    ),
-                );
-        }
+        native::check_metadata(ctx, cfg, &mut diags);
 
         // rule-source: files/no-unexpected-executable metadata
         if cfg.check_unexpected_executable
+            && !ctx.metadata.is_symlink
             && ctx.metadata.is_executable
             && let Some(ext) = ctx.extension()
             && matches!(
@@ -304,12 +271,8 @@ impl FilesLinter {
             );
         }
 
-        if ctx.is_binary {
-            return diags;
-        }
-
-        check_encoding(ctx, config, &mut diags);
-        if ctx.text().is_none() {
+        native::check_encoding(ctx, config, &mut diags);
+        if ctx.is_binary || ctx.text().is_none() {
             return diags;
         }
 
@@ -469,123 +432,7 @@ fn check_merge_conflict_markers(ctx: &FileContext, diags: &mut Vec<Diagnostic>) 
     }
 }
 
-// Any path, even source code, may be consumed as exact bytes. A file-local
-// check cannot establish that BOM, newline or whitespace edits are harmless.
-// rule-source: files/no-bom bytes
-fn check_bom(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
-    if ctx.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        let span = Span::new(0, 3);
-        let loc = ctx.location(span);
-        diags.push(
-            Diagnostic::new(
-                RULE_NO_BOM,
-                LINTER_NAME,
-                Severity::Warning,
-                "file starts with a UTF-8 Byte Order Mark (BOM)",
-                loc,
-            )
-            .with_category(RuleCategory::Hygiene)
-            .with_fix(Fix {
-                message: "Remove UTF-8 BOM".to_string(),
-                safety: FixSafety::Unsafe,
-                edits: vec![TextEdit {
-                    span,
-                    replacement: String::new(),
-                }],
-            }),
-        );
-    } else if ctx.bytes.starts_with(&[0xFF, 0xFE]) || ctx.bytes.starts_with(&[0xFE, 0xFF]) {
-        let loc = Location::file(ctx.rel_path.clone());
-        diags.push(
-            Diagnostic::new(
-                RULE_NO_BOM,
-                LINTER_NAME,
-                Severity::Error,
-                "file starts with a UTF-16 Byte Order Mark (BOM)",
-                loc,
-            )
-            .with_category(RuleCategory::Hygiene)
-            .with_hint(Hint::new(
-                "Re-save this file as UTF-8 without BOM so cross-platform tools and compilers read it consistently.",
-            )),
-        );
-    }
-}
-
-fn check_encoding(ctx: &FileContext, config: &LintpileConfig, diags: &mut Vec<Diagnostic>) {
-    let cfg = &config.linters.files;
-    // UE localization serializers deliberately emit Unicode. An explicit rule
-    // override can still require a uniform encoding for a particular toolchain.
-    let localization = is_utf16_unreal_localization(ctx);
-    let enforce = |rule: &str| !localization || config.rules.contains_key(rule);
-    if cfg.forbid_bom && enforce(RULE_NO_BOM) {
-        check_bom(ctx, diags);
-    }
-    if cfg.check_utf8
-        && ctx.text().is_none()
-        && !ctx.bytes.is_empty()
-        && enforce(RULE_UTF8_ENCODING)
-    {
-        check_non_utf8(ctx, diags);
-    }
-}
-
-// Recognize the envelope, not the validity of translations or the engine version.
-// Do not substitute decoded text into FileContext: offsets refer to original bytes.
-fn is_utf16_unreal_localization(ctx: &FileContext) -> bool {
-    let Some(bytes) = ctx.bytes.strip_prefix(&[0xff, 0xfe]) else {
-        return false;
-    };
-    let (pairs, tail) = bytes.as_chunks::<2>();
-    if !tail.is_empty() || !matches!(ctx.extension(), Some("archive" | "manifest")) {
-        return false;
-    }
-    let path = ctx.rel_path.as_str().replace('\\', "/");
-    if !path.starts_with("Content/Localization/") && !path.contains("/Content/Localization/") {
-        return false;
-    }
-    let units = pairs.iter().copied().map(u16::from_le_bytes);
-    let Ok(text) = char::decode_utf16(units).collect::<Result<String, _>>() else {
-        return false;
-    };
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    root["FormatVersion"].is_u64()
-        && root["Namespace"].is_string()
-        && (root["Children"].is_array() || root["Subnamespaces"].is_array())
-}
-
-// rule-source: files/utf8-encoding bytes
-fn check_non_utf8(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(&ctx.bytes, true);
-    let guessed = detector.guess(None, true);
-    diags.push(
-        Diagnostic::new(
-            RULE_UTF8_ENCODING,
-            LINTER_NAME,
-            Severity::Error,
-            format!(
-                "text file is not valid UTF-8 (detected encoding: `{}`)",
-                guessed.name()
-            ),
-            Location::file(ctx.rel_path.clone()),
-        )
-        .with_category(RuleCategory::Hygiene)
-        .with_hint(
-            Hint::new(format!(
-                "Convert this file from `{}` to UTF-8 (without BOM).",
-                guessed.name()
-            ))
-            .with_steps([
-                "Verify characters decode cleanly in your editor.",
-                "Re-save with UTF-8 encoding and no BOM.",
-            ]),
-        ),
-    );
-}
-
+// Any path may be consumed as exact bytes. Newline edits are not safe.
 // rule-source: files/line-endings scan
 fn check_line_endings(ctx: &FileContext, expected: LineEndingStyle, diags: &mut Vec<Diagnostic>) {
     let Some(text) = ctx.text() else { return };
@@ -817,15 +664,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn files_only_coverage_includes_cpp_headers() {
-        let config = LintpileConfig::default();
-        for path in ["a.h", "a.hh", "a.hpp", "a.hxx", "a.HXX"] {
-            assert!(FilesLinter::new().expects_source(camino::Utf8Path::new(path), &config));
-        }
-        assert!(!FilesLinter::new().expects_source(camino::Utf8Path::new("a.uasset"), &config));
-    }
-
     pub(super) fn ctx_from(rel: &str, bytes: &[u8]) -> FileContext {
         FileContext::from_bytes(
             Utf8PathBuf::from(rel),
@@ -845,55 +683,6 @@ mod tests {
                 assert_eq!(findings.len(), expected, "{root} {file}");
             }
         }
-    }
-
-    #[test]
-    fn unreal_localization_encoding_is_format_specific() {
-        let text = r#"{"FormatVersion":2,"Namespace":"","Subnamespaces":[{"Namespace":"🦊"}]}"#;
-        let encode = |s: &str| {
-            s.encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>()
-        };
-        let bytes = encode(&format!("\u{feff}{text}"));
-        let archive = "Content/Localization/Game/fr/Game.archive";
-        let mut unpaired = bytes.clone();
-        let surrogate = unpaired
-            .windows(4)
-            .position(|w| w == [0x3e, 0xd8, 0x8a, 0xdd])
-            .unwrap();
-        unpaired.drain(surrogate..surrogate + 2);
-        let check = |path: &str, input: &[u8], config: &LintpileConfig| {
-            let ctx = ctx_from(path, input);
-            let diagnostics = FilesLinter::new().check_file(&ctx, config);
-            assert!(diagnostics.iter().all(|d| d.fix.is_none()));
-            diagnostics
-                .into_iter()
-                .map(|d| d.rule_id)
-                .collect::<Vec<_>>()
-        };
-        let mut config = LintpileConfig::default();
-        for path in [archive, "Plugins/P/Content/Localization/Game/Game.manifest"] {
-            assert_eq!(check(path, &bytes, &config), Vec::<String>::new());
-        }
-        for (path, input) in [
-            ("src/a.cpp", bytes.as_slice()),
-            ("Other/Game.archive", &bytes),
-            (archive, &unpaired),
-            (archive, &bytes[..bytes.len() - 1]),
-            (archive, &bytes[..bytes.len() - 2]),
-            (archive, &encode("\u{feff}{}")),
-        ] {
-            assert_eq!(
-                check(path, input, &config),
-                [RULE_NO_BOM, RULE_UTF8_ENCODING]
-            );
-        }
-        config.rules.insert(
-            RULE_UTF8_ENCODING.into(),
-            lintpile_core::RuleSeverityOverride::Error,
-        );
-        assert_eq!(check(archive, &bytes, &config), [RULE_UTF8_ENCODING]);
     }
 
     #[test]

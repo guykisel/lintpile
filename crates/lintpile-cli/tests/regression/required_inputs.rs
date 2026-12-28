@@ -1,0 +1,280 @@
+//! A missing prerequisite is not a repair, even with a warm cache or other findings.
+use super::registration::{catalog, registration};
+use super::{fs, project, run, run_json, Path, Value};
+
+#[track_caller]
+fn scan(root: &Path, extra: &[&str], code: i32) -> Value {
+    let args = ["check", "--require-source", "--format", "json"];
+    run_json(root, &[&args[..], extra].concat(), code)
+}
+
+// A gap can leave independent diagnostics on the same input. Specify them
+// at the fixture, not by inferring them from a coverage counter.
+struct Gap<'a> {
+    bytes: &'a [u8],
+    counter: &'a str,
+    remaining: &'a [&'a str],
+}
+
+fn registered_ids<'a>(catalog: &'a [Value], report: &Value) -> Vec<&'a str> {
+    report["diagnostics"]
+        .as_array()
+        .expect("diagnostic array")
+        .iter()
+        .map(|hit| registration(catalog, hit)["id"].as_str().expect("rule ID"))
+        .collect()
+}
+
+fn verify_recovery(
+    root: &Path,
+    path: &str,
+    violation: &[u8],
+    gaps: &[Gap<'_>],
+    repair: impl FnOnce(&Path),
+    rules: &[&str],
+) {
+    let input = root.join(path);
+    let baseline = root.join("saved.json");
+    let save = ["--shadow", "--write-baseline", "saved.json"];
+    fs::create_dir_all(input.parent().expect("project path")).expect("create fixture directory");
+    fs::write(&input, violation).expect("write original");
+    let original = scan(root, &save, 0);
+    let entries = catalog(root);
+    assert_eq!(registered_ids(&entries, &original), rules);
+    let saved = fs::read(&baseline).expect("read original baseline");
+    let snapshot: Value = serde_json::from_slice(&saved).expect("parse baseline");
+    assert_eq!(
+        snapshot["fingerprints"]
+            .as_object()
+            .expect("fingerprint counts")
+            .len(),
+        rules.len()
+    );
+
+    for gap in gaps {
+        fs::write(&input, gap.bytes).expect("write unavailable case");
+        let uncached = scan(root, &["--no-cache"], 1);
+        let cold = scan(root, &[], 1);
+        let warm = scan(root, &[], 1);
+        assert_eq!(
+            warm["metrics"]["cache_hits"],
+            warm["metrics"]["files_scanned"]
+        );
+        assert_eq!(cold["metrics"]["source_coverage"][gap.counter], 1, "{cold}");
+        assert_eq!(registered_ids(&entries, &uncached), gap.remaining);
+        assert_eq!(uncached["diagnostics"], cold["diagnostics"]);
+        assert_eq!(
+            uncached["metrics"]["source_coverage"],
+            cold["metrics"]["source_coverage"]
+        );
+        assert_eq!(
+            warm["metrics"]["source_coverage"],
+            cold["metrics"]["source_coverage"]
+        );
+        assert_eq!(warm["diagnostics"], cold["diagnostics"]);
+        run(
+            root,
+            &["check", "--shadow", "--write-baseline", "saved.json"],
+            2,
+        );
+        assert_eq!(fs::read(&baseline).expect("read preserved baseline"), saved);
+    }
+
+    fs::write(&input, violation).expect("restore original");
+    assert_eq!(scan(root, &save, 0)["diagnostics"], original["diagnostics"]);
+    assert_eq!(fs::read(&baseline).expect("read restored baseline"), saved);
+    repair(&input);
+    assert_eq!(scan(root, &save, 0)["diagnostics"], serde_json::json!([]));
+    let repaired: Value =
+        serde_json::from_slice(&fs::read(baseline).expect("read repaired baseline"))
+            .expect("parse repaired baseline");
+    assert_eq!(repaired["fingerprints"], serde_json::json!({}));
+}
+
+#[test]
+fn localization_needs_bytes_not_utf8_even_to_decide_the_default_exemption() {
+    let json = r#"{"FormatVersion":1,"Namespace":"","Children":[]}"#;
+    let encode = |text: &str| {
+        "\u{feff}"
+            .encode_utf16()
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let manifest = "Plugins/P/Content/Localization/Game/Game.manifest";
+    for (path, policy, text, remaining) in [
+        (
+            "Content/Localization/Game/fr/Game.archive",
+            "[rules]\n'files/no-bom'='error'\n'files/utf8-encoding'='error'\n",
+            json.to_owned(),
+            &[][..],
+        ),
+        (manifest, "", json.replace("Format", "format"), &[][..]),
+        (
+            manifest,
+            "[linters.files]\nmax_file_size_bytes=98\n",
+            json.replace("Format", "format"),
+            &["files/max-file-size"][..],
+        ),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        let config = format!("[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['{path}']\nmax_text_read_bytes=98\n");
+        fs::write(root.join("lintpile.toml"), format!("{config}{policy}")).unwrap();
+        verify_recovery(
+            root,
+            path,
+            &encode(&text),
+            &[Gap {
+                bytes: &encode(&format!("{text} ")),
+                counter: "over_limit",
+                remaining,
+            }],
+            |file| fs::write(file, format!("{text}\n")).unwrap(),
+            &["files/no-bom", "files/utf8-encoding"],
+        );
+
+        fs::write(root.join("lintpile.toml"), &config).unwrap();
+        fs::write(root.join(path), encode(json)).unwrap();
+        assert_eq!(scan(root, &[], 0)["diagnostics"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn module_coverage_does_not_depend_on_a_neighboring_pack() {
+    let conflict = b"<<<<<<< HEAD\nconst hp = 1;\n=======\nconst hp = 2;\n>>>>>>> incoming\n";
+    let mut binary = *conflict;
+    binary[0] = 0;
+    let mut invalid = *conflict;
+    invalid[0] = 0xff;
+    for yaml in [false, true] {
+        let dir = project();
+        let root = dir.path();
+        fs::write(root.join("lintpile.toml"), format!("[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['cook.*']\nmax_text_read_bytes=66\n[linters.yaml]\nenabled={yaml}\n")).unwrap();
+        verify_recovery(
+            root,
+            "cook.mjs",
+            conflict,
+            &[
+                Gap {
+                    bytes: &[conflict.as_slice(), b"\n"].concat(),
+                    counter: "over_limit",
+                    remaining: &[],
+                },
+                Gap {
+                    bytes: &binary,
+                    counter: "binary",
+                    remaining: &[],
+                },
+                Gap {
+                    bytes: &invalid,
+                    counter: "invalid_utf8",
+                    remaining: &["files/utf8-encoding"],
+                },
+            ],
+            |file| fs::write(file, b"const hp = 1;\n").unwrap(),
+            &["files/no-merge-conflicts"],
+        );
+    }
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn duplicate_fields_keep_provable_edges_but_not_completion_evidence() {
+    let dir = project();
+    let root = dir.path();
+    let config = "[workspace]\nvcs='none'\ninclude=['*.uplugin','*.asmdef']\n[linters.files]\nenabled=false\n[[linters.arch.boundaries]]\nfrom='Game'\nforbid=['A','B']\n";
+    fs::write(root.join("lintpile.toml"), config).unwrap();
+    let plugin = root.join("Game.uplugin");
+    fs::write(
+        root.join("Game.asmdef"),
+        r#"{"name":"Game","references":["A"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        &plugin,
+        r#"{"Plugins":[{"Name":"A","Enabled":false},{"Name":"B","Enabled":false}]}"#,
+    )
+    .unwrap();
+    let original = scan(root, &[], 1);
+    assert_eq!(
+        original["metrics"]["source_coverage"]["partial_inventories"],
+        0
+    );
+    assert_eq!(
+        original["diagnostics"][0]["rule_id"],
+        "arch/forbidden-dependency"
+    );
+    for ambiguous in [
+        r#"{"Plugins":[{"Name":"A"}],"\u0050lugins":[{"Name":"B"}]}"#,
+        r#"{"Plugins":[{"Name":"B"}],"Plugins":[{"Name":"A"}]}"#,
+    ] {
+        fs::write(&plugin, ambiguous).unwrap();
+        for args in [&[][..], &["Game.asmdef"]] {
+            let partial = scan(root, args, 1);
+            assert_eq!(partial["diagnostics"], original["diagnostics"]);
+            assert_eq!(
+                partial["metrics"]["source_coverage"]["partial_inventories"],
+                1
+            );
+        }
+        assert!(
+            run(root, &["check", "--require-source", "--format", "human"], 1)
+                .contains("workspace inventory check(s) incomplete")
+        );
+    }
+    fs::write(
+        root.join("Game.asmdef"),
+        r#"{"name":"Game","references":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(scan(root, &[], 1)["diagnostics"], serde_json::json!([]));
+    fs::write(plugin, r#"{"Plugins":[]}"#).unwrap();
+    scan(root, &["--write-baseline", "repaired.json"], 0);
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn an_unparsed_tool_is_not_a_reduction_in_game_coupling() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("lintpile.toml"), "[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['*.asmdef','Cargo.toml']\n[linters.arch]\nmax_nccd=1.0\n").unwrap();
+    for (name, refs) in [
+        ("A", "[\"B\"]"),
+        ("B", "[\"C\"]"),
+        ("C", "[\"D\"]"),
+        ("D", "[]"),
+    ] {
+        fs::write(
+            root.join(format!("{name}.asmdef")),
+            format!("{{\"name\":\"{name}\",\"references\":{refs}}}\n"),
+        )
+        .unwrap();
+    }
+    let tool = b"[package]\nname='cook'\n[package.metadata]\nasset={kind='mesh' }\n";
+    verify_recovery(
+        root,
+        "Cargo.toml",
+        tool,
+        &[
+            Gap {
+                bytes: b"[package]\nname='cook'\n[package.metadata]\nasset={kind='mesh',}\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+            Gap {
+                bytes: b"[package\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+        ],
+        |_| {
+            fs::write(
+                root.join("C.asmdef"),
+                "{\"name\":\"C\",\"references\":[]}\n",
+            )
+            .unwrap();
+        },
+        &["arch/high-coupling-nccd"],
+    );
+}
