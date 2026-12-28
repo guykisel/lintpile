@@ -7,6 +7,16 @@ public class BuildToolExample {
             DoWork();
         // ruleid: smells/csharp-empty-catch
         } catch (Exception) {}
+        // ruleid: smells/csharp-empty-catch
+        try { DoWork(); } catch (Exception) { ; }
+        // ruleid: smells/csharp-empty-catch
+        try { DoWork(); } catch (Exception) {
+            ; ;
+        }
+        // ok: smells/csharp-empty-catch
+        try { DoWork(); } catch (Exception) { ; throw; }
+        // ok: smells/csharp-empty-catch
+        try { DoWork(); } catch (Exception) { /* Optional cleanup. */ ; }
 
         try {
             DoWork();

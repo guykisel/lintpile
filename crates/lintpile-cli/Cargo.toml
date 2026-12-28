@@ -13,19 +13,16 @@ workspace = true
 
 [features]
 default = ["files", "yaml", "arch", "unreal"]
-files = ["dep:lintpile-files"]
-yaml = ["dep:lintpile-smells"]
-arch = ["dep:lintpile-arch"]
-unreal = ["dep:lintpile-unreal"]
+files = ["lintpile/files"]
+yaml = ["lintpile/yaml"]
+arch = ["lintpile/arch"]
+unreal = ["lintpile/unreal"]
 
 [dependencies]
 lintpile-app.workspace = true
-lintpile-arch = { workspace = true, optional = true }
-lintpile-core.workspace = true
-lintpile-files = { workspace = true, optional = true }
-lintpile-unreal = { workspace = true, optional = true }
-lintpile-smells = { workspace = true, optional = true }
+lintpile.workspace = true
 
 [dev-dependencies]
+lintpile-core.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true

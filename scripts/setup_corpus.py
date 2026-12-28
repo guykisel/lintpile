@@ -12,6 +12,18 @@ CACHE = Path.home() / ".lintpile-corpus" / "source-v1"
 
 
 def git(root: Path, *args: str, stdin: str = "") -> str:
+    # A hook can point even `git init` at the caller instead of the sample.
+    for name in (
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_CONFIG",
+        "GIT_SHALLOW_FILE",
+    ):
+        if name in os.environ:
+            raise ValueError(f"Unset {name} before operating on a sample repository")
     result = subprocess.run(
         ["git", *args],
         cwd=root,
