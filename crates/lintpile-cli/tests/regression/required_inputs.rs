@@ -247,3 +247,33 @@ fn an_unparsed_tool_is_not_a_reduction_in_game_coupling() {
         &["arch/high-coupling-nccd"],
     );
 }
+
+#[cfg(feature = "arch")]
+#[test]
+fn disabled_import_does_not_block_a_baseline_for_an_oversized_asset_list() {
+    let dir = project();
+    let root = dir.path();
+    let policy = "[workspace]\nvcs='none'\ninclude=['*.assetlist']\nmax_text_read_bytes=10\n[[linters.arch.forbidden_imports]]\nfiles=['*.assetlist']\npatterns=['EditorOnly']\nmessage='Editor asset'\n";
+    let config = root.join("lintpile.toml");
+    let input = root.join("menu.assetlist");
+    fs::write(&config, policy).unwrap();
+    fs::write(&input, "EditorOnly").unwrap();
+    let hit = scan(root, &[], 1);
+    assert_eq!(hit["diagnostics"][0]["rule_id"], "arch/forbidden-import");
+    fs::write(&input, "EditorOnly\n").unwrap();
+    let save = ["--write-baseline", "saved.json"];
+    fs::write(
+        &config,
+        format!("{policy}[rules]\n'arch/forbidden-import'='off'\n"),
+    )
+    .unwrap();
+    let quiet = scan(root, &save, 0);
+    assert_eq!(quiet["metrics"]["source_coverage"]["over_limit"], 0);
+    let baseline = root.join("saved.json");
+    let saved = fs::read(&baseline).unwrap();
+    fs::write(config, policy).unwrap();
+    let gap = scan(root, &["menu.assetlist"], 1);
+    assert_eq!(gap["metrics"]["source_coverage"]["over_limit"], 1);
+    run(root, &["check", "--write-baseline", "saved.json"], 2);
+    assert_eq!(fs::read(baseline).unwrap(), saved);
+}

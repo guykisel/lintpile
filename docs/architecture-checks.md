@@ -8,6 +8,8 @@ The [architecture pack](../crates/lintpile-arch/src/lib.rs) checks direct forbid
 
 For build dependencies, [compare recorded reuse with clean builds](build-cache-trials.md) after changing a tool or profile. This requires an explicit trial, not just the source of a build script.
 
+Turning off `arch/forbidden-import` removes its text requirement even if the policy tables remain. A build trial still needs text if either `arch/invalid-build-trial` or `arch/stale-build-reuse` is on. If both are off, an active import check can still require the same JSON file. `--require-source` and baseline creation also respect independent requirements from the dependency graph and other packs.
+
 The following cases use uncached checks against synthetic Build.cs files. Shared always declares a private dependency on UnrealEd. The policy forbids Game from depending on UnrealEd. Each row replaces the entire Game file. These are extraction probes, not compilable modules. Only architecture results are shown.
 
 | Game declaration | Observed exit and result | Interpretation |
