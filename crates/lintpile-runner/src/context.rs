@@ -232,6 +232,7 @@ config/description="A 12\" screen; not a comment
 [addons]
 config/features=PackedStringArray(\"3.5\")
 [audio]"
+config/name="Run; Jump"
 config/features = PackedStringArray( "4.3", "Mobile") ; build target
 "#;
         assert_eq!(godot_version(text).as_deref(), Some("4.3"));
