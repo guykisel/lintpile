@@ -571,7 +571,7 @@ fn staged_apng_checks_new_assets_and_unchanged_animation_headers() {
     )
     .unwrap();
     git(&["-c", "core.safecrlf=false", "add", "."]);
-    assert!(png_findings(root).is_empty());
+    assert_eq!(png_findings(root).len(), 0);
     commit_fixture(&git);
 
     // A new file alone must activate the check under an existing policy.
