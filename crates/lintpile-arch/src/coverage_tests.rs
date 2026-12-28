@@ -458,5 +458,5 @@ fn build_trials_and_imports_request_text_independently() {
     cfg.rules.clear();
     cfg.linters.arch.enabled = false;
     assert!(!ArchLinter.expects_source(&path, &cfg));
-    assert!(ArchLinter.check_file(&ctx, &cfg).is_empty());
+    assert_eq!(ArchLinter.check_file(&ctx, &cfg).len(), 0);
 }
