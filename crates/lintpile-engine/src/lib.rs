@@ -768,6 +768,22 @@ mod tests {
 
     use super::*;
 
+    #[cfg(any(unix, windows))]
+    pub(super) fn create_file_link(target: &std::path::Path, link: &std::path::Path) -> bool {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_file(target, link) {
+            if error.raw_os_error() == Some(1314) {
+                // ERROR_PRIVILEGE_NOT_HELD
+                eprintln!("Skipping symlink test: {error}");
+                return false;
+            }
+            panic!("creating symlink: {error}");
+        }
+        true
+    }
+
     #[test]
     fn offline_submission_matches_filesystem_without_editing_local_bytes() -> Result<()> {
         use lintpile_vcs::{Manifest, Submission};

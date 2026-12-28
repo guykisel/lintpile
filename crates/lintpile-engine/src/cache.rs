@@ -286,15 +286,8 @@ mod tests {
         let target = root.join("dialogue.json");
         let path = root.join("entries.json");
         fs::write(&target, b"original").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, &path).unwrap();
-        #[cfg(windows)]
-        if let Err(error) = std::os::windows::fs::symlink_file(&target, &path) {
-            if error.raw_os_error() == Some(1314) {
-                eprintln!("Skipping cache symlink test: {error}");
-                return;
-            }
-            panic!("creating symlink: {error}");
+        if !crate::tests::create_file_link(target.as_std_path(), path.as_std_path()) {
+            return;
         }
         DiskCache::empty("new".into()).save(&path);
         assert!(path.is_symlink());

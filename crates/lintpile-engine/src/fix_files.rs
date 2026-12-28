@@ -419,16 +419,8 @@ mod tests {
         let path = root.join("main.py");
         fs::write(&path, b"x = 1").unwrap();
         fs::write(&target, b"x = 1").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        #[cfg(windows)]
-        if let Err(error) = std::os::windows::fs::symlink_file(&target, &link) {
-            if error.raw_os_error() == Some(1314) {
-                // ERROR_PRIVILEGE_NOT_HELD
-                eprintln!("Skipping symlink substitution: {error}");
-                return;
-            }
-            panic!("creating symlink: {error}");
+        if !crate::tests::create_file_link(&target, &link) {
+            return;
         }
         preview_then_apply(
             &root,
