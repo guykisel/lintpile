@@ -18,7 +18,7 @@ fn corpus_rejects_duplicate_names_before_selection_or_snapshot_writes() {
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(2), "{error}");
         assert!(error.contains("duplicate corpus target `game`"), "{error}");
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout, [] as [u8; 0]);
     };
     let game = "[[targets]]\nname='game'\nkind='local'\npath='missing'\n";
     fs::write(&manifest, game.repeat(2)).unwrap();
