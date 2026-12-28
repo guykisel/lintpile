@@ -287,42 +287,8 @@ fn unknown_names_are_advisory_errors_not_redirects() {
     );
 }
 
-#[test]
-fn corpus_controls_reject_missing_findings_unknown_rules_and_incomplete_inputs() {
-    let dir = project();
-    let root = dir.path();
-    let sample = root.join("cases");
-    fs::create_dir(&sample).unwrap();
-    let source = sample.join("example.py");
-    fs::write(&source, "breakpoint()\n").unwrap();
-    let check = |files: usize, rule: &str, count: usize, code| {
-        let manifest = format!(
-            "[[targets]]\nname='cases'\nkind='local'\npath='cases'\n[targets.expect]\nfiles={files}\n[targets.expect.rules]\n'{rule}'={count}\n"
-        );
-        fs::write(root.join("cases.toml"), manifest).expect("write corpus controls");
-        run(root, &["corpus", "--manifest", "cases.toml"], code);
-    };
-    let rule = "smells/python-breakpoint";
-    check(1, rule, 1, 0);
-    check(1, rule, 0, 2);
-    check(1, "unknown/rule", 0, 2);
-    check(2, rule, 1, 2);
-    assert_eq!(fs::read_to_string(&source).unwrap(), "breakpoint()\n");
-    fs::write(&source, "pass\n").unwrap();
-    check(1, rule, 1, 2);
-    check(1, rule, 0, 0);
-    fs::write(
-        root.join("lintpile.toml"),
-        "[rules]\n'smells/python-breakpoint'='off'\n",
-    )
-    .unwrap();
-    check(1, rule, 0, 2);
-    run(
-        root,
-        &["corpus", "--manifest", "cases.toml", "--only", "absent"],
-        2,
-    );
-}
+#[path = "regression/corpus.rs"]
+mod corpus;
 
 #[test]
 fn checked_in_schema() {

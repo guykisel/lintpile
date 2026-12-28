@@ -42,6 +42,8 @@ hooks {
         check = "cargo clippy --locked --workspace --all-targets -- -D warnings"
       }
       ["cargo-test"] {
+        // A linked worktree exports GIT_DIR. Even git init in a temp directory can rewrite its shared config.
+        clean_git_env = true
         check = "cargo nextest run --locked --workspace"
       }
       ["cargo-deny"] {

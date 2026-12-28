@@ -324,24 +324,34 @@ fn commit_fixture(git: &impl Fn(&[&str])) {
 #[cfg(feature = "arch")]
 #[test]
 fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
+    assert_eq!(
+        unity_cycle_with_preamble(""),
+        unity_cycle_with_preamble("\u{feff}")
+    );
+}
+
+#[cfg(feature = "arch")]
+fn unity_cycle_with_preamble(preamble: &str) -> Value {
     let dir = project();
     let root = dir.path();
     let git = init_git(root);
     let output = "Assets/Generated/Output.asmdef";
     let more = "Assets/Generated/More.asmdef";
     let editable = "Assets/Runtime/Editable.asmdef";
-    fs::create_dir_all(root.join("Assets/Generated")).unwrap();
-    fs::create_dir_all(root.join("Assets/Runtime")).unwrap();
+    fs::create_dir_all(root.join("Assets/Generated")).expect("create generated directory");
+    fs::create_dir_all(root.join("Assets/Runtime")).expect("create runtime directory");
     fs::write(
         root.join("lintpile.toml"),
         "[workspace]\nvcs='git'\n[targets]\nunity='6000.7.1'\n",
     )
-    .unwrap();
+    .expect("write Unity config");
     let write = |path: &str, name: &str, references: &[&str]| {
         let manifest = serde_json::json!({"name": name, "references": references});
         // A file-level warning distinguishes selected output from graph context.
         let padding = if path == output { "  " } else { "" };
-        fs::write(root.join(path), format!("{manifest}{padding}\n")).unwrap();
+        let prefix = if path == more { preamble } else { "" };
+        fs::write(root.join(path), format!("{prefix}{manifest}{padding}\n"))
+            .expect("write assembly");
     };
     write(output, "A", &[]);
     write(more, "B", &["C"]);
@@ -352,11 +362,14 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
     let check = |scope: &[&str], exit| {
         let mut args = vec!["check", "--no-cache", "--format", "json"];
         args.extend_from_slice(scope);
-        let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
+        let report: Value = serde_json::from_str(&run(root, &args, exit)).expect("check JSON");
         if !scope.is_empty() {
             assert_eq!(report["metrics"]["files_scanned"], 1, "{scope:?}");
         }
-        report["diagnostics"].as_array().unwrap().clone()
+        report["diagnostics"]
+            .as_array()
+            .expect("diagnostics array")
+            .clone()
     };
     assert_eq!(check(&[editable], 0), Vec::<Value>::new());
     write(output, "A", &["B"]);
@@ -364,26 +377,51 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
 
     let cycle = |scope: &[&str]| {
         let mut hits = check(scope, 1);
+        if scope.is_empty() && !preamble.is_empty() {
+            let bom = hits
+                .iter()
+                .position(|d| d["rule_id"] == "files/no-bom")
+                .expect("BOM warning on unchanged assembly");
+            assert_eq!(
+                hits.remove(bom)["location"]["path"]
+                    .as_str()
+                    .expect("BOM path")
+                    .replace('\\', "/"),
+                more
+            );
+        }
         if scope != [editable] {
             let warning = hits
                 .iter()
                 .position(|d| d["rule_id"] == "files/no-trailing-whitespace")
                 .expect("selected generated output");
             let location = &hits.remove(warning)["location"]["path"];
-            assert_eq!(location.as_str().unwrap().replace('\\', "/"), output);
+            assert_eq!(
+                location
+                    .as_str()
+                    .expect("whitespace path")
+                    .replace('\\', "/"),
+                output
+            );
         }
         assert_eq!(hits.len(), 1, "{scope:?}");
-        let mut hit = hits.pop().unwrap();
+        let mut hit = hits.pop().expect("one cycle");
         assert_eq!(hit["rule_id"], "arch/no-circular-dependencies");
-        assert_eq!(hit["related"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            hit["related"].as_array().expect("related locations").len(),
+            2
+        );
         // The selected editable member can be the *last* related location.
         for (pointer, expected) in [
             ("/location/path", output),
             ("/related/0/location/path", more),
             ("/related/1/location/path", editable),
         ] {
-            let path = hit.pointer_mut(pointer).unwrap();
-            assert_eq!(path.as_str().unwrap().replace('\\', "/"), expected);
+            let path = hit.pointer_mut(pointer).expect("cycle location");
+            assert_eq!(
+                path.as_str().expect("assembly path").replace('\\', "/"),
+                expected
+            );
             *path = expected.into();
         }
         hit
@@ -397,6 +435,7 @@ fn generated_unity_cycle_keeps_the_editable_member_across_scopes() {
     write(editable, "C", &[]);
     assert_eq!(check(&[editable], 0), Vec::<Value>::new());
     assert_eq!(cycle(&["--staged"]), full);
+    full
 }
 
 #[test]
@@ -637,4 +676,95 @@ fn staged_symlink_loss_requires_same_path_and_blob() {
         fs::read(root.join("one tile.ref")).unwrap(),
         b"contrary checkout"
     );
+}
+
+#[test]
+fn staged_dot_policy_keeps_the_tracked_studio_rule() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let layer = root.join("studio-rules/cook.yaml");
+    fs::create_dir(root.join("studio-rules")).unwrap();
+    fs::write(
+        &layer,
+        include_str!("../../../../examples/studio/studio-rules/cook.yaml"),
+    )
+    .unwrap();
+    let source = root.join("cook.py");
+    fs::write(&source, "pass\n").unwrap();
+    git(&["add", "."]);
+    commit_fixture(&git);
+    let configure = |path: &str| {
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\ninclude=['*.py']\n[linters.yaml]\nrule_dirs=['{path}']\n"),
+        )
+        .unwrap();
+        git(&["add", "lintpile.toml"]);
+    };
+    fs::write(&source, "cook_assets()\n").unwrap();
+    git(&["add", "cook.py"]);
+    configure("studio-rules");
+    let scan = |scope: &str, code| -> Value {
+        let report: Value =
+            serde_json::from_str(&run(root, &["check", "--format", "json", scope], code)).unwrap();
+        report["diagnostics"].clone()
+    };
+    let expected = scan("cook.py", 1);
+    assert_eq!(expected[0]["rule_id"], "studio/explicit-cook-target");
+    fs::write(&layer, "broken: [").unwrap();
+    for path in [
+        "studio-rules",
+        "./studio-rules",
+        "././studio-rules/",
+        "./studio-rules/cook.yaml",
+        ".",
+    ] {
+        configure(path);
+        let index = root.join(".git/index");
+        let before = fs::read(&index).unwrap();
+        assert_eq!(scan("--staged", 1), expected, "{path}");
+        assert_eq!(fs::read(index).unwrap(), before);
+    }
+    run(root, &["check", "--staged", "--config", "lintpile.toml"], 2);
+    fs::write(&source, "cook_assets(target)\n").unwrap();
+    git(&["add", "cook.py"]);
+    assert_eq!(scan("--staged", 0), serde_json::json!([]));
+    for invalid in ["./../outside", root.to_str().unwrap()] {
+        configure(invalid);
+        run(root, &["check", "--staged"], 2);
+    }
+}
+
+#[test]
+fn staged_dot_policy_uses_only_the_proposed_baseline() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let config = root.join("lintpile.toml");
+    let policy = "[workspace]\ninclude=['*.txt']\n";
+    fs::write(&config, policy).unwrap();
+    fs::write(root.join("hero.txt"), "hero").unwrap();
+    let args = ["check", "--format", "json", "--fail-on", "warning"];
+    run(
+        root,
+        &[&args[..], &["--write-baseline", "known.json"]].concat(),
+        1,
+    );
+    let baseline = root.join("known.json");
+    let approved = fs::read(&baseline).unwrap();
+    fs::write(&config, format!("{policy}baseline='./known.json'\n")).unwrap();
+    git(&["add", "lintpile.toml", "hero.txt", "known.json"]);
+    let staged = [&args[..], &["--staged"]].concat();
+    let check = |code, count: usize| {
+        let report: Value = serde_json::from_str(&run(root, &staged, code)).unwrap();
+        assert_eq!(report["metrics"]["diagnostics_baselined"], count);
+    };
+    fs::write(&baseline, r#"{"version":1,"fingerprints":[]}"#).unwrap();
+    check(0, 1);
+    git(&["add", "known.json"]);
+    fs::write(&baseline, approved).unwrap();
+    check(1, 0);
+    git(&["rm", "--cached", "-f", "known.json"]);
+    run(root, &staged, 2);
 }

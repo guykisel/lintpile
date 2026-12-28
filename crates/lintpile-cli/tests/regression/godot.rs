@@ -265,6 +265,8 @@ fn godot_direct_base_allows_trivia_not_other_bases() {
         "extends  Control",
         "extends\tControl",
         "extends Control # menu",
+        "class_name SettingsPanel\nextends Control",
+        "# menu\r\nclass_name\tPanel2D # public\r\n\r\n# base\r\nextends Control",
     ] {
         let script = SCRIPT.replace("extends Control", base);
         fs::write(root.join("receiver.gd"), &script).unwrap();
@@ -276,6 +278,15 @@ fn godot_direct_base_allows_trivia_not_other_bases() {
         "extends ControlPanel",
         "extends Control.Inner",
         "extends UserMenu # Control",
+        "class_name SettingsPanel\nextends UserMenu",
+        "class_name SettingsPanel\nextends Control.Inner",
+        "class_name SettingsPanel\nextends Control\nfunc _ready():\n    set_script(null)",
+        "class_name 2Panel\nextends Control",
+        "class_name Panel.Name\nextends Control",
+        "class_name Panel extra\nextends Control",
+        "class_name Panel\nclass_name Other\nextends Control",
+        "class_name Panel\nvar x = 1\nextends Control",
+        "class_name Panel",
     ] {
         fs::write(root.join("receiver.gd"), format!("{base}\n")).unwrap();
         assert_eq!(findings(root, &[]), Vec::<Value>::new());
