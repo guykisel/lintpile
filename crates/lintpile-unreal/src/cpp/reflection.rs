@@ -103,7 +103,7 @@ fn annotations(
         match &mut marker {
             Annotation::Type(TypeRole::Interface) if next.kind() != "class" => continue,
             Annotation::Property { transient: flag } => *flag = transient,
-            _ => {}
+            Annotation::Type(_) | Annotation::Boilerplate => {}
         }
         source[name.start_byte()..end].fill(b' ');
         markers.insert(next.start_byte(), marker);

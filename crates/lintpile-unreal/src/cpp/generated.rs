@@ -107,7 +107,7 @@ mod tests {
             format!("{OWN}#if FLAG\n{LATE}#endif\n"),
             format!("#include \"Other.generated.h\"\n{LATE}"),
         ] {
-            assert!(hits("Tile.h", &format!("{prefix}{interface}")).is_empty());
+            assert_eq!(hits("Tile.h", &format!("{prefix}{interface}")).len(), 0);
         }
 
         // A synthetic member distinguishes the built-in interface from an explicit
