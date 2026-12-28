@@ -135,3 +135,42 @@ message = "Avoid Legacy"
         fs::remove_file(root.join(path)).unwrap();
     }
 }
+
+#[test]
+fn namesake_assemblies_keep_both_declarations_in_selected_checks() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[[linters.arch.boundaries]]\nfrom='Client'\nforbid=['Restricted']\n",
+    )
+    .unwrap();
+    let callers = ["A.asmdef", "Z.asmdef"];
+    let target = "Restricted.asmdef";
+    fs::write(root.join(target), r#"{"name":"Restricted"}"#).unwrap();
+    for path in callers {
+        fs::write(
+            root.join(path),
+            r#"{"name":"Client","references":["Restricted"]}"#,
+        )
+        .unwrap();
+    }
+    assert_eq!(violations(root, &[]), callers);
+    assert_eq!(violations(root, &[target]), callers);
+    for path in callers {
+        assert_eq!(violations(root, &[path]), [path]);
+        fs::write(root.join(path), r#"{"name":"Client"}"#).unwrap();
+        assert_eq!(
+            violations(root, &[target]),
+            callers
+                .into_iter()
+                .filter(|p| *p != path)
+                .collect::<Vec<_>>()
+        );
+        fs::write(
+            root.join(path),
+            r#"{"name":"Client","references":["Restricted"]}"#,
+        )
+        .unwrap();
+    }
+}

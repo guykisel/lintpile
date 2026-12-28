@@ -39,6 +39,86 @@ fn check_staged_reads_index_including_snippets() {
 }
 
 #[test]
+fn git_fixtures_ignore_parent_repository_and_user_templates() {
+    let outer = project();
+    let root = outer.path();
+    let git = init_git(root);
+    git(&["add", "lintpile.toml"]);
+    fs::write(root.join("lintpile.toml"), "# not staged\n").unwrap();
+    let index = root.join(".git/index");
+    let config = root.join(".git/config");
+    let before = (fs::read(&index).unwrap(), fs::read(&config).unwrap());
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let discovery = super::fixture_command(&scratch, "git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .unwrap();
+    assert!(!discovery.status.success(), "{discovery:?}");
+
+    // Exercise the real staged test in a child so the alternate home cannot
+    // affect other tests in this process. No hook or executable template.
+    let home = root.join("home");
+    let info = home.join("template/info");
+    fs::create_dir_all(&info).unwrap();
+    fs::write(info.join("exclude"), "lintpile.toml\n").unwrap();
+    fs::write(
+        home.join(".gitconfig"),
+        "[init]\n templateDir = ~/template\n",
+    )
+    .unwrap();
+    let alternate_home = |mut child: std::process::Command| {
+        child
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        child
+    };
+    // Positive control: ordinary Git in this home really does copy the marker.
+    let control = root.join("control");
+    fs::create_dir(&control).unwrap();
+    let init = alternate_home(super::tool_command(&control, "git"))
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    assert_eq!(
+        fs::read(control.join(".git/info/exclude")).unwrap(),
+        b"lintpile.toml\n"
+    );
+    let result = alternate_home(super::tool_command(
+        &scratch,
+        std::env::current_exe().unwrap(),
+    ))
+    .env("TEMP", &scratch)
+    .env("TMP", &scratch)
+    .env("TMPDIR", &scratch)
+    .env("GIT_DIR", root.join(".git"))
+    .env("GIT_WORK_TREE", root)
+    .env("GIT_INDEX_FILE", &index)
+    .args([
+        "--exact",
+        "staged::check_staged_reads_index_including_snippets",
+    ])
+    .output()
+    .unwrap();
+    assert_eq!(
+        before,
+        (fs::read(index).unwrap(), fs::read(config).unwrap())
+    );
+    assert_eq!(
+        fs::read(root.join("lintpile.toml")).unwrap(),
+        b"# not staged\n"
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn staged_batch_keeps_repeated_blobs_at_distinct_paths_after_binary_and_empty_files() {
     let dir = project();
     let root = dir.path();
@@ -239,6 +319,44 @@ fn commit_fixture(git: &impl Fn(&[&str])) {
         "-qm",
         "base",
     ]);
+}
+
+#[test]
+fn staged_ignores_local_git_replacements_for_inventory_policy_and_blobs() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("quiet.py"), "pass\n").unwrap();
+    git(&["add", "quiet.py", "lintpile.toml"]);
+    commit_fixture(&git);
+    fs::write(root.join("game.py"), "breakpoint()\n").unwrap();
+    git(&["add", "game.py"]);
+    let check = || {
+        let report = run(root, &["check", "--staged", "--format", "agent"], 1);
+        let json: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(json["findings"][0]["file"], "game.py");
+        assert_eq!(json["findings"][0]["snippet"], "breakpoint()");
+    };
+    check();
+    // A substituted base tree would make the cached diff empty.
+    let proposed = super::fixture_command(root, "git")
+        .arg("write-tree")
+        .output()
+        .unwrap();
+    assert!(proposed.status.success());
+    let tree = String::from_utf8(proposed.stdout).unwrap();
+    git(&["replace", "HEAD^{tree}", tree.trim()]);
+    check();
+    git(&["replace", "-d", "HEAD^{tree}"]);
+
+    // Read policy separately, then copy the selected blob alone and in a batch.
+    git(&["replace", ":lintpile.toml", ":quiet.py"]);
+    check();
+    git(&["replace", ":game.py", ":quiet.py"]);
+    check();
+    fs::write(root.join("other.py"), "x = 1\n").unwrap();
+    git(&["add", "other.py"]);
+    check();
 }
 
 #[cfg(feature = "arch")]
@@ -472,6 +590,49 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         .unwrap()
         .contains("normalized"));
     assert_eq!(fs::read(root.join("Art/fresh.png")).unwrap(), png);
+}
+
+#[test]
+fn staged_apng_checks_new_assets_and_unchanged_animation_headers() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let policy = root.join(".gitattributes");
+    fs::write(&policy, "*.apng text eol=lf\nidle.APNG -text\n").unwrap();
+    fs::write(root.join("idle.APNG"), header).unwrap();
+    fs::write(root.join("short.apng"), &header[..8]).unwrap();
+    fs::write(root.join("example.apng"), "not an image\n").unwrap();
+    fs::write(
+        root.join("pointer.apng"),
+        "version https://git-lfs.github.com/spec/v1\n",
+    )
+    .unwrap();
+    git(&["-c", "core.safecrlf=false", "add", "."]);
+    assert_eq!(png_findings(root).len(), 0);
+    commit_fixture(&git);
+
+    // A new file alone must activate the check under an existing policy.
+    fs::write(root.join("run.apng"), header).unwrap();
+    git(&["-c", "core.safecrlf=false", "add", "run.apng"]);
+    let findings = png_findings(root);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["location"]["path"], "run.apng");
+    assert!(findings[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("normalized"));
+    assert_eq!(fs::read(root.join("run.apng")).unwrap(), header);
+    commit_fixture(&git);
+
+    // Changing only the policy can damage a previously safe animation on export.
+    fs::write(&policy, "*.apng text eol=lf\nidle.APNG text eol=crlf\n").unwrap();
+    git(&["add", ".gitattributes"]);
+    let findings = png_findings(root);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["location"]["path"], "idle.APNG");
+    assert!(findings[0]["message"].as_str().unwrap().contains("export"));
+    assert!(findings[0]["fix"].is_null());
 }
 
 #[test]
