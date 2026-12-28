@@ -116,6 +116,14 @@ pub struct DiskCache {
     pub entries: BTreeMap<String, CachedFileEntry>,
 }
 
+// Only an absent entry or a writable regular file is ours to replace.
+fn can_publish(entry: io::Result<fs::Metadata>) -> bool {
+    match entry {
+        Ok(meta) => meta.is_file() && !meta.permissions().readonly(),
+        Err(err) => err.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 impl DiskCache {
     pub fn empty(config_hash: String) -> Self {
         Self {
@@ -157,10 +165,8 @@ impl DiskCache {
         }
         // Never truncate another name for the same file. Keep cache failures
         // non-fatal and do not replace a read-only file or a link to one.
-        match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() && !meta.permissions().readonly() => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            _ => return,
+        if !can_publish(fs::symlink_metadata(path)) {
+            return;
         }
         if let Ok(json) = serde_json::to_vec(self)
             && let Ok(tmp) = crate::stage_replacement(path, &json)
@@ -260,6 +266,12 @@ mod tests {
             assert_eq!(fs::read(&snapshot).unwrap(), bytes);
             assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&next).unwrap());
         }
+    }
+
+    #[test]
+    fn failed_metadata_lookup_is_not_evidence_of_absence() {
+        assert!(!can_publish(Err(io::ErrorKind::PermissionDenied.into())));
+        assert!(can_publish(Err(io::ErrorKind::NotFound.into())));
     }
 
     #[test]
