@@ -2,6 +2,16 @@
 
 Use the simplest implementation that can express the evidence needed for a correct decision. A test should show where a rule applies, how it can be wrong and what the developer should do about it.
 
+## Should this test be a rule?
+
+Suppose a test scans every `Cargo.toml` to keep `game` from depending directly on `editor`. Searching the game manifest for `editor` misses a workspace dependency inherited under the alias `tools`. Banning `tools` instead rejects a real tools library. The question is which package the dependency names in the selected snapshot.
+
+- **Enforce the boundary with existing configuration.** For this case, set `from = "game"` and `forbid = ["editor"]` in a `[[linters.arch.boundaries]]` entry. The [workspace policy](../lintpile.toml) uses the same mechanism to keep rule packs independent. Don't add a parallel scanner. An unresolved alias doesn't prove a dependency on a package with the same name. An unreadable manifest limits what a clean result can establish.
+- **Reuse the parts that fit.** The [Cargo reader](../crates/lintpile-arch/src/cargo.rs) uses the existing `toml` crate to parse the selected bytes and standard library maps to look up names. It resolves inherited paths relative to the workspace manifest. Parsing TOML alone doesn't decide which manifest owns a path. Check the [capability inventory](architecture.md#capability-inventory) before writing that logic again.
+- **Keep an independent test of the rule.** The [alias regression](../crates/lintpile-cli/tests/regression/cargo_alias.rs) stages a workspace alias that points to `editor`, then changes the working copy to point to `tools`. The staged scan must report `arch/forbidden-dependency` in the game manifest and identify the editor manifest. The working copy must stay quiet. A scan of today's clean checkout wouldn't catch a reader that always uses disk.
+
+If the requirement is that the game builds without editor features, build that configuration. A declared edge and a successful build answer different questions. Keep both checks when both promises matter. Before retiring a scanner, compare coverage, including skipped inputs. For example, the Cargo reader skips optional dependencies. If your policy includes those, this rule alone isn't enough.
+
 ## Experiments on existing rules
 
 Reproduce from the project root with Python 3.10 or later. The [experiment](../experiments/rule_quality.py) runs the debug CLI on a temporary copy of the rules with embedded rules disabled, VCS disabled and Unreal 5.5 selected. It makes no changes to project rules. The probes are specific to the current rule definitions. Update the probes when those definitions change.
