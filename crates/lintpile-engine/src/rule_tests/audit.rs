@@ -248,7 +248,6 @@ fn check_controls(
 ) {
     let text = ctx.text().unwrap_or_default();
     let expected = parse_expectations(text);
-    let lines: Vec<_> = text.lines().collect();
     let path = &ctx.rel_path;
     let golden = companion_path(&ctx.abs_path, "fixed").is_some_and(|p| p.is_file())
         && !tests.failures.iter().any(|f| f.fixture == *path);
@@ -269,7 +268,7 @@ fn check_controls(
                     registry.contains_key(&id),
                     definitions.get(&id),
                     path,
-                    lines.get(line - 1).copied(),
+                    expected.dangling.contains(&line),
                 ) {
                     report.findings.push(problem.at(path, Some(line - 1)));
                     continue;
@@ -295,7 +294,7 @@ fn control_problem(
     registered: bool,
     info: Option<&RuleAudit>,
     path: &Utf8Path,
-    example: Option<&str>,
+    dangling: bool,
 ) -> Option<Finding> {
     if !registered {
         return Some(Finding::new(
@@ -305,7 +304,7 @@ fn control_problem(
             "Use an ID from the effective rule registry",
         ));
     }
-    if example.is_none_or(|l| l.trim().is_empty()) {
+    if dangling {
         return Some(Finding::new(
             Severity::Error,
             "dangling",

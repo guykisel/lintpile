@@ -217,6 +217,49 @@ fn rule_commands_reject_orphan_companions_in_their_own_pack() {
 }
 
 #[test]
+fn negative_controls_require_a_nonblank_example_in_both_commands() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "cases"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    let path = root.join("cases/demo.py");
+    let prefix = "# ruleid: test/demo\ntrace()\n# ok: test/demo\n";
+    let audit = ["lint-rules", "cases", "--format", "json"];
+    for tail in ["\ntrace()\n", " \t\r\nother()\r\n", "\n", ""] {
+        fs::write(&path, format!("{prefix}{tail}")).unwrap();
+        let output = command(root)
+            .args(["test-rules", "cases"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let failure = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            failure.contains("demo.py:3: missing target line"),
+            "{failure}"
+        );
+        let report = run_json(root, &audit, 1);
+        assert_eq!(report["rules"]["test/demo"]["negative"], 0);
+        assert!(report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| { f["code"] == "rule-audit/dangling" && f["line"] == 3 }));
+    }
+    fs::write(path, format!("{prefix}other()\n")).unwrap();
+    run(root, &["test-rules", "cases"], 0);
+    assert_eq!(
+        run_json(root, &audit, 0)["rules"]["test/demo"]["negative"],
+        1
+    );
+}
+
+#[test]
 fn rule_commands_combine_controls_across_pack_roots() {
     let dir = project();
     let root = dir.path();

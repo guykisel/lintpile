@@ -106,7 +106,7 @@ lintpile:
     message: Remove the log or route it through the project logger.
 ```
 
-Place the YAML under a configured rule directory. Put a fixture under its tests directory with the directive immediately before the target. Use a target directive in the first 20 lines for engine-gated examples.
+Place the YAML under a configured rule directory. Put a fixture under its tests directory with the directive immediately before the target. Both `test-rules` and `lint-rules` reject an `ok:` assertion if the line after the directive stack is blank or missing. Use a target directive in the first 20 lines for engine-gated examples.
 
 ```ts
 // ruleid: team/debug-log
