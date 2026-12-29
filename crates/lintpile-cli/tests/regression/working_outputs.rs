@@ -180,13 +180,15 @@ fn scoped_checks_and_fixes_protect_unchanged_graph_inputs() {
     let b = b"{\"name\":\"B\",\"references\":[\"A\"]}\n";
     let repo = TestRepo::new(&[("A.asmdef", b"{}\n".as_slice()), ("B.asmdef", b)]);
     let root = repo.root();
+    // Establish the alias before Git records B's ctime. Otherwise Git diff
+    // can refresh an unchanged entry while computing --changed.
+    let companion = root.join("B.asmdef");
+    fs::hard_link(&companion, root.join("alias.log")).unwrap();
     repo.git(&["add", "A.asmdef", "B.asmdef"]);
     repo.commit_fixture("base");
     repo.write_files(&[("A.asmdef", a)]);
     let index = root.join(".git/index");
     let before = fs::read(&index).unwrap();
-    let companion = root.join("B.asmdef");
-    fs::hard_link(&companion, root.join("alias.log")).unwrap();
     let report = root.join("prior.log");
     fs::write(&report, b"previous").unwrap();
     let configure = |sink| {
