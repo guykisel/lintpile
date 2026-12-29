@@ -1,10 +1,7 @@
-//! Snapshot, literal-call and bounded edit operations shared by project-owned ID checks.
-use ast_grep_core::{tree_sitter::StrDoc, Node};
+//! Snapshot and bounded edit operations shared by project-owned ID checks.
 use ast_grep_language::SupportLang;
 use camino::Utf8Path;
-use lintpile_core::Span;
 use std::collections::{BTreeMap, BTreeSet};
-use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
     !s.is_empty()
@@ -38,156 +35,6 @@ pub(super) fn candidates<'a, R, W>(
         });
     }
     candidates
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum FirstArgument {
-    Absent,
-    Other,
-    Plain { token: Span, content: Span },
-}
-
-/// Borrow one Python or JavaScript call and its own callee. The caller
-/// chooses the traversal and handles syntax errors in the surrounding file.
-pub(super) struct ScriptCall<'tree> {
-    call: Node<'tree, StrDoc<SupportLang>>,
-    function: Node<'tree, StrDoc<SupportLang>>,
-}
-
-// Both comments and Python line continuations are named grammar extras.
-// Skip trivia, never a real operand (even when it isn't a literal).
-fn is_operand(node: &Node<'_, StrDoc<SupportLang>>) -> bool {
-    node.is_named() && !node.is_extra()
-}
-
-fn ungroup(mut node: Node<'_, StrDoc<SupportLang>>) -> Node<'_, StrDoc<SupportLang>> {
-    while node.kind() == "parenthesized_expression" {
-        let Some(inner) = node.children().find(is_operand) else {
-            break;
-        };
-        node = inner;
-    }
-    node
-}
-
-impl<'tree> ScriptCall<'tree> {
-    #[inline]
-    pub(super) fn from_node(call: Node<'tree, StrDoc<SupportLang>>) -> Option<Self> {
-        if !matches!(call.kind().as_ref(), "call" | "call_expression") {
-            return None;
-        }
-        let function = call.field("function")?;
-        Some(Self { call, function })
-    }
-
-    // Only statement-level callers should unwrap the whole expression. A tree
-    // walk already visits the inner call and must not count it again.
-    pub(super) fn from_statement(statement: &Node<'tree, StrDoc<SupportLang>>) -> Option<Self> {
-        // Python can put a bare tuple's commas directly under the statement.
-        if statement.children().any(|child| child.kind() == ",") {
-            return None;
-        }
-        Self::from_node(ungroup(statement.child(0)?))
-    }
-
-    // Walk the parsed chain, not the source spelling: whitespace and comments
-    // are immaterial, but calls, subscripts and extra qualifiers are not.
-    pub(super) fn matches_api(&self, api: &str) -> bool {
-        self.api_root(api).is_some()
-    }
-
-    /// Keep the base identifier for callers that also ask which name is bound.
-    pub(super) fn api_root(&self, api: &str) -> Option<Node<'tree, StrDoc<SupportLang>>> {
-        let mut node = ungroup(self.function.clone());
-        let mut path = api;
-        while let Some((prefix, name)) = path.rsplit_once('.') {
-            let field = match node.kind().as_ref() {
-                "member_expression" => "property",
-                "attribute" => "attribute",
-                _ => return None,
-            };
-            if !matches_segment(&node.field(field)?, name) {
-                return None;
-            }
-            node = ungroup(node.field("object")?);
-            path = prefix;
-        }
-        (matches!(node.kind().as_ref(), "identifier" | "this") && matches_segment(&node, path))
-            .then_some(node)
-    }
-
-    /// Never search later arguments or decode escapes.
-    pub(super) fn first_argument(&self) -> FirstArgument {
-        let Some(args) = self.call.field("arguments") else {
-            return FirstArgument::Absent;
-        };
-        // Python can put a generator directly in this field. Its first child
-        // is the yielded expression, not the value supplied to the API.
-        if args.kind() == "generator_expression" {
-            return FirstArgument::Other;
-        }
-        let Some(arg) = args.children().find(is_operand) else {
-            return FirstArgument::Absent;
-        };
-        // Strip only grouping around the selected argument, not a tuple,
-        // sequence, generator or call that happens to contain a string.
-        let arg = ungroup(arg);
-        if arg.kind() != "string" || !literal(&arg.text()) {
-            return FirstArgument::Other;
-        }
-        let range = arg.range();
-        FirstArgument::Plain {
-            token: Span::new(range.start, range.end),
-            content: Span::new(range.start + 1, range.end - 1),
-        }
-    }
-}
-
-// Tree-sitter has already delimited an identifier. Compare each escape to
-// one configured ASCII byte; never decode a dot into a path separator.
-fn javascript_name(mut raw: &str, expected: &str) -> bool {
-    for byte in expected.bytes() {
-        if let Some(rest) = raw.strip_prefix(char::from(byte)) {
-            raw = rest;
-            continue;
-        }
-        let Some(escape) = raw.strip_prefix(r"\u") else {
-            return false;
-        };
-        let digits = match escape.strip_prefix('{') {
-            Some(braced) => braced.split_once('}'),
-            None => escape.split_at_checked(4),
-        };
-        let Some((hex, rest)) = digits else {
-            return false;
-        };
-        if u8::from_str_radix(hex, 16) != Ok(byte) {
-            return false;
-        }
-        raw = rest;
-    }
-    raw.is_empty()
-}
-
-fn matches_segment(node: &Node<'_, StrDoc<SupportLang>>, expected: &str) -> bool {
-    let raw = node.text();
-    if raw == expected {
-        return true;
-    }
-    if matches!(node.lang(), SupportLang::Python) {
-        return !raw.is_ascii() && raw.nfkc().eq(expected.chars());
-    }
-    matches!(node.lang(), SupportLang::JavaScript)
-        && raw.contains('\\')
-        && javascript_name(&raw, expected)
-}
-
-fn literal(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() >= 2
-        && matches!(bytes[0], b'\'' | b'"')
-        && bytes.first() == bytes.last()
-        && !text[1..text.len() - 1].contains(['\\', '\'', '"'])
 }
 
 // Only the spelling we edit is bounded. Deleting a letter can produce a
@@ -237,32 +84,6 @@ pub(super) fn script_language(path: &str) -> Option<SupportLang> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ast_grep_language::LanguageExt;
-
-    #[test]
-    fn api_segments_follow_the_script_language_not_key_string_rules() {
-        use SupportLang::{JavaScript, Python};
-        for (lang, source, expected) in [
-            (Python, "flagſ.ſet('a')", true),
-            (Python, "ﬂags.set('a')", true),
-            (Python, "flags.ṣet('a')", false),
-            (Python, "flags.reset('a')", false),
-            (JavaScript, r"flags.\u0073\u{65}t('a')", true),
-            (JavaScript, r"flags.\u{173}et('a')", false),
-            (JavaScript, "flags.ſet('a')", false),
-            (JavaScript, r"flag\u0073.\u{000073}et('a')", true),
-            (JavaScript, r"flags.\u017fet('a')", false),
-            (JavaScript, r"flags.\u0073etMore('a')", false),
-            (JavaScript, r"other.flag\u0073.set('a')", false),
-            (JavaScript, r"flags['\u0073et']('a')", false),
-        ] {
-            let tree = lang.ast_grep(source);
-            let root = tree.root();
-            assert!(!crate::node_has_error(&root), "{source}");
-            let call = root.dfs().find_map(ScriptCall::from_node).unwrap();
-            assert_eq!(call.matches_api("flags.set"), expected, "{source}");
-        }
-    }
 
     #[test]
     fn configured_scripts_require_literal_paths_and_exact_extensions() {
@@ -287,82 +108,6 @@ mod tests {
             "menu].js",
         ] {
             assert_eq!(script_language(path), None, "{path}");
-        }
-    }
-
-    #[test]
-    fn script_calls_keep_callees_paired_with_their_own_arguments() {
-        for lang in [SupportLang::Python, SupportLang::JavaScript] {
-            let text = "pad.press\npad.press(other.press('jump'))\npad['press']('dash')\n";
-            let tree = lang.ast_grep(text);
-            let root = tree.root();
-            assert!(!crate::node_has_error(&root));
-            let calls: Vec<_> = root.dfs().filter_map(ScriptCall::from_node).collect();
-            assert_eq!(calls.len(), 3);
-            assert!(calls[0].matches_api("pad.press"));
-            assert!(!calls[0].matches_api("press"));
-            assert_eq!(calls[0].first_argument(), FirstArgument::Other);
-            assert!(!calls[1].matches_api("pad.press"));
-            assert!(calls[1].matches_api("other.press"));
-            let FirstArgument::Plain { content, .. } = calls[1].first_argument() else {
-                panic!("expected a literal on the inner call");
-            };
-            assert_eq!(&text[content.start..content.end], "jump");
-            assert!(!calls[2].matches_api("pad.press"));
-        }
-    }
-
-    #[test]
-    fn generator_bodies_are_not_literal_arguments() {
-        for source in [
-            "press('jump' for _ in ())",
-            "press(('jump' for _ in ()))",
-            "press(key for key in keys)",
-        ] {
-            let tree = SupportLang::Python.ast_grep(source);
-            let root = tree.root();
-            assert!(!crate::node_has_error(&root), "{source}");
-            let call = root.dfs().find_map(ScriptCall::from_node).unwrap();
-            assert_eq!(call.first_argument(), FirstArgument::Other, "{source}");
-        }
-    }
-
-    #[test]
-    fn first_argument_keeps_token_and_content_byte_ranges() {
-        use FirstArgument::{Absent, Other, Plain};
-
-        for (lang, trivia) in [
-            (SupportLang::Python, "# note\r\n"),
-            (SupportLang::Python, "\\\r\n  "),
-            (SupportLang::JavaScript, "/* note */"),
-        ] {
-            let prefix = format!("'é'\r\npress({trivia}");
-            let start = prefix.len();
-            let plain = |end| Plain {
-                token: Span::new(start, end),
-                content: Span::new(start + 1, end - 1),
-            };
-            for (args, expected) in [
-                ("", Absent),
-                ("'', key", plain(start + 2)),
-                ("\"雪\", 'later'", plain(start + "\"雪\"".len())),
-                ("key, 'later'", Other),
-                ("lookup('nested')", Other),
-                ("(lookup('nested'))", Other),
-                ("('first', 'second')", Other),
-                ("(key), 'later'", Other),
-                ("('a' + 'b')", Other),
-                (r"('a\nb')", Other),
-                (r"'a\nb'", Other),
-                ("'a' + 'b'", Other),
-            ] {
-                let source = format!("{prefix}{args})");
-                let tree = lang.ast_grep(&source);
-                let root = tree.root();
-                assert!(!crate::node_has_error(&root), "{source}");
-                let call = root.dfs().find_map(ScriptCall::from_node).unwrap();
-                assert_eq!(call.first_argument(), expected, "{source}");
-            }
         }
     }
 

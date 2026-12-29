@@ -3,11 +3,8 @@ use ast_grep_language::{LanguageExt, SupportLang};
 use camino::Utf8Path;
 use lintpile_core::{config::IdentifierField, Span};
 
-use crate::{
-    literal_ids::{script_language, FirstArgument, ScriptCall},
-    node_has_error,
-    schema_paths::object,
-};
+use crate::{literal_ids::script_language, node_has_error, schema_paths::object};
+use lintpile_syntax::script::{top_level_calls, StringArgument};
 
 pub(super) type Values = Vec<(String, Span)>;
 
@@ -78,22 +75,12 @@ pub(super) fn calls(text: &str, path: &str, functions: &[&str]) -> Option<Values
     let lang = script_language(path)?;
     let tree = lang.ast_grep(text);
     let root = tree.root();
-    if node_has_error(&root) {
-        return None;
-    }
-    // No recursive search: nested calls may refer to a shadowing parameter.
     let mut values = Vec::new();
-    for statement in root
-        .children()
-        .filter(|n| n.kind() == "expression_statement")
-    {
-        let Some(call) = ScriptCall::from_statement(&statement) else {
-            continue;
-        };
+    for call in top_level_calls(&root)? {
         if !functions.iter().any(|function| call.matches_api(function)) {
             continue;
         }
-        if let FirstArgument::Plain { token, content } = call.first_argument() {
+        if let StringArgument::Plain { token, content } = call.string_argument(0) {
             values.push((text[content.start..content.end].to_owned(), token));
         }
     }

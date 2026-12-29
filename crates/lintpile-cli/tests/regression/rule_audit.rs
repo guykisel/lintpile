@@ -858,3 +858,88 @@ fn structured_fixture_mismatches_distinguish_hits_from_setup_failures() {
         assert_eq!(closed_reader(root, &[cmd, "--format", "json"], 1), "");
     }
 }
+
+#[test]
+fn stacked_control_errors_follow_the_directive_not_its_example() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "cases"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/other.yaml"),
+        rule("other", "other()", "pass").replace("Python", "JavaScript"),
+    )
+    .unwrap();
+    let audit = ["lint-rules", "cases", "--format", "json"];
+    let path = root.join("cases/menu.py");
+    for (stack, typo, inactive) in [
+        (
+            "# ok: test/typo\n# ok: test/other\n# ruleid: test/demo",
+            1,
+            2,
+        ),
+        (
+            "# ok: test/other\n# ruleid: test/demo\n# ok: test/typo",
+            3,
+            1,
+        ),
+        (
+            "# ruleid: test/typo\n# ok: test/other\n# lintpile-exact: test/demo 0..7",
+            1,
+            2,
+        ),
+    ] {
+        fs::write(&path, format!("{stack}\ntrace()\n")).unwrap();
+        let suite = run_json(root, &["test-rules", "cases", "--format", "json"], 1);
+        assert_eq!(suite["failures"][0]["line"], typo);
+        assert!(suite["failures"][0].get("mismatch").is_none());
+        assert_eq!(suite["fixtures"][0]["expected"]["ok"]["4"][0], "test/other");
+        let report = run_json(root, &audit, 1);
+        assert_eq!(report["rules"]["test/demo"]["positive"], 1);
+        let findings = report["findings"].as_array().unwrap();
+        for (code, line) in [("unknown", typo), ("fixture", typo), ("inactive", inactive)] {
+            let finding = findings
+                .iter()
+                .find(|f| f["code"] == format!("rule-audit/{code}"))
+                .unwrap();
+            assert_eq!(finding["line"], line, "{finding}");
+        }
+    }
+    fs::write(
+        &path,
+        "# ok: test/demo\n# ok: test/demo\n# ok: test/other\n",
+    )
+    .unwrap();
+    let report = run_json(root, &audit, 1);
+    let mut lines: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "rule-audit/dangling")
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [1, 3]);
+    for example in ["trace()", "quiet()"] {
+        fs::write(
+            &path,
+            format!("# ok: test/demo\n# ruleid: test/demo\n{example}\n"),
+        )
+        .unwrap();
+        let report = run_json(root, &audit, 1);
+        let mismatch = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["code"] == "rule-audit/fixture")
+            .unwrap();
+        assert_eq!(mismatch["line"], 3);
+        assert_eq!(mismatch["mismatch"]["rule_id"], "test/demo");
+    }
+}

@@ -15,11 +15,11 @@ pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
 mod placeholder;
-mod python_bindings;
 mod python_debugger;
 pub mod structural;
-mod utilities;
-use utilities::Utilities;
+#[cfg(test)]
+mod utility_tests;
+use lintpile_syntax::{node_has_error, utilities::Utilities};
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -246,13 +246,6 @@ pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
     let lang = SupportLang::from_path(rel_path.as_std_path())?;
     let grep = lang.ast_grep(text);
     Some(node_has_error(&grep.root()))
-}
-
-fn node_has_error(
-    node: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
-) -> bool {
-    node.dfs()
-        .any(|child| child.is_error() || child.is_missing())
 }
 
 /// Assemble the same enabled pack for the umbrella and standalone binaries.
