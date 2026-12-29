@@ -99,7 +99,7 @@ impl Linter for FilesLinter {
         config.linters.files.enabled
             && matches!(
                 path.extension().and_then(FileKind::from_extension),
-                Some(FileKind::Text | FileKind::Script)
+                Some(FileKind::Text | FileKind::Script | FileKind::Shader)
             )
     }
 
