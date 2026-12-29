@@ -119,3 +119,56 @@ fn telemetry_alias_refuses_before_edits_but_previews_and_disabled_sinks_are_iner
         assert_eq!(fs::read(&source).unwrap(), b"hero\n");
     }
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn selected_links_distinguish_live_aliases_missing_targets_and_resolution_errors() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    let dir = super::project();
+    let root = dir.path();
+    let report = root.join("report.log");
+    fs::write(&report, "previous").unwrap();
+    if let Err(error) = symlink("report.log", root.join("live")) {
+        #[cfg(windows)]
+        if error.raw_os_error() == Some(1314) {
+            eprintln!("Skipping symlink test: {error}");
+            return;
+        }
+        panic!("creating symlink: {error}");
+    }
+    symlink("missing", root.join("dangling")).unwrap();
+    symlink("loop", root.join("loop")).unwrap();
+    for link in ["live", "loop"] {
+        let result = command(root)
+            .args(["check", "--shadow", "--output", "report.log", link])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("selected input") && error.contains(link),
+            "{error}"
+        );
+        assert_eq!(fs::read(&report).unwrap(), b"previous");
+    }
+    run(
+        root,
+        &[
+            "check",
+            "--shadow",
+            "--output",
+            "report.log",
+            "--format",
+            "json",
+            "dangling",
+        ],
+        0,
+    );
+    let saved: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(saved["metrics"]["files_scanned"], 1);
+    assert!(!root.join("missing").exists());
+}
