@@ -4,8 +4,11 @@ use lintpile_core::{
 };
 use std::collections::HashSet;
 
-use super::python_bindings::{field_is, Binding, Bindings, Py};
 use super::LINTER_NAME;
+use lintpile_syntax::{
+    python_bindings::{field_is, Binding, Bindings},
+    SyntaxNode as Py,
+};
 
 const ID: &str = "smells/python-debugger-call";
 

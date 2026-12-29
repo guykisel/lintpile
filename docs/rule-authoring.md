@@ -182,6 +182,44 @@ console.info(value);
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Move or rename both together: `test-rules` and `lint-rules` reject a companion without its input in the same directory. Only the marker immediately before the extension counts, so `case.fixed.debug.py` is an input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p lintpile-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
 
+## Match script calls
+
+For JavaScript, TypeScript, Python or C# (including Unity scripts), match the
+callee without spelling out the grammar's call node and field names:
+
+```yaml
+id: project/review-play
+language: CSharp
+severity: hint
+message: Review playback on $OWNER
+rule:
+  matches:
+    lintpile-script-call:
+      CALLEE: {pattern: $OWNER.Play}
+```
+
+`audio.Play(clip)` reports the whole invocation with `audio` captured.
+Passing `audio.Play` as a method group doesn't match. Neither does a JavaScript
+or TypeScript tagged template. The [matcher](../crates/lintpile-syntax/src/utilities/script-call.yaml.inc)
+checks syntax, not receiver type or binding. Keep project-specific exclusions
+on the caller, like the [JavaScript logger rule](../crates/lintpile-smells/src/patterns/js-smells.yaml).
+The name is reserved in those four grammars even with `use_builtins = false`.
+
+For native Python and JavaScript checks, depend on `lintpile-syntax`, not a rule pack. Borrow the existing ast-grep tree
+with [`lintpile_syntax::script`](../crates/lintpile-syntax/src/script.rs).
+Use `top_level_calls(&root)` for direct expression statements only. `None`
+means unsupported or recovered syntax, not a clean file. To inspect nested
+calls, use `ScriptCall::from_node` during your existing walk and handle syntax
+errors there. `call.argument(1)` selects the second written expression;
+`call.string_argument(1)` distinguishes a plain string from a missing or
+nonliteral argument. In `play(*args, 'jump')` the second written argument is
+`'jump'`, but its runtime position is unknown. Never infer parameter binding
+from this index.
+
+A separate YAML host can enable the `yaml` feature of `lintpile-syntax` and use
+[`Utilities::embedded` and `compile`](../crates/lintpile-syntax/src/utilities.rs).
+The registry supplies matchers, not a catalog. Register only the rules you want.
+
 ## Native packs
 
 ### Match text without counting bytes between lines

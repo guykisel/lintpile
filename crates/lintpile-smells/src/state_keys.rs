@@ -1,8 +1,7 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{candidates, script_language, valid_name, FirstArgument, ScriptCall};
-use crate::python_bindings::{Binding, Bindings};
+use crate::literal_ids::{candidates, script_language, valid_name};
 use anyhow::{ensure, Result};
 use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -10,6 +9,8 @@ use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
     LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
 };
+use lintpile_syntax::python_bindings::{Binding, Bindings};
+use lintpile_syntax::script::{ScriptCall, StringArgument};
 
 const NAME: &str = "state-keys";
 const ID: &str = "state-keys/possible-typo";
@@ -184,7 +185,7 @@ impl Facts {
             if !writer && reader.is_none() {
                 continue;
             }
-            let FirstArgument::Plain { content: span, .. } = call.first_argument() else {
+            let StringArgument::Plain { content: span, .. } = call.string_argument(0) else {
                 if writer {
                     return false;
                 }
