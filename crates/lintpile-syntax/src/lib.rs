@@ -5,6 +5,7 @@ use ast_grep_language::SupportLang;
 
 pub mod cpp_receivers;
 pub mod python_bindings;
+pub mod rust_flow;
 pub mod script;
 #[cfg(feature = "yaml")]
 pub mod utilities;
