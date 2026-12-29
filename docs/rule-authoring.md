@@ -57,6 +57,19 @@ let menu = Rule::new(
 
 See the [downstream pack](../crates/lintpile-engine/tests/authoring.rs) for two checks sharing one scene list and an independent file check. Run `mise exec -- cargo test -p lintpile-engine --test authoring`. This is an opt-in Rust API, not a new registry or YAML syntax.
 
+### Compose native conditions
+
+A condition is a function from a shared input to `Coverage<Hit, Miss>`. Pass a reference (or a copyable key or tuple) so checks can borrow exact evidence. `Covered` proves a match, `Missing` rules it out and `Unknown` means neither is proved. Use [`condition`](../crates/lintpile-core/src/condition.rs) to build a reusable check **before** evaluating it. Use `Coverage::and` and `Coverage::or` directly if you already have both results.
+
+- `and(a, b)` keeps both witnesses or the first blocker. It skips `b` when `a` rules out the match. Both checks use the same miss type.
+- `or(a, b)` takes the first match, skipping `b` on success. Both alternatives return the same evidence types. An unknown first result still needs the independent second check in both operations.
+- `then(a, next)` calls `next(input, witness)` only if `a` matched. Return the original witness alongside the new one if you need both sites. The miss type stays the same.
+- `not(exemption)` swaps match and miss evidence, leaving uncertainty alone. For example, `not(or(subtitles, transcript))` matches only when both alternatives are known absent. If subtitles are unknown but a transcript exists, the exclusion is settled.
+
+Call `out.matched(check(input))` on the **final** result inside `Rule::new`. It returns `Some(witness)` for a match and `None` otherwise, marking the inventory partial only for `Unknown`. Calling it on each operand would mark the transcript example partial too early. Checks do not cache results or acquire inputs.
+
+Run `mise exec -- cargo run -p lintpile-core --example conditions` for [shipping preload and dialogue policies](../crates/lintpile-core/examples/conditions.rs). The example supplies resolved facts, not a game file parser or built-in rules.
+
 ### Reuse file bytes in a workspace check
 
 If a workspace check would reopen selected files, return a fresh `WorkspacePass` from `Linter::workspace_pass` for that run. Skip it when disabled. The engine calls `observe` concurrently for selected regular files it loaded, even on file-cache hits. An empty slice is a real empty file. Oversized files, links and unselected companions get no callback. Keep compact facts keyed by the exact relative path, including parse failures, rather than saving the bytes. Apply the same format limits on either path.
@@ -190,6 +203,18 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Choose before the cases are distinguishable
+
+Three attacks have the same caption. Their safe moves are left/right, left/jump and right/jump. Every pair shares a move, but no move works for all three. Revealing just whether the third attack is coming suffices: left works for both other attacks.
+
+Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) only when the project promises a guaranteed response at one decision point. Skip intentional chance. Supply the exhaustive action set and one row per feasible case, with exact allowed actions, source evidence and the full history available before commitment. Include earlier tells, other channels and permitted waiting. If a release requires a single order across all targets, use one history even if the target is known.
+
+- `Covered` gives every shared option for that history. Require complete case coverage before claiming success.
+- `Missing(NoMove)` identifies a case with no action even with perfect information. For `Missing(Incompatible)`, cite the returned exclusions. Removing any distinct retained row restores at least one choice within that explanation. A smaller explanation might exist elsewhere.
+- Do not equate missing observations with identical histories. Omit uncertain rows and mark the inventory partial. A witnessed conflict survives, but apparent success becomes `Unknown`. An incomplete action universe can invalidate even a conflict: pass `None`. No report is not success.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
@@ -240,6 +265,16 @@ Two `::reserve(64)` calls can select different bodies in the same program. If on
 3. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_targets`. The [example](../crates/lintpile-syntax/examples/cpp_targets.rs) checks the conversion at the caller and uses [scope exits](#c-scope-exits) on the selected body to check resource ownership.
 
 This closed subset assumes ordinary external linkage, globally qualified free calls, ASCII names, named namespaces and fixed by-value `bool`, `int`, `float` or `double` parameters. Results may also be `void`. No preprocessing, defaults, reference binding, templates, members or inheritance. Unsupported declarations or parse recovery block indexing. A binding does not prove a call executes, a build succeeds or a conversion preserves the value.
+
+### Bind a C++ member call
+
+`Base` defines `warm(int) const`. `Child` adds `warm(double) const`. For a `Child` lvalue, `x.warm(1)` selects the double overload: the base name is hidden. Add `using Base::warm;` to `Child` and the integer overload wins. A child declaration with the wrong arity also hides the base. Failed overload selection never retries lookup in the parent.
+
+1. Build [`members::Members`](../crates/lintpile-syntax/src/cpp_targets/members.rs) once for a closed set of parsed sources. Supply each global class definition once, not once per inclusion. Include the caller and any separate method bodies. Use `None` for unread input. Rebuild after a source, membership or configuration change.
+2. Pass `resolve` an original `object.method(...)` call node, the static class and mutable or const access of this nonvolatile lvalue, and the same [argument classifier](#bind-a-qualified-c-call) as for free calls. [Storage identity](#guarded-c-calls) alone does not establish the static type or qualification. When two methods compete, one can be better for the receiver but worse for an argument. That does not give a unique winner.
+3. Inspect the class path and any `using` sites, selected declaration and body, receiver qualification and argument conversions. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_members`. The [example](../crates/lintpile-syntax/examples/cpp_members.rs) checks whether a size became a Boolean switch and whether a known resize affects only a copy. A non-const method alone does not establish a write.
+
+The [controls](../crates/lintpile-syntax/tests/cpp_members.rs) assume valid input with visibility and preprocessing already accounted for. Use public nonvirtual methods with simple by-value scalar arguments, a single public base chain of at most 32 classes, and `using` from the direct base. No templates, pointers, ref-qualified methods or dynamic dispatch. Unsupported class syntax can block the entire index. A missing base can hide a virtual declaration, so even an apparent local match requires a complete chain.
 
 ### C++ scope exits
 
