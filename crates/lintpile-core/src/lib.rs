@@ -36,7 +36,7 @@ pub use fs::{
 };
 pub use rule::{
     FileContext, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, WorkspaceAnalysis,
-    WorkspaceContext, WorkspaceFileSummary,
+    WorkspaceContext, WorkspaceFileSummary, WorkspacePass,
 };
 pub use source::SourceSlice;
 pub use suppression::SuppressionIndex;

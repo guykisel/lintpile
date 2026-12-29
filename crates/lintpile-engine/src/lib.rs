@@ -263,6 +263,7 @@ impl Engine {
                 None
             };
 
+        let workspace = workspace::Checks::new(&self.linters, config);
         let file_outputs: Vec<FileAnalysisOutput> = files
             .par_iter()
             .map(|(abs_path, rel_path)| {
@@ -271,6 +272,7 @@ impl Engine {
                     rel_path,
                     config,
                     cache.as_ref(),
+                    &workspace,
                     &linter_timings,
                 )
             })
@@ -295,7 +297,7 @@ impl Engine {
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
         all_diagnostics.extend(staged_diagnostics);
-        let evidence = self.run_workspace_checks(
+        let evidence = workspace.finish(
             root,
             ws_summaries,
             scoped.then(|| {
@@ -346,6 +348,7 @@ impl Engine {
         rel_path: &Utf8Path,
         config: &LintpileConfig,
         cache: Option<&cache::AnalysisCache>,
+        workspace: &workspace::Checks<'_>,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
     ) -> Result<FileAnalysisOutput> {
         let _file_span = info_span!("lintpile::file", path = %rel_path).entered();
@@ -356,6 +359,10 @@ impl Engine {
         let skipped_large =
             !metadata.is_symlink && metadata.size > config.workspace.max_text_read_bytes;
         let bytes = read_file_guarded(abs_path, &metadata, skipped_large)?;
+        // A hit only caches file diagnostics. Workspace facts belong to this run.
+        if !metadata.is_symlink && !skipped_large {
+            workspace.observe(rel_path, &bytes);
+        }
         let byte_len = bytes.len();
         let content_hash = cache::DiskCache::file_fingerprint(&bytes, &metadata);
 

@@ -556,6 +556,18 @@ impl Linter for UnrealLinter {
         out
     }
 
+    fn workspace_pass<'a>(
+        &'a self,
+        config: &'a LintpileConfig,
+    ) -> Option<Box<dyn lintpile_core::WorkspacePass + 'a>> {
+        let cfg = &config.linters.unreal;
+        if cfg.enabled && cfg.check_uasset {
+            Some(Box::new(uasset::PackagePass::new(cfg)))
+        } else {
+            None
+        }
+    }
+
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
         let cfg = &config.linters.unreal;
         if !cfg.enabled {
