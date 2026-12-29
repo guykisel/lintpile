@@ -11,7 +11,7 @@ pub mod trace_summary;
 
 use std::env;
 use std::fs;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
@@ -765,14 +765,15 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
-    if let (Some(output), Some(baseline)) = (
-        args.output.as_deref(),
-        args.write_baseline
+    destination::Artifacts {
+        report: args.output.as_deref(),
+        baseline: args
+            .write_baseline
             .as_deref()
             .or(project.baseline_path.as_deref()),
-    ) {
-        destination::require_distinct(output, baseline)?;
+        telemetry: cfg.telemetry.enabled_sink(),
     }
+    .require_distinct()?;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
@@ -793,7 +794,7 @@ where
 
     let format = args.format.map_or(cfg.output.format, Into::into);
     let rules = project.engine.all_rules();
-    let mut writer = report_destination(args.output.as_deref())?;
+    let mut writer = destination::open_report(args.output.as_deref())?;
     render_report(
         &mut writer,
         format,
@@ -813,18 +814,6 @@ where
     Ok(ExitCode::from(u8::from(
         result.metrics.enforcement == Enforcement::Block,
     )))
-}
-
-fn report_destination(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
-    let destination: Box<dyn Write> = if let Some(path) = path {
-        Box::new(
-            fs::File::create(path)
-                .with_context(|| format!("failed to create output file `{path}`"))?,
-        )
-    } else {
-        Box::new(io::stdout().lock())
-    };
-    Ok(BufWriter::new(destination))
 }
 
 fn run_fix<F>(
@@ -851,6 +840,14 @@ where
         ..project.options
     };
 
+    if !options.dry_run {
+        destination::Artifacts {
+            report: None,
+            baseline: project.baseline_path.as_deref(),
+            telemetry: cfg.telemetry.enabled_sink(),
+        }
+        .require_distinct()?;
+    }
     let result =
         project
             .engine
