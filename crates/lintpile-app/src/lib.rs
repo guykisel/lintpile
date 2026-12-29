@@ -767,13 +767,10 @@ where
     let cfg = &project.cfg;
     destination::Artifacts {
         report: args.output.as_deref(),
-        baseline: args
-            .write_baseline
-            .as_deref()
-            .or(project.baseline_path.as_deref()),
+        baseline: args.write_baseline.as_deref(),
         telemetry: cfg.telemetry.enabled_sink(),
     }
-    .require_distinct()?;
+    .require_distinct(&project)?;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
@@ -832,22 +829,23 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
+    let dry_run = args.dry_run || args.diff;
+    if !dry_run {
+        destination::Artifacts {
+            report: None,
+            baseline: None,
+            telemetry: cfg.telemetry.enabled_sink(),
+        }
+        .require_distinct(&project)?;
+    }
     let options = RunOptions {
         apply_fixes: true,
         unsafe_fixes: args.unsafe_fixes,
-        dry_run: args.dry_run || args.diff,
+        dry_run,
         preview_diff: args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent)),
         ..project.options
     };
 
-    if !options.dry_run {
-        destination::Artifacts {
-            report: None,
-            baseline: project.baseline_path.as_deref(),
-            telemetry: cfg.telemetry.enabled_sink(),
-        }
-        .require_distinct()?;
-    }
     let result =
         project
             .engine

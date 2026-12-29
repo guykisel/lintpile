@@ -68,8 +68,8 @@ fn may_alias(a: &str, b: &str) -> bool {
     }
 }
 
-/// One invocation's mutually exclusive file roles. A baseline can be an
-/// accepted input or a requested output, never both (enforced by the runner).
+/// Only writers. An accepted baseline and loaded policy files are read-only
+/// inputs, so they need not be distinct from each other.
 pub(super) struct Artifacts<'a> {
     pub report: Option<&'a Utf8Path>,
     pub baseline: Option<&'a Utf8Path>,
@@ -77,24 +77,42 @@ pub(super) struct Artifacts<'a> {
 }
 
 impl Artifacts<'_> {
-    pub fn require_distinct(self) -> Result<()> {
+    pub fn require_distinct(self, project: &lintpile_runner::Prepared) -> Result<()> {
         let roles = [
             ("--output", self.report),
-            ("baseline", self.baseline),
+            ("--write-baseline", self.baseline),
             ("telemetry.jsonl_path", self.telemetry),
         ];
         for (i, (role, path)) in roles.iter().enumerate() {
             let Some(path) = path else { continue };
-            for (other, candidate) in &roles[i + 1..] {
-                let Some(candidate) = candidate else { continue };
+            let compare = |other: &str, candidate: &Utf8Path| -> Result<()> {
                 let context =
                     || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
                 let a = Identity::inspect(path).with_context(context)?;
                 let b = Identity::inspect(candidate).with_context(context)?;
-                ensure!(
-                    !a.aliases(&b),
-                    "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files"
-                );
+                ensure!(!a.aliases(&b), "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files");
+                Ok(())
+            };
+            for (other, candidate) in &roles[i + 1..] {
+                if let Some(candidate) = candidate {
+                    compare(other, candidate)?;
+                }
+            }
+            if let Some(active) = &project.baseline_path {
+                compare("baseline", active)?;
+            }
+            for source in &project.cfg.config_files {
+                // Staged identifiers are relative to the provider, not the
+                // project. Disk sources are already absolute.
+                let input = project.vcs.root().join(source);
+                if let Some(parent) = input.parent()
+                    && !parent.try_exists()?
+                {
+                    // A staged parent directory can be absent on disk. None
+                    // of these writers creates missing directories.
+                    continue;
+                }
+                compare("config", &input)?;
             }
         }
         Ok(())
