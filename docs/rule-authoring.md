@@ -98,6 +98,16 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
 
+### Guarded C++ calls
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example guarded_calls`. The [two example checks](../crates/lintpile-syntax/examples/guarded_calls.rs) ask which context rejected a dependency and which writer got the bytes. Both consume the same [source analysis](../crates/lintpile-syntax/src/cpp_receivers.rs). It needs no rule pack, engine or build.
+
+1. Call `lintpile_syntax::cpp_receivers::collect` once on the supplied text, or use `from_root` on an existing C++ ast-grep root to avoid parsing again. Use `site.call.span` and predicate spans with `FileContext::location`. Compare `receiver.binding` for the visible name, `storage` for the receiver object and `parameter` for the chain's origin. Spans are local to one snapshot and file. Different parameters need not designate different objects.
+2. Inspect `site.guards` for earlier predicate results required by an enclosing branch or a preceding early return. A result need not hold now. Check the target API, ordinary Boolean semantics, pointer stability and intervening effects separately. A proxy can mutate shared data even through a copy.
+3. For `static auto quality = cfg.Read(); out.Write(quality);`, join the initializer to the argument by **declaration**, not spelling. The [credit example](../crates/lintpile-syntax/tests/receivers.rs) uses the local's storage duration to distinguish an automatic read, one shared slot and one slot per thread. Supply the output effect, actual sharing domain, initialization behavior and legal schedules before using [first-use attribution](#coverage-across-legal-cases).
+
+The supported slice is direct statement calls and `auto` initializers in file-scope function definitions, on named parameters or simple `auto` aliases, with zero or one identifier argument. Blocks and simple `if` predicates are bounded to 32 scopes and 32 simultaneous guards. Unsupported constructs such as assignments, loops, lambdas and compound conditions discard that function and mark the inventory partial. Parse recovery withholds the whole file. Even complete syntax evidence cannot establish overload resolution, macro expansion, execution or a missing dependency by itself.
+
 ## Version requirements
 
 Use `lintpile.requires` to limit a rule to a target, for example `requires: { unreal: ">=5.4, <6" }` under `lintpile`. Every comma-separated comparison must hold. Use `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. A bare version means equality, not a compatible release range.
@@ -187,9 +197,48 @@ console.info(value);
 
 - Prefer structural constraints such as `kind`, `inside`, `has` and `not`. Use regexes to refine text on a structurally selected node, not to parse a statement. Examples include names, string contents, [Bash option words](../crates/lintpile-smells/src/patterns/bash-smells.yaml) and [C# unary operators](../crates/lintpile-smells/src/patterns/csharp-smells.yaml). Test a similar node that should not match. A prefilter must be necessary for every match. Check spaces, comments and line endings.
 - Register new built-in files in the [smells registry](../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Later configured directories can override earlier rules. Duplicate IDs within one directory are errors. Malformed Lintpile metadata must fail loading.
+- Stack assertions directly above one example. Control errors point to the directive; unexpected or missing hits point to the example. Identical repeated `ok:` or `ruleid:` controls count once per example and use the first directive. Exact span multiplicity still matters.
 - `test-rules` and `lint-rules` recognize first-line assertions after one leading UTF-8 BOM. The signature still counts toward file byte offsets and stays in the input for golden comparisons.
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Move or rename both together: `test-rules` and `lint-rules` reject a companion without its input in the same directory. Only the marker immediately before the extension counts, so `case.fixed.debug.py` is an input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p lintpile-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
+
+## Match script calls
+
+For JavaScript, TypeScript, Python or C# (including Unity scripts), match the
+callee without spelling out the grammar's call node and field names:
+
+```yaml
+id: project/review-play
+language: CSharp
+severity: hint
+message: Review playback on $OWNER
+rule:
+  matches:
+    lintpile-script-call:
+      CALLEE: {pattern: $OWNER.Play}
+```
+
+`audio.Play(clip)` reports the whole invocation with `audio` captured.
+Passing `audio.Play` as a method group doesn't match. Neither does a JavaScript
+or TypeScript tagged template. The [matcher](../crates/lintpile-syntax/src/utilities/script-call.yaml.inc)
+checks syntax, not receiver type or binding. Keep project-specific exclusions
+on the caller, like the [JavaScript logger rule](../crates/lintpile-smells/src/patterns/js-smells.yaml).
+The name is reserved in those four grammars even with `use_builtins = false`.
+
+For native Python and JavaScript checks, depend on `lintpile-syntax`, not a rule pack. Borrow the existing ast-grep tree
+with [`lintpile_syntax::script`](../crates/lintpile-syntax/src/script.rs).
+Use `top_level_calls(&root)` for direct expression statements only. `None`
+means unsupported or recovered syntax, not a clean file. To inspect nested
+calls, use `ScriptCall::from_node` during your existing walk and handle syntax
+errors there. `call.argument(1)` selects the second written expression;
+`call.string_argument(1)` distinguishes a plain string from a missing or
+nonliteral argument. In `play(*args, 'jump')` the second written argument is
+`'jump'`, but its runtime position is unknown. Never infer parameter binding
+from this index.
+
+A separate YAML host can enable the `yaml` feature of `lintpile-syntax` and use
+[`Utilities::embedded` and `compile`](../crates/lintpile-syntax/src/utilities.rs).
+The registry supplies matchers, not a catalog. Register only the rules you want.
 
 ## Native packs
 

@@ -32,7 +32,7 @@ toml_edit.workspace = true
 tracing.workspace = true
 tree-sitter.workspace = true
 tree-sitter-powershell.workspace = true
-unicode-normalization.workspace = true
+lintpile-syntax = { workspace = true, features = ["yaml"] }
 lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
 lintpile-unreal-patterns.workspace = true
