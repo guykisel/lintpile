@@ -1,6 +1,7 @@
 pub mod authoring;
 pub mod baseline;
 pub mod config;
+pub mod constraints;
 pub mod coverage;
 pub mod diagnostic;
 pub mod effects;

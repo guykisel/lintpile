@@ -511,6 +511,53 @@ fn png_findings(root: &std::path::Path) -> Vec<Value> {
 }
 
 #[test]
+fn staged_git_text_compares_only_unchanged_assets_at_risk() {
+    let header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let repo = TestRepo::new(&[
+        (".gitattributes", b"* -text\n"),
+        ("UI/menu.apng", header),
+        ("UI/stable.png", header),
+        ("World/map.png", header),
+    ]);
+    repo.git(&["add", "."]);
+    // All images share one blob. Only the UI paths need their old policies.
+    repo.write_files(&[
+        ("Art/.gitattributes", b"* bad?name\n"),
+        ("UI/.gitattributes", b"stable.png text eol=crlf\n"),
+        ("World/.gitattributes", b"* bad?name\n"),
+    ]);
+    repo.git(&[
+        "add",
+        "Art/.gitattributes",
+        "UI/.gitattributes",
+        "World/.gitattributes",
+    ]);
+    repo.commit_fixture("base");
+    repo.write_files(&[
+        ("Art/.gitattributes", b"* -text\n"),
+        ("Art/tile.png", header),
+        ("UI/.gitattributes", b"* text eol=crlf\n"),
+        ("World/.gitattributes", b"* -text\n"),
+    ]);
+    repo.git(&["add", "Art", "UI/.gitattributes", "World/.gitattributes"]);
+    let findings = png_findings(repo.root());
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["location"]["path"], "UI/menu.apng");
+
+    // Conversion on a new asset needs no comparison, unlike an unchanged one.
+    repo.write_files(&[("Art/.gitattributes", b"* text eol=crlf\n")]);
+    repo.git(&["add", "Art/.gitattributes"]);
+    let findings = png_findings(repo.root());
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0]["location"]["path"], "Art/tile.png");
+    assert_eq!(findings[1]["location"]["path"], "UI/menu.apng");
+
+    repo.write_files(&[("World/.gitattributes", b"* text eol=crlf\n")]);
+    repo.git(&["add", "World/.gitattributes"]);
+    run(repo.root(), &["check", "--staged"], 2);
+}
+
+#[test]
 fn staged_git_text_checks_png_bytes_and_versioned_policy() {
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc```\0\0\0\x04\0\x01\xf6\x178U\0\0\0\0IEND\xaeB`\x82";
     let repo = TestRepo::new(&[

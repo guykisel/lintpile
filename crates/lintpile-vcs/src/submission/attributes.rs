@@ -52,25 +52,26 @@ impl Submission {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let proposed =
+        let mut proposed =
             resolve(&self.root, &self.files, &paths).context("resolve proposed Git attributes")?;
-        let mut selected = Vec::new();
-        let previous = if paths
+        // Only unchanged assets facing conversion need a base comparison. Keep
+        // each policy paired with its path, even when several paths share a blob.
+        let (compare, policies): (Vec<_>, Vec<_>) = paths
             .iter()
-            .zip(&proposed)
-            .any(|((path, _), policy)| policy.is_some() && !self.changes.contains_key(*path))
-        {
-            resolve(&self.root, &self.base_attributes, &paths)
-                .context("resolve base Git attributes")?
-        } else {
-            Vec::new()
-        };
-        for (i, (&(path, oid), policy)) in paths.iter().zip(proposed).enumerate() {
-            let Some(export_crlf) = policy else { continue };
-            // An unrelated edit to the same attributes file isn't a new hazard.
-            if !self.changes.contains_key(path) && previous.get(i) == Some(&policy) {
-                continue;
+            .copied()
+            .zip(&mut proposed)
+            .filter(|((path, _), policy)| policy.is_some() && !self.changes.contains_key(*path))
+            .unzip();
+        let previous = resolve(&self.root, &self.base_attributes, &compare)
+            .context("resolve base Git attributes")?;
+        for (policy, old) in policies.into_iter().zip(previous) {
+            if *policy == old {
+                *policy = None;
             }
+        }
+        let mut selected = Vec::new();
+        for (&(path, oid), policy) in paths.iter().zip(proposed) {
+            let Some(export_crlf) = policy else { continue };
             selected.push((
                 oid,
                 GitTextFile {

@@ -63,6 +63,20 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Check integer bounds together
+
+Use [`constraints::solve`](../crates/lintpile-core/src/constraints.rs) when the values are not known yet. For example, can a clip start at or after frame 4, hit by frame 15 and leave at least 12 frames between those events? Any two requirements fit. Together they do not.
+
+Pass `(Bound, evidence)` pairs in stable order. `Minimum` and `Maximum` are inclusive. Write a minimum gap of 12 as `Difference { left: start, right: hit, limit: -12 }`, meaning `start - hit <= -12`. Use resolved identities and a common integer unit. Add explicit domain bounds if the format restricts the values.
+
+- `Covered` gives one assignment. It does not mean every assignment works.
+- `Missing` gives one conflicting cycle with the original evidence for each bound. This still proves a conflict if more required bounds are missing from the inventory.
+- `Unknown` is not a pass. Call `out.incomplete()` for incomplete inputs, even when reporting an independent contradiction.
+
+Solve small groups separately. Never combine alternative configurations as simultaneous requirements. For a supplied set of concrete cases use `coverage::compare` instead. The solver does not handle products, arbitrary sums, floating point or disjunctions.
+
+Run `mise exec -- cargo run -p lintpile-core --example constraints` for [animation timing and downhill water channels](../crates/lintpile-core/examples/constraints.rs). The [tests](../crates/lintpile-core/tests/constraints.rs) check both one-frame boundaries and which channels belong to the conflicting loop.
+
 ### Follow a value through assignments and helpers
 
 Use [`lintpile_core::values::Values<K, V>`](../crates/lintpile-core/src/values.rs) when a rule needs the value at a use, not just the visible declaration. The pack supplies stable binding identities and ordered writes on one known path. For example, after `saved = key; key = 'jump'`, the earlier literal still reaches `saved`. Its original span can be the fact `V`.
