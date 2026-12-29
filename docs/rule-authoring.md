@@ -190,6 +190,16 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Find a safe release route
+
+If a producer must publish both formats before a reader switches, a precedence edge can express that order. When alternative versions or cyclic references leave several possible routes, use [`graph::transitions::Model::minimum`](../crates/lintpile-core/src/graph/transitions.rs). Run `mise exec -- cargo run --locked -p lintpile-core --example transitions` for [a catalog rename and a dual-output producer](../crates/lintpile-core/examples/transitions.rs).
+
+- Fix one target and all readers that can still see the data. Each state is an array of versions in stable component order. Supply compatibility facts, not diagnostics: `Covered(())` for established compatibility, `Missing(site)` for a proven violation (one deterministic witness suffices), `Unknown` otherwise. Include pinned readers even after a new consumer ships.
+- Declare legal directed steps and their source sites. Count coordinates that change, not numeric version distance. A step must be indivisible to observers. Model exposed intermediate combinations explicitly, not as an atomic jump. Conversely an immutable manifest swap can be one selector change if readers cannot mix manifests. Use `Inventory::Partial` for gaps in possible versions or moves; never infer completeness from visible files.
+- `Covered` gives one route, not permission to apply arbitrary orders. At the next smaller width, even allowing unknown compatibility, every step out of the reachable set is too wide or enters a blocked state. Inspect those destinations for offending references and the move table for wider steps. `Missing` gives the same proof at full width. `Unknown` certifies neither impossibility nor a minimum.
+
+The query reuses bounded graph searches, not a deployment or transport simulation. Limit product expansion **before** building the model (32 components, 256 states, 4,096 moves). A proof exceeding 128 state entries returns unknown rather than a truncated explanation.
+
 ### Choose before the cases are distinguishable
 
 Three attacks have the same caption. Their safe moves are left/right, left/jump and right/jump. Every pair shares a move, but no move works for all three. Revealing just whether the third attack is coming suffices: left works for both other attacks.
