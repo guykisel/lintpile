@@ -269,14 +269,7 @@ pub fn run_corpus(
 // a fresh destination at open time rather than walking every target or
 // assuming that replacing a directory entry protects the comparison input.
 fn save_snapshot(out: &Utf8Path, bytes: &[u8]) -> Result<()> {
-    // A new alternate stream is not a new file. Leave drive prefixes alone.
-    #[cfg(windows)]
-    if out
-        .components()
-        .any(|part| matches!(part, camino::Utf8Component::Normal(name) if name.contains(':')))
-    {
-        bail!("--snapshot requires a new file, not an alternate data stream: `{out}`");
-    }
+    super::destination::require_regular_name("--snapshot", out)?;
     if let Some(parent) = out.parent()
         && !parent.as_str().is_empty()
     {

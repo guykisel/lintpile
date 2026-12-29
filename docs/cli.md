@@ -72,7 +72,11 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. For example, `--fail-on error` changes only the severity threshold: the default policy still excludes the `smell` category, so `smells/python-breakpoint` alone exits 0. The human report counts advisory errors by reason (shadow mode first, then excluded category, then confidence below the threshold). Other findings can still block outside shadow mode.
 
+Use a fresh file for each `--trace-perf` capture, preferably outside scanned roots. Tracing starts before command dispatch and refuses existing files, including links to inputs. Use a separate path from other outputs. A later command error can still leave a trace.
+
 Keep `--output`, the active or new baseline (`--baseline`, `workspace.baseline` or `--write-baseline`) and enabled `telemetry.jsonl_path` separate. `check` refuses detected collisions before writing any of the three. These writers must also avoid the loaded TOML configuration and its `extends` files, even outside the selected sources. For staged policy this includes the working copies. A non-preview `fix` checks telemetry against the active baseline and configuration before applying edits. `fix --dry-run` and `fix --diff` do not append telemetry.
+
+For Git `check --staged`, keep those writers separate from working copies of staged inputs, too. This includes selected deletions and unchanged graph inputs, such as a scene read because you staged its script. Lintpile checks file identity (including hard links) before writing a report, a new baseline or enabled telemetry. Use a separate output directory or stdout. Windows alternate streams are refused for these destinations.
 
 Baseline inputs resolve from the project root; report, telemetry and new baseline paths resolve from the invocation directory. Staged checks protect the working path of the proposed baseline. Use ordinary filenames: when both names are new in one Windows directory, stream syntax and possible DOS aliases (a tilde followed by a digit) are refused conservatively. This preflight does not guard against concurrent path changes or protect arbitrary project files.
 

@@ -22,7 +22,6 @@ use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::{Engine, RunOptions};
 use lintpile_output::render_report;
 use lintpile_runner::{context, Checked, Invocation, Options, Selection};
-use lintpile_telemetry::init_tracing;
 use lintpile_telemetry::Enforcement;
 use lintpile_vcs::{detect_provider, ChangeScope};
 
@@ -101,7 +100,7 @@ struct Cli {
     #[arg(short, long, global = true)]
     verbose: bool,
 
-    /// Export a Perfetto / Chrome trace JSON file of multi-threaded execution spans.
+    /// Export a Perfetto / Chrome trace to a new file. Existing paths are refused.
     #[arg(long, global = true, value_name = "FILE")]
     trace_perf: Option<Utf8PathBuf>,
 
@@ -353,7 +352,7 @@ where
         }
     };
 
-    let _telemetry_guard = match init_tracing(cli.verbose, cli.trace_perf.as_deref()) {
+    let _telemetry_guard = match destination::init_tracing(&cli) {
         Ok(g) => g,
         Err(err) => {
             eprintln!("{} telemetry init error: {err:#}", spec.name);
@@ -389,6 +388,7 @@ where
         Ok(linters)
     };
 
+    let trace = cli.trace_perf.as_deref();
     match cli.command {
         Commands::BaselineDiff(args) => baseline_diff::run(args),
         Commands::SuppressionDiff(args) => {
@@ -472,11 +472,11 @@ where
             Ok(ExitCode::from(u8::from(report.failed())))
         }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
-        Commands::Check(args) => run_check(&cwd, cfg_arg, args, build_linters),
+        Commands::Check(args) => run_check(&cwd, cfg_arg, args, trace, build_linters),
         Commands::Fix(args) => {
             let agent = matches!(args.format, FixFormat::Agent);
             let dry_run = args.dry_run || args.diff;
-            match run_fix(&cwd, cfg_arg, args, build_linters) {
+            match run_fix(&cwd, cfg_arg, args, trace, build_linters) {
                 Err(error) if agent => {
                     println!(
                         "{}",
@@ -744,6 +744,7 @@ fn run_check<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     args: CheckArgs,
+    trace: Option<&Utf8Path>,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
@@ -765,12 +766,13 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
-    destination::Artifacts {
-        report: args.output.as_deref(),
-        baseline: args.write_baseline.as_deref(),
-        telemetry: cfg.telemetry.enabled_sink(),
-    }
-    .require_distinct(&project)?;
+    destination::check_outputs(
+        args.output.as_deref(),
+        args.write_baseline.as_deref(),
+        trace,
+        &project,
+        result.snapshot.as_ref(),
+    )?;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
@@ -817,6 +819,7 @@ fn run_fix<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     args: FixArgs,
+    trace: Option<&Utf8Path>,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
@@ -831,12 +834,7 @@ where
     let cfg = &project.cfg;
     let dry_run = args.dry_run || args.diff;
     if !dry_run {
-        destination::Artifacts {
-            report: None,
-            baseline: None,
-            telemetry: cfg.telemetry.enabled_sink(),
-        }
-        .require_distinct(&project)?;
+        destination::check_outputs(None, None, trace, &project, None)?;
     }
     let options = RunOptions {
         apply_fixes: true,

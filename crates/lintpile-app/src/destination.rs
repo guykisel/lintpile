@@ -7,6 +7,18 @@ use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
 use same_file::Handle;
 
+pub(super) fn require_regular_name(role: &str, path: &Utf8Path) -> Result<()> {
+    // A new stream is not a new file. Leave drive prefixes alone.
+    ensure!(
+        !cfg!(windows)
+            || !path.components().any(
+                |part| matches!(part, camino::Utf8Component::Normal(name) if name.contains(':'))
+            ),
+        "{role} cannot use an alternate data stream as a new file: `{path}`"
+    );
+    Ok(())
+}
+
 enum Identity<'a> {
     Existing(Handle),
     Fresh { parent: Handle, name: &'a str },
@@ -68,55 +80,96 @@ fn may_alias(a: &str, b: &str) -> bool {
     }
 }
 
-/// Only writers. An accepted baseline and loaded policy files are read-only
-/// inputs, so they need not be distinct from each other.
-pub(super) struct Artifacts<'a> {
+/// One invocation's mutually exclusive file roles. A baseline can be an
+/// accepted input or a requested output, never both (enforced by the runner).
+struct Artifacts<'a> {
     pub report: Option<&'a Utf8Path>,
     pub baseline: Option<&'a Utf8Path>,
+    pub trace: Option<&'a Utf8Path>,
     pub telemetry: Option<&'a Utf8Path>,
 }
 
 impl Artifacts<'_> {
-    pub fn require_distinct(self, project: &lintpile_runner::Prepared) -> Result<()> {
+    pub fn require_distinct(self) -> Result<()> {
         let roles = [
             ("--output", self.report),
-            ("--write-baseline", self.baseline),
+            ("baseline", self.baseline),
             ("telemetry.jsonl_path", self.telemetry),
+            ("--trace-perf", self.trace),
         ];
         for (i, (role, path)) in roles.iter().enumerate() {
             let Some(path) = path else { continue };
-            let compare = |other: &str, candidate: &Utf8Path| -> Result<()> {
-                let context =
-                    || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
-                let a = Identity::inspect(path).with_context(context)?;
-                let b = Identity::inspect(candidate).with_context(context)?;
-                ensure!(!a.aliases(&b), "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files");
-                Ok(())
-            };
             for (other, candidate) in &roles[i + 1..] {
-                if let Some(candidate) = candidate {
-                    compare(other, candidate)?;
-                }
-            }
-            if let Some(active) = &project.baseline_path {
-                compare("baseline", active)?;
-            }
-            for source in &project.cfg.config_files {
-                // Staged identifiers are relative to the provider, not the
-                // project. Disk sources are already absolute.
-                let input = project.vcs.root().join(source);
-                if let Some(parent) = input.parent()
-                    && !parent.try_exists()?
-                {
-                    // A staged parent directory can be absent on disk. None
-                    // of these writers creates missing directories.
-                    continue;
-                }
-                compare("config", &input)?;
+                let Some(candidate) = candidate else { continue };
+                distinct(role, path, other, candidate)?;
             }
         }
         Ok(())
     }
+}
+
+pub(super) fn check_outputs(
+    report: Option<&Utf8Path>,
+    baseline: Option<&Utf8Path>,
+    trace: Option<&Utf8Path>,
+    project: &lintpile_runner::Prepared,
+    snapshot: Option<&lintpile_vcs::Snapshot>,
+) -> Result<()> {
+    let telemetry = project.cfg.telemetry.enabled_sink();
+    Artifacts {
+        report,
+        baseline: baseline.or(project.baseline_path.as_deref()),
+        telemetry,
+        trace,
+    }
+    .require_distinct()?;
+    if snapshot.is_none() && project.cfg.config_files.is_empty() {
+        return Ok(());
+    }
+    // Resolve output handles once, then inspect one working counterpart at a time.
+    // Only writers belong here: an active baseline is read-only.
+    let mut outputs = Vec::new();
+    for (role, path) in [
+        ("--output", report),
+        ("--write-baseline", baseline),
+        ("telemetry.jsonl_path", telemetry),
+    ] {
+        let Some(path) = path else { continue };
+        require_regular_name(role, path)?;
+        let identity =
+            Identity::inspect(path).with_context(|| format!("cannot inspect {role} `{path}`"))?;
+        outputs.push((role, path, identity));
+    }
+    if outputs.is_empty() {
+        return Ok(());
+    }
+    let protect = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
+        let working = root.join(path);
+        // None of these writers creates directories. A staged parent may
+        // be absent on disk, with no existing or creatable file inside.
+        if let Some(parent) = working.parent()
+            && !parent.try_exists()?
+        {
+            return Ok(());
+        }
+        let input = Identity::inspect(&working)
+            .with_context(|| format!("cannot inspect working path of {kind} `{path}`"))?;
+        for (role, path, output) in &outputs {
+            ensure!(!output.aliases(&input), "{role} `{path}` may overwrite the working copy of {kind} `{working}`; choose a separate file");
+        }
+        Ok(())
+    };
+    // Staged config identities are repository-relative, even for nested
+    // projects. Disk config identities are already absolute.
+    for source in &project.cfg.config_files {
+        protect("config", project.vcs.root(), source)?;
+    }
+    if let Some(snapshot) = snapshot {
+        for relative in snapshot.staged_paths() {
+            protect("staged input", &project.root, relative)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
@@ -129,4 +182,70 @@ pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn W
         Box::new(io::stdout().lock())
     };
     Ok(BufWriter::new(destination))
+}
+
+fn distinct(role: &str, path: &Utf8Path, other: &str, candidate: &Utf8Path) -> Result<()> {
+    let context = || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
+    let a = Identity::inspect(path).with_context(context)?;
+    let b = Identity::inspect(candidate).with_context(context)?;
+    ensure!(
+        !a.aliases(&b),
+        "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files"
+    );
+    Ok(())
+}
+
+/// Exclusive creation protects existing inputs before policy discovery. Also
+/// reject shared fresh names before either requested output is opened.
+pub(super) fn init_tracing(cli: &super::Cli) -> Result<lintpile_telemetry::TelemetryGuard> {
+    use super::Commands;
+    if let Some(trace) = cli.trace_perf.as_deref() {
+        let prepare = |path: &Utf8Path| -> Result<()> {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).with_context(|| format!("cannot prepare `{path}`"))?;
+            }
+            Ok(())
+        };
+        prepare(trace)?;
+        let check = |role, output: Option<&Utf8Path>| -> Result<()> {
+            if let Some(path) = output {
+                distinct("--trace-perf", trace, role, path)?;
+            }
+            Ok(())
+        };
+        match &cli.command {
+            Commands::Check(args) => {
+                check("--output", args.output.as_deref())?;
+                check("--write-baseline", args.write_baseline.as_deref())?;
+            }
+            Commands::Schema { output } => {
+                if let Some(path) = output {
+                    prepare(path)?;
+                    check("--output", Some(path))?;
+                }
+            }
+            Commands::Init { .. } => check(
+                "init",
+                Some(Utf8Path::new(lintpile_core::LintpileConfig::FILE_NAME)),
+            )?,
+            Commands::BaselineDiff(args) => {
+                check("--write-ratchet", args.write_ratchet.as_deref())?;
+            }
+            Commands::Corpus(args) => {
+                if let Some(path) = args.snapshot.as_deref() {
+                    prepare(path)?;
+                    check("--snapshot", Some(path))?;
+                }
+            }
+            Commands::TraceSummary { trace_file, .. } => check("trace-summary", Some(trace_file))?,
+            Commands::Context
+            | Commands::Fix(_)
+            | Commands::Rules { .. }
+            | Commands::Explain { .. }
+            | Commands::LintRules { .. }
+            | Commands::TestRules { .. }
+            | Commands::SuppressionDiff(_) => {}
+        }
+    }
+    lintpile_telemetry::init_tracing(cli.verbose, cli.trace_perf.as_deref())
 }

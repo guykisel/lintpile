@@ -231,6 +231,16 @@ Run `mise exec -- cargo run --locked -p lintpile-syntax --example guarded_calls`
 
 The supported slice is direct statement calls and `auto` initializers in file-scope function definitions, on named parameters or simple `auto` aliases, with zero or one identifier argument. Blocks and simple `if` predicates are bounded to 32 scopes and 32 simultaneous guards. Unsupported constructs such as assignments, loops, lambdas and compound conditions discard that function and mark the inventory partial. Parse recovery withholds the whole file. Even complete syntax evidence cannot establish overload resolution, macro expansion, execution or a missing dependency by itself.
 
+### Bind a qualified C++ call
+
+Two `::reserve(64)` calls can select different bodies in the same program. If only `void reserve(bool);` is visible, 64 becomes `true`. After `void reserve(int);` becomes visible, the same argument stays an integer. Looking for an exact match across all linked definitions gets the first call wrong.
+
+1. Build [`cpp_targets::Target`](../crates/lintpile-syntax/src/cpp_targets.rs) once per target and snapshot. Supply every active translation unit by ID with its own parsed root, including declarations in visibility order. Account for headers and macros first. Use `None` for missing input, not an empty tree. Rebuild if any input or membership changes.
+2. Call `resolve` on the original call node in that unit. Use `literal` for simple decimal and Boolean literals or supply established scalar argument types. The result identifies the call, first visible declaration, each argument conversion and unique definition. A missing body never selects a worse overload. [Controls](../crates/lintpile-syntax/tests/cpp_targets.rs) cover visibility, conflicting definitions and candidates that each win on a different argument.
+3. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_targets`. The [example](../crates/lintpile-syntax/examples/cpp_targets.rs) checks the conversion at the caller and uses [scope exits](#c-scope-exits) on the selected body to check resource ownership.
+
+This closed subset assumes ordinary external linkage, globally qualified free calls, ASCII names, named namespaces and fixed by-value `bool`, `int`, `float` or `double` parameters. Results may also be `void`. No preprocessing, defaults, reference binding, templates, members or inheritance. Unsupported declarations or parse recovery block indexing. A binding does not prove a call executes, a build succeeds or a conversion preserves the value.
+
 ### C++ scope exits
 
 `Save outer{s}; Reset reset{s}; paint(s); return s.tint;` can return red while leaving the caller's tint blue. `Reset` writes white on destruction, then `Save` restores the caller's blue. Swap the declarations and the same red result leaves the caller white.
