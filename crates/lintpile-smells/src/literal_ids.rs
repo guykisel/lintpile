@@ -93,27 +93,27 @@ impl<'tree> ScriptCall<'tree> {
     // Walk the parsed chain, not the source spelling: whitespace and comments
     // are immaterial, but calls, subscripts and extra qualifiers are not.
     pub(super) fn matches_api(&self, api: &str) -> bool {
+        self.api_root(api).is_some()
+    }
+
+    /// Keep the base identifier for callers that also ask which name is bound.
+    pub(super) fn api_root(&self, api: &str) -> Option<Node<'tree, StrDoc<SupportLang>>> {
         let mut node = ungroup(self.function.clone());
         let mut path = api;
         while let Some((prefix, name)) = path.rsplit_once('.') {
             let field = match node.kind().as_ref() {
                 "member_expression" => "property",
                 "attribute" => "attribute",
-                _ => return false,
+                _ => return None,
             };
-            if node
-                .field(field)
-                .is_none_or(|property| !matches_segment(&property, name))
-            {
-                return false;
+            if !matches_segment(&node.field(field)?, name) {
+                return None;
             }
-            let Some(object) = node.field("object") else {
-                return false;
-            };
-            node = ungroup(object);
+            node = ungroup(node.field("object")?);
             path = prefix;
         }
-        matches!(node.kind().as_ref(), "identifier" | "this") && matches_segment(&node, path)
+        (matches!(node.kind().as_ref(), "identifier" | "this") && matches_segment(&node, path))
+            .then_some(node)
     }
 
     /// Never search later arguments or decode escapes.
