@@ -67,6 +67,14 @@ run = ["cargo build --locked -q -p lintpile-cli", "python -B experiments/perforc
 description = "Exercise experimental C# symbol and callback checks on synthetic controls"
 run = "python -B scripts/probe_unity.py"
 
+[tasks.rust-experiments]
+run = [
+  "cargo fmt --manifest-path experiments/rust/Cargo.toml --all -- --check",
+  "cargo deny --manifest-path experiments/rust/Cargo.toml --locked --config deny.toml check",
+  "cargo clippy --target-dir target/experiments --manifest-path experiments/rust/Cargo.toml --locked --workspace --all-targets -- -D warnings",
+  "cargo test --target-dir target/experiments --manifest-path experiments/rust/Cargo.toml --locked --workspace",
+]
+
 [tasks.quick]
 run = [{ task = "check" }, "cargo fmt --all -- --check"]
 
