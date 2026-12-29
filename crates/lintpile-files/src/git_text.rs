@@ -30,15 +30,23 @@ pub(super) fn rule(config: &LintpileConfig) -> Option<lintpile_core::rule::GitTe
 fn check(file: &GitTextFile) -> Option<Diagnostic> {
     // Require the first chunk's length and type too. A normalized signature is
     // evidence of damage, not proof of which tool removed the carriage return.
-    let bytes = &file.prefix;
-    let message = if bytes.starts_with(b"\x89PNG\n\x1a\n\0\0\0\rIHDR") {
-        "Staged PNG has an invalid, LF-normalized signature under Git text conversion"
-    } else if !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
-        return None;
-    } else if file.export_crlf {
-        "Git text conversion with eol=crlf damages this PNG signature on export"
-    } else {
-        "Git text conversion risks removing the PNG signature's carriage return on staging"
+    use lintpile_formats::{probe, Signature};
+    let message = match probe(Some(&file.prefix), None).ok()?.signature() {
+        Signature::LfNormalizedPng => {
+            "Staged PNG has an invalid, LF-normalized signature under Git text conversion"
+        }
+        Signature::PngWithIhdr if file.export_crlf => {
+            "Git text conversion with eol=crlf damages this PNG signature on export"
+        }
+        Signature::PngWithIhdr => {
+            "Git text conversion risks removing the PNG signature's carriage return on staging"
+        }
+        Signature::Png
+        | Signature::Jpeg
+        | Signature::JpegSegment
+        | Signature::Html
+        | Signature::Wave { .. }
+        | Signature::LfsVersion => return None,
     };
     let hint = Hint::new(
         "Set -text in the applicable .gitattributes and re-stage from a known good binary copy.",

@@ -775,10 +775,15 @@ dependencies = [
  "chardetng",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-formats",
  "serde_json",
  "typed-path",
  "unicode-normalization",
 ]
+
+[[package]]
+name = "lintpile-formats"
+version = "0.1.0"
 
 [[package]]
 name = "lintpile-output"
