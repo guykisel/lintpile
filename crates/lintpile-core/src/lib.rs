@@ -1,3 +1,4 @@
+pub mod authoring;
 pub mod baseline;
 pub mod config;
 pub mod coverage;
@@ -11,6 +12,7 @@ mod source;
 pub mod suppression;
 pub mod version;
 
+pub use authoring::{Rule, RuleContext};
 pub use baseline::Baseline;
 pub use config::{
     ArchLinterConfig, DependencyBoundary, FilesLinterConfig, ForbiddenImportRule, ImportMode,

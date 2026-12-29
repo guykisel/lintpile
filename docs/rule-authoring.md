@@ -36,6 +36,27 @@ For a substantial rule, name the fact you need and check the [capability invento
 
 Share [distinguishing examples](rule-testing-strategy.md#compare-checks-that-ask-the-same-question) first when the contracts differ. A second consumer is a reason to compare, not a requirement to build a framework.
 
+### Native rules over typed inputs
+
+Use [`lintpile_core::Rule<I>`](../crates/lintpile-core/src/authoring.rs) to describe an individual native check. `I` is the evidence the check needs, not an engine interface. It can be `FileContext`, `WorkspaceContext`, a slice of declarations or a pack's own graph. No event sequence is required. [The release example](../crates/lintpile-core/examples/release_plan.rs) adds a protocol **inside** a file rule when order does matter.
+
+```rust
+let menu = Rule::new(
+    RuleMetadata::new("studio", "studio/menu", "Missing menu", "Require a menu scene", Severity::Warning),
+    |names: &[String], out| {
+        if !names.iter().any(|name| name == "Menu") {
+            out.report(Location::file("scenes"), "Add Menu");
+        }
+    },
+);
+```
+
+1. Construct the rule once. Set optional metadata such as `requires`, `confidence` and `fixable` before construction. Include `rule.metadata().clone()` in the pack's `Linter::rules`. `report` supplies identity and defaults. Add related locations, a hint, an occurrence severity or a proposed fix on the returned finding. A non-fixable declaration refuses a fix. The engine still applies overrides and validates edits.
+2. In the pack, select applicable paths. Use `rule.enabled(config)` for input requirements. Call `rule.evaluate(config, || Some(ctx), &mut result)` for a borrowed context. For checks with the same input and scope, use `Rule::evaluate_all(&rules, config, load, &mut result)`. The loader runs at most once, only when some rule is enabled. It can return owned data, such as a `Vec<String>` for the rule above. Keep distinct requirements in separate groups.
+3. Return `Some(empty)` for a verified empty inventory, `None` for missing required evidence. Inside the callback call `out.incomplete()` for partial evidence. Return the accumulated `WorkspaceAnalysis` from `analyze_workspace`. The file hook returns diagnostics only: declare required file inputs separately via `file_input` or `expects_source`. Do not drop a partial inventory into that hook.
+
+See the [downstream pack](../crates/lintpile-engine/tests/authoring.rs) for two checks sharing one scene list and an independent file check. Run `mise exec -- cargo test -p lintpile-engine --test authoring`. This is an opt-in Rust API, not a new registry or YAML syntax.
+
 ### Adding a file rule to an existing pass
 
 In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.
