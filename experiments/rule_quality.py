@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from fixture_report import shadow_findings
 from reduce_fixture import reduce_fixture
 from rule_challenges import challenge_rules
 
@@ -38,10 +39,20 @@ def invoke(root, *args, trace=False):
     return run
 
 
-def findings(root, path, trace=None):
+def findings(root, path, expected_files, trace=None):
     flags = ["--trace-perf", trace] if trace else []
-    run = invoke(root, *flags, "check", path, "--no-cache", "--format", "agent", trace=bool(trace))
-    return json.loads(run.stdout)["findings"]
+    run = invoke(
+        root,
+        *flags,
+        "check",
+        path,
+        "--shadow",
+        "--no-cache",
+        "--format",
+        "agent",
+        trace=bool(trace),
+    )
+    return shadow_findings(run, expected_files)
 
 
 def write(path, text):
@@ -64,13 +75,9 @@ def expression_layout(root):
         ):
             text = f"fn inspect() {{ /* é */ {source} }}\n"
             write(root / path, text)
-            result = invoke(root, "check", path, "--no-cache", "--format", "json")
-            report = json.loads(result.stdout)
-            if report["metrics"]["files_scanned"] != 1:
-                raise ValueError("Layout control did not scan one file")
             spans = [
-                hit["location"]["span"]
-                for hit in report["diagnostics"]
+                hit["span"]
+                for hit in findings(root, path, 1)
                 if hit["rule_id"] == "project/expression-text-split"
             ]
             wanted = []
@@ -282,7 +289,7 @@ constraints:
         write(root / "asset.cpp", "void Load(){ " + body + " }\n")
         seen = [
             (d["rule_id"], d["line"])
-            for d in findings(root, "asset.cpp")
+            for d in findings(root, "asset.cpp", 1)
             if d["rule_id"] in ("unreal/cpp-hardcoded-game-path", "probe/game-path")
         ]
         print("loader", index, "expected", expected, "observed", seen)
@@ -351,16 +358,12 @@ def layout(root):
         folder / "controls.js",
         "console.log`tag`; function f(console) { console.log /*gap*/ (v); }\n",
     )
-    report = json.loads(invoke(root, "check", "layout", "--no-cache", "--format", "json").stdout)
-    if report["metrics"]["files_scanned"] != len(list(folder.iterdir())):
-        raise ValueError("Incomplete layout probe")
     ids = {row[1] for row in cases}
     observed = []
-    for d in report["diagnostics"]:
+    for d in findings(root, "layout", len(list(folder.iterdir()))):
         if d["rule_id"] in ids:
-            loc = d["location"]
-            span = loc["span"]
-            observed.append((Path(loc["path"]).name, d["rule_id"], span["start"], span["end"]))
+            span = d["span"]
+            observed.append((Path(d["file"]).name, d["rule_id"], span["start"], span["end"]))
     if sorted(observed) != sorted(expected):
         raise ValueError(
             "Layout changed a finding",
@@ -385,15 +388,19 @@ def trigger_variants(root):
 def trigger_cost(root):
     sources = root / "sources"
     sources.mkdir()
-    for n in range(20):
+    source_count = 20
+    for n in range(source_count):
         source = "dbg /* gap */ ! (1); todo!();" if n == 0 else "let x = 1;"
         write(sources / f"source{n}.rs", "fn run(){ " + source + " }\n")
     path, unfiltered, body = trigger_variants(root)
     baseline = None
-    for variant, rules, expected in [("unfiltered", unfiltered, 20), ("filtered", body, 1)]:
+    for variant, rules, expected in [
+        ("unfiltered", unfiltered, source_count),
+        ("filtered", body, 1),
+    ]:
         write(path, rules)
         trace = root / f"{variant}.json"
-        actual = findings(root, "sources", trace)
+        actual = findings(root, "sources", source_count, trace)
         events = json.loads(trace.read_text(encoding="utf-8"))
         # With both triggers removed every file has at least two eligible rules.
         # Findings alone cannot detect reverting to one traversal per rule.
@@ -417,6 +424,13 @@ def trigger_cost(root):
                 raise ValueError((rule, variant, calls, expected, matches))
 
 
+def rust_inputs(root):
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).digest()
+        for path in (root / "crates").rglob("*.rs")
+    }
+
+
 def release_comparison(root):
     path, unfiltered, filtered = trigger_variants(root)
     files = sorted((ROOT / "crates").rglob("*.rs"))
@@ -428,6 +442,8 @@ def release_comparison(root):
         shutil.copyfile(file, target)
         digest.update(rel.as_posix().encode() + b"\0" + target.read_bytes())
     write(root / "crates/sentinel.rs", "fn run(){ dbg /* gap */ ! (1); todo!(); }\n")
+    # Compare staged paths and bytes outside the timer, including quiet files.
+    inputs = rust_inputs(root)
     print(len(files), "Rust files plus sentinel", digest.hexdigest())
     reference = None
     samples = {"unfiltered": [], "filtered": []}
@@ -436,8 +452,10 @@ def release_comparison(root):
         for label, rules in variants:
             write(path, rules)
             start = time.perf_counter()
-            actual = findings(root, "crates")
+            actual = findings(root, "crates", len(files) + 1)
             elapsed = (time.perf_counter() - start) * 1000
+            if rust_inputs(root) != inputs:
+                raise ValueError("Release comparison inputs changed")
             if reference is not None and actual != reference:
                 raise ValueError("Release comparison changed findings")
             reference = actual
@@ -447,7 +465,12 @@ def release_comparison(root):
     if reference is None:
         raise ValueError("Release comparison produced no result")
     for name in ("dbg", "todo"):
-        if not any(d["rule_id"] == f"smells/rust-{name}-macro" for d in reference):
+        if not any(
+            d["rule_id"] == f"smells/rust-{name}-macro"
+            and d["file"] == "crates/sentinel.rs"
+            and d["line"] == 1
+            for d in reference
+        ):
             raise ValueError(f"Missing {name} sentinel")
     print(len(reference), "identical findings")
     for label, times in samples.items():
