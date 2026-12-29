@@ -3,7 +3,7 @@
 //! evaluated edge occurrences, not names or unevaluated condition strings.
 use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
 
-use crate::{Inventory, Location};
+use crate::{coverage::Coverage, Inventory, Location};
 
 /// Activation evidence for one occurrence. Omitted configurations are unknown,
 /// not inactive. Use `Always` only for genuinely unconditional edges.
@@ -117,14 +117,9 @@ pub struct Paths<'a, N, K, T> {
 /// A known path is shortest among confirmed edges. With partial coverage an
 /// even shorter path may exist. Only complete coverage can prove absence.
 #[derive(Debug, PartialEq, Eq)]
-#[must_use]
-pub enum Witness<'a, N, K, T> {
-    Known {
-        first: &'a Edge<N, K, T>,
-        rest: Vec<&'a Edge<N, K, T>>,
-    },
-    Unreachable,
-    Unknown,
+pub struct Witness<'a, N, K, T> {
+    pub first: &'a Edge<N, K, T>,
+    pub rest: Vec<&'a Edge<N, K, T>>,
 }
 
 impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
@@ -138,11 +133,11 @@ impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
     }
 
     /// Nonempty paths only. Query the root itself for a shortest cycle through it.
-    pub fn witness(&self, destination: &N) -> Witness<'a, N, K, T> {
+    pub fn witness(&self, destination: &N) -> Coverage<Witness<'a, N, K, T>> {
         let Some(&last) = self.previous.get(destination) else {
             return match self.inventory {
-                Inventory::Complete => Witness::Unreachable,
-                Inventory::Partial => Witness::Unknown,
+                Inventory::Complete => Coverage::Missing(()),
+                Inventory::Partial => Coverage::Unknown,
             };
         };
         let mut edge = last;
@@ -154,6 +149,6 @@ impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
             edge = self.previous[&edge.from];
         }
         rest.reverse();
-        Witness::Known { first: edge, rest }
+        Coverage::Covered(Witness { first: edge, rest })
     }
 }

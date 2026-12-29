@@ -1,6 +1,7 @@
 #[path = "../examples/conditional_paths.rs"]
 mod policies;
 
+use lintpile_core::coverage::Coverage;
 use lintpile_core::graph::{ConditionalGraph, Edge, Guard, Witness};
 use lintpile_core::{Inventory, Location, Span};
 use policies::{check, Build, Graph, Kind};
@@ -49,7 +50,7 @@ fn reject_an_impossible_shortcut_before_selecting_the_witness() {
     assert_eq!(check(&graph).diagnostics.len(), 0);
     for target in [Build::Shipping, Build::Editor] {
         let paths = graph.paths_from(&"Game", &target, |_| true);
-        assert_eq!(paths.witness(&"UnrealEd"), Witness::Unreachable);
+        assert_eq!(paths.witness(&"UnrealEd"), Coverage::Missing(()));
     }
     let graph = Graph::new(
         Inventory::Complete,
@@ -122,17 +123,20 @@ fn unknowns_are_not_edges_or_clean_results() {
     assert_eq!(result.diagnostics.len(), 1);
     assert_eq!(result.diagnostics[0].rule_id, "studio/menu-load");
     let game = graph.paths_from(&"Game", &Build::Shipping, |_| true);
-    assert_eq!(game.witness(&"UnrealEd"), Witness::Unknown);
+    assert_eq!(game.witness(&"UnrealEd"), Coverage::Unknown);
     let hard = graph.paths_from(&"Menu", &Build::Shipping, |k| *k == Kind::Hard);
     assert_eq!(hard.inventory(), Inventory::Complete);
-    assert_eq!(hard.witness(&"Audio"), Witness::Unreachable);
+    assert_eq!(hard.witness(&"Audio"), Coverage::Missing(()));
     let partial = Graph::new(
         Inventory::Partial,
         [link("Game", "Shared", Kind::Runtime, Guard::Always, 1)],
     );
     let paths = partial.paths_from(&"Game", &Build::Shipping, |_| true);
-    assert!(matches!(paths.witness(&"Shared"), Witness::Known { .. }));
-    assert_eq!(paths.witness(&"UnrealEd"), Witness::Unknown);
+    assert!(matches!(
+        paths.witness(&"Shared"),
+        Coverage::Covered(Witness { .. })
+    ));
+    assert_eq!(paths.witness(&"UnrealEd"), Coverage::Unknown);
 }
 
 #[test]
@@ -151,7 +155,7 @@ fn cycle_and_diamond_ties_do_not_depend_on_discovery_order() {
         }
         let graph = Graph::new(Inventory::Complete, edges);
         let paths = graph.paths_from(&"A", &Build::Shipping, |_| true);
-        let Witness::Known { first, rest } = paths.witness(&"A") else {
+        let Coverage::Covered(Witness { first, rest }) = paths.witness(&"A") else {
             panic!("missing cycle");
         };
         assert_eq!(first.site.span, Some(Span::new(2, 3)));
@@ -186,14 +190,16 @@ fn cargo_units_and_feature_sets_are_independent_dimensions() {
             site: Location::file("Cargo.toml"),
         }),
     );
-    assert_eq!(
-        graph.paths_from(&game, &base, |()| true).witness(&editor),
-        Witness::Unreachable
-    );
-    assert!(matches!(
-        graph.paths_from(&game, &tools, |()| true).witness(&editor),
-        Witness::Known { .. }
-    ));
+    let cases = [("base", base), ("tools", tools)].into();
+    let result = lintpile_core::coverage::compare(&cases, Inventory::Complete, |target| {
+        graph.paths_from(&game, target, |()| true).witness(&editor)
+    });
+    assert_eq!(result.inventory, Inventory::Complete);
+    assert_eq!(result.missing, Some((&"base", ())));
+    let (case, path) = result.covered.unwrap();
+    assert_eq!(*case, "tools");
+    assert_eq!(path.first.to, normal);
+    assert_eq!(path.rest[0].to, editor);
 }
 
 #[test]
@@ -221,14 +227,18 @@ fn resolved_assembly_guids_keep_same_named_providers_apart() {
     let graph = ConditionalGraph::new(Inventory::Complete, edges);
     let shipping = graph.paths_from(&game, &Build::Shipping, |_| true);
     assert_eq!(shipping.inventory(), Inventory::Partial);
-    let Witness::Known { first, rest } = shipping.witness(&editor) else {
+    let Coverage::Covered(Witness { first, rest }) = shipping.witness(&editor) else {
         panic!("missing known route");
     };
     assert_eq!(
         (first.to, rest[0].to, rest[1].to),
         (shared_a, shared_b, editor)
     );
-    assert!(matches!(shipping.witness(&game), Witness::Known { rest, .. } if rest.is_empty()));
+    assert!(
+        matches!(shipping.witness(&game), Coverage::Covered(Witness { rest, .. }) if rest.is_empty())
+    );
     let tools = graph.paths_from(&game, &Build::Editor, |_| true);
-    assert!(matches!(tools.witness(&editor), Witness::Known { rest, .. } if rest.is_empty()));
+    assert!(
+        matches!(tools.witness(&editor), Coverage::Covered(Witness { rest, .. }) if rest.is_empty())
+    );
 }

@@ -1,4 +1,5 @@
 //! Two project policies over a supplied dependency snapshot. No build script execution.
+use lintpile_core::coverage::Coverage;
 use lintpile_core::graph::{ConditionalGraph, Paths, Witness};
 use lintpile_core::{
     Inventory, LintpileConfig, Rule, RuleContext, RuleMetadata, Severity, WorkspaceAnalysis,
@@ -27,7 +28,7 @@ fn forbid(
     if paths.inventory() == Inventory::Partial {
         out.incomplete();
     }
-    if let Witness::Known { first, rest } = paths.witness(&destination) {
+    if let Coverage::Covered(Witness { first, rest }) = paths.witness(&destination) {
         let mut hit = out.report(
             first.site.clone(),
             format!(
