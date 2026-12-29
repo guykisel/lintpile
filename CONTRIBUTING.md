@@ -33,7 +33,8 @@ Document any gaps in the pull request and keep custom code focused on Lintpile's
 - Use Python 3.11+ for repository automation. Tests and experiments can use locked
   development packages. Exercise the Rust implementation rather than duplicating
   product logic in Python. Keep platform-specific wrappers small and put disposable
-  research in `experiments/`.
+  research in `experiments/`. For [retained Rust comparisons](experiments/rust/README.md),
+  use the independent workspace and run `mise run rust-experiments`.
 - Require regression tests for automation that can merge, publish, overwrite or delete.
   Exercise refusal paths and verify what remains unchanged. Use temporary directories,
   local remotes or mocks so tests cannot affect a real checkout or service.

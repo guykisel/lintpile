@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/lintpile-core",
     "crates/lintpile-syntax",
+    "crates/lintpile-formats",
     "crates/lintpile-test-support",
     "crates/lintpile-vcs",
     "crates/lintpile-telemetry",
@@ -99,6 +100,7 @@ tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
 lintpile-test-support = { path = "crates/lintpile-test-support" }
+lintpile-formats = { version = "0.1.0", path = "crates/lintpile-formats" }
 lintpile-syntax = { version = "0.1.0", path = "crates/lintpile-syntax" }
 lintpile-core = { version = "0.1.0", path = "crates/lintpile-core" }
 lintpile-vcs = { version = "0.1.0", path = "crates/lintpile-vcs" }

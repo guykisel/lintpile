@@ -15,6 +15,8 @@ min_fail_confidence = "medium"
 vcs = "auto"
 exclude = [
   "target/**",
+  # Keep independent experiment packages out of the production coupling denominator.
+  "experiments/rust/**/Cargo.toml",
   ".git/**",
   "schemas/**",
   "crates/lintpile-cli/rules/**/tests/**", "crates/*/src/**/patterns/tests/**",
@@ -55,6 +57,11 @@ hint = "Read the file in the caller and pass its text to the reader."
 from = "lintpile-core"
 forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-syntax", "lintpile-resolution"]
 reason = "lintpile-core is the foundation layer and must have zero dependencies on upper framework or linter crates"
+
+[[linters.arch.boundaries]]
+from = "lintpile-formats"
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "clap", "lintpile-core", "lintpile-syntax", "lintpile-resolution"]
+reason = "Format probes consume supplied bytes, not hosts, syntax trees or rule packs"
 
 [[linters.arch.boundaries]]
 from = "lintpile-syntax"
@@ -99,7 +106,7 @@ reason = "the stock check library must be usable without a CLI or renderer"
 # Rule inputs must come from the analysis context, not the host.
 [[linters.arch.forbidden_imports]]
 name = "no-host-inputs-in-rule-crates"
-files = ["crates/lintpile-files/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**", "crates/lintpile-syntax/src/**", "crates/lintpile-resolution/src/**"]
+files = ["crates/lintpile-files/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**", "crates/lintpile-syntax/src/**", "crates/lintpile-formats/src/**", "crates/lintpile-resolution/src/**"]
 mode = "rust-path"
 patterns = [
   "std::fs",

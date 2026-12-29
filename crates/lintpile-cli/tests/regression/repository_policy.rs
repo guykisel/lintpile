@@ -146,6 +146,7 @@ fn path(hit: &Value) -> String {
 fn rule_pack_inputs_come_from_the_context() {
     let read = "fn load() { let _ = std::fs::read(\"sample\"); }\n";
     let hits = architecture_hits(&[
+        ("crates/lintpile-formats/src/lib.rs", read),
         ("crates/lintpile-resolution/src/lib.rs", read),
         ("crates/lintpile-syntax/src/lib.rs", read),
         ("crates/lintpile-smells/src/lib.rs", read),
@@ -168,6 +169,7 @@ fn rule_pack_inputs_come_from_the_context() {
         [
             "crates/lintpile-arch/src/lib.rs",
             "crates/lintpile-files/src/lib.rs",
+            "crates/lintpile-formats/src/lib.rs",
             "crates/lintpile-resolution/src/lib.rs",
             "crates/lintpile-smells/src/all.rs",
             "crates/lintpile-smells/src/lib.rs",
@@ -193,6 +195,7 @@ fn direct_dependencies_respect_layers() {
         "lintpile-core",
         "lintpile-resolution",
         "lintpile-syntax",
+        "lintpile-formats",
         "lintpile-unreal-patterns",
         "lintpile-runner",
         "lintpile",
@@ -216,8 +219,13 @@ fn direct_dependencies_respect_layers() {
             }
             writeln!(source, "{to}='1'").unwrap();
             let forbidden = match from {
-                "lintpile-core" => !matches!(to, "clap" | "lintpile-unreal-patterns"),
-                "lintpile-syntax" | "lintpile-resolution" => to != "lintpile-core",
+                "lintpile-core" => {
+                    !matches!(to, "clap" | "lintpile-unreal-patterns" | "lintpile-formats")
+                }
+                "lintpile-syntax" | "lintpile-resolution" => {
+                    !matches!(to, "lintpile-core" | "lintpile-formats")
+                }
+                "lintpile-formats" => true,
                 "lintpile" => PRESENTATION.contains(&to),
                 "lintpile-runner" => {
                     PRESENTATION.contains(&to) || PACKS.contains(&to) || to == "lintpile"

@@ -63,6 +63,18 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Follow imports to a declaration
+
+Use [`symbols::resolve`](../crates/lintpile-core/src/symbols.rs) when an import can rename a declaration and another file can re-export it. Build one map of `Scope` records per snapshot and configuration. Give each scope a unique identity. Supply all introductions in a layer, including duplicates, with source locations. Use separate keys for distinct namespaces such as types and values.
+
+1. At a use, pass its ordered visibility layers, innermost first. A complete layer with no such name permits fallback. A local declaration, conflict or uninspected layer stops the search.
+2. `Binding::Import` names a specific export scope and original name. Lookup follows that pair, not the spelling in the caller. A broken import never falls back to a similarly named outer declaration.
+3. Match the identity in `Resolution::Found`, not just the final identifier. Keep the use as the primary site and attach the ordered imports and declaration as related evidence. Handle missing names, conflicts, cycles and unknown coverage explicitly.
+
+Run `mise exec -- cargo run -p lintpile-syntax --example imported_symbols` for [two SDK policies](../crates/lintpile-syntax/examples/imported_symbols.rs). The [controls](../crates/lintpile-syntax/tests/imported_symbols.rs) redirect only the re-export while the caller stays byte-identical. The example accepts a closed set of Python stubs and simple absolute imports. It does not run Python or discover installed packages.
+
+The adapter owns module selection, visibility at the use, name normalization and legal overloads. Reuse [Python bindings](architecture.md#capability-inventory) for lexical questions in a single Python tree. Use the [provider index](architecture.md#resolve-a-reference) for unordered provider uniqueness. Declaration identity alone does not establish a runtime receiver, value or dispatch target.
+
 ### Check every arrival at a use or exit
 
 Use [`ConditionalGraph::flow_from`](../crates/lintpile-core/src/graph/flow.rs) when the last operation matters. Two branches may each validate a packet without either validation lying on every path. Conversely, a validation before both branches is not enough if one branch then rewrites the packet.
@@ -74,6 +86,27 @@ Use [`ConditionalGraph::flow_from`](../crates/lintpile-core/src/graph/flow.rs) w
 The walk visits each point at most once per fact state, including loops back to entry. It checks finite arrivals, not eventual termination. It does not infer branch feasibility, aliasing or exception handling. Do not join incompatible contexts or combine different handles into one fact.
 
 Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
+
+### Inspect an asset prefix
+
+Call [`lintpile_formats::probe`](../crates/lintpile-formats/src/lib.rs) on
+bytes already supplied by the snapshot. Pass `None` for unavailable bytes,
+`Some(&[])` for a zero-byte sample and `Some(0)` as the total only for a known
+empty file. A sample can be shorter than the object. Never infer the total
+from the read budget or substitute checkout metadata for a staged blob.
+
+Reuse one observation. `signature()` and `range()` identify the evidence;
+`extent()` can disprove a minimum length, not confirm integrity. For instance,
+a damaged WAV tail can meet its declared size. A Git LFS version line does
+not validate the pointer or tell you what the hydrated bytes contain.
+
+- The [staged Git rule](../crates/lintpile-files/src/git_text.rs) still needs
+  the PNG signature **and** the first chunk marker, or their LF-normalized form.
+  It does not request more than the existing 16 bytes.
+- The [loose asset example](../crates/lintpile-formats/examples/loose_assets.rs)
+  separates a suffix-selected image loader from an extent check. Skip both for
+  raw buffers and processed outputs. A matching prefix inside a glTF buffer
+  neither establishes an image role nor authorizes a rename.
 
 ### Check integer bounds together
 
