@@ -26,6 +26,32 @@ fn executable_modules_still_require_source() {
 }
 
 #[test]
+fn shader_source_requires_text_without_new_executable_advice() {
+    let mut config = LintpileConfig::default();
+    config.linters.files.check_unexpected_executable = true;
+    for ext in ["hLsL", "USH", "usf", "shader"] {
+        let mut ctx = ctx_from(&format!("Glow.{ext}"), b"// clean\n");
+        ctx.metadata.is_executable = true;
+        assert_eq!(
+            FilesLinter.file_input(&ctx.rel_path, &config),
+            FileInput::Text
+        );
+        assert!(FilesLinter.check_file(&ctx, &config).is_empty());
+    }
+    for path in ["Glow.spv", "Glow.dxil", "Glow.hlsl.bin", "Glow.png"] {
+        assert_eq!(
+            FilesLinter.file_input(camino::Utf8Path::new(path), &config),
+            FileInput::Metadata
+        );
+    }
+    config.linters.files.enabled = false;
+    assert_eq!(
+        FilesLinter.file_input(camino::Utf8Path::new("Glow.hlsl"), &config),
+        FileInput::Metadata
+    );
+}
+
+#[test]
 fn only_active_localization_checks_require_bytes() {
     let path = camino::Utf8Path::new("Content/Localization/Game/Game.archive");
     let mut config = LintpileConfig::default();
