@@ -63,6 +63,18 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Check every arrival at a use or exit
+
+Use [`ConditionalGraph::flow_from`](../crates/lintpile-core/src/graph/flow.rs) when the last operation matters. Two branches may each validate a packet without either validation lying on every path. Conversely, a validation before both branches is not enough if one branch then rewrites the packet.
+
+1. Represent program points as nodes and confirmed operations as edges. Split success from failure. Use a concrete target or distinct context nodes for correlated choices. Supply effective exits **after** cleanup, not a return still pending through `finally`.
+2. Choose a fact about one resolved subject and its state on entry. Return `Effect::Preserve` or `Effect::Set` for each operation. For example, validation establishes `Fact::Holds`, rewriting sets `Fact::Absent` and an opaque write sets `Fact::Unknown`. Unknown effects assume a confirmed successor. For missing control flow, mark the graph partial instead.
+3. Ask `at` about each use or exit. `Guaranteed` requires at least one arrival. `Bypass` carries a shortest confirmed sequence of source edges, possibly empty at entry. Neither `Unreachable` nor `Unknown` proves the guard ran. Propagate partial `inventory_at` even when another path proves a bypass.
+
+The walk visits each point at most once per fact state, including loops back to entry. It checks finite arrivals, not eventual termination. It does not infer branch feasibility, aliasing or exception handling. Do not join incompatible contexts or combine different handles into one fact.
+
+Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
+
 ### Check integer bounds together
 
 Use [`constraints::solve`](../crates/lintpile-core/src/constraints.rs) when the values are not known yet. For example, can a clip start at or after frame 4, hit by frame 15 and leave at least 12 frames between those events? Any two requirements fit. Together they do not.
@@ -86,6 +98,18 @@ Use [`lintpile_core::values::Values<K, V>`](../crates/lintpile-core/src/values.r
 - For a fixed positional helper, `Values::parameters` seeds symbolic values from ordered declarations. Apply the body's supported assignments, then ask `forwarding` about the operand actually supplied to the target. `select` maps that operand back to a caller argument with exact arity. Keep the declaration and use sites for related evidence. Rebuild on body or binding changes. Never guess from a helper's name.
 
 Run `mise exec -- cargo run -p lintpile-smells --example forwarded_values`. The [example](../crates/lintpile-smells/examples/forwarded_values.rs) parses one closed Python module for two `Rule` consumers. Only the second argument reaches `press`, so it reports `studio/action` on the saved typo, not the new value. The flag rule highlights just the content rather than the quoted token. The [controls](../crates/lintpile-smells/tests/forwarded_values.rs) reverse the forwarded position and reject unsupported bindings, argument forms and recovered syntax. The example assumes host-provided target APIs and is not an expansion of stock script checks.
+
+### Ordered helper effects
+
+A helper may update a writer successfully without changing the caller's writer. That same invocation can still warm a shared read. Run `mise exec -- cargo run --locked -p lintpile-syntax --example helper_effects`. In the [C++ example](../crates/lintpile-syntax/examples/helper_effects.rs), `prime` takes the writer by value and `publish` by reference. Both pass it by reference to `encode`. Only `publish` updates the caller's output.
+
+Use [`lintpile_core::effects`](../crates/lintpile-core/src/effects.rs) when a single forwarded argument isn't enough:
+
+1. Supply one `Summary` per resolved function on one supported path. Use stable binding IDs and ordered operations. `Shared` selects the actual storage. `Snapshot` starts an independent value at entry. Choose by the contract of the modeled object, not just the language's parameter syntax.
+2. Record a `Read` into a new local, `Save` a snapshot, `Assign` a whole value into existing storage or `Write` an independent replacement. `Call` supplies positional arguments and can capture a by-value return. Preserve repeated actuals: [saving tint into the tint itself](../crates/lintpile-core/tests/effects.rs) cannot protect the old value from a later overwrite.
+3. Call `apply` with the entry point, caller storage IDs and a work budget. Inspect `events()` for all explicit effects and call sites. Use `output` or `returned` for the value that survives. `Origin::Event(i)` points into that trace, through copies and writebacks. It identifies the read or replacement, not the last transfer. A cached read identifies a slot use, not a fresh observation. Feed even private uses to [first-use attribution](#coverage-across-legal-cases) in the supplied schedule, as in the [two-job test](../crates/lintpile-syntax/tests/helper_effects.rs).
+
+The [C++ definition view](../crates/lintpile-syntax/src/cpp_receivers.rs) recognizes member sites or one bare call forwarding named parameters. The example supplies a closed API and rejects branches. Rebuild summaries after input, path or target changes. Mark unresolved effects partial. Missing targets, incomplete paths, bad bindings or arity, recursion and budget exhaustion return uncertainty, never a clean prefix. This is not a solver for arbitrary control flow, escaping references or merges. Prefer [a positional projection](#follow-a-value-through-assignments-and-helpers) for just one forwarded value.
 
 ### Ordered events per identity
 
@@ -284,6 +308,27 @@ matched spelling and `hit.span()` for its file location.
 Use a parser for syntax. For example, the [placeholder rule](../crates/lintpile-smells/src/placeholder.rs)
 selects a whole comment by its parser range before matching inside it. Start
 from the original source, not decoded strings or normalized copies.
+
+### Project derived text
+
+Use [`Projection`](../crates/lintpile-core/src/projection.rs) when a reader
+builds a second UTF-8 text. Supply nonempty `CopySegment`s in derived order.
+Record the original file byte range and the destination byte offset **while
+copying**. Matching bytes validate a copy but cannot identify which of two
+identical snippets the reader selected. Omit transformed bytes.
+
+Analyze `map.text()` and pass its half-open `DerivedRange::Utf8Bytes` to
+`map.project(file, range)` with the same `FileContext`. Rebuild on a new
+snapshot. Only use `file.location(span)` on success. Two adjacent runs
+separated in the source cannot give one exact span, even for an insertion at
+their join. Decide separately whether to show a containing location or abstain.
+An exact location does not make an edit safe.
+
+The [runnable readers](../crates/lintpile-core/examples/projected.rs) use
+selected Markdown lines and one XML attribute. A fixed base misses indentation
+on later lines. `roxmltree` gives the raw attribute range, but applying a
+decoded offset after `&quot;` to that range selects `quot;` instead of `false`.
+Neither reader treats a logical record number as a byte offset.
 
 ### Register a pack
 
