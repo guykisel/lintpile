@@ -249,7 +249,7 @@ Get-FileHash -LiteralPath $cli | Format-List Path, Hash
 
 Record each revision, absolute executable path and SHA-256 alongside its results. When behavior should differ, first run both binaries on a small input that distinguishes them. For [the Unreal Tick fix](https://github.com/guykisel/lintpile/pull/551), use a separate sample with built-in rules and Unreal 5.5. Inside `Tick`, both versions should flag `(void)LoadObject<UObject>(nullptr, path);` but only the base should flag `(void)sizeof(LoadObject<UObject>(nullptr, path));`. Stop if the expected difference is missing. Identical binaries can be valid for documentation-only changes.
 
-Run both from the same trusted directory containing `corpus/manifest.toml`, with the same configuration. Check for local rule overrides that could mask embedded changes. Keep snapshots outside scanned roots.
+Run both from the same trusted directory containing `corpus/manifest.toml`, with the same configuration. Check for local rule overrides that could mask embedded changes. Keep snapshots outside scanned roots. `corpus --snapshot` requires a new filename for each run. It refuses existing files, including hard links, even when no targets run. Use `--compare` to read a previous snapshot and a distinct fresh path to save the new one.
 
 ```powershell
 $baseline = Join-Path ([IO.Path]::GetTempPath()) "lintpile-$([guid]::NewGuid()).json"
