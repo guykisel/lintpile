@@ -24,14 +24,10 @@ language: TypeScript
 severity: info
 message: Leftover `console.log(...)` call
 rule:
-  kind: call_expression
-  all:
-    - has:
-        field: function
+  matches:
+    lintpile-script-call:
+      CALLEE:
         pattern: console.log
-    - has:
-        field: arguments
-        kind: arguments
   not:
     inside:
       stopBy: end

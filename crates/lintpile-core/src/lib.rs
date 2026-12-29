@@ -11,6 +11,7 @@ pub mod rule;
 pub mod rule_sources;
 mod source;
 pub mod suppression;
+pub mod values;
 pub mod version;
 
 pub use authoring::{Rule, RuleContext};

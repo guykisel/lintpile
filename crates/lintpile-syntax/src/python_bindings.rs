@@ -3,14 +3,12 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use ast_grep_core::{tree_sitter::StrDoc, Node};
+use crate::SyntaxNode as Py;
 use ast_grep_language::SupportLang;
 use unicode_normalization::UnicodeNormalization;
 
-pub(super) type Py<'a> = Node<'a, StrDoc<SupportLang>>;
-
 #[derive(Clone)]
-pub(super) enum Binding<'a> {
+pub enum Binding<'a> {
     Import(Py<'a>),
     Assignment(Py<'a>),
     Parameter(Py<'a>),
@@ -21,7 +19,8 @@ pub(super) enum Binding<'a> {
     Unknown,
 }
 
-pub(super) struct Bindings<'a> {
+/// Declaration evidence for a single Python module.
+pub struct Bindings<'a> {
     root: Py<'a>,
     redirected: HashSet<String>,
     scopes: HashMap<usize, HashMap<String, Binding<'a>>>,
@@ -54,7 +53,7 @@ fn scope(node: &Py<'_>) -> bool {
         )
 }
 
-pub(super) fn field_is(parent: &Py<'_>, field: &str, node: &Py<'_>) -> bool {
+pub fn field_is(parent: &Py<'_>, field: &str, node: &Py<'_>) -> bool {
     parent
         .field(field)
         .is_some_and(|n| n.node_id() == node.node_id())
@@ -99,7 +98,8 @@ fn namespace_write(call: &Py<'_>) -> bool {
 }
 
 impl<'a> Bindings<'a> {
-    pub(super) fn collect(root: &Py<'a>) -> Option<Self> {
+    /// Return no index for an unsupported or incomplete module.
+    pub fn collect(root: &Py<'a>) -> Option<Self> {
         if *root.lang() != SupportLang::Python || root.kind() != "module" {
             return None;
         }
@@ -200,7 +200,8 @@ impl<'a> Bindings<'a> {
         Some(())
     }
 
-    pub(super) fn lookup(&self, id: &Py<'a>) -> Binding<'a> {
+    /// Query an identifier in this tree. Foreign trees and ambiguous uses yield unknown.
+    pub fn lookup(&self, id: &Py<'a>) -> Binding<'a> {
         if id.kind() != "identifier" || !std::ptr::eq(self.root.get_doc(), id.get_doc()) {
             return Binding::Unknown;
         }

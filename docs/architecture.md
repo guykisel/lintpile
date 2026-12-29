@@ -25,11 +25,15 @@ flowchart TD
     Engine --> Telemetry["lintpile-telemetry"]
     Engine --> Contract["lintpile-core contracts"]
     Packs["files · smells · arch · unreal"] -->|implement Linter| Contract
+    Packs -->|optional syntax evidence| Syntax[lintpile-syntax]
+    Syntax --> Contract
     CLI -->|umbrella| Stock["lintpile"]
     Stock --> Runner
     Stock -->|register packs| Packs
     CLI -->|standalone| Packs
 ```
+
+[Syntax](../crates/lintpile-syntax/src/lib.rs) depends on core, never on a pack. It owns borrowed tree operations and, with its `yaml` feature, reusable matcher definitions. The caller supplies the tree or rule and decides whether to report. The syntax package does not register shipped diagnostics.
 
 Group checks by subject, not implementation language. [Smells](../crates/lintpile-smells/src) owns cross-language patterns, clone detection and structural checks. [Unreal C++](../crates/lintpile-unreal/src/cpp) owns its Rust checks and its adjacent patterns and fixtures. The patterns form a dependency-free Cargo package so the standalone smells binary can embed them without linking native Unreal analysis. Repository-only policy stays in the CLI.
 
@@ -93,10 +97,12 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Partial workspace results | `Linter::analyze_workspace`, [architecture inventory](../crates/lintpile-arch/src/lib.rs) | Return proven diagnostics with `Inventory::Partial` when required facts are unavailable. If overriding change projection, use `analyze_workspace_changes` too. Legacy diagnostics-only hooks cannot signal partial results. Test [skip, restore and repair](../crates/lintpile-cli/tests/regression/required_inputs.rs) |
 | Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | After target, path and trigger filtering, multiple YAML rules share a depth-first walk. [`run_yaml_rules`](../crates/lintpile-smells/src/scan.rs) indexes rules by syntax kind, not nodes by file. Preserve rule order and compare against independent `find_all` walks in `test-rules` |
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
+| Guarded C++ calls | [Receiver and initializer facts](rule-authoring.md#guarded-c-calls) | Compare declaration and storage spans in the same source. A reference to a copy still names the copy. Supply the contract for the actual effect. |
 | Coverage across cases | [Alternatives and first-use attribution](rule-authoring.md#coverage-across-legal-cases) | Compare one requirement across supplied cases. Distinguish a shared cache slot from the output credited with its read. Keep a proven gap, a contrasting success and uncertainty separate. |
 | Ordered events per identity | [Protocol rules](rule-authoring.md#ordered-events-per-identity) | Feed a known linear history to `protocol::Rule`. Keep interleaved keys independent, retain evidence and invalidate uncertain histories. No inference of runtime order from source text. |
 | Cross-file lookup | `Linter::check_workspace`, `WorkspaceContext.files`, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
 | Resolve a reference | [Architecture pack provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
+| Value at a use or argument forwarded by a helper | [Values and positional projections](rule-authoring.md#follow-a-value-through-assignments-and-helpers) | Supply resolved bindings and evaluation order. Separate a value snapshot from a storage alias. Keep uncertain writes and unsupported calls unknown. |
 | Conditional paths | [Target-specific witnesses](architecture-checks.md#target-specific-witnesses-for-native-rules) | Use `lintpile_core::graph::ConditionalGraph` on resolved occurrences. Keep source locations, edge kinds and activation per configuration. Unknown is not unreachable. |
 | Dependency graphs | [`is_workspace_manifest` and architecture extraction](../crates/lintpile-arch/src/lib.rs), [C# module declarations](../crates/lintpile-arch/src/build_cs.rs) | Reuse the approach, not an assumed shared graph. Verify edge direction and unresolved names before cycle detection |
 | Engine formats | [INI reader](../crates/unreal-ini/README.md), [INI rules](../crates/lintpile-unreal/src/ini.rs), [BuildGraph](../crates/lintpile-unreal/src/buildgraph.rs), [package reader](../crates/lintpile-unreal/src/uasset.rs) | Extend the owning reader. Keep version, activation and partial-read limits visible |
@@ -121,18 +127,18 @@ The [paired examples](../crates/lintpile-arch/tests/resolution.rs) use supplied 
 
 ### Compose and test a local fact
 
-A helper can earn its place with one rule if it makes a tricky question easy to test. Keep it private to its pack. Return evidence from the supplied input, not a severity or a decision to report. For example:
+A helper can earn its place with one rule if it makes a tricky question easy to test. Keep rule-specific helpers private. Put reusable syntax operations in `lintpile-syntax` so other packs can call them without importing the rule. Return evidence from the supplied input, not a severity or a decision to report. For example:
 
 | Question | Combine these pieces | Counterexample |
 | --- | --- | --- |
 | Which operands does this guard compare? | [Dispatch](../crates/lintpile-smells/src/structural/dispatch.rs): `unwrapped` → `binary` → `collect` | `a == b == c` isn't a single binary comparison. Four alternatives in one guard aren't four branches. |
-| What did this script pass to a configured API? | [Literal IDs](../crates/lintpile-smells/src/literal_ids.rs): `ScriptCall::from_node` pairs the call and callee → `matches_api` → `first_argument` | `press(key, 'jump')` supplies no plain first string. Never search later arguments for one. |
-| Which Python declaration is visible at this use? | [Python bindings](../crates/lintpile-smells/src/python_bindings.rs): collect once from the module, then call `lookup` on the identifier node in that tree. | In `[stop() for stop in (stop(),)]`, only the second call sees an outer import. Neither spelling nor the nearest enclosing comprehension is enough. |
+| What did this script pass to a configured API? | [Script calls](../crates/lintpile-syntax/src/script.rs): `ScriptCall::from_node` pairs the call and callee → `matches_api` → `string_argument(0)` | `press(key, 'jump')` supplies no plain first string. Never search later arguments for one. |
+| Which Python declaration is visible at this use? | [Python bindings](../crates/lintpile-syntax/src/python_bindings.rs): collect once from the module, then call `lookup` on the identifier node in that tree. | In `[stop() for stop in (stop(),)]`, only the second call sees an outer import. Neither spelling nor the nearest enclosing comprehension is enough. |
 | Where is the mutation inside an Unreal assertion? | [C++ checks](../crates/lintpile-unreal/src/cpp/mod.rs): `argument` → `mutation` → `assertion` diagnostic | Constructing a lambda can evaluate its captures without executing its body. Don't walk every descendant. |
 | Which names could explain a typo? | [CLI suggestions](../crates/lintpile-app/src/suggestion.rs) use `strsim` for Damerau–Levenshtein distance. [Game ID candidates](../crates/lintpile-smells/src/literal_ids.rs) probe bounded letter edits in both directions and keep ties. See the [text library review](text-library-review.md). | A near match isn't an identity. Don't silently resolve `chapter_01` to `chapter_02` or select the first of two equally plausible keys. |
 | How can a project rule reuse Tick scope? | Pass a local callee matcher to the [embedded C++ utility](customizing-lintpile.md#reuse-unreal-tick-call-matching), as the [loader rule](../crates/lintpile-unreal/src/cpp/patterns/unreal-cpp.yaml) does. | `Other::StaticLoadObject` isn't a global call. The shared matcher handles qualification and scope, not symbol resolution. |
 
-For the script example, test the helper on a parsed call before testing a rule. In `press('jump')`, the token occupies bytes `[6, 12)` and its content `[7, 11)`. `press()` returns `Absent`; an expression or escaped string returns `Other`. The [unit test](../crates/lintpile-smells/src/literal_ids.rs) checks both ranges after comments, multibyte text and CRLF in Python and JavaScript.
+For the script example, test the helper on a parsed call before testing a rule. In `press('jump')`, the token occupies bytes `[6, 12)` and its content `[7, 11)`. `press()` returns `Absent`; an expression or escaped string returns `Other`. The [unit test](../crates/lintpile-syntax/src/script.rs) checks both ranges after comments, multibyte text and CRLF in Python and JavaScript.
 
 Then verify the consumers independently. [Identifier references](../crates/lintpile-cli/tests/regression/identifiers.rs) highlight the quoted token in a top-level call. [State keys](../crates/lintpile-cli/tests/regression/state_keys.rs) highlight just the content and abstain from inferring a missing writer if a configured writer uses a dynamic key. The borrowed call view retains no syntax tree after the scan. Neither scope nor completeness belongs in the argument helper.
 

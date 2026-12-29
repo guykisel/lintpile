@@ -63,6 +63,16 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Follow a value through assignments and helpers
+
+Use [`lintpile_core::values::Values<K, V>`](../crates/lintpile-core/src/values.rs) when a rule needs the value at a use, not just the visible declaration. The pack supplies stable binding identities and ordered writes on one known path. For example, after `saved = key; key = 'jump'`, the earlier literal still reaches `saved`. Its original span can be the fact `V`.
+
+- Start a fresh frame per scope or path. Use different keys for shadowed declarations. `set` writes a fact. `copy_from` snapshots the current fact, including an unknown value. Use `alias` only for proven shared storage: a later write through either reference changes both views. A Python string assignment is a copy of the binding value, not a storage alias.
+- `invalidate` forgets a fact through all aliases after an uncertain write. If the possible storage is not bounded, discard the frame. This operation does not resolve names, merge branches or model arbitrary object mutation.
+- For a fixed positional helper, `Values::parameters` seeds symbolic values from ordered declarations. Apply the body's supported assignments, then ask `forwarding` about the operand actually supplied to the target. `select` maps that operand back to a caller argument with exact arity. Keep the declaration and use sites for related evidence. Rebuild on body or binding changes. Never guess from a helper's name.
+
+Run `mise exec -- cargo run -p lintpile-smells --example forwarded_values`. The [example](../crates/lintpile-smells/examples/forwarded_values.rs) parses one closed Python module for two `Rule` consumers. Only the second argument reaches `press`, so it reports `studio/action` on the saved typo, not the new value. The flag rule highlights just the content rather than the quoted token. The [controls](../crates/lintpile-smells/tests/forwarded_values.rs) reverse the forwarded position and reject unsupported bindings, argument forms and recovered syntax. The example assumes host-provided target APIs and is not an expansion of stock script checks.
+
 ### Ordered events per identity
 
 Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
@@ -87,6 +97,16 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
+### Guarded C++ calls
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example guarded_calls`. The [two example checks](../crates/lintpile-syntax/examples/guarded_calls.rs) ask which context rejected a dependency and which writer got the bytes. Both consume the same [source analysis](../crates/lintpile-syntax/src/cpp_receivers.rs). It needs no rule pack, engine or build.
+
+1. Call `lintpile_syntax::cpp_receivers::collect` once on the supplied text, or use `from_root` on an existing C++ ast-grep root to avoid parsing again. Use `site.call.span` and predicate spans with `FileContext::location`. Compare `receiver.binding` for the visible name, `storage` for the receiver object and `parameter` for the chain's origin. Spans are local to one snapshot and file. Different parameters need not designate different objects.
+2. Inspect `site.guards` for earlier predicate results required by an enclosing branch or a preceding early return. A result need not hold now. Check the target API, ordinary Boolean semantics, pointer stability and intervening effects separately. A proxy can mutate shared data even through a copy.
+3. For `static auto quality = cfg.Read(); out.Write(quality);`, join the initializer to the argument by **declaration**, not spelling. The [credit example](../crates/lintpile-syntax/tests/receivers.rs) uses the local's storage duration to distinguish an automatic read, one shared slot and one slot per thread. Supply the output effect, actual sharing domain, initialization behavior and legal schedules before using [first-use attribution](#coverage-across-legal-cases).
+
+The supported slice is direct statement calls and `auto` initializers in file-scope function definitions, on named parameters or simple `auto` aliases, with zero or one identifier argument. Blocks and simple `if` predicates are bounded to 32 scopes and 32 simultaneous guards. Unsupported constructs such as assignments, loops, lambdas and compound conditions discard that function and mark the inventory partial. Parse recovery withholds the whole file. Even complete syntax evidence cannot establish overload resolution, macro expansion, execution or a missing dependency by itself.
 
 ## Version requirements
 
@@ -181,6 +201,44 @@ console.info(value);
 - `test-rules` and `lint-rules` recognize first-line assertions after one leading UTF-8 BOM. The signature still counts toward file byte offsets and stays in the input for golden comparisons.
 - Leave uncertain edits out. Pair a diagnostic with an expected outcome. For `case.py`, use `case.fixed.py` for a real change or `case.unchanged.py` for exact preservation. Use only one companion per input. Move or rename both together: `test-rules` and `lint-rules` reject a companion without its input in the same directory. Only the marker immediately before the extension counts, so `case.fixed.debug.py` is an input. Rename any existing identical `.fixed` companion to `.unchanged`. Both checks run safe fixes in memory and compare exact bytes. Keep the `ruleid:` assertion so a missed diagnostic cannot pass as a withheld edit.
 - Run `mise run test-rules`, inspect the registered rule with `mise exec -- cargo run --locked -q -p lintpile-cli -- explain team/debug-log --format json`, then follow the [quality checklist](quality-standards.md).
+
+## Match script calls
+
+For JavaScript, TypeScript, Python or C# (including Unity scripts), match the
+callee without spelling out the grammar's call node and field names:
+
+```yaml
+id: project/review-play
+language: CSharp
+severity: hint
+message: Review playback on $OWNER
+rule:
+  matches:
+    lintpile-script-call:
+      CALLEE: {pattern: $OWNER.Play}
+```
+
+`audio.Play(clip)` reports the whole invocation with `audio` captured.
+Passing `audio.Play` as a method group doesn't match. Neither does a JavaScript
+or TypeScript tagged template. The [matcher](../crates/lintpile-syntax/src/utilities/script-call.yaml.inc)
+checks syntax, not receiver type or binding. Keep project-specific exclusions
+on the caller, like the [JavaScript logger rule](../crates/lintpile-smells/src/patterns/js-smells.yaml).
+The name is reserved in those four grammars even with `use_builtins = false`.
+
+For native Python and JavaScript checks, depend on `lintpile-syntax`, not a rule pack. Borrow the existing ast-grep tree
+with [`lintpile_syntax::script`](../crates/lintpile-syntax/src/script.rs).
+Use `top_level_calls(&root)` for direct expression statements only. `None`
+means unsupported or recovered syntax, not a clean file. To inspect nested
+calls, use `ScriptCall::from_node` during your existing walk and handle syntax
+errors there. `call.argument(1)` selects the second written expression;
+`call.string_argument(1)` distinguishes a plain string from a missing or
+nonliteral argument. In `play(*args, 'jump')` the second written argument is
+`'jump'`, but its runtime position is unknown. Never infer parameter binding
+from this index.
+
+A separate YAML host can enable the `yaml` feature of `lintpile-syntax` and use
+[`Utilities::embedded` and `compile`](../crates/lintpile-syntax/src/utilities.rs).
+The registry supplies matchers, not a catalog. Register only the rules you want.
 
 ## Native packs
 
