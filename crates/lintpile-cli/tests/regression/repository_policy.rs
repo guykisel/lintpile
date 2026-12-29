@@ -11,7 +11,7 @@ fn repository(files: &[(&str, &str)]) -> TempDir {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = vec![repo.join("lintpile.toml")];
     lintpile_core::collect_files_recursive(
-        &repo.join("crates/lintpile-cli/rules"),
+        &repo.join("crates/lintpile-cli/rules/project"),
         &lintpile_core::rule_sources::is_yaml,
         &mut sources,
     )
@@ -24,6 +24,18 @@ fn repository(files: &[(&str, &str)]) -> TempDir {
         fs::copy(source, dest).expect("copy repository policy");
     }
     dir
+}
+
+#[test]
+fn missing_project_rules_block_self_check() {
+    let dir = repository(&[("src/lib.rs", "fn clean() {}\n")]);
+    let root = dir.path();
+    fs::remove_dir_all(root.join("crates/lintpile-cli/rules/project")).unwrap();
+    super::pack_policy::rejected(
+        root,
+        &["check", "src/lib.rs"],
+        "required YAML rule directory",
+    );
 }
 
 #[test]
@@ -51,6 +63,20 @@ fn project_rules_reach_their_intended_paths() {
         ("crates/lintpile-unreal/src/nested/scan.rs", &syntax),
         ("crates/lintpile-files/src/nested/scan.rs", &[host]),
         ("crates/unreal-ini/src/lib.rs", &[host]),
+        ("crates/lintpile-engine/src/lib.rs", &[]),
+    ];
+
+    let snapshot = "fn scan(file: FileContext, ctx: WorkspaceContext) {
+    let _ = file.abs_path.is_file();
+    let _ = ctx.fs.exists(&file.rel_path);
+}
+";
+    let probe = [("project/snapshot-path", 2)];
+    let snapshot_paths: &[RouteCase<'_>] = &[
+        ("crates/lintpile-arch/src/lib.rs", &probe),
+        ("crates/lintpile-smells/src/nested/scan.rs", &probe),
+        ("crates/lintpile-unreal/src/nested/scan.rs", &probe),
+        ("crates/lintpile-files/src/nested/scan.rs", &probe),
         ("crates/lintpile-engine/src/lib.rs", &[]),
     ];
 
@@ -82,6 +108,7 @@ fn project_rules_reach_their_intended_paths() {
     let mut covered = BTreeSet::new();
     for (source, cases, exit) in [
         (sample, paths, 1),
+        (snapshot, snapshot_paths, 1),
         (threshold, version_paths, 1),
         (fixture, fixture_paths, 0),
     ] {
@@ -158,6 +185,8 @@ fn rule_pack_inputs_come_from_the_context() {
         ("crates/lintpile-arch/src/lib.rs", "use std::env::var_os;\n"),
         ("crates/lintpile-cli/src/lib.rs", "use std::process::Command;\n"),
         ("crates/lintpile-smells/src/main.rs", "// std::env::var\nuse std::process::ExitCode;\nuse std::env::consts::OS;\n"),
+        ("crates/lintpile-arch/src/cwd.rs", "use std::env::current_dir;\n"),
+        ("crates/lintpile-files/src/temp.rs", "fn tmp() { let _ = std::env::temp_dir(); }\n"),
         ("crates/lintpile-smells/src/all.rs", "use std::env::vars;\n"),
         ("crates/lintpile-smells/src/native.rs", "use std::env::vars_os;\n"),
     ]);
@@ -167,8 +196,10 @@ fn rule_pack_inputs_come_from_the_context() {
     assert_eq!(
         hits.iter().map(path).collect::<Vec<_>>(),
         [
+            "crates/lintpile-arch/src/cwd.rs",
             "crates/lintpile-arch/src/lib.rs",
             "crates/lintpile-files/src/lib.rs",
+            "crates/lintpile-files/src/temp.rs",
             "crates/lintpile-formats/src/lib.rs",
             "crates/lintpile-resolution/src/lib.rs",
             "crates/lintpile-smells/src/all.rs",
