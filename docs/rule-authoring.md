@@ -123,6 +123,18 @@ Use [`lintpile_core::effects`](../crates/lintpile-core/src/effects.rs) when a si
 
 The [C++ definition view](../crates/lintpile-syntax/src/cpp_receivers.rs) recognizes member sites or one bare call forwarding named parameters. The example supplies a closed API and rejects branches. Rebuild summaries after input, path or target changes. Mark unresolved effects partial. Missing targets, incomplete paths, bad bindings or arity, recursion and budget exhaustion return uncertainty, never a clean prefix. This is not a solver for arbitrary control flow, escaping references or merges. Prefer [a positional projection](#follow-a-value-through-assignments-and-helpers) for just one forwarded value.
 
+### Correlated paths to effective exits
+
+A drawing helper changes the tint and acquires a target. Its `finally` assigns white and releases the target. That satisfies the ownership contract but loses a caller's blue tint. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cleanup` to see both policies vary independently on the same four paths.
+
+Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a small, resolved, acyclic graph:
+
+1. Supply node indices, entry values and a visit budget. Reuse a `Test` flag only for the same immutable choice. Distinct flags must be independent. Resolve storage aliases first. `Set` copies a whole value; `Acquire` needs a fresh identity. Use `Opaque` for unknown effects or successors, even if a call names a different object. See the [fallback writer](../crates/lintpile-core/tests/exits.rs) for combining paths with [helper effects](#ordered-helper-effects).
+2. Route `Return` and `Throw` through their enclosing cleanups to `End`. A return captures its value **before** cleanup. Clearing a local later doesn't revoke it. A throw replaces it, skipping the rest of that cleanup but not outer ones. The [C# example](../crates/lintpile-syntax/examples/cleanup.rs) supplies these edges for one synthetic method body with fixed slots, flags and call contracts. No implicit exceptions, catches or general C# resolution.
+3. Read each exit's choices, node path, effective site and outcome together. Compare `value` with the input for preservation. For ownership, check the lifetime of each acquired identity. Under the [tested handoff contract](../crates/lintpile-syntax/tests/cleanup.rs), a live target delivered to the caller transfers; a live target lost on a replacement throw leaks. Returning a released target is a different failure.
+
+Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
+
 ### Ordered events per identity
 
 Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
@@ -147,6 +159,24 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
+### Compare C# operands
+
+Use [`MethodReads::collect`](../crates/lintpile-syntax/src/csharp_reads.rs) once on a C# method in an existing ast-grep tree. Use `argument` on a call or indexer list for a plain written argument. Pass two expression nodes in source order to `compare`. A foreign tree or reversed pair is not a candidate. `Unresolved` means the spellings match but binding evidence is insufficient. Inspect each operand for direct or nested `Pop()` or `Dequeue()` syntax, not proof that it executes.
+
+The supported parameter case gives the written type, declaration and first intervening direct assignment site, not a value or proof of purity. The analysis abstains on locals, getters, ref parameters, captures and unsupported uses. It neither resolves implicit conversions nor proves execution order. Compare receivers independently of keys. A one-lookup rewrite also changes evaluation count.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example repeated_reads` for [three probes](../crates/lintpile-syntax/examples/repeated_reads.rs) over [one recording fixture](../crates/lintpile-syntax/examples/reads.cs.inc). `Reads.Run()` evaluates an assertion stand-in, an ordinary string comparison and a guarded indexer. The last column below counts getter calls across all three. Each row makes the same six operand reads.
+
+| Case | Both comparisons | Index result | Getter calls |
+| --- | --- | --- | --- |
+| Parameter, shadowing local, literal | true | 11 | 0 |
+| Getter or parameter with implicit conversion | false | 22 | 6 |
+| Reassigned key | true | 22 | 0 |
+| Reassigned receiver | true | 33 | 0 |
+| Direct or wrapped dequeue | false | 22 | 0 |
+
+Both existing YAML guards select the same seven of nine cases, excluding the two dequeues. Requiring literal or parameter evidence without a recorded assignment would drop the useful local case from both, filter the getter from both and the two writes from the lookup, yet still admit the conversion. These probes do not change either shipped policy.
 
 ### Guarded C++ calls
 

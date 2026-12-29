@@ -232,9 +232,9 @@ impl Engine {
                 .linters
                 .iter()
                 .map(|linter| move |path: &Utf8Path| linter.needs_workspace_manifest(path, config));
-            let view = submission.materialize_graphs(root, &filter, graphs)?;
-            staged_diagnostics = self.staged_checks(submission, root, &filter, &view, config)?;
-            Some(view)
+            let view = submission.prepare_graphs(root, &filter, graphs)?;
+            staged_diagnostics = self.staged_checks(&view, config)?;
+            Some(view.into_snapshot())
         } else {
             None
         };
@@ -477,19 +477,16 @@ impl Engine {
 
     fn staged_checks(
         &self,
-        submission: &lintpile_vcs::Submission,
-        root: &Utf8Path,
-        filter: &PathFilter,
-        view: &lintpile_vcs::Snapshot,
+        view: &lintpile_vcs::PreparedSnapshot<'_>,
         config: &LintpileConfig,
     ) -> Result<Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
         for linter in &self.linters {
-            for path in &view.replaced_symlinks {
+            for path in view.replaced_symlinks() {
                 diagnostics.extend(linter.check_replaced_symlink(path, config));
             }
             if let Some(rule) = linter.git_text_rule(config) {
-                for file in submission.git_text_files(root, filter, rule.extensions)? {
+                for file in view.git_text_files(rule.extensions)? {
                     diagnostics.extend((rule.check)(&file));
                 }
             }
