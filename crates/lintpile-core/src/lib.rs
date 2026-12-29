@@ -3,6 +3,7 @@ pub mod baseline;
 pub mod config;
 pub mod diagnostic;
 pub mod fs;
+pub mod graph;
 pub mod protocol;
 pub mod rule;
 pub mod rule_sources;
