@@ -5,6 +5,7 @@ pub mod coverage;
 pub mod diagnostic;
 pub mod first_use;
 pub mod fs;
+pub mod graph;
 pub mod protocol;
 pub mod rule;
 pub mod rule_sources;
