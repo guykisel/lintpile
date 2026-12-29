@@ -1,5 +1,5 @@
 mod submission;
-pub use submission::{Change, Manifest, Snapshot, StagedSource, Submission};
+pub use submission::{Change, Manifest, PreparedSnapshot, Snapshot, StagedSource, Submission};
 
 use std::collections::BTreeSet;
 use std::env;

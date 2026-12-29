@@ -1,6 +1,6 @@
 //! Resolve versioned attributes only. Neither --cached nor --source alone
 //! excludes local info/attributes, global attributes or the operator's index.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, Write};
 use std::process::Command;
 
@@ -8,7 +8,17 @@ use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
 use lintpile_core::{rule::GitTextFile, PathFilter};
 
-use super::{Blob, Inventory, Submission};
+use super::{Blob, Inventory, PreparedSnapshot, Snapshot, Submission};
+
+const PREFIX_BYTES: u64 = 16;
+
+impl PreparedSnapshot<'_> {
+    /// Reuse selected raw blobs even when the policy applies to another path.
+    pub fn git_text_files(&self, extensions: &[&str]) -> Result<Vec<GitTextFile>> {
+        self.submission
+            .text_files(self.project, self.filter, extensions, Some(&self.view))
+    }
+}
 
 impl Submission {
     pub fn git_text_files(
@@ -16,6 +26,16 @@ impl Submission {
         project: &Utf8Path,
         filter: &PathFilter,
         extensions: &[&str],
+    ) -> Result<Vec<GitTextFile>> {
+        self.text_files(project, filter, extensions, None)
+    }
+
+    fn text_files(
+        &self,
+        project: &Utf8Path,
+        filter: &PathFilter,
+        extensions: &[&str],
+        view: Option<&Snapshot>,
     ) -> Result<Vec<GitTextFile>> {
         let prefix = project.strip_prefix(&self.root)?;
         let changed: BTreeSet<_> = self
@@ -81,15 +101,60 @@ impl Submission {
                 },
             ));
         }
-        let mut files = Vec::with_capacity(selected.len());
-        super::batch::read(&self.root, selected, |mut file, blob| {
-            blob.take(16).read_to_end(&mut file.prefix)?;
-            files.push(file);
-            Ok(())
-        })
-        .context("read staged file prefixes")?;
-        Ok(files)
+        self.fill_prefixes(prefix, view, selected)
+            .context("read staged file prefixes")
     }
+
+    fn fill_prefixes(
+        &self,
+        project_prefix: &Utf8Path,
+        view: Option<&Snapshot>,
+        mut selected: Vec<(&str, GitTextFile)>,
+    ) -> Result<Vec<GitTextFile>> {
+        // Group only requested IDs. One blob may satisfy many independent
+        // path policies; filling the original slots preserves their order.
+        let mut pending = BTreeMap::new();
+        for (oid, file) in &mut selected {
+            pending
+                .entry(*oid)
+                .or_insert_with(Vec::new)
+                .push(&mut file.prefix);
+        }
+        if let Some(view) = view {
+            for path in &view.paths {
+                if pending.is_empty() {
+                    break;
+                }
+                let Some(Blob::Git { oid, .. }) = self.files.get(&project_prefix.join(path)) else {
+                    continue;
+                };
+                if let Some(slots) = pending.remove(oid.as_str()) {
+                    let source = view.root.join(path);
+                    let context = || format!("read materialized prefix for {path}");
+                    ensure!(
+                        std::fs::symlink_metadata(&source)
+                            .with_context(context)?
+                            .is_file(),
+                        "expected regular staged file {path}"
+                    );
+                    let mut file = std::fs::File::open(source).with_context(context)?;
+                    fill(slots, &mut file).with_context(context)?;
+                }
+            }
+        }
+        super::batch::read(&self.root, pending.into_iter().collect(), fill)?;
+        Ok(selected.into_iter().map(|(_, file)| file).collect())
+    }
+}
+
+fn fill(mut slots: Vec<&mut Vec<u8>>, blob: &mut dyn Read) -> Result<()> {
+    if let Some((first, rest)) = slots.split_first_mut() {
+        blob.take(PREFIX_BYTES).read_to_end(first)?;
+        for slot in rest {
+            slot.clone_from(first);
+        }
+    }
+    Ok(())
 }
 
 fn isolated(root: &Utf8Path) -> Command {
@@ -208,4 +273,77 @@ fn query(work: &Utf8Path, paths: &[(&Utf8Path, &str)]) -> Result<Vec<Option<bool
         "invalid Git attribute response"
     );
     Ok(policies)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::submission::{Manifest, SubmissionPath};
+
+    #[test]
+    fn only_selected_blobs_supply_prefixes_without_git() -> Result<()> {
+        // An offline extraction provides the files, not a fallback Git repository.
+        let root = Utf8Path::new("repo");
+        let project = root.join("Game");
+        let mut input = Submission::from_manifests(
+            root,
+            Manifest::new(),
+            Manifest::from([
+                ("Game/safe.png".into(), (0..32).collect()),
+                ("Game/empty".into(), vec![]),
+            ]),
+        )?;
+        let view = input.materialize(&project, &PathFilter::compile(&[], &[])?, |_| false)?;
+        // Stand in for the object IDs used when copying these paths. Neither
+        // ID is a valid Git request, so even an empty prefix must be reused.
+        for (path, oid) in [("Game/safe.png", "a"), ("Game/empty", "b")] {
+            input.files.insert(
+                SubmissionPath::try_from(camino::Utf8PathBuf::from(path))?,
+                Blob::Git {
+                    mode: "100644".into(),
+                    oid: oid.into(),
+                },
+            );
+        }
+        let read = || {
+            let requests = [
+                ("a", "one.png", true),
+                ("b", "two.png", false),
+                ("a", "three.apng", false),
+            ]
+            .into_iter()
+            .map(|(oid, path, export_crlf)| {
+                (
+                    oid,
+                    GitTextFile {
+                        path: path.into(),
+                        prefix: Vec::new(),
+                        export_crlf,
+                    },
+                )
+            })
+            .collect();
+            input.fill_prefixes(Utf8Path::new("Game"), Some(&view), requests)
+        };
+        let files = read()?;
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].prefix, (0..16).collect::<Vec<_>>());
+        assert_eq!(files[1].prefix, b"");
+        assert_eq!(files[2].prefix, files[0].prefix);
+        assert_eq!(files[2].path, "three.apng");
+        assert!(files[0].export_crlf && !files[2].export_crlf);
+        let donor = view.root.join("safe.png");
+        std::fs::remove_file(&donor)?;
+        let missing = read().err().unwrap();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        std::fs::create_dir(donor)?;
+        assert_eq!(
+            read().err().unwrap().to_string(),
+            "expected regular staged file safe.png"
+        );
+        Ok(())
+    }
 }
