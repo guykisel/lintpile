@@ -61,9 +61,31 @@ lintpile:
   triggers: [FlushAsyncLoading]
 ```
 
-The [utility](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name is reserved in C++ rules.
+The [utility](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name and the two component names below are reserved in C++ `utils`. Rename any local utility with the same name and update its references.
 
 Test `::FlushAsyncLoading()` against `Other::FlushAsyncLoading()`, a stored lambda and `sizeof(FlushAsyncLoading())`. Only the first should match. This is a syntax check: it doesn't resolve an unqualified name, prove a function overrides an engine method or measure a frame hitch. See the [scope and capture tests](../crates/lintpile-smells/src/utilities/tests.rs).
+
+#### Reuse just the scope or just the call
+
+The [two project rules](../examples/cpp-matchers/rules/frame.yaml) use the pieces independently:
+
+- [lintpile-unreal-tick-site](../crates/lintpile-smells/src/utilities/unreal-tick-site.yaml.inc) filters a node selected by your own pattern. For example, this checks a **member** call without imposing the loader rule's global-call restriction:
+
+  ```yaml
+  rule:
+    pattern: $CACHE.Rebuild()
+    matches: lintpile-unreal-tick-site
+  ```
+
+- [lintpile-cpp-direct-call](../crates/lintpile-smells/src/utilities/cpp-direct-call.yaml.inc) accepts the same `CALLEE` matcher as `lintpile-unreal-tick-call` but imposes **no scope filter**. Use it for a bare or explicitly global call anywhere, including inside a stored lambda. It does not establish that the call runs.
+
+Run the [fixture](../examples/cpp-matchers/tests/frame.cpp) from the repository root:
+
+```sh
+lintpile --config examples/cpp-matchers/lintpile.toml test-rules tests
+```
+
+Expect `cache.Rebuild()` in Tick but not in the stored lambda or `Initialize`. Both `FlushAsyncLoading()` and `::FlushAsyncLoading()` in `Initialize` qualify; namespace and member calls do not.
 
 ### Closed identifier catalogs
 

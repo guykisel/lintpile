@@ -22,13 +22,21 @@ For example, a line can contain both `LoadObject<UTexture>(nullptr, TEXT("/Engin
 
 Keep exploratory tools and their dependencies out of ordinary scans. To propose a [supported change](quality-standards.md), show what someone can catch, understand or fix more easily than before. Test that benefit on representative inputs, including cases that should stay quiet, and weigh it against false alarms, runtime and maintenance.
 
+## Choose where to enforce a requirement
+
+First ask whether a type, schema or [single source of truth](#eliminate-recurring-work) can prevent the mistake. When either a rule or a test could reliably catch it, **prefer a static check for a property the available inputs establish**. It can point to the offending change even in code a test never executes. Start with the compiler, existing diagnostics and project configuration before adding a rule.
+
+A test that walks the repository looking for forbidden dependencies is a candidate for [static enforcement](rule-testing-strategy.md#should-this-test-be-a-rule). Keep tests for behavior the inputs don't establish, such as whether a packaged game loads an asset. If proving the claim would require guessing runtime state, narrow the rule or test the behavior directly. Test the rule itself, including what happens when an input is unavailable.
+
 ## Learn from prior work
 
 Before relying on a past result, [recheck it against the target revision](research-workflow.md#recheck-earlier-results). Changes to the inputs can invalidate a comparison even when the implementation is unchanged.
 
 For any meaningful change, including configuration, diagnostics and infrastructure, look for comparable tools, packages and standards when practical. Try the closest alternatives on the same representative task. Compare results, setup effort, failure behavior and cost. For example, [actionlint](https://github.com/rhysd/actionlint) integrates ShellCheck for shell scripts embedded in workflows. Consider whether Lintpile can supply the project context and reuse a specialist analyzer.
 
-Decide whether to reuse a package, integrate a tool, adapt an approach or build something specific. Consider maintenance, licensing, portability and offline use. Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
+Prefer an existing implementation when it preserves the distinctions the check needs. Compare the cost of adapting, shipping and updating it with maintaining the smallest correct alternative. Check [licensing and dependency risks](quality-standards.md#supply-chain-review), portability and offline use. For example, a resolver that reads only the working tree can't answer a question about a different staged manifest. You can still reuse a TOML parser and keep [snapshot-specific resolution](rule-testing-strategy.md#should-this-test-be-a-rule) in the project.
+
+Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
 
 ## Prioritize gaps in coverage
 

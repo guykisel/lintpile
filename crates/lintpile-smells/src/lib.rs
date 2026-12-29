@@ -59,7 +59,6 @@ pub struct LintpileRuleExt {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RuleExtEnvelope {
-    id: String,
     lintpile: Option<LintpileRuleExt>,
     files: Vec<String>,
     ignores: Vec<String>,
@@ -405,33 +404,33 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
     let mut ext_by_id = std::collections::HashMap::new();
     let mut cleaned_docs = Vec::new();
 
-    for doc in serde_yaml::Deserializer::from_str(raw) {
+    for (index, doc) in serde_yaml::Deserializer::from_str(raw).enumerate() {
         let mut value =
             serde_yaml::Value::deserialize(doc).context("invalid YAML syntax in rule file")?;
         if value.is_null() {
             continue;
         }
-        if value.is_mapping() {
-            let env = RuleExtEnvelope::deserialize(&value).with_context(|| {
+        // ast-grep defaults an omitted ID to "". Never detach a rule from its selectors.
+        let id = value
+            .get("id")
+            .and_then(serde_yaml::Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .with_context(|| {
                 format!(
-                    "invalid metadata for rule {}",
-                    value
-                        .get("id")
-                        .and_then(serde_yaml::Value::as_str)
-                        .unwrap_or("<missing>")
+                    "YAML rule in document {} requires a nonblank string id",
+                    index + 1
                 )
             })?;
-            if !env.id.is_empty() {
-                anyhow::ensure!(
-                    !ext_by_id.contains_key(&env.id),
-                    "duplicate rule ID {}",
-                    env.id
-                );
-                ext_by_id.insert(env.id.clone(), (env, value.clone()));
-            }
-            if let Some(map) = value.as_mapping_mut() {
-                map.remove(serde_yaml::Value::String("lintpile".to_string()));
-            }
+        let env = RuleExtEnvelope::deserialize(&value)
+            .with_context(|| format!("invalid metadata for rule {id}"))?;
+        anyhow::ensure!(
+            ext_by_id
+                .insert(id.to_owned(), (env, value.clone()))
+                .is_none(),
+            "duplicate rule ID {id}"
+        );
+        if let Some(map) = value.as_mapping_mut() {
+            map.remove(serde_yaml::Value::String("lintpile".to_string()));
         }
         cleaned_docs.push(serde_yaml::to_string(&value)?);
     }
@@ -447,7 +446,9 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
     let mut out = Vec::with_capacity(sg_rules.len());
     for rule in sg_rules {
         let cfg = globals.compile(rule)?;
-        let (env, definition) = ext_by_id.remove(&cfg.id).unwrap_or_default();
+        let (env, definition) = ext_by_id
+            .remove(&cfg.id)
+            .with_context(|| format!("missing YAML metadata for compiled rule {}", cfg.id))?;
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.lintpile.unwrap_or_default();
         for (key, requirement) in &ext.requires {
@@ -834,6 +835,35 @@ lintpile:
                 }
             }
         }
+    }
+
+    #[test]
+    fn yaml_requires_a_nonblank_id_per_rule_not_per_stream() {
+        let body = "language: Python\nrule: {pattern: 'debug()'}\n";
+        let first = format!("---\n# empty\n---\nid: team/first\n{body}---\n");
+        for header in [
+            "",
+            "id: ''\n",
+            "id: ' \u{2003} '\n",
+            "id: 42\n",
+            "id: null\n",
+        ] {
+            let yaml = format!("{first}{header}{body}");
+            let error = SmellsLinter::from_yaml_str(&yaml)
+                .err()
+                .expect("unnamed rule");
+            assert!(
+                error
+                    .to_string()
+                    .contains("document 3 requires a nonblank string id"),
+                "{error:#}"
+            );
+        }
+
+        let yaml = format!("{first}id: team/second\n{body}---\n");
+        let linter = SmellsLinter::from_yaml_str(&yaml).unwrap();
+        let ids: Vec<_> = linter.rules.iter().map(|r| r.config.id.as_str()).collect();
+        assert_eq!(ids, ["team/first", "team/second"]);
     }
 
     #[test]

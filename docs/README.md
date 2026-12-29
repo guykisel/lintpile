@@ -12,7 +12,7 @@
 
 ## Change Lintpile
 
-For a bug fix, start with [development setup](development.md#development-checks) and the [verification table](quality-standards.md). Use the guides below for the part you're changing. To check this index's local links and plain section headings, run `mise exec -- python -B -m unittest discover -s scripts -p test_guide_index.py` from the checkout root.
+For a bug fix, start with [development setup](development.md#development-checks) and the [verification table](quality-standards.md). Use the guides below for the part you're changing. To check this index's local links and plain section headings, run `mise exec -- python -B scripts/check_guide_index.py` from the checkout root.
 
 | Task | First step | Check the result |
 | --- | --- | --- |

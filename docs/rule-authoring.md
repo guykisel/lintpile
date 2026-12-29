@@ -18,6 +18,14 @@ Run `mise run test-rule-quality` for the [seeded mutations and comparison probes
 
 If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
 
+## Rule or test?
+
+If a test walks the checkout looking for violations, ask what evidence it needs. A rule can check a forbidden import from source. A test should still prove the [configured rule](development.md#check-lintpiles-own-policy) fires in a rule pack and stays quiet in an allowed crate. A clean checkout alone cannot prove the rule ran.
+
+Prefer an existing analyzer or project rule. Keep one-off repository conventions local: the [guide index check](../scripts/check_guide_index.py) checks the real links in CI; its [tests](../scripts/test_guide_index.py) use temporary guides with valid and broken links. When moving policy out of a test, keep the check in verification and try a deliberate violation through the real entry point.
+
+Look for these checks in other projects' tests too. For example, a game test might require every sprite state on the selected layer. A complete export can support a name lookup, but a state on another layer must not count. Keep the engine test for runtime layer selection unless the analyzer has equivalent evidence.
+
 ## Decide what to reuse
 
 For a substantial rule, name the fact you need and check the [capability inventory](architecture.md#capability-inventory) for a reader, context or test that supplies it. Can you [isolate and test it](architecture.md#compose-and-test-a-local-fact) even if this is its first use? Which other check might need it? What would make its decision wrong here? A sentence in the existing PR or research note is enough. For example:
@@ -27,6 +35,27 @@ For a substantial rule, name the fact you need and check the [capability invento
 - **Defer:** Keep a version exception in its format reader. Revisit if a second reader needs the same interpretation of those bytes.
 
 Share [distinguishing examples](rule-testing-strategy.md#compare-checks-that-ask-the-same-question) first when the contracts differ. A second consumer is a reason to compare, not a requirement to build a framework.
+
+### Native rules over typed inputs
+
+Use [`lintpile_core::Rule<I>`](../crates/lintpile-core/src/authoring.rs) to describe an individual native check. `I` is the evidence the check needs, not an engine interface. It can be `FileContext`, `WorkspaceContext`, a slice of declarations or a pack's own graph. No event sequence is required. [The release example](../crates/lintpile-core/examples/release_plan.rs) adds a protocol **inside** a file rule when order does matter.
+
+```rust
+let menu = Rule::new(
+    RuleMetadata::new("studio", "studio/menu", "Missing menu", "Require a menu scene", Severity::Warning),
+    |names: &[String], out| {
+        if !names.iter().any(|name| name == "Menu") {
+            out.report(Location::file("scenes"), "Add Menu");
+        }
+    },
+);
+```
+
+1. Construct the rule once. Set optional metadata such as `requires`, `confidence` and `fixable` before construction. Include `rule.metadata().clone()` in the pack's `Linter::rules`. `report` supplies identity and defaults. Add related locations, a hint, an occurrence severity or a proposed fix on the returned finding. A non-fixable declaration refuses a fix. The engine still applies overrides and validates edits.
+2. In the pack, select applicable paths. Use `rule.enabled(config)` for input requirements. Call `rule.evaluate(config, || Some(ctx), &mut result)` for a borrowed context. For checks with the same input and scope, use `Rule::evaluate_all(&rules, config, load, &mut result)`. The loader runs at most once, only when some rule is enabled. It can return owned data, such as a `Vec<String>` for the rule above. Keep distinct requirements in separate groups.
+3. Return `Some(empty)` for a verified empty inventory, `None` for missing required evidence. Inside the callback call `out.incomplete()` for partial evidence. Return the accumulated `WorkspaceAnalysis` from `analyze_workspace`. The file hook returns diagnostics only: declare required file inputs separately via `file_input` or `expects_source`. Do not drop a partial inventory into that hook.
+
+See the [downstream pack](../crates/lintpile-engine/tests/authoring.rs) for two checks sharing one scene list and an independent file check. Run `mise exec -- cargo test -p lintpile-engine --test authoring`. This is an opt-in Rust API, not a new registry or YAML syntax.
 
 ### Adding a file rule to an existing pass
 
@@ -45,6 +74,19 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 3. Call `finish` only at a known end. For a gap affecting one key, `invalidate` it until a proven reset. For an unknown set of affected keys, stop the trace. Preserve proven findings and report incomplete coverage separately. Never infer execution order from the order of branches in a source file.
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
+
+### Coverage across legal cases
+
+A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. The [example rule](../crates/lintpile-core/examples/worker_reads.rs) reports the use in Forest, the first read in Town and a different schedule that tracks Forest. It uses a [typed native rule](#native-rules-over-typed-inputs) over resolved project facts, not C++ source. It does not recommend skipping any work.
+
+1. Fix one snapshot and one requirement, such as a metadata key needed on every worker. Supply the legal, applicable cases under stable, unique IDs. Use [`Coverage`](../crates/lintpile-core/src/coverage.rs) to combine facts **inside each case**: `constructed.and(enabled).or(sender.and(receiver))`. Match the actual input, destination and target first. Neither a sender in another run nor an unknown override proves delivery.
+2. For a read observed only on initialization, build one [`Attribution`](../crates/lintpile-core/src/first_use.rs) per schedule. Feed `once` in execution order, including cache warmers. The cache slot identifies who shares a value. The credit key identifies which output records an edge. For example, the [batch indexer](../crates/lintpile-core/tests/first_use.rs) shares a palette per process but credits individual depfiles. Use `record` for direct reads or explicit entries, not a session-wide log.
+3. Call `coverage` with `Inventory::Complete` only when all alternative credit routes for that key were inspected. For an uncertain initial cache state or reset, `invalidate` the slot before the next use. For unknown ordering or unbounded alias effects, return `Unknown` for that case. Keep credit keys distinct across revisions or replacement of the output.
+4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
+
+`compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
 
 ## Version requirements
 
@@ -86,7 +128,7 @@ Lintpile loads sources in the following order. Later sources replace earlier rul
 4. Repeated `--rule-dir` directories, in order.
 5. Repeated `--rule` files, in order, even when a directory flag appears later.
 
-CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Duplicate IDs within one source are errors.
+CLI and environment paths resolve from the working directory. Missing or wrong-type paths supplied this way produce exit code 2. Directories are searched recursively for `.yaml` and `.yml` files. Every rule document needs a nonblank string `id`. Empty documents are skipped. Duplicate IDs within one source are errors.
 
 To require a studio layer and allow just one intentional replacement:
 
