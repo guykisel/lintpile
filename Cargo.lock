@@ -722,9 +722,11 @@ dependencies = [
 name = "lintpile-cli"
 version = "0.1.0"
 dependencies = [
+ "ast-grep-language",
  "lintpile",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-syntax",
  "serde_json",
  "tempfile",
 ]

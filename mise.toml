@@ -141,7 +141,10 @@ run = "cargo semver-checks -p lintpile-core --baseline-rev origin/main"
 
 [tasks.vet]
 description = "Dogfood lintpile against this repository"
-run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats"
+run = [
+  "cargo run --quiet --locked -p lintpile-cli --example write_guards",
+  "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats",
+]
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"

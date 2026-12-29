@@ -70,6 +70,8 @@ jobs:
         run: python -B scripts/integration_release_tag.py
       - name: Check Unicode spans and snippets offline
         run: python -B scripts/check_text.py --smoke
+      - name: Check Rust write guards
+        run: cargo run --quiet --locked -p lintpile-cli --example write_guards
       - name: Dogfood lintpile on itself
         run: cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats
 
