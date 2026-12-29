@@ -18,7 +18,7 @@ Replace studio identifiers, asset paths, credentials and proprietary material wi
 
 Use the [research and evaluation workflow](docs/research-workflow.md) when recommending a tool, choosing a design or changing behavior that users rely on. Start with the decision and finish by recording the evidence and any worthwhile follow-up. A small change can use a short PR note.
 
-1. Check the [roadmap](docs/roadmap.md) and existing issues for related work. Before adding new machinery, check the [capability inventory](docs/architecture.md#capability-inventory).
+1. Use the [roadmap](docs/roadmap.md#which-change-to-pick-next) to distinguish building an analysis from making rules easier to register or verify. Check existing issues for related work. Before adding new machinery, check the [capability inventory](docs/architecture.md#capability-inventory).
 2. Match the evidence to the change using the [verification table](docs/quality-standards.md). Report results and untested assumptions. Include a before-and-after diagnostic when changing CLI reporting.
 3. For checks, describe the required inputs and behavior with incomplete data. Follow the [rule guide](docs/rule-authoring.md) and [architecture](docs/architecture.md). Keep default builds independent of studio services. Prefer a small adapter and synthetic fixture when a real engine integration requires licensed tools.
 
@@ -30,8 +30,10 @@ Before adding automation, check whether a maintained tool already covers the job
 Document any gaps in the pull request and keep custom code focused on Lintpile's requirements.
 
 - Implement functionality that ships to Lintpile users in Rust.
-- Use Python 3.11+ and the standard library for repository automation in `scripts/`.
-  Keep platform-specific wrappers small and put disposable research in `experiments/`.
+- Use Python 3.11+ for repository automation. Tests and experiments can use locked
+  development packages. Exercise the Rust implementation rather than duplicating
+  product logic in Python. Keep platform-specific wrappers small and put disposable
+  research in `experiments/`.
 - Require regression tests for automation that can merge, publish, overwrite or delete.
   Exercise refusal paths and verify what remains unchanged. Use temporary directories,
   local remotes or mocks so tests cannot affect a real checkout or service.
@@ -39,11 +41,15 @@ Document any gaps in the pull request and keep custom code focused on Lintpile's
 Run `mise run check-python` for Ruff linting and formatting checks, ty type checking and
 offline test discovery. This is part of `mise run verify`. Both tools check scripts and
 experiments. Examples and intentional rule fixtures stay outside their scope.
-Add tests as `scripts/test_*.py` and run them alone with
-`mise exec -- python -B -m unittest discover -s scripts`.
+Add tests as `scripts/test_*.py`. After `mise run check-python` provisions the
+locked environment, run just the tests with
+`mise exec -- uv run --locked --offline python -B -m unittest discover -s scripts`.
+Append `-p test_hook_facts.py` to run a single module.
 The separate [release signature integration test](scripts/integration_release_tag.py)
 requires Git and ssh-keygen. It runs in full local verification and on Linux CI.
 
 Keep dependencies for development in the `dev` group in [pyproject.toml](pyproject.toml).
 Commit [uv.lock](uv.lock) after changing them. Use `mise exec -- uv run --locked ruff format`
-to format the utilities. Individual scripts must still run with plain Python.
+to format the utilities. Document how to run helpers that need packages, as in
+[hook research](docs/config-inventory.md). Keep scripts invoked by plain Python
+or an embedded editor independent of the development environment.

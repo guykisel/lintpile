@@ -194,6 +194,8 @@ pub struct RuleAudit {
     /// For each deletion that changed diagnostics, lines losing the last hit for this ID.
     /// An empty map means only diagnostic details or multiplicity changed.
     pub branch_losses: BTreeMap<usize, BTreeMap<Utf8PathBuf, Vec<usize>>>,
+    /// Fixtures whose primary span multiset changed, even if no line went quiet.
+    pub branch_span_changes: BTreeMap<usize, std::collections::BTreeSet<Utf8PathBuf>>,
     pub warnings: Vec<(&'static str, String)>,
 }
 

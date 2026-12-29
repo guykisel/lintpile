@@ -1,4 +1,4 @@
-use super::{command, fs, init_git, project, rule, run, run_json, Path, Value};
+use super::{command, fs, init_git, project, project_with, rule, run, run_json, Path, Value};
 
 fn rejected(root: &Path, args: &[&str], reason: &str) {
     let out = command(root).args(args).output().expect("run lintpile");
@@ -41,6 +41,40 @@ fn required_pack_is_checked_before_cache_and_staged_checks_use_index_policy() {
     fs::create_dir(&pack).unwrap();
     fs::write(&file, rule("demo", "trace()", "pass")).unwrap();
     rejected(root, &["check", "--staged"], "studio");
+}
+
+#[test]
+fn unnamed_yaml_cannot_bypass_selectors_or_replace_a_baseline() {
+    let sibling = rule("save", "save()", "pass");
+    let gated = "language: Python
+severity: warning
+message: debug
+rule: {pattern: 'debug()'}
+files: ['Editor/*.py']
+lintpile:
+  requires: {unreal: '>=5.4'}
+";
+    let named = format!("{sibling}---\nid: team/debug\n{gated}");
+    let dir = super::project_with(&[
+        ("game.py", "debug()\n"),
+        ("approved.json", "original"),
+        ("rules/checks.yaml", &named),
+    ]);
+    let root = dir.path();
+    run(root, &["check", "game.py"], 0);
+
+    fs::write(
+        root.join("rules/checks.yaml"),
+        format!("{sibling}---\n{gated}"),
+    )
+    .unwrap();
+    rejected(root, &["rules"], "nonblank");
+    rejected(
+        root,
+        &["check", "--write-baseline", "approved.json", "game.py"],
+        "nonblank",
+    );
+    assert_eq!(fs::read(root.join("approved.json")).unwrap(), b"original");
 }
 
 #[test]
@@ -397,4 +431,46 @@ local note = "-- lintpile-ignore-file[*]"
     fs::write(config, "").unwrap();
     assert_eq!(check(&[]), Vec::<Value>::new());
     assert_eq!(check(&["--staged"]), hits);
+}
+
+#[test]
+fn project_cpp_rules_use_tick_scope_and_direct_calls_independently() {
+    let source = include_str!("../../../../examples/cpp-matchers/tests/frame.cpp");
+    let dir = project_with(&[
+        (
+            "lintpile.toml",
+            include_str!("../../../../examples/cpp-matchers/lintpile.toml"),
+        ),
+        (
+            "rules/frame.yaml",
+            include_str!("../../../../examples/cpp-matchers/rules/frame.yaml"),
+        ),
+        ("tests/frame.cpp", source),
+    ]);
+    run(dir.path(), &["test-rules", "tests"], 0);
+    let report = run_json(dir.path(), &["check", "--no-cache", "--format", "json"], 0);
+    let calls: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| {
+            let span: lintpile_core::Span =
+                serde_json::from_value(hit["location"]["span"].clone()).unwrap();
+            (
+                hit["rule_id"].as_str().unwrap(),
+                &source[span.start..span.end],
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("project/tick-rebuild", "cache.Rebuild()"),
+            ("project/blocking-flush", "FlushAsyncLoading()"),
+            (
+                "project/blocking-flush",
+                ":: /* global */ FlushAsyncLoading()"
+            ),
+        ]
+    );
 }

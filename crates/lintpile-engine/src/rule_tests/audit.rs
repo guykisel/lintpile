@@ -1,10 +1,12 @@
 mod exclusions;
 
 use super::{
-    companion_path, parse_expectations, run_suite, BTreeMap, FileContext, Linter, LintpileConfig,
-    Result, RuleTestReport, Utf8Path,
+    companion_path,
+    evidence::{Cases, Hit},
+    run_suite, BTreeMap, Capture, Evidence, FileContext, Linter, LintpileConfig, Result,
+    RuleTestReport, Utf8Path,
 };
-use lintpile_core::{FixSafety, RuleAudit, Severity};
+use lintpile_core::{RuleAudit, Severity};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -35,6 +37,8 @@ pub struct Finding {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     protection: Option<exclusions::Protection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mismatch: Option<super::Mismatch>,
 }
 
 impl AuditReport {
@@ -58,6 +62,7 @@ impl Finding {
             line: None,
             message: message.into(),
             protection: None,
+            mismatch: None,
         }
     }
     fn at(mut self, path: &Utf8Path, line: Option<usize>) -> Self {
@@ -99,12 +104,19 @@ fn audit(
     config: &LintpileConfig,
     probe_exclusions: bool,
 ) -> Result<AuditReport> {
-    let mut cases = Vec::new();
-    let tests = run_suite(dirs, linters, config, Some(&mut cases))?;
-    check_unique_paths(&cases)?;
+    let mut cases = Cases::default();
+    let tests = run_suite(
+        dirs,
+        linters,
+        config,
+        &mut Capture::Audit {
+            cases: &mut cases,
+            exclusions: probe_exclusions,
+        },
+    )?;
     let mut report = AuditReport {
         schema: "lintpile.rule-audit.v1",
-        fixtures: cases.len(),
+        fixtures: cases.inputs.len(),
         rules: BTreeMap::new(),
         findings: Vec::new(),
     };
@@ -122,7 +134,7 @@ fn audit(
                 ));
             }
         }
-        for info in linter.audit_rules(&cases) {
+        for info in linter.audit_rules(&cases.inputs) {
             report.rules.insert(
                 info.id.clone(),
                 Coverage {
@@ -135,11 +147,12 @@ fn audit(
     }
     for fail in &tests.failures {
         let message = fail.message.lines().next().unwrap_or("Fixture failed");
-        report.findings.push(
-            Finding::new(Severity::Error, "fixture", None, message).at(&fail.fixture, fail.line),
-        );
+        let mut finding =
+            Finding::new(Severity::Error, "fixture", None, message).at(&fail.fixture, fail.line);
+        finding.mismatch.clone_from(&fail.mismatch);
+        report.findings.push(finding);
     }
-    if cases.is_empty() {
+    if cases.inputs.is_empty() {
         report.findings.push(Finding::new(
             Severity::Error,
             "empty",
@@ -147,11 +160,10 @@ fn audit(
             "Add annotated fixtures or select the correct directory",
         ));
     }
-    for (ctx, cfg) in &cases {
+    for (ctx, _) in &cases.inputs {
         check_controls(
             ctx,
-            cfg,
-            linters,
+            &cases.evidence[&ctx.rel_path],
             &registry,
             &definitions,
             &tests,
@@ -162,7 +174,7 @@ fn audit(
         exclusions::inspect(&cases, linters, &definitions, &mut report);
     }
     for (id, info) in definitions {
-        report_branch_losses(&mut report, &info);
+        report_branch_losses(&mut report, &info, &cases);
         if info.changed_override {
             report.warn(
                 &id,
@@ -198,24 +210,18 @@ fn audit(
     Ok(report)
 }
 
-fn check_unique_paths(cases: &[(FileContext, LintpileConfig)]) -> Result<()> {
-    // Eligibility and golden results are keyed by the pack-relative path.
-    let mut paths = std::collections::BTreeSet::new();
-    for (ctx, _) in cases {
-        anyhow::ensure!(
-            paths.insert(&ctx.rel_path),
-            "duplicate fixture path across rule directories: {}",
-            ctx.rel_path
-        );
-    }
-    Ok(())
-}
-
-fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
+fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit, cases: &Cases) {
     let id = &info.id;
     let asserted = &report.rules[id].asserted;
     for (branch, losses) in &info.branch_losses {
-        if losses.iter().any(|(path, lines)| {
+        if info.branch_span_changes.get(branch).is_some_and(|paths| {
+            paths.iter().any(|path| {
+                cases
+                    .evidence
+                    .get(path)
+                    .is_some_and(|e| e.verified_exact.contains(id))
+            })
+        }) || losses.iter().any(|(path, lines)| {
             asserted
                 .get(path)
                 .is_some_and(|targets| lines.iter().any(|line| targets.contains(line)))
@@ -239,42 +245,36 @@ fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
 
 fn check_controls(
     ctx: &FileContext,
-    cfg: &LintpileConfig,
-    linters: &[Box<dyn Linter>],
+    evidence: &Evidence,
     registry: &BTreeMap<String, lintpile_core::RuleMetadata>,
     definitions: &BTreeMap<String, RuleAudit>,
     tests: &RuleTestReport,
     report: &mut AuditReport,
 ) {
-    let text = ctx.text().unwrap_or_default();
-    let expected = parse_expectations(text);
+    let expected = &evidence.expected;
     let path = &ctx.rel_path;
     let golden = companion_path(&ctx.abs_path, "fixed").is_some_and(|p| p.is_file())
         && !tests.failures.iter().any(|f| f.fixture == *path);
-    let mut hits = BTreeMap::new();
-    for diag in linters.iter().flat_map(|l| l.check_file(ctx, cfg)) {
-        let line = diag.location.line_col.map_or(1, |lc| lc.line);
-        let safe = diag.fix.is_some_and(|mut fix| {
-            fix.safety == FixSafety::Safe
-                && crate::autofix::group_changes_bytes(ctx, &mut fix.edits) == Ok(true)
-        });
-        *hits.entry((line, diag.rule_id)).or_insert(false) |= safe;
-    }
-    for (positive, controls) in [(true, expected.ruleid), (false, expected.ok)] {
-        for (line, ids) in controls {
+    for (positive, controls) in [(true, &expected.ruleid), (false, &expected.ok)] {
+        for (&line, ids) in controls {
             for (id, origin) in ids {
                 if let Some(problem) = control_problem(
-                    &id,
-                    registry.contains_key(&id),
-                    definitions.get(&id),
+                    id,
+                    registry.contains_key(id),
+                    definitions.get(id),
                     path,
                     expected.dangling.contains(&line),
                 ) {
                     report.findings.push(problem.at(path, Some(origin.line)));
                     continue;
                 }
-                if let Some(coverage) = report.rules.get_mut(&id) {
-                    let hit = hits.get(&(line, id)).copied();
+                if let Some(coverage) = report.rules.get_mut(id) {
+                    let hit = evidence
+                        .observed
+                        .lines
+                        .get(&line)
+                        .and_then(|ids| ids.get(id))
+                        .copied();
                     if positive && hit.is_some() {
                         coverage
                             .asserted
@@ -324,10 +324,10 @@ fn control_problem(
 }
 
 impl Coverage {
-    // None means no diagnostic. A matching diagnostic may lack a safe edit.
-    fn record(&mut self, positive: bool, hit: Option<bool>, golden: bool) {
+    fn record(&mut self, positive: bool, hit: Option<Hit>, golden: bool) {
         match (positive, hit) {
-            (true, Some(safe_edit)) => {
+            (true, Some(hit)) => {
+                let safe_edit = hit == Hit::SafeEdit;
                 self.positive += 1;
                 self.golden |= golden && safe_edit;
             }

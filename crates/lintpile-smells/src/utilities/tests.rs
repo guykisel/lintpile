@@ -60,17 +60,34 @@ void Other(int Tick) { FlushAsyncLoading(); }
 }
 
 #[test]
-fn tick_utility_is_cpp_only_and_cannot_be_shadowed() {
-    let other = RULE
-        .replace("Cpp", "JavaScript")
-        .replace("tick-flush", "other");
-    for invalid in [
-        format!("{RULE}\n---\n{other}"),
-        RULE.replace("CALLEE:", "NAME:"),
-        format!("{RULE}\nutils:\n  lintpile-unreal-tick-call: {{kind: identifier}}"),
+fn utilities_are_cpp_only_and_cannot_be_shadowed() {
+    let direct = RULE.replace("lintpile-unreal-tick-call", "lintpile-cpp-direct-call");
+    let site = RULE.replace(
+        "  matches:\n    lintpile-unreal-tick-call:\n      CALLEE: {regex: '^FlushAsyncLoading$'}",
+        "  kind: call_expression\n  matches: lintpile-unreal-tick-site",
+    );
+    for (name, yaml) in [
+        ("lintpile-unreal-tick-call", RULE),
+        ("lintpile-cpp-direct-call", direct.as_str()),
+        ("lintpile-unreal-tick-site", site.as_str()),
     ] {
-        assert!(SmellsLinter::from_yaml_str(&invalid).is_err());
+        SmellsLinter::from_yaml_str(yaml).unwrap();
+        let other = yaml
+            .replace("Cpp", "JavaScript")
+            .replace("tick-flush", "other");
+        let mixed = format!("{RULE}\n---\n{other}");
+        let error = SmellsLinter::from_yaml_str(&mixed).err().unwrap();
+        assert!(error.to_string().contains(name), "{error}");
+        let shadow = format!("{RULE}\nutils:\n  {name}: {{kind: identifier}}");
+        let error = SmellsLinter::from_yaml_str(&shadow).err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("reserved C++ utility {name}")),
+            "{error}"
+        );
     }
+    assert!(SmellsLinter::from_yaml_str(&RULE.replace("CALLEE:", "NAME:")).is_err());
 }
 
 #[test]

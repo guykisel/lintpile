@@ -1,10 +1,10 @@
 //! Compare fixture-visible primary spans, not just totals or the first changed line.
-use super::super::FixtureExpectations;
-use super::{
-    parse_expectations, AuditReport, BTreeMap, FileContext, Finding, Linter, LintpileConfig,
-    RuleAudit, Severity,
+use super::super::{
+    evidence::{record_span, sort_spans, Cases, Hits},
+    FixtureExpectations,
 };
-use lintpile_core::{rule::ExclusionProbe, Diagnostic};
+use super::{AuditReport, BTreeMap, FileContext, Finding, Linter, RuleAudit, Severity};
+use lintpile_core::rule::ExclusionProbe;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -21,54 +21,12 @@ enum Assertion {
     LintpileExact { fixture: String },
 }
 
-type Hits = BTreeMap<usize, Vec<(usize, usize)>>;
-
-struct Case<'a> {
-    ctx: &'a FileContext,
-    cfg: &'a LintpileConfig,
-    expected: FixtureExpectations,
-    before: BTreeMap<String, Hits>,
-}
-
-fn record(hits: &mut Hits, diag: &Diagnostic) {
-    if let Some(span) = diag.location.span {
-        let line = diag.location.line_col.map_or(1, |lc| lc.line);
-        hits.entry(line).or_default().push((span.start, span.end));
-    }
-}
-
-fn sort_spans(hits: &mut Hits) {
-    for spans in hits.values_mut() {
-        spans.sort_unstable();
-    }
-}
-
 pub(super) fn inspect(
-    fixtures: &[(FileContext, LintpileConfig)],
+    cases: &Cases,
     linters: &[Box<dyn Linter>],
     definitions: &BTreeMap<String, RuleAudit>,
     report: &mut AuditReport,
 ) {
-    let cases: Vec<_> = fixtures
-        .iter()
-        .map(|(ctx, cfg)| {
-            let mut before = BTreeMap::new();
-            for diag in linters.iter().flat_map(|l| l.check_file(ctx, cfg)) {
-                if definitions.contains_key(&diag.rule_id) {
-                    record(before.entry(diag.rule_id.clone()).or_default(), &diag);
-                }
-            }
-            for hits in before.values_mut() {
-                sort_spans(hits);
-            }
-            Case {
-                ctx,
-                cfg,
-                expected: parse_expectations(ctx.text().unwrap_or_default()),
-                before,
-            }
-        })
-        .collect();
     for (id, info) in definitions {
         if info.eligible.is_empty() {
             continue;
@@ -84,35 +42,36 @@ pub(super) fn inspect(
                     &format!("Removing {path} failed to compile. Review the predicate and dependent captures."),
                 ),
                 ExclusionProbe::Variant { predicate, linter } => {
-                    report.findings.push(compare(&cases, info, &predicate, linter.as_ref()));
+                    report.findings.push(compare(cases, info, &predicate, linter.as_ref()));
                 }
             }
         }
     }
 }
 
-fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn Linter) -> Finding {
+fn compare(cases: &Cases, info: &RuleAudit, predicate: &str, variant: &dyn Linter) -> Finding {
     let id = info.id.as_str();
     let mut protected = None;
     let mut assertions = Vec::new();
     let mut example = None;
     let empty = Hits::new();
-    for case in cases {
-        let path = &case.ctx.rel_path;
+    for (ctx, cfg) in &cases.inputs {
+        let path = &ctx.rel_path;
         if !info.eligible.contains(path) {
             continue;
         }
-        let before = case.before.get(id).unwrap_or(&empty);
+        let case = &cases.evidence[path];
+        let before = case.observed.spans.get(id).unwrap_or(&empty);
         let mut after = Hits::new();
         for hit in variant
-            .check_file(case.ctx, case.cfg)
+            .check_file(ctx, cfg)
             .iter()
             .filter(|d| d.rule_id == id)
         {
-            record(&mut after, hit);
+            record_span(&mut after, hit);
         }
         sort_spans(&mut after);
-        let mut exact = case.expected.exact.covers(id);
+        let mut exact = case.verified_exact.contains(id);
         for line in before
             .keys()
             .chain(after.keys().filter(|line| !before.contains_key(line)))
@@ -123,7 +82,8 @@ fn compare(cases: &[Case<'_>], info: &RuleAudit, predicate: &str, variant: &dyn 
                 continue;
             }
             let start = assertions.len();
-            case.collect_controls(id, *line, old, new, &mut exact, &mut assertions);
+            case.expected
+                .collect_controls(ctx, id, *line, (old, new), &mut exact, &mut assertions);
             if protected.is_some() {
                 continue;
             }
@@ -188,35 +148,31 @@ impl Assertion {
     }
 }
 
-impl Case<'_> {
+type ByteRange = (usize, usize);
+
+impl FixtureExpectations {
     fn collect_controls(
         &self,
+        ctx: &FileContext,
         id: &str,
         line: usize,
-        old: &[(usize, usize)],
-        new: &[(usize, usize)],
+        (old, new): (&[ByteRange], &[ByteRange]),
         exact: &mut bool,
         assertions: &mut Vec<Assertion>,
     ) {
-        let fixture = || self.ctx.rel_path.as_str().replace('\\', "/");
+        let fixture = || ctx.rel_path.as_str().replace('\\', "/");
         // Exact spans are one assertion per fixture and ID, even if many lines change.
         if *exact {
             assertions.push(Assertion::LintpileExact { fixture: fixture() });
             *exact = false;
         }
-        let expected = &self.expected;
-        if old.is_empty()
-            && expected
-                .ok
-                .get(&line)
-                .is_some_and(|ids| ids.contains_key(id))
-        {
+        if old.is_empty() && self.ok.get(&line).is_some_and(|ids| ids.contains_key(id)) {
             assertions.push(Assertion::Ok {
                 fixture: fixture(),
                 line,
             });
         } else if new.is_empty()
-            && expected
+            && self
                 .ruleid
                 .get(&line)
                 .is_some_and(|ids| ids.contains_key(id))

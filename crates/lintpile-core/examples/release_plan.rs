@@ -1,6 +1,8 @@
 //! Example native pass for ordered `action artifact` records, one per line.
-use lintpile_core::protocol::{Rule, Step, Violation};
-use lintpile_core::{Diagnostic, FileContext, Inventory, Severity, Span, WorkspaceAnalysis};
+use lintpile_core::protocol::{Rule as Protocol, Step, Violation};
+use lintpile_core::{
+    FileContext, LintpileConfig, Rule, RuleContext, RuleMetadata, Severity, Span, WorkspaceAnalysis,
+};
 
 enum Build {
     Change,
@@ -12,7 +14,7 @@ enum Revision {
     Verified,
 }
 
-const RELEASE: Rule<Revision, Build, &'static str> = Rule {
+const RELEASE: Protocol<Revision, Build, &'static str> = Protocol {
     transition: |state, event| match event {
         Build::Change => Step::Enter(Revision::Dirty),
         Build::Verify => Step::Enter(Revision::Verified),
@@ -25,53 +27,63 @@ const RELEASE: Rule<Revision, Build, &'static str> = Rule {
     unfinished: |_| None,
 };
 
-fn report(ctx: &FileContext, hit: &Violation<&str, Span, &str>) -> Diagnostic {
-    let mut diagnostic = Diagnostic::new(
-        "studio/unverified-release",
-        "studio",
-        Severity::Error,
-        format!("{}: {}", hit.key, hit.reason),
-        ctx.location(hit.at),
-    );
+pub fn release_rule() -> Rule<FileContext> {
+    Rule::new(
+        RuleMetadata::new(
+            "studio",
+            "studio/unverified-release",
+            "Unverified release",
+            "Verify each artifact after its latest change",
+            Severity::Error,
+        ),
+        check_plan,
+    )
+}
+
+fn report(ctx: &FileContext, out: &mut RuleContext<'_>, hit: &Violation<&str, Span, &str>) {
+    let mut finding = out.report(ctx.location(hit.at), format!("{}: {}", hit.key, hit.reason));
     if let Some(prior) = hit.previous {
-        diagnostic = diagnostic.with_related(ctx.location(prior), "latest change");
+        finding.related(ctx.location(prior), "latest change");
     }
-    diagnostic
 }
 
 /// An unknown action affects only the named artifact. A malformed record
 /// ends the known prefix. Neither case establishes a verified plan.
-pub fn check(ctx: &FileContext) -> WorkspaceAnalysis {
+fn check_plan(ctx: &FileContext, out: &mut RuleContext<'_>) {
     let mut plan = RELEASE.start();
-    let mut result = WorkspaceAnalysis::default();
     let Some(source) = ctx.source() else {
-        result.inventory = Inventory::Partial;
-        return result;
+        out.incomplete();
+        return;
     };
     for line in source.lines() {
         let mut fields = line.text().split_whitespace();
         let (Some(action), Some(key), None) = (fields.next(), fields.next(), fields.next()) else {
-            result.inventory = Inventory::Partial;
-            return result;
+            out.incomplete();
+            return;
         };
         let event = match action {
             "change" => Build::Change,
             "verify" => Build::Verify,
             "publish" => Build::Publish,
             _ => {
-                result.inventory = Inventory::Partial;
+                out.incomplete();
                 plan.invalidate(key);
                 continue;
             }
         };
         let at = line.span();
         if let Some(hit) = plan.observe(key, event, at) {
-            result.diagnostics.push(report(ctx, &hit));
+            report(ctx, out, &hit);
         }
     }
-    result
-        .diagnostics
-        .extend(plan.finish().map(|hit| report(ctx, &hit)));
+    for hit in plan.finish() {
+        report(ctx, out, &hit);
+    }
+}
+
+pub fn check(ctx: &FileContext) -> WorkspaceAnalysis {
+    let mut result = WorkspaceAnalysis::default();
+    release_rule().evaluate(&LintpileConfig::default(), || Some(ctx), &mut result);
     result
 }
 
