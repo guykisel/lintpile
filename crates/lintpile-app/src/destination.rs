@@ -153,7 +153,7 @@ pub(super) fn init_tracing(cli: &super::Cli) -> Result<lintpile_telemetry::Telem
                 Some(Utf8Path::new(lintpile_core::LintpileConfig::FILE_NAME)),
             )?,
             Commands::BaselineDiff(args) => {
-                check("--write-ratchet", args.write_ratchet.as_deref())?
+                check("--write-ratchet", args.write_ratchet.as_deref())?;
             }
             Commands::Corpus(args) => {
                 if let Some(path) = args.snapshot.as_deref() {
