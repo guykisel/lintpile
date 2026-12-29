@@ -63,6 +63,18 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Follow imports to a declaration
+
+Use [`symbols::resolve`](../crates/lintpile-core/src/symbols.rs) when an import can rename a declaration and another file can re-export it. Build one map of `Scope` records per snapshot and configuration. Give each scope a unique identity. Supply all introductions in a layer, including duplicates, with source locations. Use separate keys for distinct namespaces such as types and values.
+
+1. At a use, pass its ordered visibility layers, innermost first. A complete layer with no such name permits fallback. A local declaration, conflict or uninspected layer stops the search.
+2. `Binding::Import` names a specific export scope and original name. Lookup follows that pair, not the spelling in the caller. A broken import never falls back to a similarly named outer declaration.
+3. Match the identity in `Resolution::Found`, not just the final identifier. Keep the use as the primary site and attach the ordered imports and declaration as related evidence. Handle missing names, conflicts, cycles and unknown coverage explicitly.
+
+Run `mise exec -- cargo run -p lintpile-syntax --example imported_symbols` for [two SDK policies](../crates/lintpile-syntax/examples/imported_symbols.rs). The [controls](../crates/lintpile-syntax/tests/imported_symbols.rs) redirect only the re-export while the caller stays byte-identical. The example accepts a closed set of Python stubs and simple absolute imports. It does not run Python or discover installed packages.
+
+The adapter owns module selection, visibility at the use, name normalization and legal overloads. Reuse [Python bindings](architecture.md#capability-inventory) for lexical questions in a single Python tree. Use the [provider index](architecture.md#resolve-a-reference) for unordered provider uniqueness. Declaration identity alone does not establish a runtime receiver, value or dispatch target.
+
 ### Check every arrival at a use or exit
 
 Use [`ConditionalGraph::flow_from`](../crates/lintpile-core/src/graph/flow.rs) when the last operation matters. Two branches may each validate a packet without either validation lying on every path. Conversely, a validation before both branches is not enough if one branch then rewrites the packet.
@@ -131,6 +143,18 @@ Use [`lintpile_core::effects`](../crates/lintpile-core/src/effects.rs) when a si
 3. Call `apply` with the entry point, caller storage IDs and a work budget. Inspect `events()` for all explicit effects and call sites. Use `output` or `returned` for the value that survives. `Origin::Event(i)` points into that trace, through copies and writebacks. It identifies the read or replacement, not the last transfer. A cached read identifies a slot use, not a fresh observation. Feed even private uses to [first-use attribution](#coverage-across-legal-cases) in the supplied schedule, as in the [two-job test](../crates/lintpile-syntax/tests/helper_effects.rs).
 
 The [C++ definition view](../crates/lintpile-syntax/src/cpp_receivers.rs) recognizes member sites or one bare call forwarding named parameters. The example supplies a closed API and rejects branches. Rebuild summaries after input, path or target changes. Mark unresolved effects partial. Missing targets, incomplete paths, bad bindings or arity, recursion and budget exhaustion return uncertainty, never a clean prefix. This is not a solver for arbitrary control flow, escaping references or merges. Prefer [a positional projection](#follow-a-value-through-assignments-and-helpers) for just one forwarded value.
+
+### Correlated paths to effective exits
+
+A drawing helper changes the tint and acquires a target. Its `finally` assigns white and releases the target. That satisfies the ownership contract but loses a caller's blue tint. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cleanup` to see both policies vary independently on the same four paths.
+
+Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a small, resolved, acyclic graph:
+
+1. Supply node indices, entry values and a visit budget. Reuse a `Test` flag only for the same immutable choice. Distinct flags must be independent. Resolve storage aliases first. `Set` copies a whole value; `Acquire` needs a fresh identity. Use `Opaque` for unknown effects or successors, even if a call names a different object. See the [fallback writer](../crates/lintpile-core/tests/exits.rs) for combining paths with [helper effects](#ordered-helper-effects).
+2. Route `Return` and `Throw` through their enclosing cleanups to `End`. A return captures its value **before** cleanup. Clearing a local later doesn't revoke it. A throw replaces it, skipping the rest of that cleanup but not outer ones. The [C# example](../crates/lintpile-syntax/examples/cleanup.rs) supplies these edges for one synthetic method body with fixed slots, flags and call contracts. No implicit exceptions, catches or general C# resolution.
+3. Read each exit's choices, node path, effective site and outcome together. Compare `value` with the input for preservation. For ownership, check the lifetime of each acquired identity. Under the [tested handoff contract](../crates/lintpile-syntax/tests/cleanup.rs), a live target delivered to the caller transfers; a live target lost on a replacement throw leaks. Returning a released target is a different failure.
+
+Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
 
 ### Ordered events per identity
 
