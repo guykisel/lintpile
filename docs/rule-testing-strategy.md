@@ -158,6 +158,8 @@ $env:RAYON_NUM_THREADS = "4"
 mise exec -- python experiments/rule_quality.py --release-comparison
 ```
 
+The comparison requires a complete agent report for every scan, the expected file count and identical findings across runs. Both macro findings must occur on the sentinel itself. Outside the timer it rechecks staged Rust paths and bytes after each scan, including files with no findings. This checks input stability, not the scanner's internal file selection.
+
 Windows 11, Ryzen 7 7840U, rustc 1.100.1, cd985d9 with working changes. The probe copied all 35 Rust files under crates (SHA-256 of paths and bytes `1dd8f007b815e21c3ba47096367d151563cb349444dbc45a458155ecacfc160e`) and added one file containing both macros. The source alone produced zero findings. All runs with the extra file returned the same two findings.
 
 | Uncached release scan | Median | p95 |

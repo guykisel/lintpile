@@ -121,6 +121,7 @@ class RuleChallenges(unittest.TestCase):
                 if scenario == "unknown":
                     status = "unknown"
                 result = {
+                    "schema_version": "lintpile.agent.v2",
                     "summary": {
                         "files_scanned": 0 if scenario == "skipped" else 1,
                         "status": status,
