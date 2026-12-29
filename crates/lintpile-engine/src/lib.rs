@@ -6,6 +6,8 @@ pub mod rule_tests;
 mod scope;
 mod workspace;
 
+pub use scope::SelectedInputs;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -197,13 +199,14 @@ impl Engine {
         Ok(result)
     }
 
-    /// Keeps per-file refusals in the report. Callers must check for refused fixes.
-    pub fn run_with_fix_report(
+    /// Like `run_with_fix_report`, but let the host reject the selection before writes.
+    pub fn run_with_preflight(
         &self,
         root: &Utf8Path,
         config: &LintpileConfig,
         vcs: &dyn VcsProvider,
         options: &RunOptions,
+        preflight: impl FnOnce(SelectedInputs<'_>) -> Result<()>,
     ) -> Result<RunResult> {
         ensure!(
             !options.preview_diff || options.dry_run,
@@ -253,6 +256,12 @@ impl Engine {
         let cache_path =
             cache::DiskCache::cache_file_path(root, config.workspace.cache_dir.as_deref());
         files.retain(|(path, _)| path != &cache_path);
+        if let Some(view) = &snapshot {
+            preflight(SelectedInputs::Staged(view))?;
+        } else {
+            let mut paths = files.iter().map(|(absolute, _)| absolute.as_path());
+            preflight(SelectedInputs::Working(&mut paths))?;
+        }
         debug!(count = files.len(), "discovered files to analyze");
         let scoped = !options.paths.is_empty() || options.change_scope.is_some();
         let cache =

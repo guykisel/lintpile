@@ -19,7 +19,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use lintpile_core::{Baseline, Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
-use lintpile_engine::{Engine, RunOptions};
+use lintpile_engine::Engine;
 use lintpile_output::render_report;
 use lintpile_runner::{context, Checked, Invocation, Options, Selection};
 use lintpile_telemetry::Enforcement;
@@ -754,7 +754,7 @@ where
         project,
         mut result,
         advisories,
-    } = lintpile_runner::check(
+    } = lintpile_runner::check_with_preflight(
         args.scope.invocation(cwd, options, args.changelist)?,
         Options {
             allow_cache: !args.no_cache,
@@ -764,15 +764,17 @@ where
         args.gate.into(),
         |cfg| options.apply(cwd, cfg),
         build_linters,
+        |project, inputs| {
+            destination::check_outputs(
+                args.output.as_deref(),
+                args.write_baseline.as_deref(),
+                trace,
+                project,
+                inputs,
+            )
+        },
     )?;
     let cfg = &project.cfg;
-    destination::check_outputs(
-        args.output.as_deref(),
-        args.write_baseline.as_deref(),
-        trace,
-        &project,
-        result.snapshot.as_ref(),
-    )?;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
@@ -825,29 +827,31 @@ fn run_fix<F>(
 where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
-    let project = lintpile_runner::prepare(
+    let mut project = lintpile_runner::prepare(
         args.scope.invocation(cwd, options, None)?,
         Options::default(),
         |cfg| options.apply(cwd, cfg),
         build_linters,
     )?;
     let cfg = &project.cfg;
-    let dry_run = args.dry_run || args.diff;
-    if !dry_run {
-        destination::check_outputs(None, None, trace, &project, None)?;
-    }
-    let options = RunOptions {
-        apply_fixes: true,
-        unsafe_fixes: args.unsafe_fixes,
-        dry_run,
-        preview_diff: args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent)),
-        ..project.options
-    };
-
-    let result =
-        project
-            .engine
-            .run_with_fix_report(&project.root, cfg, project.vcs.as_ref(), &options)?;
+    project.options.apply_fixes = true;
+    project.options.unsafe_fixes = args.unsafe_fixes;
+    project.options.dry_run = args.dry_run || args.diff;
+    project.options.preview_diff =
+        args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent));
+    let options = &project.options;
+    let result = project.engine.run_with_preflight(
+        &project.root,
+        cfg,
+        project.vcs.as_ref(),
+        options,
+        |inputs| {
+            if options.dry_run {
+                return Ok(());
+            }
+            destination::check_outputs(None, None, trace, &project, inputs)
+        },
+    )?;
     let refused = result
         .fix_notices
         .iter()

@@ -13,6 +13,17 @@ use crate::autofix::{converge_with_baseline, FixNotice, FixReason};
 use crate::{cache, Engine, FileFixSummary, FixCandidate, RunOptions};
 
 impl Engine {
+    /// Keeps per-file refusals in the report. Callers must check for refused fixes.
+    pub fn run_with_fix_report(
+        &self,
+        root: &Utf8Path,
+        config: &LintpileConfig,
+        vcs: &dyn VcsProvider,
+        options: &RunOptions,
+    ) -> Result<crate::RunResult> {
+        self.run_with_preflight(root, config, vcs, options, |_| Ok(()))
+    }
+
     pub(super) fn apply_converged_fixes(
         &self,
         fix_candidates: Vec<FixCandidate>,

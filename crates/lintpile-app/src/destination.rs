@@ -5,6 +5,7 @@ use std::io::{self, BufWriter, ErrorKind, Write};
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
+use lintpile_engine::SelectedInputs;
 use same_file::Handle;
 
 pub(super) fn require_regular_name(role: &str, path: &Utf8Path) -> Result<()> {
@@ -113,7 +114,7 @@ pub(super) fn check_outputs(
     baseline: Option<&Utf8Path>,
     trace: Option<&Utf8Path>,
     project: &lintpile_runner::Prepared,
-    snapshot: Option<&lintpile_vcs::Snapshot>,
+    inputs: SelectedInputs<'_>,
 ) -> Result<()> {
     let telemetry = project.cfg.telemetry.enabled_sink();
     Artifacts {
@@ -123,9 +124,6 @@ pub(super) fn check_outputs(
         trace,
     }
     .require_distinct()?;
-    if snapshot.is_none() && project.cfg.config_files.is_empty() {
-        return Ok(());
-    }
     // Resolve output handles once, then inspect one working counterpart at a time.
     // Only writers belong here: an active baseline is read-only.
     let mut outputs = Vec::new();
@@ -143,7 +141,13 @@ pub(super) fn check_outputs(
     if outputs.is_empty() {
         return Ok(());
     }
-    let check_input = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
+    let compare = |kind: &str, working: &Utf8Path, input: &Identity<'_>| -> Result<()> {
+        for (role, path, output) in &outputs {
+            ensure!(!output.aliases(input), "{role} `{path}` may overwrite the working copy of {kind} `{working}`; choose a separate file");
+        }
+        Ok(())
+    };
+    let counterpart = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
         let working = root.join(path);
         // None of these writers creates directories. A staged parent may
         // be absent on disk, with no existing or creatable file inside.
@@ -154,22 +158,47 @@ pub(super) fn check_outputs(
         }
         let input = Identity::inspect(&working)
             .with_context(|| format!("cannot inspect working path of {kind} `{path}`"))?;
-        for (role, path, output) in &outputs {
-            ensure!(!output.aliases(&input), "{role} `{path}` may overwrite the working copy of {kind} `{working}`; choose a separate file");
-        }
-        Ok(())
+        compare(kind, &working, &input)
     };
     // Staged config identities are repository-relative, even for nested
     // projects. Disk config identities are already absolute.
     for source in &project.cfg.config_files {
-        check_input("config", project.vcs.root(), source)?;
+        counterpart("config", project.vcs.root(), source)?;
     }
-    if let Some(snapshot) = snapshot {
-        for relative in snapshot.staged_paths() {
-            check_input("staged input", &project.root, relative)?;
+    match inputs {
+        SelectedInputs::Staged(snapshot) => {
+            for relative in snapshot.staged_paths() {
+                counterpart("staged input", &project.root, relative)?;
+            }
+        }
+        SelectedInputs::Working(paths) => {
+            // Existing selected files cannot alias a still-absent output.
+            if outputs
+                .iter()
+                .any(|(_, _, id)| matches!(id, Identity::Existing(_)))
+            {
+                for path in paths {
+                    if let Some(input) = selected_file(path)
+                        .with_context(|| format!("cannot inspect selected input `{path}`"))?
+                    {
+                        compare("selected input", path, &Identity::Existing(input))?;
+                    }
+                }
+            }
         }
     }
     Ok(())
+}
+
+// A selected link may be dangling or point to a non-file. Only a live
+// regular file can match an existing writer. Never open a pipe to compare it.
+fn selected_file(path: &Utf8Path) -> io::Result<Option<Handle>> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Handle::from_path(path).map(Some),
+        Ok(_) => Ok(None),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
@@ -248,4 +277,11 @@ pub(super) fn init_tracing(cli: &super::Cli) -> Result<lintpile_telemetry::Telem
         }
     }
     lintpile_telemetry::init_tracing(cli.verbose, cli.trace_perf.as_deref())
+}
+
+#[test]
+fn non_file_targets_are_not_opened_for_identity() -> io::Result<()> {
+    // A directory exercises the same refusal as a FIFO without risking a blocking open.
+    assert!(selected_file(Utf8Path::new("."))?.is_none());
+    Ok(())
 }

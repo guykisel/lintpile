@@ -912,3 +912,6 @@ mod trace;
 
 #[path = "regression/registration.rs"]
 mod registration;
+
+#[path = "regression/working_outputs.rs"]
+mod working_outputs;
