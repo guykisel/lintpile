@@ -4,7 +4,7 @@ use lintpile_core::{
     Inventory::{Complete, Partial},
     Span,
 };
-use lintpile_unreal::cpp::receivers::{collect, Duration};
+use lintpile_syntax::cpp_receivers::{collect, Duration};
 use proptest::prelude::*;
 
 #[path = "../examples/guarded_calls.rs"]
@@ -167,4 +167,21 @@ proptest! {
             prop_assert!(source.get(span.start..span.end).is_some());
         }
     }
+}
+
+#[test]
+fn existing_trees_must_be_complete_cpp_roots() {
+    use ast_grep_language::{LanguageExt, SupportLang};
+    use lintpile_syntax::cpp_receivers::from_root;
+    let source = "// π\nvoid f(Writer& w) { if(w.Ready()) w.Append(); }";
+    let tree = SupportLang::Cpp.ast_grep(source);
+    let root = tree.root();
+    assert_eq!(from_root(&root), collect(source));
+    for child in root.children() {
+        assert_eq!(from_root(&child).inventory, Partial);
+    }
+    let c = SupportLang::C.ast_grep("void f() {}");
+    assert_eq!(from_root(&c.root()).inventory, Partial);
+    let broken = SupportLang::Cpp.ast_grep("void f() {");
+    assert_eq!(from_root(&broken.root()).inventory, Partial);
 }

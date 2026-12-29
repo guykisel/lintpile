@@ -6,7 +6,21 @@ use std::collections::BTreeMap;
 use lintpile_core::{Inventory, Span};
 use tree_sitter::Node;
 
-use super::{argument, parse_cpp, strip_parentheses};
+use crate::SyntaxNode;
+use ast_grep_language::{LanguageExt, SupportLang};
+
+fn argument(list: Node<'_>, index: usize) -> Option<Node<'_>> {
+    list.named_children(&mut list.walk())
+        .filter(|n| !n.is_extra())
+        .nth(index)
+}
+
+fn strip_parentheses(mut node: Node<'_>) -> Option<Node<'_>> {
+    while node.kind() == "parenthesized_expression" {
+        node = argument(node, 0)?;
+    }
+    Some(node)
+}
 
 /// How the parameter was declared. Different reference or pointer parameters
 /// can still designate the same runtime object.
@@ -77,24 +91,49 @@ pub struct Calls<'s> {
 /// Unsupported statements discard their entire function, not other functions.
 /// Supply the actual source of interest; no macro expansion or type lookup.
 pub fn collect(source: &str) -> Calls<'_> {
-    let Some(tree) = parse_cpp(source) else {
-        return Calls {
-            sites: Vec::new(),
-            inventory: Inventory::Partial,
-        };
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&SupportLang::Cpp.get_ts_language())
+        .is_err()
+    {
+        return partial();
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return partial();
     };
     collect_tree(tree.root_node(), source)
 }
 
-// Native checks in this pack can reuse the existing tree for the same source.
-pub(super) fn collect_tree<'s>(root: Node<'_>, source: &'s str) -> Calls<'s> {
-    let mut calls = Calls {
+/// Borrow a previously parsed C++ translation unit. A different grammar,
+/// subtree or recovered parse is incomplete, not evidence of absence.
+///
+/// ```
+/// use ast_grep_language::{LanguageExt, SupportLang};
+/// use lintpile_syntax::cpp_receivers::from_root;
+/// let tree = SupportLang::Cpp.ast_grep("void f(Writer& w){ auto copy = w; copy.Write(); }");
+/// let facts = from_root(&tree.root());
+/// let writer = facts.sites[0].call.receiver;
+/// assert_ne!(writer.storage, writer.parameter);
+/// ```
+pub fn from_root<'s>(root: &SyntaxNode<'s>) -> Calls<'s> {
+    if root.lang() != &SupportLang::Cpp || root.parent().is_some() {
+        return partial();
+    }
+    collect_tree(root.get_inner_node(), &root.get_doc().src)
+}
+
+fn partial<'s>() -> Calls<'s> {
+    Calls {
         sites: Vec::new(),
         inventory: Inventory::Partial,
-    };
-    if root.has_error() {
-        return calls;
     }
+}
+
+fn collect_tree<'s>(root: Node<'_>, source: &'s str) -> Calls<'s> {
+    if root.kind() != "translation_unit" || root.has_error() {
+        return partial();
+    }
+    let mut calls = partial();
     calls.inventory = Inventory::Complete;
     for item in root.named_children(&mut root.walk()) {
         match item.kind() {
@@ -128,6 +167,10 @@ enum Local<'s> {
     Result(Span),
     Initializing,
 }
+
+// Bound stack depth and the number of predicate witnesses copied per call.
+const MAX_SCOPES: usize = 32;
+const MAX_GUARDS: usize = 32;
 
 struct Walk<'s> {
     source: &'s str,
@@ -328,7 +371,7 @@ impl<'s> Walk<'s> {
 
     fn block(&mut self, node: Node<'_>) -> Option<()> {
         // Bound both recursion and evidence copied to a site.
-        if self.scopes.len() >= 32 {
+        if self.scopes.len() >= MAX_SCOPES {
             return None;
         }
         let outer = self.guards.len();
@@ -368,7 +411,8 @@ impl<'s> Walk<'s> {
 
     fn branch(&mut self, stmt: Node<'_>) -> Option<()> {
         let condition = stmt.child_by_field_name("condition")?;
-        if condition.child_by_field_name("initializer").is_some() || self.guards.len() >= 32 {
+        if condition.child_by_field_name("initializer").is_some() || self.guards.len() >= MAX_GUARDS
+        {
             return None;
         }
         let expr = strip_parentheses(condition.child_by_field_name("value")?)?;

@@ -17,4 +17,8 @@ ast-grep-core.workspace = true
 ast-grep-language.workspace = true
 blake3 = { workspace = true, optional = true }
 lintpile-core.workspace = true
+tree-sitter.workspace = true
 unicode-normalization.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

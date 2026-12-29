@@ -3,6 +3,7 @@
 use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::SupportLang;
 
+pub mod cpp_receivers;
 pub mod python_bindings;
 pub mod script;
 #[cfg(feature = "yaml")]

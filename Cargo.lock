@@ -847,6 +847,8 @@ dependencies = [
  "ast-grep-language",
  "blake3",
  "lintpile-core",
+ "proptest",
+ "tree-sitter",
  "unicode-normalization",
 ]
 

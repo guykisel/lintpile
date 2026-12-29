@@ -7,7 +7,6 @@
 
 mod generated;
 mod queue;
-pub mod receivers;
 mod reflection;
 
 use lintpile_core::{

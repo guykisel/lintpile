@@ -3,7 +3,7 @@
 //! Neither contract follows from the spelling of a method in arbitrary C++.
 
 use lintpile_core::Span;
-use lintpile_unreal::cpp::receivers::{Passing, Site};
+use lintpile_syntax::cpp_receivers::{Passing, Site};
 
 /// A dependency declaration while this particular context is not collecting.
 pub fn ignored_dependency(site: &Site<'_>) -> Option<Span> {
@@ -49,7 +49,7 @@ fn main() {
         sink.Append();
     }";
     let text = |s: Span| &source[s.start..s.end];
-    let facts = lintpile_unreal::cpp::receivers::collect(source);
+    let facts = lintpile_syntax::cpp_receivers::collect(source);
     println!("Inventory: {:?}", facts.inventory);
     for site in facts.sites {
         let action = text(site.call.span);
