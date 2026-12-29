@@ -9,7 +9,7 @@ use lintpile_core::{
 
 #[path = "../examples/worker_reads.rs"]
 mod worker_reads;
-use worker_reads::{check, Dependency, Event};
+use worker_reads::{check, Dependency, Event, Plan};
 
 #[test]
 fn report_a_diverted_read_with_both_sites_and_a_legal_contrast() {
@@ -22,31 +22,39 @@ fn report_a_diverted_read_with_both_sites_and_a_legal_contrast() {
         ..forest
     };
     let read = |key, site: &str| (Event::Cached { worker: 1, key }, Location::file(site));
-    let need = BTreeMap::from([(forest, Complete)]);
-    let mut schedules =
-        BTreeMap::from([("fixed", vec![read(forest, "first"), read(town, "second")])]);
-    let fixed = check(&need, &schedules, Complete);
+    let mut plan = Plan {
+        required: BTreeMap::from([(forest, Complete)]),
+        schedules: BTreeMap::from([("fixed", vec![read(forest, "first"), read(town, "second")])]),
+        inventory: Complete,
+    };
+    let fixed = check(&plan);
     assert_eq!(fixed.inventory, Complete);
     assert_eq!(fixed.diagnostics.len(), 0);
-    schedules.insert("reverse", vec![read(town, "prime"), read(forest, "use")]);
-    let result = check(&need, &schedules, Partial);
+    plan.schedules
+        .insert("reverse", vec![read(town, "prime"), read(forest, "use")]);
+    plan.inventory = Partial;
+    let result = check(&plan);
     assert_eq!(result.inventory, Partial);
     assert_eq!(result.diagnostics.len(), 1);
     let hit = &result.diagnostics[0];
+    assert_eq!(hit.rule_id, "studio/shared-read");
     assert_eq!(hit.location, Location::file("use"));
     assert_eq!(hit.related[0].location, Location::file("prime"));
     assert_eq!(hit.related[1].location, Location::file("first"));
     assert!(hit.message.contains("reverse"));
     assert_eq!(hit.related[1].message, "tracked in fixed");
 
-    let open = check(&BTreeMap::from([(forest, Partial)]), &schedules, Complete);
+    plan.inventory = Complete;
+    plan.required.insert(forest, Partial);
+    let open = check(&plan);
     assert_eq!(open.inventory, Partial);
     assert_eq!(open.diagnostics.len(), 0);
-    schedules
+    plan.required.insert(forest, Complete);
+    plan.schedules
         .entry("reverse")
         .or_default()
         .push((Event::Declared(forest), Location::file("schema")));
-    let repaired = check(&need, &schedules, Complete);
+    let repaired = check(&plan);
     assert_eq!(repaired.inventory, Complete);
     assert_eq!(repaired.diagnostics.len(), 0);
 }
