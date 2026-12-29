@@ -29,17 +29,18 @@ pub struct Source {
 }
 
 impl Layer<'_> {
+    /// A source's project-relative or external path, before display normalization.
+    pub fn policy_path<'a>(&self, path: &'a Path) -> &'a Path {
+        path.strip_prefix(self.root).unwrap_or(path)
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = Result<Source>> + '_ {
         self.files.iter().map(|path| {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("failed to read YAML rule file `{}`", path.display()))?;
             Ok(Source {
                 path: path.clone(),
-                origin: path
-                    .strip_prefix(self.root)
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .replace('\\', "/"),
+                origin: self.policy_path(path).to_string_lossy().replace('\\', "/"),
                 text,
             })
         })

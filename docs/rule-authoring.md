@@ -190,6 +190,18 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Choose before the cases are distinguishable
+
+Three attacks have the same caption. Their safe moves are left/right, left/jump and right/jump. Every pair shares a move, but no move works for all three. Revealing just whether the third attack is coming suffices: left works for both other attacks.
+
+Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) only when the project promises a guaranteed response at one decision point. Skip intentional chance. Supply the exhaustive action set and one row per feasible case, with exact allowed actions, source evidence and the full history available before commitment. Include earlier tells, other channels and permitted waiting. If a release requires a single order across all targets, use one history even if the target is known.
+
+- `Covered` gives every shared option for that history. Require complete case coverage before claiming success.
+- `Missing(NoMove)` identifies a case with no action even with perfect information. For `Missing(Incompatible)`, cite the returned exclusions. Removing any distinct retained row restores at least one choice within that explanation. A smaller explanation might exist elsewhere.
+- Do not equate missing observations with identical histories. Omit uncertain rows and mark the inventory partial. A witnessed conflict survives, but apparent success becomes `Unknown`. An incomplete action universe can invalidate even a conflict: pass `None`. No report is not success.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
@@ -240,6 +252,16 @@ Two `::reserve(64)` calls can select different bodies in the same program. If on
 3. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_targets`. The [example](../crates/lintpile-syntax/examples/cpp_targets.rs) checks the conversion at the caller and uses [scope exits](#c-scope-exits) on the selected body to check resource ownership.
 
 This closed subset assumes ordinary external linkage, globally qualified free calls, ASCII names, named namespaces and fixed by-value `bool`, `int`, `float` or `double` parameters. Results may also be `void`. No preprocessing, defaults, reference binding, templates, members or inheritance. Unsupported declarations or parse recovery block indexing. A binding does not prove a call executes, a build succeeds or a conversion preserves the value.
+
+### Bind a C++ member call
+
+`Base` defines `warm(int) const`. `Child` adds `warm(double) const`. For a `Child` lvalue, `x.warm(1)` selects the double overload: the base name is hidden. Add `using Base::warm;` to `Child` and the integer overload wins. A child declaration with the wrong arity also hides the base. Failed overload selection never retries lookup in the parent.
+
+1. Build [`members::Members`](../crates/lintpile-syntax/src/cpp_targets/members.rs) once for a closed set of parsed sources. Supply each global class definition once, not once per inclusion. Include the caller and any separate method bodies. Use `None` for unread input. Rebuild after a source, membership or configuration change.
+2. Pass `resolve` an original `object.method(...)` call node, the static class and mutable or const access of this nonvolatile lvalue, and the same [argument classifier](#bind-a-qualified-c-call) as for free calls. [Storage identity](#guarded-c-calls) alone does not establish the static type or qualification. When two methods compete, one can be better for the receiver but worse for an argument. That does not give a unique winner.
+3. Inspect the class path and any `using` sites, selected declaration and body, receiver qualification and argument conversions. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_members`. The [example](../crates/lintpile-syntax/examples/cpp_members.rs) checks whether a size became a Boolean switch and whether a known resize affects only a copy. A non-const method alone does not establish a write.
+
+The [controls](../crates/lintpile-syntax/tests/cpp_members.rs) assume valid input with visibility and preprocessing already accounted for. Use public nonvirtual methods with simple by-value scalar arguments, a single public base chain of at most 32 classes, and `using` from the direct base. No templates, pointers, ref-qualified methods or dynamic dispatch. Unsupported class syntax can block the entire index. A missing base can hide a virtual declaration, so even an apparent local match requires a complete chain.
 
 ### C++ scope exits
 

@@ -915,3 +915,6 @@ mod registration;
 
 #[path = "regression/working_outputs.rs"]
 mod working_outputs;
+
+#[path = "regression/rule_outputs.rs"]
+mod rule_outputs;
