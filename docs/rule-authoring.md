@@ -75,6 +75,19 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Coverage across legal cases
+
+A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. The [example rule](../crates/lintpile-core/examples/worker_reads.rs) reports the use in Forest, the first read in Town and a different schedule that tracks Forest. It uses a [typed native rule](#native-rules-over-typed-inputs) over resolved project facts, not C++ source. It does not recommend skipping any work.
+
+1. Fix one snapshot and one requirement, such as a metadata key needed on every worker. Supply the legal, applicable cases under stable, unique IDs. Use [`Coverage`](../crates/lintpile-core/src/coverage.rs) to combine facts **inside each case**: `constructed.and(enabled).or(sender.and(receiver))`. Match the actual input, destination and target first. Neither a sender in another run nor an unknown override proves delivery.
+2. For a read observed only on initialization, build one [`Attribution`](../crates/lintpile-core/src/first_use.rs) per schedule. Feed `once` in execution order, including cache warmers. The cache slot identifies who shares a value. The credit key identifies which output records an edge. For example, the [batch indexer](../crates/lintpile-core/tests/first_use.rs) shares a palette per process but credits individual depfiles. Use `record` for direct reads or explicit entries, not a session-wide log.
+3. Call `coverage` with `Inventory::Complete` only when all alternative credit routes for that key were inspected. For an uncertain initial cache state or reset, `invalidate` the slot before the next use. For unknown ordering or unbounded alias effects, return `Unknown` for that case. Keep credit keys distinct across revisions or replacement of the output.
+4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
+
+`compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
 ## Version requirements
 
 Use `lintpile.requires` to limit a rule to a target, for example `requires: { unreal: ">=5.4, <6" }` under `lintpile`. Every comma-separated comparison must hold. Use `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. A bare version means equality, not a compatible release range.
