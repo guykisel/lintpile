@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from subprocess import TimeoutExpired
 
-from fixture_report import matches, read_suite
+from fixture_report import matches, read_suite, shadow_findings
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -153,16 +153,8 @@ def check_controls(root, invoke, case, *, weakened):
             "agent",
             str(probe.relative_to(root)),
         )
-        report = json.loads(run.stdout)
-        # Shadow mode can exit successfully even when the source was unreadable.
-        summary = report["summary"]
-        if (
-            run.returncode
-            or summary["files_scanned"] != 1
-            or summary["status"] not in ("clean", "violations")
-        ):
-            raise ValueError(f"incomplete scan of {probe.name}: {run.stderr}")
-        actual = [hit["line"] for hit in report["findings"] if hit["rule_id"] == case.rule]
+        findings = shadow_findings(run, 1)
+        actual = [hit["line"] for hit in findings if hit["rule_id"] == case.rule]
         if actual != expected:
             raise ValueError(
                 f"{source!r}: expected lines {expected}, got {actual} (weakened={weakened})"
