@@ -3,6 +3,7 @@ pub mod baseline;
 pub mod config;
 pub mod coverage;
 pub mod diagnostic;
+pub mod effects;
 pub mod first_use;
 pub mod fs;
 pub mod graph;

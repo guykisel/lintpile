@@ -138,13 +138,8 @@ fn collect_tree<'s>(root: Node<'_>, source: &'s str) -> Calls<'s> {
     for item in root.named_children(&mut root.walk()) {
         match item.kind() {
             "function_definition" => {
-                let mut walk = Walk {
-                    source,
-                    scopes: vec![BTreeMap::new()],
-                    guards: Vec::new(),
-                    sites: Vec::new(),
-                };
-                if walk.function(item).is_some() {
+                let mut walk = Walk::new(source);
+                if walk.members(item).is_some() {
                     calls.sites.extend(walk.sites);
                 } else {
                     calls.inventory = Inventory::Partial;
@@ -155,6 +150,70 @@ fn collect_tree<'s>(root: Node<'_>, source: &'s str) -> Calls<'s> {
         }
     }
     calls
+}
+
+/// A simple file-scope definition. Parameter order comes from the
+/// signature, not the order in which the body happens to use parameters.
+pub struct Definition<'s> {
+    pub name: &'s str,
+    pub parameters: Vec<Receiver<'s>>,
+    pub body: Body<'s>,
+}
+
+/// A direct wrapper is a distinct shape, not a member-call-free leaf.
+pub enum Body<'s> {
+    Members(Vec<Site<'s>>),
+    Forward {
+        callee: &'s str,
+        arguments: Vec<Receiver<'s>>,
+        span: Span,
+    },
+}
+
+/// Inspect one top-level C++ definition. Besides the member-call subset,
+/// accept a single bare call forwarding named parameters. The written name
+/// does not establish a unique callee or a matching argument convention.
+pub fn definition<'s>(node: &SyntaxNode<'s>) -> Option<Definition<'s>> {
+    if node.lang() != &SupportLang::Cpp
+        || node.kind() != "function_definition"
+        || node.parent()?.kind() != "translation_unit"
+    {
+        return None;
+    }
+    let function = node.get_inner_node();
+    if function.has_error() {
+        return None;
+    }
+    let mut walk = Walk::new(&node.get_doc().src);
+    let name = function
+        .child_by_field_name("declarator")?
+        .child_by_field_name("declarator")?;
+    if name.kind() != "identifier" {
+        return None;
+    }
+    let params = name.parent()?.child_by_field_name("parameters")?;
+    if params
+        .children(&mut params.walk())
+        .any(|n| n.kind() == "...")
+    {
+        return None;
+    }
+    let parameters = walk.parameters(function)?;
+    let block = function.child_by_field_name("body")?;
+    if block.kind() != "compound_statement" {
+        return None;
+    }
+    let body = if let Some(forward) = walk.forward(block) {
+        forward
+    } else {
+        walk.block(block)?;
+        Body::Members(walk.sites)
+    };
+    Some(Definition {
+        name: &node.get_doc().src[name.byte_range()],
+        parameters,
+        body,
+    })
 }
 
 fn span(n: Node<'_>) -> Span {
@@ -180,6 +239,15 @@ struct Walk<'s> {
 }
 
 impl<'s> Walk<'s> {
+    fn new(source: &'s str) -> Self {
+        Self {
+            source,
+            scopes: vec![BTreeMap::new()],
+            guards: Vec::new(),
+            sites: Vec::new(),
+        }
+    }
+
     fn text(&self, node: Node<'_>) -> &'s str {
         &self.source[node.byte_range()]
     }
@@ -194,7 +262,39 @@ impl<'s> Walk<'s> {
             .find_map(|scope| scope.get(self.text(name)).copied())
     }
 
-    fn function(&mut self, node: Node<'_>) -> Option<()> {
+    fn forward(&self, block: Node<'_>) -> Option<Body<'s>> {
+        let statement = argument(block, 0)?;
+        if statement.kind() != "expression_statement" || argument(block, 1).is_some() {
+            return None;
+        }
+        let call = argument(statement, 0)?;
+        if call.kind() != "call_expression" {
+            return None;
+        }
+        let method = call.child_by_field_name("function")?;
+        if method.kind() != "identifier" || self.lookup(method).is_some() {
+            return None;
+        }
+        let args = call.child_by_field_name("arguments")?;
+        let mut arguments = Vec::new();
+        for arg in args
+            .named_children(&mut args.walk())
+            .filter(|n| !n.is_extra())
+        {
+            let Local::Object(receiver) = self.lookup(strip_parentheses(arg)?)? else {
+                return None;
+            };
+            arguments.push(receiver);
+        }
+        Some(Body::Forward {
+            callee: self.text(method),
+            arguments,
+            span: span(call),
+        })
+    }
+
+    fn parameters(&mut self, node: Node<'_>) -> Option<Vec<Receiver<'s>>> {
+        let mut parameters = Vec::new();
         let signature = node.child_by_field_name("declarator")?;
         let params = signature.child_by_field_name("parameters")?;
         for param in params
@@ -227,6 +327,7 @@ impl<'s> Walk<'s> {
                 binding: parameter,
                 storage: parameter,
             };
+            parameters.push(receiver);
             let key = self.text(name);
             if self
                 .scopes
@@ -237,6 +338,11 @@ impl<'s> Walk<'s> {
                 return None;
             }
         }
+        Some(parameters)
+    }
+
+    fn members(&mut self, node: Node<'_>) -> Option<()> {
+        self.parameters(node)?;
         let body = node.child_by_field_name("body")?;
         (body.kind() == "compound_statement").then_some(())?;
         self.block(body)
