@@ -1,6 +1,6 @@
 use super::{command, fs, init_git, project, project_with, rule, run, run_json, Path, Value};
 
-fn rejected(root: &Path, args: &[&str], reason: &str) {
+pub(super) fn rejected(root: &Path, args: &[&str], reason: &str) {
     let out = command(root).args(args).output().expect("run lintpile");
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let error = String::from_utf8(out.stderr).expect("UTF-8 error");

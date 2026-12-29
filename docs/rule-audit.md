@@ -160,6 +160,17 @@ The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_E
 
 Use the [testing strategy](rule-testing-strategy.md) for native Rust checks, performance measurements and independent behavioral tests. Utility, maintenance cost and the choice of implementation remain review decisions.
 
+### Does a native rule read the snapshot or the working tree?
+
+`std::fs` is not the only way to consult the host. The repository's
+[import policy](../lintpile.toml) also rejects `std::env::current_dir` and
+`std::env::temp_dir` in rule crates. In the four native packs,
+[project/snapshot-path](../crates/lintpile-cli/rules/project/snapshot-path.yaml)
+flags direct probes like `file.abs_path.exists()`. For a staged deletion,
+that can still see an untracked copy. Query `ctx.fs.exists(&file.rel_path)`
+from a workspace check instead. The matcher recognizes field names, not
+Rust types, and does not follow aliases or paths built with `join`.
+
 ### Does formatting change what a native rule sees?
 
 `project/physical-line-syntax` is repository policy, not a bundled rule.
