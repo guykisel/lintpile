@@ -7,8 +7,9 @@ use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
-    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, WorkspaceContext,
+    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
 };
+use lintpile_syntax::python_bindings::{Binding, Bindings};
 use lintpile_syntax::script::{ScriptCall, StringArgument};
 
 const NAME: &str = "state-keys";
@@ -149,9 +150,14 @@ fn eligible_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_:-. ".contains(&b))
 }
 
+struct Read {
+    location: Location,
+    local_binding: Option<Location>,
+}
+
 #[derive(Default)]
 struct Facts {
-    reads: BTreeMap<String, Vec<Location>>,
+    reads: BTreeMap<String, Vec<Read>>,
     // Match spellings once, but keep every writer file for scoped checks.
     writes: BTreeMap<String, BTreeMap<Utf8PathBuf, Location>>,
 }
@@ -163,6 +169,10 @@ impl Facts {
         };
         let tree = lang.ast_grep(text);
         let index = LineIndex::new(text);
+        let bindings = std::cell::OnceCell::new();
+        let at = |span: Span| {
+            Location::file(path.to_owned()).with_span(span, Some(index.line_col(text, span.start)))
+        };
         for node in tree.root().dfs() {
             if node.is_error() || node.is_missing() {
                 return false;
@@ -171,8 +181,8 @@ impl Facts {
                 continue;
             };
             let writer = spec.writers.iter().any(|w| call.matches_api(w));
-            let reader = spec.readers.iter().any(|r| call.matches_api(r));
-            if !writer && !reader {
+            let reader = spec.readers.iter().find_map(|r| call.api_root(r));
+            if !writer && reader.is_none() {
                 continue;
             }
             let StringArgument::Plain { content: span, .. } = call.string_argument(0) else {
@@ -185,20 +195,33 @@ impl Facts {
             if !eligible_key(key) {
                 continue;
             }
-            let location = Location::file(path.to_owned())
-                .with_span(span, Some(index.line_col(text, span.start)));
-            if reader {
-                self.reads
-                    .entry(key.to_owned())
-                    .or_default()
-                    .push(location.clone());
+            if let Some(base) = reader {
+                // Explain the spelling-based match. The caller may still have
+                // passed the actual store, so never remove a read or write.
+                let local_binding = bindings
+                    .get_or_init(|| Bindings::collect(&tree.root()))
+                    .as_ref()
+                    .and_then(|names| match names.lookup(&base) {
+                        Binding::Parameter(id) | Binding::LoopTarget(id) => {
+                            let bytes = id.range();
+                            Some(at(Span::new(bytes.start, bytes.end)))
+                        }
+                        Binding::Import(_)
+                        | Binding::Assignment(_)
+                        | Binding::Unknown
+                        | Binding::NotFound => None,
+                    });
+                self.reads.entry(key.to_owned()).or_default().push(Read {
+                    location: at(span),
+                    local_binding,
+                });
             }
             if writer {
                 self.writes
                     .entry(key.to_owned())
                     .or_default()
                     .entry(path.to_owned())
-                    .or_insert(location);
+                    .or_insert_with(|| at(span));
             }
         }
         true
@@ -217,7 +240,11 @@ impl Facts {
             let Some(write) = matches.first() else {
                 continue;
             };
-            for location in &self.reads[read] {
+            for Read {
+                location,
+                local_binding,
+            } in &self.reads[read]
+            {
                 let mut issue = Diagnostic::new(
                     ID,
                     NAME,
@@ -228,6 +255,12 @@ impl Facts {
                 .with_confidence(Confidence::Medium);
                 for source in self.writes[*write].values() {
                     issue = issue.with_related(source.clone(), "Similar key written here");
+                }
+                if let Some(binding) = local_binding {
+                    issue = issue.with_related(
+                        binding.clone(),
+                        "Local binding for this API name; verify it refers to the intended store",
+                    );
                 }
                 out.push(issue);
             }

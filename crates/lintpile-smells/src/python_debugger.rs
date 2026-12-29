@@ -1,15 +1,15 @@
 //! Resolve a small set of Python call targets without loading project modules.
-use std::collections::{HashMap, HashSet};
-
-use ast_grep_core::{tree_sitter::StrDoc, Node};
-use ast_grep_language::SupportLang;
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, RuleCategory, RuleMetadata, Severity, Span,
 };
+use std::collections::HashSet;
 
 use super::LINTER_NAME;
+use lintpile_syntax::{
+    python_bindings::{field_is, Binding, Bindings},
+    SyntaxNode as Py,
+};
 
-type Py<'a> = Node<'a, StrDoc<SupportLang>>;
 const ID: &str = "smells/python-debugger-call";
 
 pub(super) fn metadata() -> RuleMetadata {
@@ -30,26 +30,45 @@ pub(super) fn metadata() -> RuleMetadata {
     }
 }
 
-// An absent entry allows outer lookup. A conflicting or unsupported binding
-// blocks it, even if the write occurs later in the function.
-#[derive(Default)]
-struct Bindings<'a> {
-    uncertain_members: HashSet<String>,
-    redirected: HashSet<String>,
-    scopes: HashMap<usize, HashMap<String, Option<Py<'a>>>>,
+// A test may replace a hook through another module alias. Only a
+// direct callee or simple assignment RHS is a known member read.
+fn uncertain_member(node: &Py<'_>) -> Option<String> {
+    let parent = node.parent()?;
+    if parent.kind() == "call" && field_is(&parent, "function", node)
+        || parent.kind() == "assignment" && field_is(&parent, "right", node)
+    {
+        return None;
+    }
+    Some(node.field("attribute")?.text().into_owned())
 }
 
-fn scope(node: &Py<'_>) -> bool {
-    matches!(
-        node.kind().as_ref(),
-        "module" | "function_definition" | "class_definition" | "lambda"
-    )
-}
-
-fn field_is(parent: &Py<'_>, field: &str, node: &Py<'_>) -> bool {
-    parent
-        .field(field)
-        .is_some_and(|n| n.node_id() == node.node_id())
+fn target<'a>(bindings: &Bindings<'a>, expr: &Py<'a>, allow_alias: bool) -> Option<String> {
+    if expr.kind() == "attribute" {
+        let object = expr.field("object")?;
+        if object.kind() != "identifier" {
+            return None;
+        }
+        let module = target(bindings, &object, false)?;
+        return Some(format!("{module}.{}", expr.field("attribute")?.text()));
+    }
+    match bindings.lookup(expr) {
+        Binding::Import(id) => imported(&id, expr.range().start),
+        Binding::Assignment(id) if allow_alias => {
+            let assignment = id.parent()?;
+            if direct_statement(&assignment.parent()?)
+                && assignment.range().end <= expr.range().start
+            {
+                return target(bindings, &assignment.field("right")?, false);
+            }
+            None
+        }
+        Binding::NotFound if expr.text() == "breakpoint" => Some("builtins.breakpoint".into()),
+        Binding::Assignment(_)
+        | Binding::Parameter(_)
+        | Binding::LoopTarget(_)
+        | Binding::NotFound
+        | Binding::Unknown => None,
+    }
 }
 
 fn direct_statement(statement: &Py<'_>) -> bool {
@@ -59,121 +78,6 @@ fn direct_statement(statement: &Py<'_>) -> bool {
                 && p.parent()
                     .is_some_and(|f| f.kind() == "function_definition"))
     })
-}
-
-impl<'a> Bindings<'a> {
-    fn collect(root: &Py<'a>) -> Option<Self> {
-        let mut result = Self::default();
-        for node in root.dfs() {
-            if node.is_error() || node.is_missing() || node.kind() == "wildcard_import" {
-                return None;
-            }
-            // A test may replace a hook through a different module alias.
-            // Only a direct callee or simple assignment RHS is a known read.
-            if node.kind() == "attribute" {
-                let parent = node.parent()?;
-                if !(parent.kind() == "call" && field_is(&parent, "function", &node)
-                    || parent.kind() == "assignment" && field_is(&parent, "right", &node))
-                {
-                    result
-                        .uncertain_members
-                        .insert(node.field("attribute")?.text().into_owned());
-                }
-            }
-            if node.kind() != "identifier" {
-                continue;
-            }
-            let parent = node.parent()?;
-            // Only exclude known reads. Unclassified uses may bind a name.
-            match parent.kind().as_ref() {
-                "call" | "attribute" => continue,
-                "dotted_name" => {
-                    let stmt = parent.parent()?;
-                    if stmt.kind() == "aliased_import" || field_is(&stmt, "module_name", &parent) {
-                        continue;
-                    }
-                }
-                "assignment" if field_is(&parent, "right", &node) => continue,
-                "global_statement" | "nonlocal_statement" => {
-                    result.redirected.insert(node.text().into_owned());
-                    continue;
-                }
-                _ => {}
-            }
-            let owner = node.ancestors().find(scope)?;
-            let owner = if matches!(
-                owner.kind().as_ref(),
-                "function_definition" | "class_definition"
-            ) && field_is(&owner, "name", &node)
-            {
-                owner.ancestors().find(scope)?
-            } else {
-                owner
-            };
-            result
-                .scopes
-                .entry(owner.node_id())
-                .or_default()
-                .entry(node.text().into_owned())
-                .and_modify(|old| *old = None)
-                .or_insert(Some(node));
-        }
-        Some(result)
-    }
-
-    fn target(&self, expr: &Py<'a>, allow_alias: bool) -> Option<String> {
-        if expr.kind() == "attribute" {
-            let object = expr.field("object")?;
-            if object.kind() != "identifier" {
-                return None;
-            }
-            let module = self.target(&object, false)?;
-            return Some(format!("{module}.{}", expr.field("attribute")?.text()));
-        }
-        if expr.kind() != "identifier" {
-            return None;
-        }
-        let name = expr.text();
-        if self.redirected.contains(name.as_ref()) {
-            return None;
-        }
-        for owner in expr.ancestors() {
-            match owner.kind().as_ref() {
-                "class_definition"
-                | "lambda"
-                | "list_comprehension"
-                | "set_comprehension"
-                | "dictionary_comprehension"
-                | "generator_expression" => return None,
-                "function_definition"
-                    if expr.range().start < owner.field("body")?.range().start =>
-                {
-                    return None
-                }
-                "function_definition" | "module" => {}
-                _ => continue,
-            }
-            let Some(binding) = self
-                .scopes
-                .get(&owner.node_id())
-                .and_then(|names| names.get(name.as_ref()))
-            else {
-                continue;
-            };
-            let id = binding.as_ref()?;
-            let parent = id.parent()?;
-            if parent.kind() == "assignment"
-                && allow_alias
-                && field_is(&parent, "left", id)
-                && direct_statement(&parent.parent()?)
-                && parent.range().end <= expr.range().start
-            {
-                return self.target(&parent.field("right")?, false);
-            }
-            return imported(id, expr.range().start);
-        }
-        (name == "breakpoint").then(|| "builtins.breakpoint".into())
-    }
 }
 
 fn imported(id: &Py<'_>, before: usize) -> Option<String> {
@@ -203,15 +107,27 @@ pub(super) fn check(ctx: &FileContext, root: &Py<'_>, out: &mut Vec<Diagnostic>)
     let Some(bindings) = Bindings::collect(root) else {
         return;
     };
-    for call in root.dfs().filter(|n| n.kind() == "call") {
-        let Some(callee) = call.field("function") else {
+    // Later member writes can invalidate earlier candidates. Keep the
+    // debugger-specific member policy here, off the shared binding path.
+    let mut uncertain_members = HashSet::new();
+    let mut candidates = Vec::new();
+    for node in root.dfs() {
+        if node.kind() == "attribute"
+            && let Some(name) = uncertain_member(&node)
+        {
+            uncertain_members.insert(name);
+        }
+        if node.kind() != "call" {
+            continue;
+        }
+        let Some(callee) = node.field("function") else {
             continue;
         };
         // The existing YAML rule owns direct breakpoint() calls.
         if callee.kind() == "identifier" && callee.text() == "breakpoint" {
             continue;
         }
-        let Some(target) = bindings.target(&callee, true) else {
+        let Some(target) = target(&bindings, &callee, true) else {
             continue;
         };
         if !matches!(
@@ -223,9 +139,12 @@ pub(super) fn check(ctx: &FileContext, root: &Py<'_>, out: &mut Vec<Diagnostic>)
         ) {
             continue;
         }
+        candidates.push((node, target));
+    }
+    for (call, target) in candidates {
         if target
             .rsplit_once('.')
-            .is_some_and(|(_, member)| bindings.uncertain_members.contains(member))
+            .is_some_and(|(_, member)| uncertain_members.contains(member))
         {
             continue;
         }
@@ -315,6 +234,13 @@ mod tests {
             calls(&linter, "import pdb\npdb.set_trace()\n"),
             ["pdb.set_trace()"]
         );
+        assert_eq!(
+            calls(
+                &linter,
+                "import pdb\nprint(locals(), globals()[key])\npdb.set_trace()"
+            ),
+            ["pdb.set_trace()"]
+        );
         let nested = "import pdb\ndef build():\n    pause = pdb.set_trace\n    pause()\ndef other(pdb):\n    pdb.set_trace()\n";
         assert_eq!(calls(&linter, nested), ["pause()"]);
         assert_eq!(
@@ -324,6 +250,26 @@ mod tests {
             ),
             ["hook()"]
         );
+    }
+
+    #[test]
+    fn loop_aliases_shadow_in_bodies_but_not_first_iterables_or_following_calls() {
+        let linter = SmellsLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
+        for (open, close) in [("[", "]"), ("{", "}"), ("{0: ", "}"), ("(", ")")] {
+            for (body, expected) in [
+                ("stop() for t in (int,)", vec!["stop()", "stop( )"]),
+                ("stop() for stop in (int,)", vec!["stop( )"]),
+                ("0 for stop in (stop(),)", vec!["stop()", "stop( )"]),
+                ("0 for stop in (int,) for t in (stop(),)", vec!["stop( )"]),
+                ("0 for stop in (int,) if stop()", vec!["stop( )"]),
+                ("(stop := int) for t in ()", vec![]),
+                ("(stop := int) for t in (0,)", vec![]),
+            ] {
+                let source =
+                    format!("from pdb import set_trace as stop\n{open}{body}{close}\nstop( )\n");
+                assert_eq!(calls(&linter, &source), expected, "{source}");
+            }
+        }
     }
 
     #[test]
@@ -337,6 +283,8 @@ mod tests {
             "from pdb import set_trace as stop\nstop = noop\nstop()",
             "from pdb import set_trace as stop\ndef build(stop):\n    stop()",
             "import sys\nsys.breakpointhook = test_hook\nsys.breakpointhook()",
+            "import sys\nsys.breakpointhook()\nsys.breakpointhook = test_hook",
+            "import pdb\nexec(code)\npdb.set_trace()",
             "import pdb\nstop = pdb.set_trace if enabled else noop\nstop()",
             "import pdb\ndef f():\n    pdb.set_trace()\n    pdb = local",
             "import pdb\n[pdb.set_trace() for pdb in plugins]",

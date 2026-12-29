@@ -35,6 +35,19 @@ Coverage still depends on the checkout, filters and parser. Unreal public, priva
 
 For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
 
+### Target-specific witnesses for native rules
+
+The [conditional graph query](../crates/lintpile-core/src/graph.rs) is an opt-in Rust API. It does not change the CLI's direct bans or evaluate build scripts. Use it when the pack has **resolved occurrences** for the proposed snapshot. The stock union graph loses the activation of parallel declarations, so it is not sufficient input.
+
+Suppose `Game → Shared` is editor-only and `Shared → UnrealEd` is shipping-only. No build takes both edges. Now add `Game → Bridge → Shared` in shipping. Filtering a single shortest path from the union would miss the three-edge violation. `paths_from` checks every occurrence against the same target **before** visiting its destination.
+
+1. Choose stable node identities. Two assemblies can share a display name but not a resolved GUID. Two Cargo build units can share a package and platform but have different host and target features. Include the unit in the node key and the full configuration in the target key.
+2. Pass one `Edge` per declaration with its kind and source location. `Guard::ByTarget` needs explicit `true` or `false` for each evaluated configuration. Missing entries mean unknown. Use `Guard::Always` only for unconditional references. Supply `Inventory::Partial` if the scope, identities or required inputs are incomplete.
+3. Call `graph.paths_from(&root, &target, include_kind)` once per question. Query `paths.witness(&destination)` for any number of destinations. Use `Coverage::Covered(witness)` for a confirmed route, `Coverage::Missing(())` for proven absence and `Coverage::Unknown` for a gap. A witness contains the first edge and the remaining steps in order. Asking for the root finds a nonempty cycle. Equal-length paths use deterministic node, kind and location ordering.
+4. Propagate `paths.inventory()` even when a finding survives. A reachable, included edge with unknown activation makes the search partial. A known witness is then shortest only among proven paths. All unproven destinations return `Unknown`, not `Missing`. Do not report a missing required link from an unknown result.
+
+The [two project rules](../crates/lintpile-core/examples/conditional_paths.rs) share a graph but select different roots and kinds. Run `mise exec -- cargo run -p lintpile-core --example conditional_paths`. Only `studio/menu-load` reports: the hard references reach `World` through `Icon`, the direct soft reference does not count and the editor link is inactive. The [controls](../crates/lintpile-core/tests/conditional_paths.rs) use synthetic evaluated records, not Unity, Cargo or Unreal extraction.
+
 ### Generated manifests in a cycle
 
 Keep imported assembly definitions in discovery even if a generator owns them. For example, generated A references generated B, B references editable C, and C references A. To check C locally without running file rules or fixes on A and B, select C:

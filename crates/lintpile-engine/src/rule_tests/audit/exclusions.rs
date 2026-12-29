@@ -166,12 +166,17 @@ impl FixtureExpectations {
             assertions.push(Assertion::LintpileExact { fixture: fixture() });
             *exact = false;
         }
-        if old.is_empty() && self.ok.get(&line).is_some_and(|ids| ids.contains(id)) {
+        if old.is_empty() && self.ok.get(&line).is_some_and(|ids| ids.contains_key(id)) {
             assertions.push(Assertion::Ok {
                 fixture: fixture(),
                 line,
             });
-        } else if new.is_empty() && self.ruleid.get(&line).is_some_and(|ids| ids.contains(id)) {
+        } else if new.is_empty()
+            && self
+                .ruleid
+                .get(&line)
+                .is_some_and(|ids| ids.contains_key(id))
+        {
             assertions.push(Assertion::Ruleid {
                 fixture: fixture(),
                 line,
