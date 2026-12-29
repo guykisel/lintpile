@@ -178,23 +178,27 @@ pub(super) fn check_outputs(
                 .any(|(_, _, id)| matches!(id, Identity::Existing(_)))
             {
                 for path in paths {
-                    // Selected links can be dangling or point to a directory.
-                    // Only live regular files can share an existing writer's identity.
-                    let context = || format!("cannot inspect selected input `{path}`");
-                    match fs::metadata(path) {
-                        Ok(meta) if !meta.is_file() => continue,
-                        Err(err) if err.kind() == ErrorKind::NotFound => continue,
-                        result => {
-                            result.with_context(context)?;
-                        }
+                    if let Some(input) = selected_file(path)
+                        .with_context(|| format!("cannot inspect selected input `{path}`"))?
+                    {
+                        compare("selected input", path, &Identity::Existing(input))?;
                     }
-                    let input = Identity::Existing(Handle::from_path(path).with_context(context)?);
-                    compare("selected input", path, &input)?;
                 }
             }
         }
     }
     Ok(())
+}
+
+// A selected link may be dangling or point to a non-file. Only a live
+// regular file can match an existing writer. Never open a pipe to compare it.
+fn selected_file(path: &Utf8Path) -> io::Result<Option<Handle>> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Handle::from_path(path).map(Some),
+        Ok(_) => Ok(None),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
@@ -273,4 +277,11 @@ pub(super) fn init_tracing(cli: &super::Cli) -> Result<lintpile_telemetry::Telem
         }
     }
     lintpile_telemetry::init_tracing(cli.verbose, cli.trace_perf.as_deref())
+}
+
+#[test]
+fn non_file_targets_are_not_opened_for_identity() -> io::Result<()> {
+    // A directory exercises the same refusal as a FIFO without risking a blocking open.
+    assert!(selected_file(Utf8Path::new("."))?.is_none());
+    Ok(())
 }
