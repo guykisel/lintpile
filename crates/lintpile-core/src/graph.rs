@@ -5,12 +5,26 @@ use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
 
 use crate::{coverage::Coverage, Inventory, Location};
 
+pub mod flow;
+
 /// Activation evidence for one occurrence. Omitted configurations are unknown,
 /// not inactive. Use `Always` only for genuinely unconditional edges.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Guard<T> {
     Always,
     ByTarget(BTreeMap<T, bool>),
+}
+
+impl<T: Ord> Guard<T> {
+    fn active(&self, target: &T, inventory: &mut Inventory) -> bool {
+        match self {
+            Self::Always => true,
+            Self::ByTarget(values) => values.get(target).copied().unwrap_or_else(|| {
+                *inventory = Inventory::Partial;
+                false
+            }),
+        }
+    }
 }
 
 /// Keep parallel occurrences: a later one may be the only active declaration.
@@ -75,15 +89,8 @@ impl<N: Ord + Clone, K: Ord, T: Ord> ConditionalGraph<N, K, T> {
                 if !include(&edge.kind) {
                     continue;
                 }
-                if let Guard::ByTarget(values) = &edge.guard {
-                    match values.get(target) {
-                        Some(true) => {}
-                        Some(false) => continue,
-                        None => {
-                            paths.inventory = Inventory::Partial;
-                            continue;
-                        }
-                    }
+                if !edge.guard.active(target, &mut paths.inventory) {
+                    continue;
                 }
                 if let Entry::Vacant(slot) = paths.previous.entry(&edge.to) {
                     slot.insert(edge);
