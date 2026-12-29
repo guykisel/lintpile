@@ -93,6 +93,14 @@ The walk visits each point at most once per fact state, including loops back to 
 
 Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
 
+### Inspect one Rust child command
+
+Pass the `status()`, `output()` or `spawn()` call to [`CommandSite::from_node`](../crates/lintpile-syntax/src/rust_command.rs). Establish the standard builder binding and active code separately. Use `program`, zero-based `arguments` and the last `directory` expression with their original byte ranges. The helper combines `arg` and explicit `args([...])` arrays. A computed argument still occupies a slot; `plain` returns no literal for it. A delegated builder, computed environment key or unknown argument count makes the site unavailable.
+
+Query `environment` with the target's key comparison. The last applicable set, removal or clear wins. Inheritance says nothing about whether the parent actually supplied the variable. An override does not prove the destination is isolated.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example commands`. The [two fixture policies](../crates/lintpile-syntax/examples/commands.rs) share one traversal: the init check needs a known temporary directory, but changing directory cannot scope a global configuration write. Neither executes the command. Keep the [project matcher](../crates/lintpile-cli/rules/project/git-fixture-env.yaml) for temporary-root binding, local runners and relaunch controls. The native example assumes a known fixture rather than inferring those facts.
+
 ### Inspect an asset prefix
 
 Call [`lintpile_formats::probe`](../crates/lintpile-formats/src/lib.rs) on
