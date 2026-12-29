@@ -318,6 +318,14 @@ pub trait Linter: Send + Sync {
         self.is_workspace_manifest(path)
     }
 
+    /// Disk policy files loaded by this pack, including overridden definitions.
+    /// Hosts can protect their working counterparts from auxiliary writes.
+    /// Use paths relative to the project being loaded, not a temporary snapshot
+    /// prefix. Absolute paths designate external policy. Omit embedded rules.
+    fn policy_files(&self) -> &[std::path::PathBuf] {
+        &[]
+    }
+
     /// Additional analysis inputs that are absent from the workspace configuration.
     fn cache_key(&self) -> &str {
         self.name()

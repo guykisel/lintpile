@@ -23,6 +23,7 @@ use lintpile_syntax::{node_has_error, utilities::Utilities};
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
@@ -269,6 +270,7 @@ pub fn configured_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<B
 pub struct SmellsLinter {
     rules: Vec<CompiledYamlRule>,
     source_hash: String,
+    policy_files: Vec<PathBuf>,
     builtins: bool,
 }
 
@@ -329,11 +331,13 @@ impl SmellsLinter {
             }
         }
 
+        let mut policy_files = Vec::new();
         for layer in layers {
             let layer = layer?;
             let mut local_ids = std::collections::BTreeSet::new();
             for source in layer.sources() {
                 let source = source?;
+                policy_files.push(layer.policy_path(&source.path).to_owned());
                 inputs.update(blake3::hash(source.text.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(&source.text, &globals).with_context(|| {
                     format!("failed to parse YAML rule file `{}`", source.path.display())
@@ -366,6 +370,7 @@ impl SmellsLinter {
         }
         Ok(Self {
             builtins: config.use_builtins,
+            policy_files,
             source_hash: inputs.finalize().to_hex().to_string(),
             rules: by_id.into_values().collect(),
         })
@@ -384,6 +389,7 @@ impl SmellsLinter {
         Ok(Self {
             rules,
             builtins: false,
+            policy_files: Vec::new(),
             source_hash: inputs
                 .update(yaml.as_bytes())
                 .finalize()
@@ -526,6 +532,10 @@ impl Linter for SmellsLinter {
 
     fn name(&self) -> &str {
         LINTER_NAME
+    }
+
+    fn policy_files(&self) -> &[PathBuf] {
+        &self.policy_files
     }
 
     fn cache_key(&self) -> &str {
