@@ -63,6 +63,18 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Check every arrival at a use or exit
+
+Use [`ConditionalGraph::flow_from`](../crates/lintpile-core/src/graph/flow.rs) when the last operation matters. Two branches may each validate a packet without either validation lying on every path. Conversely, a validation before both branches is not enough if one branch then rewrites the packet.
+
+1. Represent program points as nodes and confirmed operations as edges. Split success from failure. Use a concrete target or distinct context nodes for correlated choices. Supply effective exits **after** cleanup, not a return still pending through `finally`.
+2. Choose a fact about one resolved subject and its state on entry. Return `Effect::Preserve` or `Effect::Set` for each operation. For example, validation establishes `Fact::Holds`, rewriting sets `Fact::Absent` and an opaque write sets `Fact::Unknown`. Unknown effects assume a confirmed successor. For missing control flow, mark the graph partial instead.
+3. Ask `at` about each use or exit. `Guaranteed` requires at least one arrival. `Bypass` carries a shortest confirmed sequence of source edges, possibly empty at entry. Neither `Unreachable` nor `Unknown` proves the guard ran. Propagate partial `inventory_at` even when another path proves a bypass.
+
+The walk visits each point at most once per fact state, including loops back to entry. It checks finite arrivals, not eventual termination. It does not infer branch feasibility, aliasing or exception handling. Do not join incompatible contexts or combine different handles into one fact.
+
+Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
+
 ### Check integer bounds together
 
 Use [`constraints::solve`](../crates/lintpile-core/src/constraints.rs) when the values are not known yet. For example, can a clip start at or after frame 4, hit by frame 15 and leave at least 12 frames between those events? Any two requirements fit. Together they do not.
