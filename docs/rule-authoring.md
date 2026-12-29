@@ -93,6 +93,14 @@ The walk visits each point at most once per fact state, including loops back to 
 
 Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
 
+### Trace a Rust call chain
+
+Call [`WrittenCalls::collect`](../crates/lintpile-syntax/src/rust_calls.rs) once on the Rust file root. Use `paths_from("Pack::check_file")` once per entry point, then query `witness` for each destination of interest. A missing or ambiguous root returns `None`. A covered path retains the original callee byte range at every step, including calls through `self` and `Self`. A game rule can use the same operation to trace a frame callback to a renderer flush.
+
+The [repository check](../crates/lintpile-cli/examples/callback_inputs.rs) in `mise run vet` starts at the four entry modules' written `Linter` methods. Setup can call `SmellsLinter::load_from_dirs` → `load_with_builtins` → `load_configured` → `lintpile_core::rule_sources::layers`. A callback reaching that same loader needs review. Keep the separate forbidden-import check: it can catch direct references outside this graph.
+
+These are possible **written** chains, not ordered execution or Rust name resolution. Check shadowing, imports and active configuration separately. Closure bodies count even if deferred. Only top-level functions and methods on simple named types supply bodies. Macros, indirect receivers, ambiguous definitions and external calls can leave coverage partial. Keep known chains but never turn `Unknown` into proof of isolation.
+
 ### Inspect one Rust child command
 
 Pass the `status()`, `output()` or `spawn()` call to [`CommandSite::from_node`](../crates/lintpile-syntax/src/rust_command.rs). Establish the standard builder binding and active code separately. Use `program`, zero-based `arguments` and the last `directory` expression with their original byte ranges. The helper combines `arg` and explicit `args([...])` arrays. A computed argument still occupies a slot; `plain` returns no literal for it. A delegated builder, computed environment key or unknown argument count makes the site unavailable.

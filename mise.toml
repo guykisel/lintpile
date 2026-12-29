@@ -143,6 +143,7 @@ run = "cargo semver-checks -p lintpile-core --baseline-rev origin/main"
 description = "Dogfood lintpile against this repository"
 run = [
   "cargo run --quiet --locked -p lintpile-cli --example write_guards",
+  "cargo run --quiet --locked -p lintpile-cli --example callback_inputs",
   "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats",
 ]
 

@@ -43,6 +43,7 @@ fn corpus_rejects_duplicate_names_before_selection_or_snapshot_writes() {
     let release =
         "[[targets]]\nname='release'\nkind='local'\npath='assets'\nexclude=['debug.py']\n";
     fs::write(&manifest, format!("{full}{release}")).unwrap();
+    fs::remove_file(&snapshot).unwrap();
     run(root, &args, 0);
     let data: Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
     assert_eq!(data["targets"]["full"]["files_scanned"], 2);
@@ -168,9 +169,129 @@ fn corpus_keeps_source_gaps_separate_from_expected_counts() {
     };
     assert!(compare("legacy.json").contains("previous source coverage unknown"));
     assert!(compare("out.json").contains("previous source coverage incomplete"));
+    fs::rename(&snapshot, root.join("incomplete.json")).unwrap();
     run(root, &args, 0);
     assert_eq!(read()["targets"]["game"]["source_coverage"]["binary"], 0);
     let unchanged = compare("out.json");
     assert!(unchanged.contains("(delta +0)"));
     assert!(!unchanged.contains("previous source coverage"));
+}
+
+#[test]
+fn corpus_snapshot_preserves_reference_manifest_and_unselected_sources() {
+    let manifest = "[[targets]]\nname='game'\nkind='local'\npath='Game'\n\
+        [[targets]]\nname='tools'\nkind='local'\npath='Tools'\n\
+        [[targets]]\nname='optional'\nkind='local'\npath='Missing'\noptional=true\n";
+    let dir = super::project_with(&[
+        ("lintpile.toml", "[workspace]\nvcs='none'\ncache=false\n"),
+        ("cases.toml", manifest),
+        ("Game/play.py", "pass\n"),
+        ("Tools/bake.py", "breakpoint()\n"),
+    ]);
+    let root = dir.path();
+    let args = ["corpus", "--manifest", "cases.toml"];
+    let baseline = "Reports/base.json";
+    run(
+        root,
+        &[args.as_slice(), &["--snapshot", baseline]].concat(),
+        0,
+    );
+    let reference = fs::read(root.join(baseline)).unwrap();
+    fs::write(root.join("Game/play.py"), "breakpoint()\n").unwrap();
+    let comparison = [args.as_slice(), &["--compare", baseline]].concat();
+    let inputs = [baseline, "cases.toml", "Game/play.py", "Tools/bake.py"];
+    let original = inputs.map(|path| fs::read(root.join(path)).unwrap());
+    let refuse = |target: &str, out: &str| {
+        let output = command(root)
+            .args(&comparison)
+            .args(["--only", target, "--snapshot", out])
+            .output()
+            .unwrap();
+        let err = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{out}: {err}");
+        assert!(
+            err.contains("--snapshot") && err.contains("new file"),
+            "{err}"
+        );
+        for (input, expected) in inputs.iter().zip(&original) {
+            assert_eq!(
+                &fs::read(root.join(input)).unwrap(),
+                expected,
+                "{input} after {out}"
+            );
+        }
+    };
+    refuse("game", baseline);
+    refuse("optional", baseline);
+    refuse("game", "Reports/../Reports/base.json");
+    #[cfg(windows)]
+    if root.join("reports/BASE.json").exists() {
+        refuse("game", "reports/BASE.json");
+    }
+    #[cfg(windows)]
+    {
+        refuse("game", "Reports/base.json:metrics");
+        assert!(!root.join("Reports/base.json:metrics").exists());
+    }
+    for input in inputs {
+        let link = root.join("linked.json");
+        fs::hard_link(root.join(input), &link).unwrap();
+        refuse("game", "linked.json");
+        fs::remove_file(link).unwrap();
+    }
+    let publish = |target: &str, out: &str| {
+        let publication = [
+            comparison.as_slice(),
+            &["--only", target, "--snapshot", out],
+        ]
+        .concat();
+        run(root, &publication, 0);
+        serde_json::from_slice::<Value>(&fs::read(root.join(out)).unwrap()).unwrap()
+    };
+    let selected = publish("game", "Next/base.json");
+    let targets = selected["targets"].as_object().unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(
+        targets["game"]["diagnostics_by_rule"]["smells/python-breakpoint"],
+        1
+    );
+    let skipped = publish("optional", "skipped.json");
+    assert_eq!(skipped["targets"], serde_json::json!({}));
+    let repeat = run(root, &comparison, 0);
+    assert!(
+        repeat
+            .lines()
+            .any(|l| l.starts_with("game") && l.contains("(delta +1)")),
+        "{repeat}"
+    );
+    assert!(
+        repeat
+            .lines()
+            .any(|l| l.starts_with("tools") && l.contains("(delta +0)")),
+        "{repeat}"
+    );
+    assert_eq!(fs::read(root.join(baseline)).unwrap(), reference);
+}
+
+#[test]
+fn corpus_snapshot_requires_a_fresh_file_even_without_comparison() {
+    let dir = super::project_with(&[("empty.toml", "targets=[]\n"), ("existing.json", "keep\n")]);
+    let root = dir.path();
+    let args = [
+        "corpus",
+        "--manifest",
+        "empty.toml",
+        "--snapshot",
+        "existing.json",
+    ];
+    run(root, &args, 2);
+    assert_eq!(fs::read(root.join("existing.json")).unwrap(), b"keep\n");
+    #[cfg(unix)]
+    {
+        fs::remove_file(root.join("existing.json")).unwrap();
+        std::os::unix::fs::symlink("missing.json", root.join("existing.json")).unwrap();
+        run(root, &args, 2);
+        assert!(!root.join("missing.json").exists());
+        assert!(root.join("existing.json").is_symlink());
+    }
 }
