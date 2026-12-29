@@ -148,6 +148,8 @@ impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
         let mut edge = last;
         let mut rest = Vec::new();
         while &edge.from != self.root {
+            // Even a cycle through the root uses each predecessor at most once.
+            debug_assert!(rest.len() < self.previous.len());
             rest.push(edge);
             edge = self.previous[&edge.from];
         }
