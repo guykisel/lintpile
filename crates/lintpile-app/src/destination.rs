@@ -1,7 +1,7 @@
 //! Compare filesystem objects, not path strings. This is a preflight for
 //! accidental aliases, not protection against concurrent path replacement.
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, BufWriter, ErrorKind, Write};
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
@@ -68,13 +68,47 @@ fn may_alias(a: &str, b: &str) -> bool {
     }
 }
 
-pub(super) fn require_distinct(output: &Utf8Path, baseline: &Utf8Path) -> Result<()> {
-    let context = || format!("cannot compare --output `{output}` with baseline `{baseline}`");
-    let report = Identity::inspect(output).with_context(context)?;
-    let snapshot = Identity::inspect(baseline).with_context(context)?;
-    ensure!(
-        !report.aliases(&snapshot),
-        "--output `{output}` may conflict with baseline `{baseline}`; choose a separate report file"
-    );
-    Ok(())
+/// One invocation's mutually exclusive file roles. A baseline can be an
+/// accepted input or a requested output, never both (enforced by the runner).
+pub(super) struct Artifacts<'a> {
+    pub report: Option<&'a Utf8Path>,
+    pub baseline: Option<&'a Utf8Path>,
+    pub telemetry: Option<&'a Utf8Path>,
+}
+
+impl Artifacts<'_> {
+    pub fn require_distinct(self) -> Result<()> {
+        let roles = [
+            ("--output", self.report),
+            ("baseline", self.baseline),
+            ("telemetry.jsonl_path", self.telemetry),
+        ];
+        for (i, (role, path)) in roles.iter().enumerate() {
+            let Some(path) = path else { continue };
+            for (other, candidate) in &roles[i + 1..] {
+                let Some(candidate) = candidate else { continue };
+                let context =
+                    || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
+                let a = Identity::inspect(path).with_context(context)?;
+                let b = Identity::inspect(candidate).with_context(context)?;
+                ensure!(
+                    !a.aliases(&b),
+                    "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
+    let destination: Box<dyn Write> = if let Some(path) = path {
+        Box::new(
+            fs::File::create(path)
+                .with_context(|| format!("failed to create output file `{path}`"))?,
+        )
+    } else {
+        Box::new(io::stdout().lock())
+    };
+    Ok(BufWriter::new(destination))
 }
