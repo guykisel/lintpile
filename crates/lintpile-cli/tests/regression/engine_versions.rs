@@ -296,13 +296,22 @@ fn target_inputs_follow_the_actual_unreal_search() {
     check(build, 2);
     assert_eq!(fs::read(root.join(build)).unwrap(), version);
 
-    // Detection uses the descriptor even when it cannot resolve a target.
-    for invalid in [b"broken".to_vec(), vec![b' '; 1024 * 1024 + 1]] {
+    // A valid descriptor at the read limit and the same bytes plus one space
+    // have different detection results but both must be protected.
+    let associated = r#"{"EngineAssociation":"5.6"}"#;
+    let mut padded = associated.as_bytes().to_vec();
+    padded.resize(1024 * 1024, b' ');
+    fs::write(&descriptor, &padded).unwrap();
+    assert_eq!(run_json(&root, &["context"], 0)["targets"]["unreal"], "5.6");
+    check("Game.uproject", 2);
+    assert_eq!(fs::read(&descriptor).unwrap(), padded);
+    padded.push(b' ');
+    for invalid in [b"broken".to_vec(), padded] {
         fs::write(&descriptor, &invalid).unwrap();
+        assert!(run_json(&root, &["context"], 0)["targets"]["unreal"].is_null());
         check("Game.uproject", 2);
         assert_eq!(fs::read(&descriptor).unwrap(), invalid);
     }
-    let associated = r#"{"EngineAssociation":"5.6"}"#;
     fs::write(&descriptor, associated).unwrap();
     fs::write(root.join("Other.uproject"), "{}").unwrap();
     check("Game.uproject", 2);
