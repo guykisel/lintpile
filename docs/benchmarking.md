@@ -278,7 +278,7 @@ Report: `pins and scope | eligible / skipped | added / removed / retained | revi
 ## Time a full scan
 
 ```powershell
-$trace = Join-Path ([IO.Path]::GetTempPath()) "lintpile-trace.json"
+$trace = Join-Path ([IO.Path]::GetTempPath()) "lintpile-trace-$([guid]::NewGuid()).json"
 mise exec -- cargo run --release --locked -p lintpile-cli -- --trace-perf $trace check --no-cache --stats
 mise exec -- cargo run --release --locked -p lintpile-cli -- trace-summary $trace --format json
 ```
