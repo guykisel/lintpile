@@ -190,6 +190,18 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Choose before the cases are distinguishable
+
+Three attacks have the same caption. Their safe moves are left/right, left/jump and right/jump. Every pair shares a move, but no move works for all three. Revealing just whether the third attack is coming suffices: left works for both other attacks.
+
+Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) only when the project promises a guaranteed response at one decision point. Skip intentional chance. Supply the exhaustive action set and one row per feasible case, with exact allowed actions, source evidence and the full history available before commitment. Include earlier tells, other channels and permitted waiting. If a release requires a single order across all targets, use one history even if the target is known.
+
+- `Covered` gives every shared option for that history. Require complete case coverage before claiming success.
+- `Missing(NoMove)` identifies a case with no action even with perfect information. For `Missing(Incompatible)`, cite the returned exclusions. Removing any distinct retained row restores at least one choice within that explanation. A smaller explanation might exist elsewhere.
+- Do not equate missing observations with identical histories. Omit uncertain rows and mark the inventory partial. A witnessed conflict survives, but apparent success becomes `Unknown`. An incomplete action universe can invalidate even a conflict: pass `None`. No report is not success.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
