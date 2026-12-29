@@ -4,9 +4,9 @@ use anyhow::{ensure, Result};
 use camino::Utf8Path;
 use lintpile_vcs::{ChangeScope, Snapshot};
 
-/// Borrowed selection before analysis or edits. Hosts need not rediscover files
-/// or infer input paths from diagnostics. Working paths are absolute for an
-/// absolute root and include cache hits, but not later graph expansion.
+/// Borrowed after workspace analysis, before cache publication or edits.
+/// Working paths are absolute for an absolute root. They include cache hits
+/// and graph companions, not just files with diagnostics or eligible fixes.
 pub enum SelectedInputs<'a> {
     Working(&'a mut dyn Iterator<Item = &'a Utf8Path>),
     Staged(&'a Snapshot),

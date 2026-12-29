@@ -187,7 +187,20 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
         Box::new(Catalog(FileInput::Text)),
         Box::new(Catalog(FileInput::Text)),
     ]);
-    let result = engine.run(&root, &cfg, &provider, &options)?;
+    std::fs::write(root.join("unrelated.txt"), "quiet")?;
+    let mut protected = Vec::new();
+    let result = engine.run_with_preflight(&root, &cfg, &provider, &options, |inputs| {
+        let lintpile_engine::SelectedInputs::Working(paths) = inputs else {
+            anyhow::bail!("expected working inputs");
+        };
+        protected.extend(paths.map(Utf8Path::to_owned));
+        Ok(())
+    })?;
+    protected.sort();
+    assert_eq!(
+        protected,
+        ["metadata.json", "selected.xml", "shared.xml"].map(|name| root.join(name))
+    );
     assert_eq!(result.metrics.files_scanned, 1);
     assert_eq!(result.metrics.source_coverage.binary, 1);
     // The selected file is readable, but the graph needs shared.xml too.

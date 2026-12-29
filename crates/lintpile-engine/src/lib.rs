@@ -256,12 +256,6 @@ impl Engine {
         let cache_path =
             cache::DiskCache::cache_file_path(root, config.workspace.cache_dir.as_deref());
         files.retain(|(path, _)| path != &cache_path);
-        if let Some(view) = &snapshot {
-            preflight(SelectedInputs::Staged(view))?;
-        } else {
-            let mut paths = files.iter().map(|(absolute, _)| absolute.as_path());
-            preflight(SelectedInputs::Working(&mut paths))?;
-        }
         debug!(count = files.len(), "discovered files to analyze");
         let scoped = !options.paths.is_empty() || options.change_scope.is_some();
         let cache =
@@ -287,12 +281,8 @@ impl Engine {
             })
             .collect::<Result<_>>()?;
 
-        if let Some(cache) = cache
-            && let Ok(updated_cache) = cache.next.into_inner()
-        {
-            updated_cache.save(&cache_path);
-        }
-
+        // Release the loaded cache before expanding graphs, but defer publication.
+        let pending_cache = cache.and_then(|cache| cache.next.into_inner().ok());
         metrics.source_coverage = self.source_coverage(&file_outputs, config);
         let provenance = provenance::capture(
             self,
@@ -324,6 +314,13 @@ impl Engine {
             &linter_timings,
             &mut all_diagnostics,
         )?;
+
+        // Only workspace analysis knows which companions were actually included.
+        evidence.preflight(&files, snapshot.as_ref(), preflight)?;
+
+        if let Some(updated_cache) = pending_cache {
+            updated_cache.save(&cache_path);
+        }
 
         evidence.record(&mut metrics.source_coverage);
 

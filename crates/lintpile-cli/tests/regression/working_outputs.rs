@@ -172,3 +172,101 @@ fn selected_links_distinguish_live_aliases_missing_targets_and_resolution_errors
     assert_eq!(saved["metrics"]["files_scanned"], 1);
     assert!(!root.join("missing").exists());
 }
+
+#[cfg(feature = "arch")]
+#[test]
+fn scoped_checks_and_fixes_protect_unchanged_graph_inputs() {
+    let a = br#"{"name":"A","references":["B"]}"#;
+    let b = b"{\"name\":\"B\",\"references\":[\"A\"]}\n";
+    let repo = TestRepo::new(&[("A.asmdef", b"{}\n".as_slice()), ("B.asmdef", b)]);
+    let root = repo.root();
+    repo.git(&["add", "A.asmdef", "B.asmdef"]);
+    repo.commit_fixture("base");
+    repo.write_files(&[("A.asmdef", a)]);
+    let index = root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let companion = root.join("B.asmdef");
+    fs::hard_link(&companion, root.join("alias.log")).unwrap();
+    let report = root.join("prior.log");
+    fs::write(&report, b"previous").unwrap();
+    let configure = |sink| {
+        let policy = format!("[workspace]\nvcs='git'\ncache_dir='.cache'\ninclude=['*.asmdef']\n[telemetry]\nenabled=true\njsonl_path='{sink}'\n");
+        fs::write(root.join("lintpile.toml"), &policy).unwrap();
+        policy
+    };
+    for (sink, args) in [
+        (
+            "events.log",
+            vec![
+                "check",
+                "A.asmdef",
+                "--output",
+                "B.asmdef",
+                "--write-baseline",
+                "new.log",
+            ],
+        ),
+        (
+            "events.log",
+            vec![
+                "check",
+                "--changed",
+                "--output",
+                "prior.log",
+                "--write-baseline",
+                "alias.log",
+            ],
+        ),
+        (
+            "alias.log",
+            vec!["check", "A.asmdef", "--output", "prior.log"],
+        ),
+        ("alias.log", vec!["fix", "A.asmdef", "--unsafe-fixes"]),
+    ] {
+        let policy = configure(sink);
+        let output = command(root).args(args).output().unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{error}");
+        assert!(error.contains("B.asmdef"), "{error}");
+        assert_eq!(fs::read(&companion).unwrap(), b);
+        assert_eq!(fs::read(root.join("A.asmdef")).unwrap(), a);
+        assert_eq!(fs::read(&report).unwrap(), b"previous");
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(
+            fs::read_to_string(root.join("lintpile.toml")).unwrap(),
+            policy
+        );
+        assert!(!root.join("events.log").exists());
+        assert!(!root.join("new.log").exists());
+        assert!(!root.join(".cache").exists());
+    }
+    configure("events.log");
+    let result = run_json(
+        root,
+        &["check", "A.asmdef", "--shadow", "--format", "json"],
+        0,
+    );
+    assert_eq!(result["metrics"]["files_scanned"], 1);
+    assert!(result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["rule_id"] == "arch/no-circular-dependencies"));
+    run(root, &["fix", "A.asmdef", "--unsafe-fixes"], 0);
+    assert_eq!(
+        fs::read(root.join("A.asmdef")).unwrap(),
+        [a.as_slice(), b"\n"].concat()
+    );
+    assert_eq!(fs::read(&companion).unwrap(), b);
+
+    // No cycle and no selected-file edits left. A silent graph still used B.
+    let quiet = b"{\"name\":\"B\"}\n";
+    fs::write(&companion, quiet).unwrap();
+    let args = ["check", "A.asmdef", "--format", "json"];
+    for _ in 0..2 {
+        let clean = run_json(root, &args, 0);
+        assert_eq!(clean["diagnostics"], serde_json::json!([]));
+    }
+    run(root, &["check", "A.asmdef", "--output", "alias.log"], 2);
+    assert_eq!(fs::read(companion).unwrap(), quiet);
+}
