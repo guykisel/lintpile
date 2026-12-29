@@ -124,6 +124,24 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
 
+### Compare C# operands
+
+Use [`MethodReads::collect`](../crates/lintpile-syntax/src/csharp_reads.rs) once on a C# method in an existing ast-grep tree. Use `argument` on a call or indexer list for a plain written argument. Pass two expression nodes in source order to `compare`. A foreign tree or reversed pair is not a candidate. `Unresolved` means the spellings match but binding evidence is insufficient. Inspect each operand for direct or nested `Pop()` or `Dequeue()` syntax, not proof that it executes.
+
+The supported parameter case gives the written type, declaration and first intervening direct assignment site, not a value or proof of purity. The analysis abstains on locals, getters, ref parameters, captures and unsupported uses. It neither resolves implicit conversions nor proves execution order. Compare receivers independently of keys. A one-lookup rewrite also changes evaluation count.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example repeated_reads` for [three probes](../crates/lintpile-syntax/examples/repeated_reads.rs) over [one recording fixture](../crates/lintpile-syntax/examples/reads.cs.inc). `Reads.Run()` evaluates an assertion stand-in, an ordinary string comparison and a guarded indexer. The last column below counts getter calls across all three. Each row makes the same six operand reads.
+
+| Case | Both comparisons | Index result | Getter calls |
+| --- | --- | --- | --- |
+| Parameter, shadowing local, literal | true | 11 | 0 |
+| Getter or parameter with implicit conversion | false | 22 | 6 |
+| Reassigned key | true | 22 | 0 |
+| Reassigned receiver | true | 33 | 0 |
+| Direct or wrapped dequeue | false | 22 | 0 |
+
+Both existing YAML guards select the same seven of nine cases, excluding the two dequeues. Requiring literal or parameter evidence without a recorded assignment would drop the useful local case from both, filter the getter from both and the two writes from the lookup, yet still admit the conversion. These probes do not change either shipped policy.
+
 ### Guarded C++ calls
 
 Run `mise exec -- cargo run --locked -p lintpile-syntax --example guarded_calls`. The [two example checks](../crates/lintpile-syntax/examples/guarded_calls.rs) ask which context rejected a dependency and which writer got the bytes. Both consume the same [source analysis](../crates/lintpile-syntax/src/cpp_receivers.rs). It needs no rule pack, engine or build.
