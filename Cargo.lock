@@ -708,6 +708,7 @@ dependencies = [
  "globset",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-resolution",
  "lintpile-test-support",
  "petgraph",
  "serde",
@@ -794,6 +795,17 @@ dependencies = [
  "serde-sarif",
  "serde_json",
  "unicode-width",
+]
+
+[[package]]
+name = "lintpile-resolution"
+version = "0.1.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "lintpile-test-support",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
