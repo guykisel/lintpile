@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lintpile_arch::references::{unity_script, xml_task, ScriptGuid};
-use lintpile_arch::resolution::{Candidate, ProviderIndex, Resolution};
 use lintpile_core::{Location, Span};
+use lintpile_resolution::references::{unity_script, xml_task, ScriptGuid};
+use lintpile_resolution::resolution::{Candidate, ProviderIndex, Resolution};
 
 const GUID: &str = "abababababababababababababababab";
 

@@ -1,0 +1,17 @@
+[package]
+name = "lintpile-resolution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+camino.workspace = true
+lintpile-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+lintpile-test-support.workspace = true

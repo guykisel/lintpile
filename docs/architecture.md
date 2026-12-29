@@ -27,6 +27,8 @@ flowchart TD
     Packs["files · smells · arch · unreal"] -->|implement Linter| Contract
     Packs -->|optional syntax evidence| Syntax[lintpile-syntax]
     Syntax --> Contract
+    Packs -->|provider lookup| Resolution[lintpile-resolution]
+    Resolution --> Contract
     CLI -->|umbrella| Stock["lintpile"]
     Stock --> Runner
     Stock -->|register packs| Packs
@@ -106,7 +108,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Git text conversion | [`Submission::prepare_graphs`](../crates/lintpile-vcs/src/submission.rs) and [`PreparedSnapshot::git_text_files`](../crates/lintpile-vcs/src/submission/attributes.rs) | Within one submission, selected raw files can supply the first 16 bytes for another path with the same blob ID. Query Git for unmatched IDs. Keep conversion policy and diagnostics per path, not per blob. |
 | Cross-file lookup | `Linter::check_workspace`, `WorkspaceContext.files`, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
 | Which declaration does an imported name denote? | [Scoped symbols](rule-authoring.md#follow-imports-to-a-declaration) | Resolve the nearest visible introduction, then follow exact export names through re-exports. Supply module identities and visibility layers, not a global collection of matching spellings. |
-| Resolve a reference | [Architecture pack provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
+| Resolve a reference | [Shared provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
 | Can all integer bounds hold together? | [Difference constraints](rule-authoring.md#check-integer-bounds-together) | Supply one resolved set of required inequalities. Get a feasible assignment or the declarations on a contradictory cycle. |
 | Which writes through helpers survive in caller storage? | [Ordered helper effects](rule-authoring.md#ordered-helper-effects) | Apply resolved summaries on one path. Keep copies private, preserve repeated actuals and distinguish a cached use from the physical read. |
 | What state and handles survive cleanup? | [Correlated paths to effective exits](rule-authoring.md#correlated-paths-to-effective-exits) | Supply immutable choices and cleanup edges. Separate a pending return from delivered ownership and compare surviving values with entry. |
@@ -130,10 +132,24 @@ If the needed fact is absent, demonstrate it with a small pack-local experiment.
 A task named `Cook` has no visible registration. Was its provider removed from the target, or did the reader skip it? An index built from visible files alone can't tell.
 
 1. For one snapshot, target and namespace, get the active provider IDs independently of the records you could read. If membership is unknown, don't assume an empty target. Choose IDs at the unit that must be unique, such as a script sidecar or a task registration, not a whole assembly containing several registrations.
-2. Build [`ProviderIndex::for_target`](../crates/lintpile-arch/src/resolution.rs) once. Supply declarations with original locations. An inspected provider with no definitions returns `Some(vec![])`; unavailable evidence returns `None`. Rebuild when membership, records or coverage change.
-3. Keep the use location. The [script and task adapters](../crates/lintpile-arch/src/references.rs) reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
+2. Build [`ProviderIndex::for_target`](../crates/lintpile-resolution/src/resolution.rs) once. Supply declarations with original locations. An inspected provider with no definitions returns `Some(vec![])`; unavailable evidence returns `None`. Rebuild when membership, records or coverage change.
+3. Keep the use location. The [script and task adapters](../crates/lintpile-resolution/src/references.rs) reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
 
-The [paired examples](../crates/lintpile-arch/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
+The [paired examples](../crates/lintpile-resolution/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
+
+For new rules depend on `lintpile-resolution` directly. The architecture pack re-exports the existing `references` and `resolution` modules for compatibility. No pack is required for either adapter.
+
+#### Unity player scripts
+
+After successful compilation, export the active build target and flatten every assembly's `sourceFiles` from [CompilationPipeline.GetAssemblies](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Compilation.CompilationPipeline.GetAssemblies.html) with `AssembliesType.PlayerWithoutTestAssemblies`. Use canonical project-relative paths with forward slashes. Don't filter packages, switch targets or reuse an export from another revision. Only the producer can attest that the list is complete.
+
+```json
+{"target":"StandaloneWindows64","selection":"PlayerWithoutTestAssemblies","complete":true,"sourceFiles":["Assets/Player.cs"]}
+```
+
+Pass that JSON to [`PlayerScripts::from_export`](../crates/lintpile-resolution/src/unity_scripts.rs). A partial export, unsupported target, package or malformed path prevents lookup for the entire target. On success, call `scripts.index(workspace, config)` once and pass the index and each prefab's extracted `fileID`, GUID and type to `references::unity_script`. Keep the prefab's use location separately. A scoped query needs the same provider coverage as a full query.
+
+A move with the sidecar preserves the GUID. A new GUID can leave the old one missing. An omitted active sidecar instead leaves inspection incomplete. The [snapshot tests](../crates/lintpile-resolution/tests/unity_scripts.rs) exercise these distinctions. Only the script summary and bounded version-2 metadata header are needed, not C# contents or a full importer parse. This is evidence of a declaration in one compilation, not a verdict on asset validity, runtime loadability or all Unity dependencies.
 
 ### Compose and test a local fact
 

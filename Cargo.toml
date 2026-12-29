@@ -10,6 +10,7 @@ members = [
     "crates/lintpile-output",
     "crates/lintpile-files",
     "crates/lintpile-smells",
+    "crates/lintpile-resolution",
     "crates/lintpile-arch",
     "crates/lintpile-unreal",
     "crates/unreal-ini",
@@ -107,6 +108,7 @@ lintpile-telemetry = { version = "0.1.0", path = "crates/lintpile-telemetry" }
 lintpile-output = { version = "0.1.0", path = "crates/lintpile-output" }
 lintpile-files = { version = "0.1.0", path = "crates/lintpile-files" }
 lintpile-smells = { version = "0.1.0", path = "crates/lintpile-smells" }
+lintpile-resolution = { version = "0.1.0", path = "crates/lintpile-resolution" }
 lintpile-arch = { version = "0.1.0", path = "crates/lintpile-arch" }
 lintpile-unreal-patterns = { version = "0.1.0", path = "crates/lintpile-unreal/src/cpp/patterns" }
 unreal-ini = { version = "0.1.0", path = "crates/unreal-ini" }
