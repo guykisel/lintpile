@@ -1,15 +1,13 @@
 //! Two project rules over a deliberately closed Python input: one plain
 //! forwarding function, simple module assignments, then one positional call.
 //! Assume the two external APIs are supplied by the host. Never run the code.
-use ast_grep_core::{tree_sitter::StrDoc, Node};
 use ast_grep_language::{LanguageExt, SupportLang};
 use lintpile_core::{
     values::{Forwarding, Values},
     FileContext, LintpileConfig, Rule, RuleContext, RuleMetadata, Severity, Span,
     WorkspaceAnalysis,
 };
-
-type Py<'a> = Node<'a, StrDoc<SupportLang>>;
+use lintpile_syntax::{node_has_error, script::ScriptCall, SyntaxNode as Py};
 
 #[derive(PartialEq, Eq)]
 enum Api {
@@ -78,11 +76,8 @@ fn summarize(def: &Py<'_>) -> Option<Helper> {
     if ret.kind() != "return_statement" || ret.children().any(|n| n.kind() == ",") {
         return None;
     }
-    let call = single(&ret)?;
-    if call.kind() != "call" {
-        return None;
-    }
-    let target = name(&call.field("function")?)?;
+    let call = ScriptCall::from_node(single(&ret)?)?;
+    let target = name(&call.callee())?;
     if helper == target || frame.get(&target).is_some() {
         return None;
     }
@@ -91,7 +86,7 @@ fn summarize(def: &Py<'_>) -> Option<Helper> {
         "has_flag" => Api::Flag,
         _ => return None,
     };
-    let forwarded = single(&call.field("arguments")?)?;
+    let forwarded = single(&call.node().field("arguments")?)?;
     let projection = frame.forwarding(&name(&forwarded)?, span(&forwarded))?;
 
     Some(Helper {
@@ -105,7 +100,7 @@ fn summarize(def: &Py<'_>) -> Option<Helper> {
 fn trace(ctx: &FileContext) -> Option<Evidence> {
     let tree = SupportLang::Python.ast_grep(ctx.text()?);
     let root = tree.root();
-    if root.dfs().any(|n| n.is_error() || n.is_missing()) {
+    if node_has_error(&root) {
         return None;
     }
     let statements: Vec<_> = root.named_children().filter(|n| !n.is_extra()).collect();
@@ -142,11 +137,11 @@ fn trace(ctx: &FileContext) -> Option<Evidence> {
     if invocation.kind() != "expression_statement" {
         return None;
     }
-    let invoke = single(invocation)?;
-    if invoke.kind() != "call" || name(&invoke.field("function")?)? != helper {
+    let invoke = ScriptCall::from_node(single(invocation)?)?;
+    if name(&invoke.callee())? != helper {
         return None;
     }
-    let args = invoke.field("arguments")?;
+    let args = invoke.node().field("arguments")?;
     if args.kind() != "argument_list" {
         return None;
     }
