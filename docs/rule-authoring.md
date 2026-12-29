@@ -93,6 +93,14 @@ The walk visits each point at most once per fact state, including loops back to 
 
 Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
 
+### Inspect one Rust child command
+
+Pass the `status()`, `output()` or `spawn()` call to [`CommandSite::from_node`](../crates/lintpile-syntax/src/rust_command.rs). Establish the standard builder binding and active code separately. Use `program`, zero-based `arguments` and the last `directory` expression with their original byte ranges. The helper combines `arg` and explicit `args([...])` arrays. A computed argument still occupies a slot; `plain` returns no literal for it. A delegated builder, computed environment key or unknown argument count makes the site unavailable.
+
+Query `environment` with the target's key comparison. The last applicable set, removal or clear wins. Inheritance says nothing about whether the parent actually supplied the variable. An override does not prove the destination is isolated.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example commands`. The [two fixture policies](../crates/lintpile-syntax/examples/commands.rs) share one traversal: the init check needs a known temporary directory, but changing directory cannot scope a global configuration write. Neither executes the command. Keep the [project matcher](../crates/lintpile-cli/rules/project/git-fixture-env.yaml) for temporary-root binding, local runners and relaunch controls. The native example assumes a known fixture rather than inferring those facts.
+
 ### Inspect an asset prefix
 
 Call [`lintpile_formats::probe`](../crates/lintpile-formats/src/lib.rs) on
@@ -214,6 +222,18 @@ Run `mise exec -- cargo run --locked -p lintpile-syntax --example guarded_calls`
 3. For `static auto quality = cfg.Read(); out.Write(quality);`, join the initializer to the argument by **declaration**, not spelling. The [credit example](../crates/lintpile-syntax/tests/receivers.rs) uses the local's storage duration to distinguish an automatic read, one shared slot and one slot per thread. Supply the output effect, actual sharing domain, initialization behavior and legal schedules before using [first-use attribution](#coverage-across-legal-cases).
 
 The supported slice is direct statement calls and `auto` initializers in file-scope function definitions, on named parameters or simple `auto` aliases, with zero or one identifier argument. Blocks and simple `if` predicates are bounded to 32 scopes and 32 simultaneous guards. Unsupported constructs such as assignments, loops, lambdas and compound conditions discard that function and mark the inventory partial. Parse recovery withholds the whole file. Even complete syntax evidence cannot establish overload resolution, macro expansion, execution or a missing dependency by itself.
+
+### C++ scope exits
+
+`Save outer{s}; Reset reset{s}; paint(s); return s.tint;` can return red while leaving the caller's tint blue. `Reset` writes white on destruction, then `Save` restores the caller's blue. Swap the declarations and the same red result leaves the caller white.
+
+Use [`cpp_flow::lower`](../crates/lintpile-syntax/src/cpp_flow.rs) for paths through a resolved, nonthrowing C++ function. Prefer [guarded calls](#guarded-c-calls) if you need only receiver and guard evidence.
+
+1. Pass one parsed top-level definition and `Contracts`. Give repeated immutable choices the same ID and supply their polarity. Distinct choices must vary independently. For each statement supply the whole effect, including [helper writes](#ordered-helper-effects), and for each declaration the ordered actions on destruction. Empty means proven harmless; unknown calls or lifetimes need `None`.
+2. Pass `flow.nodes` and `flow.entry` to [exit analysis](#correlated-paths-to-effective-exits). A return captures its scalar before destroying only the objects constructed so far, in reverse order. `flow.decisions(exit)` gives the executed expression spans and truth values, even when two arms have the same successor. A cleanup points back to its declaration with `Site::cleanup` set.
+3. Run `mise exec -- cargo run --locked -p lintpile-syntax --example scoped_cleanup`. The [example](../crates/lintpile-syntax/examples/scoped_cleanup.rs) checks caller tint and outstanding targets separately. The [tests](../crates/lintpile-syntax/tests/cpp_flow.rs) cover nested scopes, shadowed saves and release through a copied handle.
+
+This adapter handles ordinary blocks, if/else, declarations, expressions and returns. Supply resolved bindings and side-effect-free conditions and return operands. No implicit exceptions, jump targets, loops, macro expansion or inferred API contracts. Parse recovery, preprocessing directives and exceeded construction bounds (32 scopes, 4096 syntax or output nodes) can reject a function. An opaque operation blocks its path. Keep witnesses on other paths without certifying safety.
 
 ## Version requirements
 
