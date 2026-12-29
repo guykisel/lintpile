@@ -99,6 +99,18 @@ Use [`lintpile_core::values::Values<K, V>`](../crates/lintpile-core/src/values.r
 
 Run `mise exec -- cargo run -p lintpile-smells --example forwarded_values`. The [example](../crates/lintpile-smells/examples/forwarded_values.rs) parses one closed Python module for two `Rule` consumers. Only the second argument reaches `press`, so it reports `studio/action` on the saved typo, not the new value. The flag rule highlights just the content rather than the quoted token. The [controls](../crates/lintpile-smells/tests/forwarded_values.rs) reverse the forwarded position and reject unsupported bindings, argument forms and recovered syntax. The example assumes host-provided target APIs and is not an expansion of stock script checks.
 
+### Ordered helper effects
+
+A helper may update a writer successfully without changing the caller's writer. That same invocation can still warm a shared read. Run `mise exec -- cargo run --locked -p lintpile-syntax --example helper_effects`. In the [C++ example](../crates/lintpile-syntax/examples/helper_effects.rs), `prime` takes the writer by value and `publish` by reference. Both pass it by reference to `encode`. Only `publish` updates the caller's output.
+
+Use [`lintpile_core::effects`](../crates/lintpile-core/src/effects.rs) when a single forwarded argument isn't enough:
+
+1. Supply one `Summary` per resolved function on one supported path. Use stable binding IDs and ordered operations. `Shared` selects the actual storage. `Snapshot` starts an independent value at entry. Choose by the contract of the modeled object, not just the language's parameter syntax.
+2. Record a `Read` into a new local, `Save` a snapshot, `Assign` a whole value into existing storage or `Write` an independent replacement. `Call` supplies positional arguments and can capture a by-value return. Preserve repeated actuals: [saving tint into the tint itself](../crates/lintpile-core/tests/effects.rs) cannot protect the old value from a later overwrite.
+3. Call `apply` with the entry point, caller storage IDs and a work budget. Inspect `events()` for all explicit effects and call sites. Use `output` or `returned` for the value that survives. `Origin::Event(i)` points into that trace, through copies and writebacks. It identifies the read or replacement, not the last transfer. A cached read identifies a slot use, not a fresh observation. Feed even private uses to [first-use attribution](#coverage-across-legal-cases) in the supplied schedule, as in the [two-job test](../crates/lintpile-syntax/tests/helper_effects.rs).
+
+The [C++ definition view](../crates/lintpile-syntax/src/cpp_receivers.rs) recognizes member sites or one bare call forwarding named parameters. The example supplies a closed API and rejects branches. Rebuild summaries after input, path or target changes. Mark unresolved effects partial. Missing targets, incomplete paths, bad bindings or arity, recursion and budget exhaustion return uncertainty, never a clean prefix. This is not a solver for arbitrary control flow, escaping references or merges. Prefer [a positional projection](#follow-a-value-through-assignments-and-helpers) for just one forwarded value.
+
 ### Ordered events per identity
 
 Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
@@ -296,6 +308,27 @@ matched spelling and `hit.span()` for its file location.
 Use a parser for syntax. For example, the [placeholder rule](../crates/lintpile-smells/src/placeholder.rs)
 selects a whole comment by its parser range before matching inside it. Start
 from the original source, not decoded strings or normalized copies.
+
+### Project derived text
+
+Use [`Projection`](../crates/lintpile-core/src/projection.rs) when a reader
+builds a second UTF-8 text. Supply nonempty `CopySegment`s in derived order.
+Record the original file byte range and the destination byte offset **while
+copying**. Matching bytes validate a copy but cannot identify which of two
+identical snippets the reader selected. Omit transformed bytes.
+
+Analyze `map.text()` and pass its half-open `DerivedRange::Utf8Bytes` to
+`map.project(file, range)` with the same `FileContext`. Rebuild on a new
+snapshot. Only use `file.location(span)` on success. Two adjacent runs
+separated in the source cannot give one exact span, even for an insertion at
+their join. Decide separately whether to show a containing location or abstain.
+An exact location does not make an edit safe.
+
+The [runnable readers](../crates/lintpile-core/examples/projected.rs) use
+selected Markdown lines and one XML attribute. A fixed base misses indentation
+on later lines. `roxmltree` gives the raw attribute range, but applying a
+decoded offset after `&quot;` to that range selects `quot;` instead of `false`.
+Neither reader treats a logical record number as a byte offset.
 
 ### Register a pack
 
