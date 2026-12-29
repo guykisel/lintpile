@@ -170,6 +170,9 @@ pub(super) fn check_outputs(
     for source in &project.cfg.config_files {
         counterpart("config", project.vcs.root(), source.as_std_path())?;
     }
+    for source in &project.target_files {
+        counterpart("target evidence", &project.root, source.as_std_path())?;
+    }
     for linter in project.engine.linters() {
         for source in linter.policy_files() {
             counterpart("rule policy", &project.root, source)?;

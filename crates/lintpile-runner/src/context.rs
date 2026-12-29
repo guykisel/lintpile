@@ -10,6 +10,8 @@ use serde_json::Value;
 
 #[derive(Default, Serialize)]
 pub struct Project {
+    #[serde(skip)]
+    pub(super) inputs: Vec<Utf8PathBuf>,
     detected_targets: BTreeMap<String, String>,
     unreal_descriptors: Vec<String>,
     engine_association: Option<String>,
@@ -17,10 +19,15 @@ pub struct Project {
     warnings: Vec<String>,
 }
 
-fn read_small(path: &Utf8Path) -> Option<String> {
+fn read_small(path: &Utf8Path, inputs: &mut Vec<Utf8PathBuf>) -> Option<String> {
     const LIMIT: u64 = 1024 * 1024;
     let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > LIMIT {
+    if !meta.is_file() {
+        return None;
+    }
+    // Invalid or oversized evidence still belongs to the project.
+    inputs.push(path.to_owned());
+    if meta.len() > LIMIT {
         return None;
     }
     let mut text = String::new();
@@ -95,11 +102,11 @@ fn godot_version(text: &str) -> Option<String> {
     numeric_version(items.trim_start().strip_prefix('"')?.split_once('"')?.0)
 }
 
-fn source_build(root: &Utf8Path) -> Option<String> {
+fn source_build(root: &Utf8Path, inputs: &mut Vec<Utf8PathBuf>) -> Option<String> {
     for parent in root.ancestors() {
         let version_file = parent.join("Engine/Build/Build.version");
         if version_file.is_file() {
-            let build: Value = serde_json::from_str(&read_small(&version_file)?).ok()?;
+            let build: Value = serde_json::from_str(&read_small(&version_file, inputs)?).ok()?;
             let major = build["MajorVersion"].as_u64()?;
             let minor = build["MinorVersion"].as_u64()?;
             let patch = build["PatchVersion"].as_u64().unwrap_or_default();
@@ -146,12 +153,15 @@ impl Project {
             .collect();
         let [path] = paths.as_slice() else {
             if paths.len() > 1 {
+                // The set of descriptors itself establishes ambiguity.
+                self.inputs
+                    .extend(paths.into_iter().filter(|path| path.is_file()));
                 self.warnings
                     .push("Multiple .uproject files. Set targets.unreal explicitly.".into());
             }
             return;
         };
-        let Some(doc) = read_small(path)
+        let Some(doc) = read_small(path, &mut self.inputs)
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .filter(Value::is_object)
         else {
@@ -173,7 +183,7 @@ impl Project {
             .unwrap_or_default()
             .trim();
         let version = if association.is_empty() {
-            source_build(root)
+            source_build(root, &mut self.inputs)
         } else {
             numeric_version(association)
         };
@@ -194,17 +204,19 @@ pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
         return project;
     }
     project.unreal(root);
-    if let Some(text) = read_small(&root.join("ProjectSettings/ProjectVersion.txt"))
-        && let Some(version) = text
-            .lines()
-            .find_map(|line| line.strip_prefix("m_EditorVersion:"))
-            .and_then(lintpile_core::version::unity_release)
+    if let Some(text) = read_small(
+        &root.join("ProjectSettings/ProjectVersion.txt"),
+        &mut project.inputs,
+    ) && let Some(version) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("m_EditorVersion:"))
+        .and_then(lintpile_core::version::unity_release)
     {
         project
             .detected_targets
             .insert("unity".into(), version.to_owned());
     }
-    if let Some(text) = read_small(&root.join("project.godot"))
+    if let Some(text) = read_small(&root.join("project.godot"), &mut project.inputs)
         && let Some(version) = godot_version(&text)
     {
         project.detected_targets.insert("godot".into(), version);
