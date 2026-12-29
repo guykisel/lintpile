@@ -143,7 +143,7 @@ pub(super) fn check_outputs(
     if outputs.is_empty() {
         return Ok(());
     }
-    let protect = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
+    let check_input = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
         let working = root.join(path);
         // None of these writers creates directories. A staged parent may
         // be absent on disk, with no existing or creatable file inside.
@@ -162,11 +162,11 @@ pub(super) fn check_outputs(
     // Staged config identities are repository-relative, even for nested
     // projects. Disk config identities are already absolute.
     for source in &project.cfg.config_files {
-        protect("config", project.vcs.root(), source)?;
+        check_input("config", project.vcs.root(), source)?;
     }
     if let Some(snapshot) = snapshot {
         for relative in snapshot.staged_paths() {
-            protect("staged input", &project.root, relative)?;
+            check_input("staged input", &project.root, relative)?;
         }
     }
     Ok(())
