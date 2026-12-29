@@ -87,6 +87,27 @@ The walk visits each point at most once per fact state, including loops back to 
 
 Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
 
+### Inspect an asset prefix
+
+Call [`lintpile_formats::probe`](../crates/lintpile-formats/src/lib.rs) on
+bytes already supplied by the snapshot. Pass `None` for unavailable bytes,
+`Some(&[])` for a zero-byte sample and `Some(0)` as the total only for a known
+empty file. A sample can be shorter than the object. Never infer the total
+from the read budget or substitute checkout metadata for a staged blob.
+
+Reuse one observation. `signature()` and `range()` identify the evidence;
+`extent()` can disprove a minimum length, not confirm integrity. For instance,
+a damaged WAV tail can meet its declared size. A Git LFS version line does
+not validate the pointer or tell you what the hydrated bytes contain.
+
+- The [staged Git rule](../crates/lintpile-files/src/git_text.rs) still needs
+  the PNG signature **and** the first chunk marker, or their LF-normalized form.
+  It does not request more than the existing 16 bytes.
+- The [loose asset example](../crates/lintpile-formats/examples/loose_assets.rs)
+  separates a suffix-selected image loader from an extent check. Skip both for
+  raw buffers and processed outputs. A matching prefix inside a glTF buffer
+  neither establishes an image role nor authorizes a rename.
+
 ### Check integer bounds together
 
 Use [`constraints::solve`](../crates/lintpile-core/src/constraints.rs) when the values are not known yet. For example, can a clip start at or after frame 4, hit by frame 15 and leave at least 12 frames between those events? Any two requirements fit. Together they do not.
