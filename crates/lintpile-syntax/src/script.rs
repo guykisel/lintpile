@@ -3,7 +3,7 @@
 //!
 //! ```
 //! use ast_grep_language::{LanguageExt, SupportLang};
-//! use lintpile_smells::script::{top_level_calls, StringArgument};
+//! use lintpile_syntax::script::{top_level_calls, StringArgument};
 //! let source = "audio.play(bus, ('splash'))";
 //! let tree = SupportLang::Python.ast_grep(source);
 //! let root = tree.root();
@@ -11,18 +11,16 @@
 //! let StringArgument::Plain { content, .. } = call.string_argument(1) else { panic!() };
 //! assert_eq!(&source[content.start..content.end], "splash");
 //! ```
-use ast_grep_core::{tree_sitter::StrDoc, Node};
+use crate::SyntaxNode;
 use ast_grep_language::SupportLang;
 use lintpile_core::Span;
 use unicode_normalization::UnicodeNormalization;
-
-pub type ScriptNode<'tree> = Node<'tree, StrDoc<SupportLang>>;
 
 /// Direct expression statements only. Reject unsupported roots and recovered
 /// syntax instead of returning an apparently complete empty inventory.
 /// For nested calls, walk the tree with [`ScriptCall::from_node`] instead.
 pub fn top_level_calls<'tree>(
-    root: &ScriptNode<'tree>,
+    root: &SyntaxNode<'tree>,
 ) -> Option<impl Iterator<Item = ScriptCall<'tree>>> {
     if !matches!(
         (root.kind().as_ref(), root.lang()),
@@ -49,17 +47,17 @@ pub enum StringArgument {
 /// Borrow one Python or JavaScript call and its own callee. The caller
 /// chooses the traversal and handles syntax errors in the surrounding file.
 pub struct ScriptCall<'tree> {
-    call: ScriptNode<'tree>,
-    function: ScriptNode<'tree>,
+    call: SyntaxNode<'tree>,
+    function: SyntaxNode<'tree>,
 }
 
 // Both comments and Python line continuations are named grammar extras.
 // Skip trivia, never a real operand (even when it isn't a literal).
-fn is_operand(node: &ScriptNode<'_>) -> bool {
+fn is_operand(node: &SyntaxNode<'_>) -> bool {
     node.is_named() && !node.is_extra()
 }
 
-fn ungroup(mut node: ScriptNode<'_>) -> ScriptNode<'_> {
+fn ungroup(mut node: SyntaxNode<'_>) -> SyntaxNode<'_> {
     while node.kind() == "parenthesized_expression" {
         let Some(inner) = node.children().find(is_operand) else {
             break;
@@ -72,7 +70,7 @@ fn ungroup(mut node: ScriptNode<'_>) -> ScriptNode<'_> {
 impl<'tree> ScriptCall<'tree> {
     /// Select a call during a walk of an existing tree. Does not validate the surrounding file.
     #[inline]
-    pub fn from_node(call: ScriptNode<'tree>) -> Option<Self> {
+    pub fn from_node(call: SyntaxNode<'tree>) -> Option<Self> {
         if !matches!(
             (call.kind().as_ref(), call.lang()),
             ("call", SupportLang::Python) | ("call_expression", SupportLang::JavaScript)
@@ -85,7 +83,7 @@ impl<'tree> ScriptCall<'tree> {
 
     // Only statement-level callers should unwrap the whole expression. A tree
     // walk already visits the inner call and must not count it again.
-    fn from_statement(statement: &ScriptNode<'tree>) -> Option<Self> {
+    fn from_statement(statement: &SyntaxNode<'tree>) -> Option<Self> {
         // Python can put a bare tuple's commas directly under the statement.
         if statement.children().any(|child| child.kind() == ",") {
             return None;
@@ -95,7 +93,7 @@ impl<'tree> ScriptCall<'tree> {
 
     /// The callee expression without grouping parentheses. Inspect fields on this
     /// node rather than searching the call for an arbitrary nested identifier.
-    pub fn callee(&self) -> ScriptNode<'tree> {
+    pub fn callee(&self) -> SyntaxNode<'tree> {
         ungroup(self.function.clone())
     }
 
@@ -126,14 +124,14 @@ impl<'tree> ScriptCall<'tree> {
     }
 
     /// The complete call expression, including any grouping on its callee.
-    pub fn node(&self) -> &ScriptNode<'tree> {
+    pub fn node(&self) -> &SyntaxNode<'tree> {
         &self.call
     }
 
     /// Select a zero-based **written** argument, stripping grouping parentheses.
     /// A spread, keyword or generator is one expression, not its runtime expansion.
     /// A JS tagged template supplies the template itself, never an interpolation.
-    pub fn argument(&self, index: usize) -> Option<ScriptNode<'tree>> {
+    pub fn argument(&self, index: usize) -> Option<SyntaxNode<'tree>> {
         let args = self.call.field("arguments")?;
         match args.kind().as_ref() {
             "arguments" | "argument_list" => {
@@ -185,7 +183,7 @@ fn javascript_name(mut raw: &str, expected: &str) -> bool {
     raw.is_empty()
 }
 
-fn matches_segment(node: &ScriptNode<'_>, expected: &str) -> bool {
+fn matches_segment(node: &SyntaxNode<'_>, expected: &str) -> bool {
     let raw = node.text();
     if raw == expected {
         return true;

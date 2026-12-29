@@ -3,12 +3,8 @@ use ast_grep_language::{LanguageExt, SupportLang};
 use camino::Utf8Path;
 use lintpile_core::{config::IdentifierField, Span};
 
-use crate::{
-    literal_ids::script_language,
-    node_has_error,
-    schema_paths::object,
-    script::{top_level_calls, StringArgument},
-};
+use crate::{literal_ids::script_language, node_has_error, schema_paths::object};
+use lintpile_syntax::script::{top_level_calls, StringArgument};
 
 pub(super) type Values = Vec<(String, Span)>;
 

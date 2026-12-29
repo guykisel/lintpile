@@ -2,7 +2,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::literal_ids::{candidates, script_language, valid_name};
-use crate::script::{ScriptCall, StringArgument};
 use anyhow::{ensure, Result};
 use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -10,6 +9,7 @@ use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
     LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, WorkspaceContext,
 };
+use lintpile_syntax::script::{ScriptCall, StringArgument};
 
 const NAME: &str = "state-keys";
 const ID: &str = "state-keys/possible-typo";

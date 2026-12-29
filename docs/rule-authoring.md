@@ -199,13 +199,13 @@ rule:
 
 `audio.Play(clip)` reports the whole invocation with `audio` captured.
 Passing `audio.Play` as a method group doesn't match. Neither does a JavaScript
-or TypeScript tagged template. The [matcher](../crates/lintpile-smells/src/utilities/script-call.yaml.inc)
+or TypeScript tagged template. The [matcher](../crates/lintpile-syntax/src/utilities/script-call.yaml.inc)
 checks syntax, not receiver type or binding. Keep project-specific exclusions
 on the caller, like the [JavaScript logger rule](../crates/lintpile-smells/src/patterns/js-smells.yaml).
 The name is reserved in those four grammars even with `use_builtins = false`.
 
-For native Python and JavaScript checks, borrow the existing ast-grep tree
-with [`lintpile_smells::script`](../crates/lintpile-smells/src/script.rs).
+For native Python and JavaScript checks, depend on `lintpile-syntax`, not a rule pack. Borrow the existing ast-grep tree
+with [`lintpile_syntax::script`](../crates/lintpile-syntax/src/script.rs).
 Use `top_level_calls(&root)` for direct expression statements only. `None`
 means unsupported or recovered syntax, not a clean file. To inspect nested
 calls, use `ScriptCall::from_node` during your existing walk and handle syntax
@@ -214,6 +214,10 @@ errors there. `call.argument(1)` selects the second written expression;
 nonliteral argument. In `play(*args, 'jump')` the second written argument is
 `'jump'`, but its runtime position is unknown. Never infer parameter binding
 from this index.
+
+A separate YAML host can enable the `yaml` feature of `lintpile-syntax` and use
+[`Utilities::embedded` and `compile`](../crates/lintpile-syntax/src/utilities.rs).
+The registry supplies matchers, not a catalog. Register only the rules you want.
 
 ## Native packs
 
