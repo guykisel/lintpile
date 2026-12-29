@@ -14,6 +14,7 @@ pub mod rule;
 pub mod rule_sources;
 mod source;
 pub mod suppression;
+pub mod symbols;
 pub mod values;
 pub mod version;
 
