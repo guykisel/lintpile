@@ -195,7 +195,9 @@ spaces or wildcards. The mode only applies to `.rs` files under the configured
 `files` and `exclude` globs. It matches written prefixes of imports, types and
 qualified references, not `std::fsExtra` or `other::std::fs`. In
 `use std::{fs, io}` the span is `fs`; `use std::fs::{read, write}` has one
-shared forbidden prefix. Independent references on a line report separately.
+shared forbidden prefix. Extra braces keep the outer prefix: `std::{{fs}}`
+counts, `other::{{std::fs}}` does not. A leading `::` adds no component,
+including in `use ::{std::fs};`. Independent references on a line report separately.
 
 Unlike compiler-based Clippy disallowed method/type checks, this policy runs
 before compilation and can flag the import itself. It does not resolve renamed

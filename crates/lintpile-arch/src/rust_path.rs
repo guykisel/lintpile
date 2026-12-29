@@ -35,15 +35,16 @@ fn matches(mut node: Node<'_>, text: &str, pattern: &str) -> bool {
         }) {
             parent = wrapper.parent();
         }
-        let Some(group) = parent
-            .filter(|p| p.kind() == "use_list")
-            .and_then(|list| list.parent())
+        // Bare braces carry no components. Only the enclosing scoped
+        // group can supply a prefix, and `::{...}` has none.
+        while let Some(list) = parent.filter(|p| p.kind() == "use_list") {
+            parent = list.parent();
+        }
+        let Some(prefix) = parent
             .filter(|p| p.kind() == "scoped_use_list")
+            .and_then(|group| group.child_by_field_name("path"))
         else {
             break;
-        };
-        let Some(prefix) = group.child_by_field_name("path") else {
-            return false;
         };
         node = prefix;
     }
@@ -137,8 +138,7 @@ mod tests {
     use crate::ArchLinter;
     use lintpile_core::{ImportMode, Linter, LintpileConfig};
 
-    #[test]
-    fn paths_respect_components_groups_and_scope() {
+    fn policy(pattern: &str) -> LintpileConfig {
         let mut cfg = LintpileConfig::default();
         cfg.linters
             .arch
@@ -148,10 +148,42 @@ mod tests {
                 name: None,
                 files: vec!["**".into()],
                 exclude: vec!["skip.rs".into()],
-                patterns: vec!["std::fs".into()],
+                patterns: vec![pattern.into()],
                 message: "boundary".into(),
                 hint: None,
             });
+        cfg
+    }
+
+    #[test]
+    fn use_groups_preserve_written_prefixes() {
+        for (pattern, clause, expected) in [
+            ("std::fs", "std::{{fs as disk}}", Some("fs")),
+            ("std::fs", "std::{{{r#fs}}}", Some("r#fs")),
+            ("std::fs", "other::{{std::fs}}", None),
+            ("std::fs", "std::{{io as fs}}", None),
+            ("std::env::var", "std::{{env::{{var}}}}", Some("var")),
+            ("std::env::var", "other::{{std::{{env::var}}}}", None),
+            ("std::fs", "::{std::fs}", Some("std::fs")),
+            ("std::fs", "{::std::fs}", Some("::std::fs")),
+            ("std::fs", "::{{std::fs::{read, write}}}", Some("std::fs")),
+            ("std::fs", "::{std::io as fs}", None),
+        ] {
+            let source = format!("/* α */ use {clause};");
+            let ctx =
+                FileContext::from_bytes("lib.rs".into(), "lib.rs".into(), source.into_bytes());
+            let hits = ArchLinter.check_file(&ctx, &policy(pattern));
+            let spans: Vec<_> = hits
+                .iter()
+                .map(|d| ctx.snippet(d.location.span.unwrap()).unwrap())
+                .collect();
+            assert_eq!(spans, expected.as_slice(), "{clause}");
+        }
+    }
+
+    #[test]
+    fn paths_respect_components_groups_and_scope() {
+        let cfg = policy("std::fs");
         let source = r#"use std /*gap*/ :: fs; use std::{fs as disk, io, fs::read};
 use std::fs::{read, write}; use other::{std::fs}; use std::{io as fs};
 use std::r#fs; use std::r#fsExtra;
