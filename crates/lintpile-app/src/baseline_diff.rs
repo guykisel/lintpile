@@ -22,7 +22,7 @@ pub(super) struct DiffArgs {
     complete: bool,
     /// Create a new snapshot retaining only previously approved occurrences still observed.
     #[arg(long, requires = "complete")]
-    write_ratchet: Option<Utf8PathBuf>,
+    pub(super) write_ratchet: Option<Utf8PathBuf>,
     #[arg(long, default_value = "human")]
     format: SimpleFormat,
 }

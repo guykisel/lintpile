@@ -356,9 +356,9 @@ fn only_cache_eligible_checks_prefetch_the_executable() {
     let git = super::init_git(root);
     fs::write(root.join("main.py"), "pass\n").unwrap();
     git(&["add", "main.py", "lintpile.toml"]);
-    let outside = tempdir().unwrap();
-    let trace = outside.path().join("trace.json");
     let check = |args: &[&str], expected| {
+        let trace_dir = tempdir().unwrap();
+        let trace = trace_dir.path().join("trace.json");
         let output = command(root)
             .env("LINTPILE_LOG", "info")
             .env("RAYON_NUM_THREADS", "1")

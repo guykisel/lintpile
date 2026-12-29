@@ -141,19 +141,27 @@ fn localization_needs_bytes_not_utf8_even_to_decide_the_default_exemption() {
 }
 
 #[test]
-fn module_coverage_does_not_depend_on_a_neighboring_pack() {
+fn module_and_shader_coverage_does_not_depend_on_a_neighboring_pack() {
     let conflict = b"<<<<<<< HEAD\nconst hp = 1;\n=======\nconst hp = 2;\n>>>>>>> incoming\n";
     let mut binary = *conflict;
     binary[0] = 0;
     let mut invalid = *conflict;
     invalid[0] = 0xff;
-    for yaml in [false, true] {
+    let limit = conflict.len();
+    for (path, yaml) in [
+        ("cook.mjs", false),
+        ("cook.mjs", true),
+        ("cook.hLsL", true),
+        ("cook.usf", true),
+        ("cook.USH", true),
+        ("cook.shader", true),
+    ] {
         let dir = project();
         let root = dir.path();
-        fs::write(root.join("lintpile.toml"), format!("[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['cook.*']\nmax_text_read_bytes=66\n[linters.yaml]\nenabled={yaml}\n")).unwrap();
+        fs::write(root.join("lintpile.toml"), format!("[workspace]\nvcs='none'\ncache_dir='.cache'\ninclude=['cook.*']\nmax_text_read_bytes={limit}\n[linters.yaml]\nenabled={yaml}\n")).unwrap();
         verify_recovery(
             root,
-            "cook.mjs",
+            path,
             conflict,
             &[
                 Gap {
