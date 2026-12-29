@@ -832,23 +832,18 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
+    let dry_run = args.dry_run || args.diff;
+    if !dry_run {
+        destination::check_outputs(None, None, trace, &project, None)?;
+    }
     let options = RunOptions {
         apply_fixes: true,
         unsafe_fixes: args.unsafe_fixes,
-        dry_run: args.dry_run || args.diff,
+        dry_run,
         preview_diff: args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent)),
         ..project.options
     };
 
-    if !options.dry_run {
-        destination::Artifacts {
-            report: None,
-            baseline: project.baseline_path.as_deref(),
-            telemetry: cfg.telemetry.enabled_sink(),
-            trace,
-        }
-        .require_distinct()?;
-    }
     let result =
         project
             .engine

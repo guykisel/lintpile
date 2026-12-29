@@ -82,7 +82,7 @@ fn may_alias(a: &str, b: &str) -> bool {
 
 /// One invocation's mutually exclusive file roles. A baseline can be an
 /// accepted input or a requested output, never both (enforced by the runner).
-pub(super) struct Artifacts<'a> {
+struct Artifacts<'a> {
     pub report: Option<&'a Utf8Path>,
     pub baseline: Option<&'a Utf8Path>,
     pub trace: Option<&'a Utf8Path>,
@@ -123,9 +123,9 @@ pub(super) fn check_outputs(
         trace,
     }
     .require_distinct()?;
-    let Some(snapshot) = snapshot else {
+    if snapshot.is_none() && project.cfg.config_files.is_empty() {
         return Ok(());
-    };
+    }
     // Resolve output handles once, then inspect one working counterpart at a time.
     // Only writers belong here: an active baseline is read-only.
     let mut outputs = Vec::new();
@@ -136,26 +136,37 @@ pub(super) fn check_outputs(
     ] {
         let Some(path) = path else { continue };
         require_regular_name(role, path)?;
-        let identity = Identity::inspect(path)
-            .with_context(|| format!("cannot inspect staged check {role} `{path}`"))?;
+        let identity =
+            Identity::inspect(path).with_context(|| format!("cannot inspect {role} `{path}`"))?;
         outputs.push((role, path, identity));
     }
     if outputs.is_empty() {
         return Ok(());
     }
-    for relative in snapshot.staged_paths() {
-        let working = project.root.join(relative);
-        // None of these writers creates directories. A missing parent cannot
-        // contain an existing alias or a creatable output.
+    let check_input = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
+        let working = root.join(path);
+        // None of these writers creates directories. A staged parent may
+        // be absent on disk, with no existing or creatable file inside.
         if let Some(parent) = working.parent()
             && !parent.try_exists()?
         {
-            continue;
+            return Ok(());
         }
         let input = Identity::inspect(&working)
-            .with_context(|| format!("cannot inspect working path of staged input `{relative}`"))?;
+            .with_context(|| format!("cannot inspect working path of {kind} `{path}`"))?;
         for (role, path, output) in &outputs {
-            ensure!(!output.aliases(&input), "{role} `{path}` may overwrite the working copy of staged input `{relative}`; choose a separate file");
+            ensure!(!output.aliases(&input), "{role} `{path}` may overwrite the working copy of {kind} `{working}`; choose a separate file");
+        }
+        Ok(())
+    };
+    // Staged config identities are repository-relative, even for nested
+    // projects. Disk config identities are already absolute.
+    for source in &project.cfg.config_files {
+        check_input("config", project.vcs.root(), source)?;
+    }
+    if let Some(snapshot) = snapshot {
+        for relative in snapshot.staged_paths() {
+            check_input("staged input", &project.root, relative)?;
         }
     }
     Ok(())

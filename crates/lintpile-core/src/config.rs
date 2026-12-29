@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 
 use anyhow::{bail, Context, Result};
@@ -28,6 +28,10 @@ pub struct LintpileConfig {
     /// Winning file per override. Diagnostic context only, not policy or cache input.
     #[serde(skip)]
     pub rule_sources: BTreeMap<String, Utf8PathBuf>,
+    /// All loaded TOML identities, including parents with no winning overrides.
+    /// Canonical disk paths or normalized submission-relative paths, not policy.
+    #[serde(skip)]
+    pub config_files: BTreeSet<Utf8PathBuf>,
     pub linters: LintersConfig,
     pub output: OutputConfig,
     pub telemetry: TelemetryConfig,
@@ -553,11 +557,12 @@ impl LintpileConfig {
         path: &Utf8Path,
         read: impl Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
     ) -> Result<Self> {
-        let mut sources = BTreeMap::new();
+        let mut sources = ConfigSources::default();
         let mut config: Self = load_merged_toml(path, &mut HashSet::new(), &read, &mut sources)?
             .try_into()
             .with_context(|| format!("failed to deserialize merged config from `{path}`"))?;
-        config.rule_sources = sources;
+        config.rule_sources = sources.rules;
+        config.config_files = sources.files;
         Ok(config)
     }
 
@@ -582,11 +587,17 @@ impl LintpileConfig {
     }
 }
 
+#[derive(Default)]
+struct ConfigSources {
+    rules: BTreeMap<String, Utf8PathBuf>,
+    files: BTreeSet<Utf8PathBuf>,
+}
+
 fn load_merged_toml(
     path: &Utf8Path,
     visited: &mut HashSet<Utf8PathBuf>,
     read: &dyn Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
-    sources: &mut BTreeMap<String, Utf8PathBuf>,
+    sources: &mut ConfigSources,
 ) -> Result<toml::Value> {
     let (canonical, raw) = read(path)?;
     if !visited.insert(canonical.clone()) {
@@ -613,11 +624,12 @@ fn load_merged_toml(
     // Record in merge order, using the same reader for disk and staged policy.
     if let Some(rules) = child.get("rules").and_then(toml::Value::as_table) {
         for id in rules.keys() {
-            sources.insert(id.clone(), path.to_owned());
+            sources.rules.insert(id.clone(), path.to_owned());
         }
     }
     merge_config(&mut base, child, path)?;
     visited.remove(&canonical);
+    sources.files.insert(canonical);
     Ok(base)
 }
 

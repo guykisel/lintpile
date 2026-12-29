@@ -612,3 +612,119 @@ fn fix_checks_telemetry_against_the_active_baseline_only_when_writing() {
     assert_eq!(fs::read(&baseline).unwrap(), approved);
     assert_eq!(fs::read(&source).unwrap(), b"hero");
 }
+
+#[test]
+fn check_writers_preserve_loaded_policy_even_outside_the_selection() {
+    let dir = project();
+    let root = dir.path();
+    let child = root.join("lintpile.toml");
+    let parent = root.join("base.toml");
+    let config = "extends=['middle.toml']\n[workspace]\ninclude=['*.txt']\n[telemetry]\nenabled=true\njsonl_path='events.jsonl'\n";
+    fs::write(&child, config).unwrap();
+    fs::write(root.join("middle.toml"), "extends=['./base.toml']\n").unwrap();
+    let original = b"# private sentinel\n";
+    fs::write(&parent, original).unwrap();
+    fs::hard_link(&parent, root.join("alias.json")).unwrap();
+    fs::write(root.join("hero.txt"), "hero\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(".", root.join("linked")).unwrap();
+    for (report, baseline, role) in [
+        #[cfg(unix)]
+        ("linked/base.toml", "new.json", "--output"),
+        #[cfg(windows)]
+        ("BASE.TOML", "new.json", "--output"),
+        ("./lintpile.toml", "new.json", "--output"),
+        ("alias.json", "new.json", "--output"),
+        ("report.json", "alias.json", "--write-baseline"),
+    ] {
+        let result = command(root)
+            .args([
+                "check",
+                "--output",
+                report,
+                "--write-baseline",
+                baseline,
+                "hero.txt",
+            ])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(error.contains(role) && error.contains("config"), "{error}");
+        assert!(!error.contains("private sentinel"));
+        assert_eq!(fs::read(&child).unwrap(), config.as_bytes());
+        assert_eq!(fs::read(&parent).unwrap(), original);
+        for absent in ["new.json", "report.json", "events.jsonl"] {
+            assert!(!root.join(absent).exists());
+        }
+    }
+    for _ in 0..2 {
+        run(
+            root,
+            &[
+                "check",
+                "--format",
+                "json",
+                "--output",
+                "report.json",
+                "--write-baseline",
+                "new.json",
+                "hero.txt",
+            ],
+            0,
+        );
+    }
+    let read =
+        |name: &str| serde_json::from_slice::<Value>(&fs::read(root.join(name)).unwrap()).unwrap();
+    assert_eq!(read("report.json")["metrics"]["files_scanned"], 1);
+    assert_eq!(read("new.json")["fingerprints"], serde_json::json!({}));
+    assert_eq!(
+        fs::read_to_string(root.join("events.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn telemetry_protects_staged_parent_policy_and_refuses_before_edits() {
+    let dir = project();
+    let git = init_git(dir.path());
+    let game = dir.path().join("Game");
+    fs::create_dir(&game).unwrap();
+    let root = game.as_path();
+    let config = root.join("lintpile.toml");
+    let parent = dir.path().join("policy.toml");
+    let source = root.join("hero.txt");
+    let policy = "extends=['../policy.toml']\n[workspace]\ninclude=['*.txt']\n";
+    let active = format!("{policy}[telemetry]\nenabled=true\njsonl_path='metrics.log'\n");
+    fs::write(&config, &active).unwrap();
+    fs::write(&parent, "# staged\n").unwrap();
+    fs::write(&source, "hero").unwrap();
+    git(&["add", "Game/lintpile.toml", "policy.toml", "Game/hero.txt"]);
+    let index = dir.path().join(".git/index");
+    let before = fs::read(&index).unwrap();
+    fs::write(&parent, "# working\n").unwrap();
+    fs::hard_link(&parent, root.join("metrics.log")).unwrap();
+    fs::write(&config, policy).unwrap();
+    for args in [
+        ["check", "--staged", "--no-cache"],
+        ["fix", "--unsafe-fixes", "hero.txt"],
+    ] {
+        if args[0] == "fix" {
+            fs::write(&config, &active).unwrap();
+            run(root, &["fix", "--dry-run", "hero.txt"], 0);
+        }
+        let result = command(root).args(args).output().unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("telemetry") && error.contains("config"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&parent).unwrap(), b"# working\n");
+        assert_eq!(fs::read(&source).unwrap(), b"hero");
+        assert_eq!(fs::read(&index).unwrap(), before);
+    }
+}
