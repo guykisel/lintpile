@@ -358,8 +358,13 @@ impl Submission {
             );
         }
         let mut view = self
-            .extract(project, copy)
+            .extract(project, copy.iter().copied())
             .context("materialize staged files")?;
+        // Keep graph-only inputs separate: they must not expand file checks.
+        for path in &paths {
+            copy.remove(path.as_path());
+        }
+        view.companions = copy.into_iter().map(Utf8Path::to_owned).collect();
         view.paths = paths;
         view.deleted = deleted;
         view.replaced_symlinks = replaced_symlinks;
@@ -401,6 +406,7 @@ impl Submission {
             root,
             paths: Vec::new(),
             deleted: Vec::new(),
+            companions: Vec::new(),
             replaced_symlinks: Vec::new(),
         })
     }
@@ -411,10 +417,23 @@ impl Submission {
 pub struct Snapshot {
     _dir: Arc<tempfile::TempDir>,
     pub root: Utf8PathBuf,
+    companions: Vec<Utf8PathBuf>,
     pub paths: Vec<Utf8PathBuf>,
     pub deleted: Vec<Utf8PathBuf>,
     /// Selected regular files whose blobs were symlinks at the same path in HEAD.
     pub replaced_symlinks: Vec<Utf8PathBuf>,
+}
+
+impl Snapshot {
+    /// Project-relative names affected by staged analysis, including unchanged
+    /// graph inputs and selected deletions. Not a file-check selection.
+    pub fn staged_paths(&self) -> impl Iterator<Item = &Utf8Path> {
+        self.paths
+            .iter()
+            .chain(&self.companions)
+            .chain(&self.deleted)
+            .map(Utf8PathBuf::as_path)
+    }
 }
 
 /// The extracted paths and root stay private until staged checks finish.

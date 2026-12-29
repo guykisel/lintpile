@@ -378,6 +378,8 @@ fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
 
 #[path = "regression/staged.rs"]
 mod staged;
+#[path = "regression/staged_outputs.rs"]
+mod staged_outputs;
 
 #[test]
 fn filtered_checks_cannot_replace_or_create_baselines() {
