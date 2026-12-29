@@ -7,6 +7,18 @@ use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
 use same_file::Handle;
 
+pub(super) fn require_regular_name(role: &str, path: &Utf8Path) -> Result<()> {
+    // A new stream is not a new file. Leave drive prefixes alone.
+    ensure!(
+        !cfg!(windows)
+            || !path.components().any(
+                |part| matches!(part, camino::Utf8Component::Normal(name) if name.contains(':'))
+            ),
+        "{role} cannot use an alternate data stream as a new file: `{path}`"
+    );
+    Ok(())
+}
+
 enum Identity<'a> {
     Existing(Handle),
     Fresh { parent: Handle, name: &'a str },
@@ -99,6 +111,57 @@ impl Artifacts<'_> {
         }
         Ok(())
     }
+}
+
+pub(super) fn check_outputs(
+    report: Option<&Utf8Path>,
+    baseline: Option<&Utf8Path>,
+    project: &lintpile_runner::Prepared,
+    snapshot: Option<&lintpile_vcs::Snapshot>,
+) -> Result<()> {
+    let telemetry = project.cfg.telemetry.enabled_sink();
+    Artifacts {
+        report,
+        baseline: baseline.or(project.baseline_path.as_deref()),
+        telemetry,
+    }
+    .require_distinct()?;
+    let Some(snapshot) = snapshot else {
+        return Ok(());
+    };
+    // Resolve output handles once, then inspect one working counterpart at a time.
+    // Only writers belong here: an active baseline is read-only.
+    let mut outputs = Vec::new();
+    for (role, path) in [
+        ("--output", report),
+        ("--write-baseline", baseline),
+        ("telemetry.jsonl_path", telemetry),
+    ] {
+        let Some(path) = path else { continue };
+        require_regular_name(role, path)?;
+        let identity = Identity::inspect(path)
+            .with_context(|| format!("cannot inspect staged check {role} `{path}`"))?;
+        outputs.push((role, path, identity));
+    }
+    if outputs.is_empty() {
+        return Ok(());
+    }
+    for relative in snapshot.staged_paths() {
+        let working = project.root.join(relative);
+        // None of these writers creates directories. A missing parent cannot
+        // contain an existing alias or a creatable output.
+        if let Some(parent) = working.parent()
+            && !parent.try_exists()?
+        {
+            continue;
+        }
+        let input = Identity::inspect(&working)
+            .with_context(|| format!("cannot inspect working path of staged input `{relative}`"))?;
+        for (role, path, output) in &outputs {
+            ensure!(!output.aliases(&input), "{role} `{path}` may overwrite the working copy of staged input `{relative}`; choose a separate file");
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {

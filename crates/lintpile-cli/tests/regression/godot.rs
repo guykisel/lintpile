@@ -348,3 +348,47 @@ fn target_layers_agree_for_native_and_yaml_gates_on_disk_and_in_the_index() {
     check(&files, 0);
     check(&["--staged"], 1);
 }
+
+#[test]
+fn staged_output_guard_includes_unchanged_scene_even_without_a_finding() {
+    let dir = godot_project();
+    let root = dir.path();
+    let git = init_git(root);
+    git(&[
+        "add",
+        "lintpile.toml",
+        "project.godot",
+        "menu.tscn",
+        "receiver.gd",
+    ]);
+    commit_fixture(&git, "base");
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    git(&["add", "receiver.gd"]);
+    let scene = root.join("menu.tscn");
+    fs::write(&scene, b"unsaved scene\n").unwrap();
+    fs::hard_link(&scene, root.join("alias.json")).unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    assert_eq!(findings(root, &["--staged"]).len(), 0);
+    for (report, baseline) in [("alias.json", "other.json"), ("other.json", "menu.tscn")] {
+        let result = super::command(root)
+            .args([
+                "check",
+                "--staged",
+                "--output",
+                report,
+                "--write-baseline",
+                baseline,
+            ])
+            .output()
+            .unwrap();
+        let err = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{err}");
+        assert!(
+            err.contains("menu.tscn") && !err.contains("Wrote baseline"),
+            "{err}"
+        );
+        assert!(!root.join("other.json").exists());
+        assert_eq!(fs::read(&scene).unwrap(), b"unsaved scene\n");
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    }
+}

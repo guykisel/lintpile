@@ -765,15 +765,12 @@ where
         build_linters,
     )?;
     let cfg = &project.cfg;
-    destination::Artifacts {
-        report: args.output.as_deref(),
-        baseline: args
-            .write_baseline
-            .as_deref()
-            .or(project.baseline_path.as_deref()),
-        telemetry: cfg.telemetry.enabled_sink(),
-    }
-    .require_distinct()?;
+    destination::check_outputs(
+        args.output.as_deref(),
+        args.write_baseline.as_deref(),
+        &project,
+        result.snapshot.as_ref(),
+    )?;
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {

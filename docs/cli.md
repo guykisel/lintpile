@@ -74,6 +74,8 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 
 Keep `--output`, the active or new baseline (`--baseline`, `workspace.baseline` or `--write-baseline`) and enabled `telemetry.jsonl_path` separate. `check` refuses detected collisions before writing any of the three. A non-preview `fix` also checks telemetry against the active baseline before applying edits. `fix --dry-run` and `fix --diff` do not append telemetry.
 
+For Git `check --staged`, keep those writers separate from working copies of staged inputs, too. This includes selected deletions and unchanged graph inputs, such as a scene read because you staged its script. Lintpile checks file identity (including hard links) before writing a report, a new baseline or enabled telemetry. Use a separate output directory or stdout. Windows alternate streams are refused for these destinations.
+
 Baseline inputs resolve from the project root; report, telemetry and new baseline paths resolve from the invocation directory. Staged checks protect the working path of the proposed baseline. Use ordinary filenames: when both names are new in one Windows directory, stream syntax and possible DOS aliases (a tilde followed by a digit) are refused conservatively. This preflight does not guard against concurrent path changes or protect arbitrary project files.
 
 See the [workspace configuration](../lintpile.toml) and [generated schema](../schemas/lintpile.config.schema.json). Unknown configuration fields fail loading. Version 3 baselines track duplicate occurrences and scan provenance. Versions 1 and 2 still work for enforcement and read-only comparisons. [Reducing allowances](ratcheting.md) requires comparable full scans.
