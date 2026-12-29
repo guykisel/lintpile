@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::io::Write;
 
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -254,17 +255,38 @@ pub fn run_corpus(
     }
 
     if let Some(out) = snapshot_out {
-        if let Some(parent) = out.parent()
-            && !parent.as_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
         let snap = CorpusSnapshot { targets: results };
-        fs::write(out, format!("{}\n", serde_json::to_string_pretty(&snap)?))?;
+        let mut bytes = serde_json::to_vec_pretty(&snap)?;
+        bytes.push(b'\n');
+        save_snapshot(out, &bytes)?;
         println!("Saved corpus snapshot to `{out}`");
     }
 
     Ok(())
+}
+
+// Even unselected targets may have hard links outside their trees. Require
+// a fresh destination at open time rather than walking every target or
+// assuming that replacing a directory entry protects the comparison input.
+fn save_snapshot(out: &Utf8Path, bytes: &[u8]) -> Result<()> {
+    // A new alternate stream is not a new file. Leave drive prefixes alone.
+    #[cfg(windows)]
+    if out
+        .components()
+        .any(|part| matches!(part, camino::Utf8Component::Normal(name) if name.contains(':')))
+    {
+        bail!("--snapshot requires a new file, not an alternate data stream: `{out}`");
+    }
+    if let Some(parent) = out.parent()
+        && !parent.as_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create --snapshot directory `{parent}`"))?;
+    }
+    fs::File::create_new(out)
+        .with_context(|| format!("cannot create --snapshot `{out}`; choose a new file separate from --compare, the manifest and source files"))?
+        .write_all(bytes)
+        .with_context(|| format!("cannot write --snapshot `{out}`"))
 }
 
 fn resolve_target_root(
