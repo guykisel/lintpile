@@ -2,6 +2,7 @@
 //! accidental aliases, not protection against concurrent path replacement.
 use std::fs;
 use std::io::{self, BufWriter, ErrorKind, Write};
+use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
@@ -26,7 +27,7 @@ enum Identity<'a> {
 }
 
 impl<'a> Identity<'a> {
-    fn inspect(path: &'a Utf8Path) -> Result<Self> {
+    fn inspect(path: &'a Path) -> Result<Self> {
         match fs::symlink_metadata(path) {
             Ok(_) => {
                 // Follow live links, but never infer a fresh name from a dangling
@@ -37,9 +38,12 @@ impl<'a> Identity<'a> {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 let parent = path
                     .parent()
-                    .filter(|p| !p.as_str().is_empty())
-                    .unwrap_or(Utf8Path::new("."));
-                let name = path.file_name().context("expected a file name")?;
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                let name = path
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .context("expected a UTF-8 file name")?;
                 Ok(Self::Fresh {
                     parent: Handle::from_path(parent)?,
                     name,
@@ -134,21 +138,21 @@ pub(super) fn check_outputs(
     ] {
         let Some(path) = path else { continue };
         require_regular_name(role, path)?;
-        let identity =
-            Identity::inspect(path).with_context(|| format!("cannot inspect {role} `{path}`"))?;
+        let identity = Identity::inspect(path.as_std_path())
+            .with_context(|| format!("cannot inspect {role} `{path}`"))?;
         outputs.push((role, path, identity));
     }
     if outputs.is_empty() {
         return Ok(());
     }
-    let compare = |kind: &str, working: &Utf8Path, input: &Identity<'_>| -> Result<()> {
+    let compare = |kind: &str, working: &Path, input: &Identity<'_>| -> Result<()> {
         for (role, path, output) in &outputs {
-            ensure!(!output.aliases(input), "{role} `{path}` may overwrite the working copy of {kind} `{working}`; choose a separate file");
+            ensure!(!output.aliases(input), "{role} `{path}` may overwrite the working copy of {kind} `{}`; choose a separate file", working.display());
         }
         Ok(())
     };
-    let counterpart = |kind: &str, root: &Utf8Path, path: &Utf8Path| -> Result<()> {
-        let working = root.join(path);
+    let counterpart = |kind: &str, root: &Utf8Path, path: &Path| -> Result<()> {
+        let working = root.as_std_path().join(path);
         // None of these writers creates directories. A staged parent may
         // be absent on disk, with no existing or creatable file inside.
         if let Some(parent) = working.parent()
@@ -156,19 +160,25 @@ pub(super) fn check_outputs(
         {
             return Ok(());
         }
-        let input = Identity::inspect(&working)
-            .with_context(|| format!("cannot inspect working path of {kind} `{path}`"))?;
+        let input = Identity::inspect(&working).with_context(|| {
+            format!("cannot inspect working path of {kind} `{}`", path.display())
+        })?;
         compare(kind, &working, &input)
     };
     // Staged config identities are repository-relative, even for nested
     // projects. Disk config identities are already absolute.
     for source in &project.cfg.config_files {
-        counterpart("config", project.vcs.root(), source)?;
+        counterpart("config", project.vcs.root(), source.as_std_path())?;
+    }
+    for linter in project.engine.linters() {
+        for source in linter.policy_files() {
+            counterpart("rule policy", &project.root, source)?;
+        }
     }
     match inputs {
         SelectedInputs::Staged(snapshot) => {
             for relative in snapshot.staged_paths() {
-                counterpart("staged input", &project.root, relative)?;
+                counterpart("staged input", &project.root, relative.as_std_path())?;
             }
         }
         SelectedInputs::Working(paths) => {
@@ -181,7 +191,11 @@ pub(super) fn check_outputs(
                     if let Some(input) = selected_file(path)
                         .with_context(|| format!("cannot inspect selected input `{path}`"))?
                     {
-                        compare("selected input", path, &Identity::Existing(input))?;
+                        compare(
+                            "selected input",
+                            path.as_std_path(),
+                            &Identity::Existing(input),
+                        )?;
                     }
                 }
             }
@@ -215,8 +229,8 @@ pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn W
 
 fn distinct(role: &str, path: &Utf8Path, other: &str, candidate: &Utf8Path) -> Result<()> {
     let context = || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
-    let a = Identity::inspect(path).with_context(context)?;
-    let b = Identity::inspect(candidate).with_context(context)?;
+    let a = Identity::inspect(path.as_std_path()).with_context(context)?;
+    let b = Identity::inspect(candidate.as_std_path()).with_context(context)?;
     ensure!(
         !a.aliases(&b),
         "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files"
