@@ -281,6 +281,19 @@ mod tests {
     use crate::submission::{Manifest, SubmissionPath};
 
     #[test]
+    fn direct_and_prepared_queries_reject_an_unrelated_project() -> Result<()> {
+        let input =
+            Submission::from_manifests(Utf8Path::new("repo"), Manifest::new(), Manifest::new())?;
+        let other = Utf8Path::new("other");
+        let filter = PathFilter::compile(&[], &[])?;
+        assert!(input.git_text_files(other, &filter, &["png"]).is_err());
+        assert!(input
+            .prepare_graphs(other, &filter, [|_: &Utf8Path| false])
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
     fn only_selected_blobs_supply_prefixes_without_git() -> Result<()> {
         // An offline extraction provides the files, not a fallback Git repository.
         let root = Utf8Path::new("repo");
