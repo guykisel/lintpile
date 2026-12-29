@@ -106,12 +106,32 @@ pub fn check(
     configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
     build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 ) -> Result<Checked> {
+    check_with_preflight(
+        invocation,
+        options,
+        gate,
+        configure,
+        build_linters,
+        |_, _| Ok(()),
+    )
+}
+
+/// Check with host validation of the resolved policy and exact input selection.
+pub fn check_with_preflight(
+    invocation: Invocation<'_>,
+    options: Options,
+    gate: Gate,
+    configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
+    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    preflight: impl FnOnce(&Prepared, lintpile_engine::SelectedInputs<'_>) -> Result<()>,
+) -> Result<Checked> {
     let project = prepare(invocation, options, configure, build_linters)?;
-    let mut result = project.engine.run(
+    let mut result = project.engine.run_with_preflight(
         &project.root,
         &project.cfg,
         project.vcs.as_ref(),
         &project.options,
+        |inputs| preflight(&project, inputs),
     )?;
     let (enforcement, advisories) = gate.evaluate(
         &project.cfg.policy,

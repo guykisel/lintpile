@@ -1,7 +1,16 @@
-//! Validate scope restrictions before inspecting the workspace.
+//! Validate scope and expose the actual selection to host preflight.
 use super::RunOptions;
 use anyhow::{ensure, Result};
-use lintpile_vcs::ChangeScope;
+use camino::Utf8Path;
+use lintpile_vcs::{ChangeScope, Snapshot};
+
+/// Borrowed selection before analysis or edits. Hosts need not rediscover files
+/// or infer input paths from diagnostics. Working paths are absolute for an
+/// absolute root and include cache hits, but not later graph expansion.
+pub enum SelectedInputs<'a> {
+    Working(&'a mut dyn Iterator<Item = &'a Utf8Path>),
+    Staged(&'a Snapshot),
+}
 
 impl RunOptions {
     pub(super) fn validate_scope(&self) -> Result<()> {
