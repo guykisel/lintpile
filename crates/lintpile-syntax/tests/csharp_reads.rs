@@ -171,7 +171,7 @@ fn unsupported_bindings_and_effects_are_not_stability_evidence() {
         ("ref string k", ""),
         ("string k", "Change(ref k);"),
         ("string k", "@k = Next();"),
-        ("string k", "Action f = () => k = Next(); f();"),
+        ("string k", "Action f = () => { k = Next(); }; f();"),
         ("string k", "while (Ready()) { k = Next(); }"),
     ] {
         let source = format!("class C {{ void M({param}) {{ {prior} Assert.Equal(k,k); }} }}");
