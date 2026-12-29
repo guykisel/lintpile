@@ -5,6 +5,7 @@ pub mod constraints;
 pub mod coverage;
 pub mod diagnostic;
 pub mod effects;
+pub mod exits;
 pub mod first_use;
 pub mod fs;
 pub mod graph;
@@ -14,6 +15,7 @@ pub mod rule;
 pub mod rule_sources;
 mod source;
 pub mod suppression;
+pub mod symbols;
 pub mod values;
 pub mod version;
 
