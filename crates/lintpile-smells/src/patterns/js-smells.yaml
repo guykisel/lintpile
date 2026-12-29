@@ -36,7 +36,8 @@ message: Review a possible debugging call to console.log
 rule:
   matches:
     lintpile-script-call:
-      CALLEE: {pattern: console.log}
+      CALLEE:
+        pattern: console.log
   not:
     inside:
       stopBy: end

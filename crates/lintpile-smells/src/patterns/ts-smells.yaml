@@ -26,7 +26,8 @@ message: Leftover `console.log(...)` call
 rule:
   matches:
     lintpile-script-call:
-      CALLEE: {pattern: console.log}
+      CALLEE:
+        pattern: console.log
   not:
     inside:
       stopBy: end
