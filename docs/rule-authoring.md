@@ -93,6 +93,14 @@ The walk visits each point at most once per fact state, including loops back to 
 
 Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
 
+### Trace a Rust call chain
+
+Call [`WrittenCalls::collect`](../crates/lintpile-syntax/src/rust_calls.rs) once on the Rust file root. Use `paths_from("Pack::check_file")` once per entry point, then query `witness` for each destination of interest. A missing or ambiguous root returns `None`. A covered path retains the original callee byte range at every step, including calls through `self` and `Self`. A game rule can use the same operation to trace a frame callback to a renderer flush.
+
+The [repository check](../crates/lintpile-cli/examples/callback_inputs.rs) in `mise run vet` starts at the four entry modules' written `Linter` methods. Setup can call `SmellsLinter::load_from_dirs` → `load_with_builtins` → `load_configured` → `lintpile_core::rule_sources::layers`. A callback reaching that same loader needs review. Keep the separate forbidden-import check: it can catch direct references outside this graph.
+
+These are possible **written** chains, not ordered execution or Rust name resolution. Check shadowing, imports and active configuration separately. Closure bodies count even if deferred. Only top-level functions and methods on simple named types supply bodies. Macros, indirect receivers, ambiguous definitions and external calls can leave coverage partial. Keep known chains but never turn `Unknown` into proof of isolation.
+
 ### Inspect one Rust child command
 
 Pass the `status()`, `output()` or `spawn()` call to [`CommandSite::from_node`](../crates/lintpile-syntax/src/rust_command.rs). Establish the standard builder binding and active code separately. Use `program`, zero-based `arguments` and the last `directory` expression with their original byte ranges. The helper combines `arg` and explicit `args([...])` arrays. A computed argument still occupies a slot; `plain` returns no literal for it. A delegated builder, computed environment key or unknown argument count makes the site unavailable.
@@ -222,6 +230,16 @@ Run `mise exec -- cargo run --locked -p lintpile-syntax --example guarded_calls`
 3. For `static auto quality = cfg.Read(); out.Write(quality);`, join the initializer to the argument by **declaration**, not spelling. The [credit example](../crates/lintpile-syntax/tests/receivers.rs) uses the local's storage duration to distinguish an automatic read, one shared slot and one slot per thread. Supply the output effect, actual sharing domain, initialization behavior and legal schedules before using [first-use attribution](#coverage-across-legal-cases).
 
 The supported slice is direct statement calls and `auto` initializers in file-scope function definitions, on named parameters or simple `auto` aliases, with zero or one identifier argument. Blocks and simple `if` predicates are bounded to 32 scopes and 32 simultaneous guards. Unsupported constructs such as assignments, loops, lambdas and compound conditions discard that function and mark the inventory partial. Parse recovery withholds the whole file. Even complete syntax evidence cannot establish overload resolution, macro expansion, execution or a missing dependency by itself.
+
+### Bind a qualified C++ call
+
+Two `::reserve(64)` calls can select different bodies in the same program. If only `void reserve(bool);` is visible, 64 becomes `true`. After `void reserve(int);` becomes visible, the same argument stays an integer. Looking for an exact match across all linked definitions gets the first call wrong.
+
+1. Build [`cpp_targets::Target`](../crates/lintpile-syntax/src/cpp_targets.rs) once per target and snapshot. Supply every active translation unit by ID with its own parsed root, including declarations in visibility order. Account for headers and macros first. Use `None` for missing input, not an empty tree. Rebuild if any input or membership changes.
+2. Call `resolve` on the original call node in that unit. Use `literal` for simple decimal and Boolean literals or supply established scalar argument types. The result identifies the call, first visible declaration, each argument conversion and unique definition. A missing body never selects a worse overload. [Controls](../crates/lintpile-syntax/tests/cpp_targets.rs) cover visibility, conflicting definitions and candidates that each win on a different argument.
+3. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_targets`. The [example](../crates/lintpile-syntax/examples/cpp_targets.rs) checks the conversion at the caller and uses [scope exits](#c-scope-exits) on the selected body to check resource ownership.
+
+This closed subset assumes ordinary external linkage, globally qualified free calls, ASCII names, named namespaces and fixed by-value `bool`, `int`, `float` or `double` parameters. Results may also be `void`. No preprocessing, defaults, reference binding, templates, members or inheritance. Unsupported declarations or parse recovery block indexing. A binding does not prove a call executes, a build succeeds or a conversion preserves the value.
 
 ### C++ scope exits
 

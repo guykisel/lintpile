@@ -85,6 +85,7 @@ fn may_alias(a: &str, b: &str) -> bool {
 pub(super) struct Artifacts<'a> {
     pub report: Option<&'a Utf8Path>,
     pub baseline: Option<&'a Utf8Path>,
+    pub trace: Option<&'a Utf8Path>,
     pub telemetry: Option<&'a Utf8Path>,
 }
 
@@ -94,19 +95,13 @@ impl Artifacts<'_> {
             ("--output", self.report),
             ("baseline", self.baseline),
             ("telemetry.jsonl_path", self.telemetry),
+            ("--trace-perf", self.trace),
         ];
         for (i, (role, path)) in roles.iter().enumerate() {
             let Some(path) = path else { continue };
             for (other, candidate) in &roles[i + 1..] {
                 let Some(candidate) = candidate else { continue };
-                let context =
-                    || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
-                let a = Identity::inspect(path).with_context(context)?;
-                let b = Identity::inspect(candidate).with_context(context)?;
-                ensure!(
-                    !a.aliases(&b),
-                    "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files"
-                );
+                distinct(role, path, other, candidate)?;
             }
         }
         Ok(())
@@ -116,6 +111,7 @@ impl Artifacts<'_> {
 pub(super) fn check_outputs(
     report: Option<&Utf8Path>,
     baseline: Option<&Utf8Path>,
+    trace: Option<&Utf8Path>,
     project: &lintpile_runner::Prepared,
     snapshot: Option<&lintpile_vcs::Snapshot>,
 ) -> Result<()> {
@@ -124,6 +120,7 @@ pub(super) fn check_outputs(
         report,
         baseline: baseline.or(project.baseline_path.as_deref()),
         telemetry,
+        trace,
     }
     .require_distinct()?;
     let Some(snapshot) = snapshot else {
@@ -174,4 +171,70 @@ pub(super) fn open_report(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn W
         Box::new(io::stdout().lock())
     };
     Ok(BufWriter::new(destination))
+}
+
+fn distinct(role: &str, path: &Utf8Path, other: &str, candidate: &Utf8Path) -> Result<()> {
+    let context = || format!("cannot compare {role} `{path}` with {other} `{candidate}`");
+    let a = Identity::inspect(path).with_context(context)?;
+    let b = Identity::inspect(candidate).with_context(context)?;
+    ensure!(
+        !a.aliases(&b),
+        "{role} `{path}` may conflict with {other} `{candidate}`; choose separate files"
+    );
+    Ok(())
+}
+
+/// Exclusive creation protects existing inputs before policy discovery. Also
+/// reject shared fresh names before either requested output is opened.
+pub(super) fn init_tracing(cli: &super::Cli) -> Result<lintpile_telemetry::TelemetryGuard> {
+    use super::Commands;
+    if let Some(trace) = cli.trace_perf.as_deref() {
+        let prepare = |path: &Utf8Path| -> Result<()> {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).with_context(|| format!("cannot prepare `{path}`"))?;
+            }
+            Ok(())
+        };
+        prepare(trace)?;
+        let check = |role, output: Option<&Utf8Path>| -> Result<()> {
+            if let Some(path) = output {
+                distinct("--trace-perf", trace, role, path)?;
+            }
+            Ok(())
+        };
+        match &cli.command {
+            Commands::Check(args) => {
+                check("--output", args.output.as_deref())?;
+                check("--write-baseline", args.write_baseline.as_deref())?;
+            }
+            Commands::Schema { output } => {
+                if let Some(path) = output {
+                    prepare(path)?;
+                    check("--output", Some(path))?;
+                }
+            }
+            Commands::Init { .. } => check(
+                "init",
+                Some(Utf8Path::new(lintpile_core::LintpileConfig::FILE_NAME)),
+            )?,
+            Commands::BaselineDiff(args) => {
+                check("--write-ratchet", args.write_ratchet.as_deref())?;
+            }
+            Commands::Corpus(args) => {
+                if let Some(path) = args.snapshot.as_deref() {
+                    prepare(path)?;
+                    check("--snapshot", Some(path))?;
+                }
+            }
+            Commands::TraceSummary { trace_file, .. } => check("trace-summary", Some(trace_file))?,
+            Commands::Context
+            | Commands::Fix(_)
+            | Commands::Rules { .. }
+            | Commands::Explain { .. }
+            | Commands::LintRules { .. }
+            | Commands::TestRules { .. }
+            | Commands::SuppressionDiff(_) => {}
+        }
+    }
+    lintpile_telemetry::init_tracing(cli.verbose, cli.trace_perf.as_deref())
 }
