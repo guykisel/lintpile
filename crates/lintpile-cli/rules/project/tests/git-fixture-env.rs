@@ -126,3 +126,21 @@ fn cleaned_runner() {
     // ok: project/git-fixture-env
     git(&["init"]);
 }
+
+fn intervening(other: &Path) {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    checkpoint();
+    // ruleid: project/git-fixture-env
+    Command::new("git").current_dir(cwd).arg("init").status().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    checkpoint();
+    // ok: project/git-fixture-env
+    Command::new("git").current_dir(other).arg("init").status().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let cwd = other;
+    // ok: project/git-fixture-env
+    Command::new("git").current_dir(cwd).arg("init").status().unwrap();
+}

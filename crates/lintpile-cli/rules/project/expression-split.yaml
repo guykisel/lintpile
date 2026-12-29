@@ -17,6 +17,7 @@ rule:
       regex: '^split_once$'
   any:
     - matches: direct
+    - matches: local
     - matches: in-loop
 utils:
   direct:
@@ -34,6 +35,17 @@ utils:
       field: arguments
       has:
         matches: equality
+  local:
+    all:
+      - matches: receiver
+      - matches: equality-argument
+      - inside:
+          matches: local-statement
+  local-statement:
+    any:
+      - kind: let_declaration
+      - kind: expression_statement
+    matches: after-text
   in-loop:
     all:
       - matches: receiver
@@ -70,18 +82,14 @@ utils:
       has:
         matches: equality
   after-text:
-    kind: expression_statement
-    follows:
-      matches: text-binding
+    matches:
+      lintpile-rust-local:
+        NAME: {pattern: $TEXT}
+        DECLARATION: {matches: text-binding}
   text-binding:
-    kind: let_declaration
-    all:
-      - has:
-          field: pattern
-          pattern: $TEXT
-      - has:
-          field: value
-          matches: text-call
+    has:
+      field: value
+      matches: text-call
   text-call:
     kind: call_expression
     has:

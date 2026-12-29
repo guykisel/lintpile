@@ -185,12 +185,13 @@ Test the public entry point with otherwise unmarked files, not just a helper:
 ### Does the rule reparse an expression it already has?
 
 `project/expression-text-split` is a repository-only hint in the same three
-packs. It looks for `.text().split_once("==")` (also `"==="`) and the loop
-shape in `extract_eq_string`: a local initialized from `.text()` immediately
-before a `for` over an array containing an equality operator, with that local
-and loop variable used in `split_once`. This matches syntax, not Rust types
-or binding identity. Other `.text()` APIs and shadowed names can look alike;
-wrappers and nonadjacent declarations can escape review.
+packs. It recognizes `.text().split_once("==")` (also `"==="`), a local
+receiver with the same literal separator, and the operator loop from
+`extract_eq_string`. For the loop it compares both the receiver and separator
+spellings. The [Rust local matcher](architecture.md#compose-and-test-a-local-fact)
+looks back from the literal call's statement or the loop, not through its
+body. This is a syntax hint: other `.text()` APIs and shadowing inside the
+loop can look alike. Wrappers and intervening declarations can hide a call.
 
 For `"mode===attack" === kind`, splitting at the first `===` selects text
 inside the literal. Inspect the comparison's operator and operand nodes first.
@@ -213,7 +214,9 @@ The repository-only [Git fixture hint](../crates/lintpile-cli/rules/project/git-
 checks adjacent temporary directory and path bindings under `tests/`. It
 recognizes a direct `.arg("init")` invocation or a local argument-forwarding
 closure immediately called with `init` and optional quiet flag. Both reuse
-the same temporary path check. An earlier statement containing a possible
+the same temporary path check. Between the path declaration and the direct
+command or closure definition, the shared matcher skips comments and bare
+zero-argument calls like `checkpoint();`. An earlier statement containing a possible
 self-relaunch and return makes isolation uncertain, so the hint abstains.
 It doesn't resolve imports, analyze arbitrary helpers or prove a hook will
 run the test. A quiet result is not proof of isolation.

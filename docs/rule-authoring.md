@@ -63,6 +63,18 @@ In the files pack, start with [the size check and its declaration](../crates/lin
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
+### Check every arrival at a use or exit
+
+Use [`ConditionalGraph::flow_from`](../crates/lintpile-core/src/graph/flow.rs) when the last operation matters. Two branches may each validate a packet without either validation lying on every path. Conversely, a validation before both branches is not enough if one branch then rewrites the packet.
+
+1. Represent program points as nodes and confirmed operations as edges. Split success from failure. Use a concrete target or distinct context nodes for correlated choices. Supply effective exits **after** cleanup, not a return still pending through `finally`.
+2. Choose a fact about one resolved subject and its state on entry. Return `Effect::Preserve` or `Effect::Set` for each operation. For example, validation establishes `Fact::Holds`, rewriting sets `Fact::Absent` and an opaque write sets `Fact::Unknown`. Unknown effects assume a confirmed successor. For missing control flow, mark the graph partial instead.
+3. Ask `at` about each use or exit. `Guaranteed` requires at least one arrival. `Bypass` carries a shortest confirmed sequence of source edges, possibly empty at entry. Neither `Unreachable` nor `Unknown` proves the guard ran. Propagate partial `inventory_at` even when another path proves a bypass.
+
+The walk visits each point at most once per fact state, including loops back to entry. It checks finite arrivals, not eventual termination. It does not infer branch feasibility, aliasing or exception handling. Do not join incompatible contexts or combine different handles into one fact.
+
+Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet validation and render-target cleanup](../crates/lintpile-core/examples/control_flow.rs). The [tests](../crates/lintpile-core/tests/control_flow.rs) vary the two policies independently on the same graph.
+
 ### Check integer bounds together
 
 Use [`constraints::solve`](../crates/lintpile-core/src/constraints.rs) when the values are not known yet. For example, can a clip start at or after frame 4, hit by frame 15 and leave at least 12 frames between those events? Any two requirements fit. Together they do not.
@@ -135,6 +147,24 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
+### Compare C# operands
+
+Use [`MethodReads::collect`](../crates/lintpile-syntax/src/csharp_reads.rs) once on a C# method in an existing ast-grep tree. Use `argument` on a call or indexer list for a plain written argument. Pass two expression nodes in source order to `compare`. A foreign tree or reversed pair is not a candidate. `Unresolved` means the spellings match but binding evidence is insufficient. Inspect each operand for direct or nested `Pop()` or `Dequeue()` syntax, not proof that it executes.
+
+The supported parameter case gives the written type, declaration and first intervening direct assignment site, not a value or proof of purity. The analysis abstains on locals, getters, ref parameters, captures and unsupported uses. It neither resolves implicit conversions nor proves execution order. Compare receivers independently of keys. A one-lookup rewrite also changes evaluation count.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example repeated_reads` for [three probes](../crates/lintpile-syntax/examples/repeated_reads.rs) over [one recording fixture](../crates/lintpile-syntax/examples/reads.cs.inc). `Reads.Run()` evaluates an assertion stand-in, an ordinary string comparison and a guarded indexer. The last column below counts getter calls across all three. Each row makes the same six operand reads.
+
+| Case | Both comparisons | Index result | Getter calls |
+| --- | --- | --- | --- |
+| Parameter, shadowing local, literal | true | 11 | 0 |
+| Getter or parameter with implicit conversion | false | 22 | 6 |
+| Reassigned key | true | 22 | 0 |
+| Reassigned receiver | true | 33 | 0 |
+| Direct or wrapped dequeue | false | 22 | 0 |
+
+Both existing YAML guards select the same seven of nine cases, excluding the two dequeues. Requiring literal or parameter evidence without a recorded assignment would drop the useful local case from both, filter the getter from both and the two writes from the lookup, yet still admit the conversion. These probes do not change either shipped policy.
 
 ### Guarded C++ calls
 
