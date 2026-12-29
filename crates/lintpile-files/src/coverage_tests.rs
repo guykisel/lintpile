@@ -36,7 +36,7 @@ fn shader_source_requires_text_without_new_executable_advice() {
             FilesLinter.file_input(&ctx.rel_path, &config),
             FileInput::Text
         );
-        assert!(FilesLinter.check_file(&ctx, &config).is_empty());
+        assert_eq!(FilesLinter.check_file(&ctx, &config), Vec::new());
     }
     for path in ["Glow.spv", "Glow.dxil", "Glow.hlsl.bin", "Glow.png"] {
         assert_eq!(
