@@ -285,6 +285,27 @@ Use a parser for syntax. For example, the [placeholder rule](../crates/lintpile-
 selects a whole comment by its parser range before matching inside it. Start
 from the original source, not decoded strings or normalized copies.
 
+### Project derived text
+
+Use [`Projection`](../crates/lintpile-core/src/projection.rs) when a reader
+builds a second UTF-8 text. Supply nonempty `CopySegment`s in derived order.
+Record the original file byte range and the destination byte offset **while
+copying**. Matching bytes validate a copy but cannot identify which of two
+identical snippets the reader selected. Omit transformed bytes.
+
+Analyze `map.text()` and pass its half-open `DerivedRange::Utf8Bytes` to
+`map.project(file, range)` with the same `FileContext`. Rebuild on a new
+snapshot. Only use `file.location(span)` on success. Two adjacent runs
+separated in the source cannot give one exact span, even for an insertion at
+their join. Decide separately whether to show a containing location or abstain.
+An exact location does not make an edit safe.
+
+The [runnable readers](../crates/lintpile-core/examples/projected.rs) use
+selected Markdown lines and one XML attribute. A fixed base misses indentation
+on later lines. `roxmltree` gives the raw attribute range, but applying a
+decoded offset after `&quot;` to that range selects `quot;` instead of `false`.
+Neither reader treats a logical record number as a byte offset.
+
 ### Register a pack
 
 Implement [Linter](../crates/lintpile-core/src/rule.rs), declare consistent metadata and use file-relative byte spans. Supply a stable cache key for any additional analysis inputs. In CLI regression tests, use [the registration helper](../crates/lintpile-cli/tests/regression/registration.rs) to check a native JSON diagnostic against the catalog. Assert the expected severity and edit separately: a fixable rule can decline an edit. Exercise workspace rules with the memory filesystem. Inline fixtures run file checks only. Add the optional standalone feature, register the pack in the [stock factory](../crates/lintpile/src/stock.rs) and workspace policy, and verify the reduced and standalone builds.
