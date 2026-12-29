@@ -53,10 +53,10 @@ utils:
       };
     matches: after-root
   after-root:
-    follows:
-      stopBy:
-        matches: code
-      matches: temporary-root
+    matches:
+      lintpile-rust-local:
+        NAME: {pattern: $ROOT}
+        DECLARATION: {matches: temporary-root}
   temporary-root:
     any:
       - pattern: let $ROOT = $TEMP.path().to_str().unwrap();

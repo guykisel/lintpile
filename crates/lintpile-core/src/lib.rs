@@ -1,11 +1,14 @@
 pub mod authoring;
 pub mod baseline;
 pub mod config;
+pub mod constraints;
 pub mod coverage;
 pub mod diagnostic;
+pub mod effects;
 pub mod first_use;
 pub mod fs;
 pub mod graph;
+pub mod projection;
 pub mod protocol;
 pub mod rule;
 pub mod rule_sources;
