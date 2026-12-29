@@ -464,3 +464,151 @@ fn scoped_snapshots_never_prove_full_coverage_even_with_identical_paths() {
         }
     }
 }
+
+#[test]
+fn telemetry_cannot_share_a_report_or_baseline_destination() {
+    let dir = project();
+    let root = dir.path();
+    let cwd = root.join("Source");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("hero.txt"), "hero").unwrap();
+    let config = root.join("lintpile.toml");
+    let configure = |enabled, sink: &str| {
+        fs::write(
+            &config,
+            format!("[telemetry]\nenabled={enabled}\njsonl_path='{sink}'\n"),
+        )
+        .unwrap();
+    };
+    let args = [
+        "check",
+        "hero.txt",
+        "--no-cache",
+        "--format",
+        "json",
+        "--shadow",
+        "--output",
+        "report.json",
+        "--write-baseline",
+        "new.json",
+    ];
+    let report = cwd.join("report.json");
+    let baseline = cwd.join("new.json");
+    let reject = |sink: &str, role: &str| {
+        configure(true, sink);
+        let result = command(&cwd).args(args).output().unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{sink}: {error}");
+        assert!(
+            error.contains("telemetry") && error.contains(role),
+            "{error}"
+        );
+        assert!(!error.contains("Wrote baseline"));
+    };
+    reject("./new.json", "baseline");
+    #[cfg(windows)]
+    for alias in ["REPORT.json", "report.json::$DATA", "REPORT~1.JSO"] {
+        reject(alias, "--output");
+    }
+    reject("../Source/report.json", "--output");
+    assert!(!report.exists() && !baseline.exists());
+    fs::write(&report, "old report").unwrap();
+    fs::write(&baseline, "old baseline").unwrap();
+    fs::hard_link(&report, cwd.join("metrics.jsonl")).unwrap();
+    reject("metrics.jsonl", "--output");
+    assert_eq!(fs::read(&report).unwrap(), b"old report");
+    assert_eq!(fs::read(&baseline).unwrap(), b"old baseline");
+    configure(false, "metrics.jsonl");
+    run(&cwd, &args, 0);
+    configure(true, "events.jsonl");
+    for _ in 0..2 {
+        run(&cwd, &args, 0);
+    }
+    let lines = fs::read_to_string(cwd.join("events.jsonl")).unwrap();
+    assert_eq!(lines.lines().count(), 2);
+    for line in lines.lines() {
+        assert_eq!(
+            serde_json::from_str::<Value>(line).unwrap()["files_scanned"],
+            1
+        );
+    }
+    let saved: Value = serde_json::from_slice(&fs::read(baseline).unwrap()).unwrap();
+    assert_eq!(saved["fingerprints"].as_object().unwrap().len(), 1);
+    let output: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(output["diagnostics"][0]["rule_id"], "files/final-newline");
+}
+
+#[test]
+fn staged_telemetry_preserves_the_working_baseline_and_index() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let config = root.join("lintpile.toml");
+    let policy = "[workspace]\ninclude=['*.txt']\nbaseline='known.json'\n";
+    let baseline = root.join("known.json");
+    let valid = r#"{"version":1,"fingerprints":[]}"#;
+    fs::write(&baseline, valid).unwrap();
+    fs::write(root.join("hero.txt"), "hero\n").unwrap();
+    fs::write(
+        &config,
+        format!("{policy}[telemetry]\nenabled=true\njsonl_path='events.jsonl'\n"),
+    )
+    .unwrap();
+    git(&["add", "lintpile.toml", "hero.txt", "known.json"]);
+    fs::write(&config, policy).unwrap();
+    let working = format!("{valid}  \n");
+    fs::write(&baseline, &working).unwrap();
+    fs::hard_link(&baseline, root.join("events.jsonl")).unwrap();
+    let index = root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    for _ in 0..2 {
+        let result = command(root)
+            .args(["check", "--no-cache", "--staged"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(fs::read(&baseline).unwrap(), working.as_bytes());
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(fs::read(&config).unwrap(), policy.as_bytes());
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("telemetry") && error.contains("baseline"),
+            "{error}"
+        );
+    }
+    run(root, &["check", "--no-cache"], 0);
+}
+
+#[test]
+fn fix_checks_telemetry_against_the_active_baseline_only_when_writing() {
+    let dir = project();
+    let root = dir.path();
+    let baseline = root.join("approved.json");
+    let approved = br#"{"version":1,"fingerprints":[]}"#;
+    fs::write(&baseline, approved).unwrap();
+    fs::write(
+        root.join("lintpile.toml"),
+        concat!(
+            "[workspace]\nbaseline='approved.json'\n",
+            "[telemetry]\nenabled=true\njsonl_path='./approved.json'\n"
+        ),
+    )
+    .unwrap();
+    let source = root.join("hero.txt");
+    fs::write(&source, "hero").unwrap();
+    for flag in ["--diff", "--dry-run"] {
+        run(root, &["fix", flag, "--unsafe-fixes", "hero.txt"], 0);
+    }
+    let result = command(root)
+        .args(["fix", "--unsafe-fixes", "hero.txt"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(result.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("telemetry") && error.contains("baseline"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&baseline).unwrap(), approved);
+    assert_eq!(fs::read(&source).unwrap(), b"hero");
+}
