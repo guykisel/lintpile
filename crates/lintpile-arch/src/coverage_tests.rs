@@ -1,6 +1,6 @@
 //! Workspace ratios need a complete inventory, unlike individual edges.
 use super::*;
-use lintpile_core::DependencyBoundary;
+use lintpile_core::{DependencyBoundary, Inventory};
 use lintpile_test_support::workspace;
 
 #[test]
@@ -84,10 +84,9 @@ fn only_active_consumers_require_an_inventory() {
     assert_eq!(status(&cfg), Inventory::Complete);
 }
 
-#[test]
-fn incomplete_or_ambiguous_graphs_withhold_both_ratios() {
+fn coupled_assemblies() -> [(&'static str, Vec<u8>); 6] {
     // Three callers make Core stable; four outgoing edges make Hot volatile.
-    let files = [
+    [
         (
             "A.asmdef",
             br#"{"name":"A","references":["Core"]}"#.to_vec(),
@@ -109,7 +108,51 @@ fn incomplete_or_ambiguous_graphs_withhold_both_ratios() {
             br#"{"name":"Hot","references":["A","B","C","D"]}"#.to_vec(),
         ),
         ("D.asmdef", br#"{"name":"D"}"#.to_vec()),
+    ]
+}
+
+#[test]
+fn workspace_dispatch_only_runs_enabled_dependency_checks() {
+    let ws = workspace(coupled_assemblies());
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "Core".into(),
+        forbid: vec!["Hot".into()],
+        reason: None,
+        hint: None,
+    });
+    cfg.linters.arch.max_nccd = Some(0.0);
+    cfg.linters.arch.check_stable_dependencies = true;
+    let rules = [
+        RULE_FORBIDDEN_DEPENDENCY,
+        RULE_NO_CIRCULAR_DEPENDENCIES,
+        RULE_UNSTABLE_DEPENDENCY,
+        RULE_HIGH_COUPLING_NCCD,
     ];
+    for id in rules {
+        cfg.rules
+            .insert(id.into(), lintpile_core::RuleSeverityOverride::Off);
+    }
+    let path = &ws.files[0].rel_path;
+    assert!(!ArchLinter.needs_workspace_manifest(path, &cfg));
+    for id in rules {
+        let mut active = cfg.clone();
+        active.rules.remove(id);
+        assert!(ArchLinter.needs_workspace_manifest(path, &active));
+        let result = ArchLinter.analyze_workspace(&ws, &active);
+        assert_eq!(result.inventory, Inventory::Complete);
+        let ids: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|d| d.rule_id.as_str())
+            .collect();
+        assert_eq!(ids, [id]);
+    }
+}
+
+#[test]
+fn incomplete_or_ambiguous_graphs_withhold_both_ratios() {
+    let files = coupled_assemblies();
     let mut cfg = LintpileConfig::default();
     cfg.linters.arch.max_nccd = Some(0.0);
     cfg.linters.arch.check_stable_dependencies = true;
