@@ -7,6 +7,7 @@ pub mod cpp_flow;
 pub mod cpp_receivers;
 pub mod csharp_reads;
 pub mod python_bindings;
+pub mod rust_calls;
 pub mod rust_command;
 pub mod rust_flow;
 pub mod script;

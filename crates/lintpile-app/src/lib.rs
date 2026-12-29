@@ -324,7 +324,7 @@ struct CorpusArgs {
     #[arg(long)]
     only: Vec<String>,
 
-    /// Save run metrics snapshot to a JSON file.
+    /// Save run metrics to a new JSON file. Existing files are never replaced.
     #[arg(long)]
     snapshot: Option<Utf8PathBuf>,
 
