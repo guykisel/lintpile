@@ -241,6 +241,16 @@ Two `::reserve(64)` calls can select different bodies in the same program. If on
 
 This closed subset assumes ordinary external linkage, globally qualified free calls, ASCII names, named namespaces and fixed by-value `bool`, `int`, `float` or `double` parameters. Results may also be `void`. No preprocessing, defaults, reference binding, templates, members or inheritance. Unsupported declarations or parse recovery block indexing. A binding does not prove a call executes, a build succeeds or a conversion preserves the value.
 
+### Bind a C++ member call
+
+`Base` defines `warm(int) const`. `Child` adds `warm(double) const`. For a `Child` lvalue, `x.warm(1)` selects the double overload: the base name is hidden. Add `using Base::warm;` to `Child` and the integer overload wins. A child declaration with the wrong arity also hides the base. Failed overload selection never retries lookup in the parent.
+
+1. Build [`members::Members`](../crates/lintpile-syntax/src/cpp_targets/members.rs) once for a closed set of parsed sources. Supply each global class definition once, not once per inclusion. Include the caller and any separate method bodies. Use `None` for unread input. Rebuild after a source, membership or configuration change.
+2. Pass `resolve` an original `object.method(...)` call node, the static class and mutable or const access of this nonvolatile lvalue, and the same [argument classifier](#bind-a-qualified-c-call) as for free calls. [Storage identity](#guarded-c-calls) alone does not establish the static type or qualification. When two methods compete, one can be better for the receiver but worse for an argument. That does not give a unique winner.
+3. Inspect the class path and any `using` sites, selected declaration and body, receiver qualification and argument conversions. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cpp_members`. The [example](../crates/lintpile-syntax/examples/cpp_members.rs) checks whether a size became a Boolean switch and whether a known resize affects only a copy. A non-const method alone does not establish a write.
+
+The [controls](../crates/lintpile-syntax/tests/cpp_members.rs) assume valid input with visibility and preprocessing already accounted for. Use public nonvirtual methods with simple by-value scalar arguments, a single public base chain of at most 32 classes, and `using` from the direct base. No templates, pointers, ref-qualified methods or dynamic dispatch. Unsupported class syntax can block the entire index. A missing base can hide a virtual declaration, so even an apparent local match requires a complete chain.
+
 ### C++ scope exits
 
 `Save outer{s}; Reset reset{s}; paint(s); return s.tint;` can return red while leaving the caller's tint blue. `Reset` writes white on destruction, then `Save` restores the caller's blue. Swap the declarations and the same red result leaves the caller white.
