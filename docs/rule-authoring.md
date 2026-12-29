@@ -57,6 +57,12 @@ let menu = Rule::new(
 
 See the [downstream pack](../crates/lintpile-engine/tests/authoring.rs) for two checks sharing one scene list and an independent file check. Run `mise exec -- cargo test -p lintpile-engine --test authoring`. This is an opt-in Rust API, not a new registry or YAML syntax.
 
+### Reuse file bytes in a workspace check
+
+If a workspace check would reopen selected files, return a fresh `WorkspacePass` from `Linter::workspace_pass` for that run. Skip it when disabled. The engine calls `observe` concurrently for selected regular files it loaded, even on file-cache hits. An empty slice is a real empty file. Oversized files, links and unselected companions get no callback. Keep compact facts keyed by the exact relative path, including parse failures, rather than saving the bytes. Apply the same format limits on either path.
+
+`finish` consumes the pass with the workspace context in place of `analyze_workspace`. Use the supplied filesystem for required facts that were not observed. For example, an oversized Unreal package can still supply a bounded header. A pack's custom `analyze_workspace_changes` result takes precedence: do not rely on `finish` for side effects. Direct calls to `analyze_workspace` outside the engine do not run this optimization.
+
 ### Adding a file rule to an existing pass
 
 In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.

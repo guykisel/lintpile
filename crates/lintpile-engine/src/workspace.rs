@@ -8,10 +8,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     Diagnostic, FileContext, FileInput, FileMetadata, Inventory, Linter, LintpileConfig,
     OsReadOnlyFs, PathFilter, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
+    WorkspacePass,
 };
 use tracing::info_span;
 
-use crate::{cache::TextState, discover_targets, Engine, SourceInput};
+use crate::{cache::TextState, discover_targets, SourceInput};
 
 #[derive(Clone, Copy)]
 pub(super) enum GraphScope<'a> {
@@ -39,9 +40,34 @@ impl WorkspaceEvidence {
     }
 }
 
-impl Engine {
-    pub(super) fn run_workspace_checks(
-        &self,
+struct Check<'a> {
+    linter: &'a dyn Linter,
+    pass: Option<Box<dyn WorkspacePass + 'a>>,
+}
+
+pub(super) struct Checks<'a>(Vec<Check<'a>>);
+
+impl<'a> Checks<'a> {
+    pub(super) fn new(linters: &'a [Box<dyn Linter>], config: &'a LintpileConfig) -> Self {
+        Self(
+            linters
+                .iter()
+                .map(|linter| Check {
+                    linter: linter.as_ref(),
+                    pass: linter.workspace_pass(config),
+                })
+                .collect(),
+        )
+    }
+
+    pub(super) fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
+        for pass in self.0.iter().filter_map(|check| check.pass.as_ref()) {
+            pass.observe(path, bytes);
+        }
+    }
+
+    pub(super) fn finish(
+        self,
         root: &Utf8Path,
         ws_summaries: Vec<WorkspaceFileSummary>,
         scope: Option<GraphScope<'_>>,
@@ -56,19 +82,24 @@ impl Engine {
             files: ws_summaries,
             fs: Arc::new(OsReadOnlyFs::new(root.to_path_buf())),
         };
-        for linter in &self.linters {
+        for Check { linter, pass } in self.0 {
+            let analyze = |ctx: &WorkspaceContext| match pass {
+                Some(pass) => pass.finish(ctx),
+                None => linter.analyze_workspace(ctx, config),
+            };
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
             let analysis = if let Some(scope) = &scope {
                 scoped_graph_checks(
                     &ws_ctx,
                     config,
-                    linter.as_ref(),
+                    linter,
+                    analyze,
                     scope,
                     &mut evidence.sources,
                 )?
             } else {
-                linter.analyze_workspace(&ws_ctx, config)
+                analyze(&ws_ctx)
             };
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
             if let Ok(mut guard) = linter_timings.lock() {
@@ -90,6 +121,7 @@ fn scoped_graph_checks(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     linter: &dyn Linter,
+    analyze: impl FnOnce(&WorkspaceContext) -> WorkspaceAnalysis,
     scope: &GraphScope<'_>,
     sources: &mut BTreeMap<Utf8PathBuf, Companion>,
 ) -> Result<WorkspaceAnalysis> {
@@ -105,7 +137,7 @@ fn scoped_graph_checks(
             .iter()
             .any(|path| linter.needs_workspace_manifest(path, config))
     {
-        return Ok(linter.analyze_workspace(ctx, config));
+        return Ok(analyze(ctx));
     }
     let selected: BTreeSet<_> = ctx
         .files
@@ -159,7 +191,7 @@ fn scoped_graph_checks(
     {
         return Ok(results);
     }
-    let mut analysis = linter.analyze_workspace(&graph, config);
+    let mut analysis = analyze(&graph);
     analysis.diagnostics.retain(|diag| {
         diag.location.path == "."
             || selected.contains(diag.location.path.as_path())

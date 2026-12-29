@@ -1,14 +1,14 @@
 //! Downstream pack: a file check and two rules over one decoded game inventory.
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Fix, FixSafety, Hint, Linter, LintpileConfig, Location,
     Rule, RuleCategory, RuleMetadata, RuleSeverityOverride, Severity, Span, TextEdit,
-    WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceAnalysis, WorkspaceContext, WorkspacePass,
 };
 use lintpile_engine::{Engine, RunOptions};
 use lintpile_vcs::FsProvider;
@@ -99,17 +99,46 @@ impl Linter for Studio {
         }
         output.diagnostics
     }
-    fn analyze_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> WorkspaceAnalysis {
+    fn workspace_pass<'a>(
+        &'a self,
+        cfg: &'a LintpileConfig,
+    ) -> Option<Box<dyn WorkspacePass + 'a>> {
+        self.scenes.iter().any(|rule| rule.enabled(cfg)).then(|| {
+            Box::new(Scenes {
+                studio: self,
+                cfg,
+                names: OnceLock::new(),
+            }) as Box<dyn WorkspacePass>
+        })
+    }
+}
+
+// One selected inventory, unlike a graph that can need unselected companions.
+struct Scenes<'a> {
+    studio: &'a Studio,
+    cfg: &'a LintpileConfig,
+    names: OnceLock<Vec<String>>,
+}
+
+impl WorkspacePass for Scenes<'_> {
+    fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
+        if path == "scenes"
+            && !bytes.contains(&0)
+            && let Ok(text) = std::str::from_utf8(bytes)
+        {
+            self.names.get_or_init(|| {
+                self.studio.reads.fetch_add(1, Ordering::Relaxed);
+                text.lines().map(str::to_owned).collect()
+            });
+        }
+    }
+
+    fn finish(self: Box<Self>, _: &WorkspaceContext) -> WorkspaceAnalysis {
         let mut output = WorkspaceAnalysis::default();
         Rule::evaluate_all(
-            &self.scenes,
-            cfg,
-            || {
-                self.reads.fetch_add(1, Ordering::Relaxed);
-                let file = ctx.files.iter().find(|f| f.rel_path == "scenes")?;
-                let text = ctx.read_text(file, cfg)?;
-                Some(text.lines().map(str::to_owned).collect::<Vec<_>>())
-            },
+            &self.studio.scenes,
+            self.cfg,
+            || self.names.get().map(Vec::as_slice),
             &mut output,
         );
         output
@@ -167,9 +196,37 @@ fn share_only_when_needed_and_distinguish_empty_from_unavailable() -> Result<()>
             ("studio/menu", Severity::Error)
         ]
     );
-    assert_eq!(reads.load(Ordering::Relaxed), 3);
+    // Missing evidence needed no decoding; the two scans of an empty file each decoded once.
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
     fs::write(root.join("scenes"), "Menu\n")?;
     assert_eq!(run(&cfg)?.diagnostics.len(), 0);
+    assert_eq!(reads.load(Ordering::Relaxed), 3);
+    Ok(())
+}
+
+#[test]
+fn selected_workspace_input_survives_cache_hits_but_not_skipped_reads() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    let provider = FsProvider::new(root.clone());
+    let engine = Engine::new(vec![Box::new(studio(Arc::default()))]);
+    let mut cfg = LintpileConfig::default();
+    cfg.targets.insert("unity".into(), "2022.3.5f1".into());
+    cfg.workspace.max_text_read_bytes = 4;
+    cfg.workspace.cache_dir = Some(root.join("cache"));
+    let options = RunOptions {
+        paths: vec!["scenes".into()],
+        ..RunOptions::default()
+    };
+    for (data, gaps) in [("Menu", 0), ("Menu!", 1), ("Test", 0)] {
+        fs::write(root.join("scenes"), data)?;
+        for hits in [0, 1] {
+            let result = engine.run(&root, &cfg, &provider, &options)?;
+            assert_eq!(result.metrics.cache_hits, hits);
+            assert_eq!(result.metrics.source_coverage.partial_inventories, gaps);
+            assert_eq!(result.diagnostics.len(), usize::from(data == "Test"));
+        }
+    }
     Ok(())
 }
 

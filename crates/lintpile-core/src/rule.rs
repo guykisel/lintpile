@@ -247,6 +247,14 @@ pub enum Inventory {
     Partial,
 }
 
+/// One workspace analysis per engine run. Observe selected regular files in
+/// parallel, including file-cache hits. Keep derived facts, not input buffers.
+/// Links, over-limit files and unselected companions are not observed.
+pub trait WorkspacePass: Sync {
+    fn observe(&self, path: &camino::Utf8Path, bytes: &[u8]);
+    fn finish(self: Box<Self>, ctx: &WorkspaceContext) -> WorkspaceAnalysis;
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
     fn audit_rules(&self, _fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
@@ -360,6 +368,15 @@ pub trait Linter: Send + Sync {
                 diagnostics,
                 inventory: Inventory::Complete,
             })
+    }
+
+    /// Optional replacement for `analyze_workspace` that can reuse file reads.
+    /// A custom `analyze_workspace_changes` result still takes precedence.
+    fn workspace_pass<'a>(
+        &'a self,
+        _config: &'a LintpileConfig,
+    ) -> Option<Box<dyn WorkspacePass + 'a>> {
+        None
     }
 
     /// The engine projects diagnostics onto the selected paths, not coverage.
