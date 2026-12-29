@@ -291,6 +291,21 @@ impl Submission {
         })
     }
 
+    /// Bind staged checks to the submission and selection that produced their files.
+    pub fn prepare_graphs<'a>(
+        &'a self,
+        project: &'a Utf8Path,
+        filter: &'a PathFilter,
+        graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> bool>,
+    ) -> Result<PreparedSnapshot<'a>> {
+        Ok(PreparedSnapshot {
+            submission: self,
+            project,
+            filter,
+            view: self.materialize_graphs(project, filter, graphs)?,
+        })
+    }
+
     pub fn materialize(
         &self,
         project: &Utf8Path,
@@ -400,4 +415,23 @@ pub struct Snapshot {
     pub deleted: Vec<Utf8PathBuf>,
     /// Selected regular files whose blobs were symlinks at the same path in HEAD.
     pub replaced_symlinks: Vec<Utf8PathBuf>,
+}
+
+/// The extracted paths and root stay private until staged checks finish.
+/// A caller cannot substitute a checkout or a snapshot from another run.
+pub struct PreparedSnapshot<'a> {
+    submission: &'a Submission,
+    project: &'a Utf8Path,
+    filter: &'a PathFilter,
+    view: Snapshot,
+}
+
+impl PreparedSnapshot<'_> {
+    pub fn replaced_symlinks(&self) -> &[Utf8PathBuf] {
+        &self.view.replaced_symlinks
+    }
+
+    pub fn into_snapshot(self) -> Snapshot {
+        self.view
+    }
 }
