@@ -1,5 +1,5 @@
 //! Expand graph dependencies without changing the selected paths for file checks.
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use lintpile_core::{
 };
 use tracing::info_span;
 
-use crate::{cache::TextState, discover_targets, SourceInput};
+use crate::{cache::TextState, discover_targets, SelectedInputs, SourceInput};
 
 #[derive(Clone, Copy)]
 pub(super) enum GraphScope<'a> {
@@ -22,7 +22,8 @@ pub(super) enum GraphScope<'a> {
 
 #[derive(Default)]
 pub(super) struct WorkspaceEvidence {
-    sources: BTreeMap<Utf8PathBuf, Companion>,
+    // Absolute paths, including metadata-only companions with no byte observation.
+    sources: BTreeMap<Utf8PathBuf, Option<Companion>>,
     partial_inventories: usize,
 }
 
@@ -32,8 +33,25 @@ struct Companion {
 }
 
 impl WorkspaceEvidence {
+    pub(super) fn preflight(
+        &self,
+        files: &[(Utf8PathBuf, Utf8PathBuf)],
+        snapshot: Option<&lintpile_vcs::Snapshot>,
+        validate: impl FnOnce(SelectedInputs<'_>) -> Result<()>,
+    ) -> Result<()> {
+        if let Some(view) = snapshot {
+            return validate(SelectedInputs::Staged(view));
+        }
+        let mut paths = files
+            .iter()
+            .map(|(absolute, _)| absolute)
+            .chain(self.sources.keys())
+            .map(Utf8PathBuf::as_path);
+        validate(SelectedInputs::Working(&mut paths))
+    }
+
     pub(super) fn record(self, coverage: &mut lintpile_telemetry::SourceCoverage) {
-        for source in self.sources.into_values().filter(|s| s.missing) {
+        for source in self.sources.into_values().flatten().filter(|s| s.missing) {
             source.observed.record(coverage);
         }
         coverage.partial_inventories = self.partial_inventories;
@@ -123,7 +141,7 @@ fn scoped_graph_checks(
     linter: &dyn Linter,
     analyze: impl FnOnce(&WorkspaceContext) -> WorkspaceAnalysis,
     scope: &GraphScope<'_>,
-    sources: &mut BTreeMap<Utf8PathBuf, Companion>,
+    sources: &mut BTreeMap<Utf8PathBuf, Option<Companion>>,
 ) -> Result<WorkspaceAnalysis> {
     let deleted = match scope {
         GraphScope::Paths => &[][..],
@@ -164,10 +182,11 @@ fn scoped_graph_checks(
         };
         // Selected files were counted earlier. Several packs can need the same companion.
         let required = linter.file_input(&file.rel_path, config);
+        let observation = sources.entry(file.abs_path.clone()).or_default();
         if required != FileInput::Metadata {
-            let source = match sources.entry(file.rel_path.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(Companion {
+            let source = match observation {
+                Some(source) => source,
+                None => observation.insert(Companion {
                     observed: companion_state(ctx, &file, config)?,
                     missing: false,
                 }),
