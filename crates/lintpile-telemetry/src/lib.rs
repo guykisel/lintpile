@@ -167,10 +167,7 @@ impl RunMetrics {
 
     /// Persists metrics if telemetry is enabled and a sink path is configured.
     pub fn flush_if_enabled(&self, cfg: &TelemetryConfig) -> Result<()> {
-        if !cfg.enabled {
-            return Ok(());
-        }
-        if let Some(path) = &cfg.jsonl_path {
+        if let Some(path) = cfg.enabled_sink() {
             self.write_jsonl(path)?;
         }
         Ok(())

@@ -308,3 +308,68 @@ fn disabled_import_does_not_block_a_baseline_for_an_oversized_asset_list() {
     run(root, &["check", "--write-baseline", "saved.json"], 2);
     assert_eq!(fs::read(baseline).unwrap(), saved);
 }
+
+#[test]
+fn identifier_gaps_survive_muting_the_incomplete_warning() {
+    let dir = project();
+    let root = dir.path();
+    let config = r"[workspace]
+vcs='none'
+cache_dir='.cache'
+include=['menu.toml','actions.toml']
+[rules]
+'identifiers/incomplete'='off'
+[linters.identifiers.actions]
+catalog={path='actions.toml',records='actions',field='name'}
+references=[{path='menu.toml',records='buttons',field='tap'},{path='menu.toml',records='buttons',field='hold'}]
+";
+    fs::write(root.join("lintpile.toml"), config).unwrap();
+    let actions = root.join("actions.toml");
+    fs::write(&actions, "[[actions]]\nname='jump'\n").unwrap();
+    let valid = "[[buttons]]\ntap='jump'\nhold='jump'\n";
+    verify_recovery(
+        root,
+        "menu.toml",
+        b"[[buttons]]\ntap='jupm'\nhold='jump'\n",
+        &[Gap {
+            bytes: b"[[buttons]]\ntap=true\nhold='jump'\n",
+            counter: "partial_inventories",
+            remaining: &[],
+        }],
+        |path| fs::write(path, valid).unwrap(),
+        &["identifiers/unknown"],
+    );
+    let menu = root.join("menu.toml");
+    fs::write(&menu, "[[buttons]]\ntap=true\nhold='jupm'\n").unwrap();
+    let partial = scan(root, &["actions.toml"], 1);
+    assert_eq!(
+        partial["metrics"]["source_coverage"]["partial_inventories"],
+        1
+    );
+    assert_eq!(partial["diagnostics"][0]["rule_id"], "identifiers/unknown");
+
+    // A valid menu cannot compensate for an ambiguous catalog.
+    fs::write(&menu, valid).unwrap();
+    fs::write(&actions, "[[actions]]\nname='jump'\n".repeat(2)).unwrap();
+    let ambiguous = scan(root, &["menu.toml"], 1);
+    assert_eq!(
+        ambiguous["metrics"]["source_coverage"]["partial_inventories"],
+        1
+    );
+    assert_eq!(ambiguous["diagnostics"], serde_json::json!([]));
+
+    fs::write(
+        root.join("lintpile.toml"),
+        config.replace("identifiers/incomplete", "identifiers/unknown"),
+    )
+    .unwrap();
+    let validation = scan(root, &["--shadow"], 0);
+    assert_eq!(
+        validation["metrics"]["source_coverage"]["partial_inventories"],
+        0
+    );
+    assert_eq!(
+        validation["diagnostics"][0]["rule_id"],
+        "identifiers/incomplete"
+    );
+}

@@ -5,8 +5,9 @@ use crate::literal_ids::{candidates, literal_extension, script_language, valid_n
 use anyhow::{ensure, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    config::IdentifierConfig, Confidence, Diagnostic, FileContext, LineCol, Linter, LintpileConfig,
-    Location, RuleCategory, RuleMetadata, Severity, WorkspaceContext, WorkspaceFileSummary,
+    config::IdentifierConfig, Confidence, Diagnostic, FileContext, Inventory, LineCol, Linter,
+    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, WorkspaceAnalysis,
+    WorkspaceContext, WorkspaceFileSummary,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,8 +104,13 @@ impl Linter for IdentifierLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
+        self.analyze_workspace(ctx, cfg).diagnostics
+    }
+
+    fn analyze_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> WorkspaceAnalysis {
+        let mut analysis = WorkspaceAnalysis::default();
         if self.sources.is_empty() {
-            return Vec::new();
+            return analysis;
         }
         let files = ctx
             .files
@@ -113,11 +119,11 @@ impl Linter for IdentifierLinter {
             .map(|f| (f.rel_path.as_path(), f))
             .collect();
         let inputs = Inputs { ctx, cfg, files };
-        let mut out = Vec::new();
+
         for (name, spec) in &cfg.linters.identifiers {
-            inputs.check(name, spec, &mut out);
+            inputs.check(name, spec, &mut analysis);
         }
-        out
+        analysis
     }
 }
 
@@ -155,7 +161,20 @@ impl Inputs<'_> {
         Some(values)
     }
 
-    fn check(&self, name: &str, spec: &IdentifierConfig, out: &mut Vec<Diagnostic>) {
+    fn incomplete(&self, out: &mut WorkspaceAnalysis, issue: Diagnostic) {
+        // The selector check succeeded in finding a problem, but an active
+        // membership check could not establish whether the IDs are known.
+        if self
+            .cfg
+            .effective_severity(UNKNOWN, Severity::Warning)
+            .is_some()
+        {
+            out.inventory = Inventory::Partial;
+        }
+        out.diagnostics.push(issue);
+    }
+
+    fn check(&self, name: &str, spec: &IdentifierConfig, out: &mut WorkspaceAnalysis) {
         let catalog = &spec.catalog;
         let inputs = spec
             .references
@@ -185,7 +204,7 @@ impl Inputs<'_> {
             for path in inputs {
                 issue = issue.with_related(Location::file(path), "Dependent reference source");
             }
-            out.push(issue);
+            self.incomplete(out, issue);
             return;
         }
         let mut reads = BTreeMap::<String, Vec<Location>>::new();
@@ -216,7 +235,8 @@ impl Inputs<'_> {
                     reads.entry(id).or_default().push(loc);
                 }
             } else {
-                out.push(
+                self.incomplete(
+                    out,
                     Diagnostic::new(
                         INCOMPLETE,
                         NAME,
@@ -248,7 +268,7 @@ impl Inputs<'_> {
                 (Location::file(&catalog.path), "Declared catalog")
             };
             for loc in locations {
-                out.push(
+                out.diagnostics.push(
                     Diagnostic::new(UNKNOWN, NAME, Severity::Warning, &message, loc.clone())
                         .with_confidence(Confidence::Medium)
                         .with_related(source.clone(), label),

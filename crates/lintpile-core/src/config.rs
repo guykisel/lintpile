@@ -500,6 +500,13 @@ pub struct TelemetryConfig {
     pub jsonl_path: Option<Utf8PathBuf>,
 }
 
+impl TelemetryConfig {
+    /// The JSONL destination to preflight and append to, relative to the invocation directory.
+    pub fn enabled_sink(&self) -> Option<&Utf8Path> {
+        self.jsonl_path.as_deref().filter(|_| self.enabled)
+    }
+}
+
 impl LintpileConfig {
     pub const FILE_NAME: &'static str = "lintpile.toml";
 
