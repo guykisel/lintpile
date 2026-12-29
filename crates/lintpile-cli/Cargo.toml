@@ -23,6 +23,8 @@ lintpile-app.workspace = true
 lintpile.workspace = true
 
 [dev-dependencies]
+ast-grep-language.workspace = true
+lintpile-syntax.workspace = true
 lintpile-core.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true

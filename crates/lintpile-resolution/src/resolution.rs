@@ -51,8 +51,8 @@ impl<K: Ord, P: Ord> ProviderIndex<K, P> {
     ///
     /// ```
     /// use std::collections::BTreeSet;
-    /// use lintpile_arch::references::xml_task;
-    /// use lintpile_arch::resolution::{ProviderIndex, Resolution};
+    /// use lintpile_resolution::references::xml_task;
+    /// use lintpile_resolution::resolution::{ProviderIndex, Resolution};
     /// use lintpile_core::Location;
     ///
     /// let active = BTreeSet::from(["tools", "extension"]);

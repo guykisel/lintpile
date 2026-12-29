@@ -564,6 +564,8 @@ fn staged_git_text_checks_png_bytes_and_versioned_policy() {
         (".gitattributes", b"*.png -text\n"),
         ("Art/one tile.png", png),
         ("Art/example.png", b"not an image\n"),
+        ("Art/signature-only.png", &png[..8]),
+        ("Art/jpeg.png", b"\xff\xd8\xff\xe0\0\x10JFIF"),
         (
             "Art/pointer.png",
             b"version https://git-lfs.github.com/spec/v1\n",

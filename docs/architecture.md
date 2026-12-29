@@ -27,6 +27,8 @@ flowchart TD
     Packs["files · smells · arch · unreal"] -->|implement Linter| Contract
     Packs -->|optional syntax evidence| Syntax[lintpile-syntax]
     Syntax --> Contract
+    Packs -->|provider lookup| Resolution[lintpile-resolution]
+    Resolution --> Contract
     CLI -->|umbrella| Stock["lintpile"]
     Stock --> Runner
     Stock -->|register packs| Packs
@@ -93,21 +95,26 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | --- | --- | --- |
 | File bytes, metadata, text or diagnostic coordinates | [`FileContext`, `location`, `snippet`](../crates/lintpile-core/src/rule.rs) | Use `ctx.location(span)` for primary and related locations in the same file. It derives coordinates from the start of the file-relative byte span. Test multibyte prefixes and unavailable text rather than assuming UTF-8 |
 | Exact locations inside derived text | [Copied UTF-8 segments](rule-authoring.md#project-derived-text) | The reader supplies origins. A stripped indent changes the offset; a decoded entity need not have a byte-for-byte origin |
+| Binary prefix and extent | [Format evidence](rule-authoring.md#inspect-an-asset-prefix) | `lintpile-formats` takes supplied bytes and optional whole-object length. Keep filename, role, import stage and validation policy with the caller. |
 | Literal matches, lines and nested byte ranges | [`SourceSlice`](rule-authoring.md#match-text-without-counting-bytes-between-lines) | Start with the complete file. Test repeated matches and multibyte prefixes. Only unchanged source slices retain exact spans |
 | Scope and source eligibility | [`PathFilter` and `ReadOnlyFs`](../crates/lintpile-core/src/fs.rs), [`Linter::file_input`](../crates/lintpile-core/src/rule.rs) | Declare the minimum input for a path under the active policy: metadata, bytes or UTF-8 text. The default maps `expects_source` to text or metadata. Reuse the reader's eligibility predicate. Check the pack alone and with a second consumer |
 | Partial workspace results | `Linter::analyze_workspace`, [architecture inventory](../crates/lintpile-arch/src/lib.rs) | Return proven diagnostics with `Inventory::Partial` when required facts are unavailable. If overriding change projection, use `analyze_workspace_changes` too. Legacy diagnostics-only hooks cannot signal partial results. Test [skip, restore and repair](../crates/lintpile-cli/tests/regression/required_inputs.rs) |
 | Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | After target, path and trigger filtering, multiple YAML rules share a depth-first walk. [`run_yaml_rules`](../crates/lintpile-smells/src/scan.rs) indexes rules by syntax kind, not nodes by file. Preserve rule order and compare against independent `find_all` walks in `test-rules` |
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
+| Repeated C# operands | [Read evidence](rule-authoring.md#compare-c-operands) | Compare the dictionary receiver separately from the key. Even a by-value parameter can be implicitly converted twice with different results. |
 | Guarded C++ calls | [Receiver and initializer facts](rule-authoring.md#guarded-c-calls) | Compare declaration and storage spans in the same source. A reference to a copy still names the copy. Supply the contract for the actual effect. |
 | Coverage across cases | [Alternatives and first-use attribution](rule-authoring.md#coverage-across-legal-cases) | Compare one requirement across supplied cases. Distinguish a shared cache slot from the output credited with its read. Keep a proven gap, a contrasting success and uncertainty separate. |
 | Ordered events per identity | [Protocol rules](rule-authoring.md#ordered-events-per-identity) | Feed a known linear history to `protocol::Rule`. Keep interleaved keys independent, retain evidence and invalidate uncertain histories. No inference of runtime order from source text. |
 | Git text conversion | [`Submission::prepare_graphs`](../crates/lintpile-vcs/src/submission.rs) and [`PreparedSnapshot::git_text_files`](../crates/lintpile-vcs/src/submission/attributes.rs) | Within one submission, selected raw files can supply the first 16 bytes for another path with the same blob ID. Query Git for unmatched IDs. Keep conversion policy and diagnostics per path, not per blob. |
 | Carry file facts into a workspace check | [`Linter::workspace_pass` and `WorkspacePass`](../crates/lintpile-core/src/rule.rs) | [Unreal package checks](../crates/lintpile-unreal/src/uasset.rs) keep imports, redirector evidence or a parse error, not the package or name table. The [scene example](../crates/lintpile-engine/tests/authoring.rs) decodes one selected inventory. An unobserved path is not an empty file. |
 | Cross-file lookup | `Linter::check_workspace`, `WorkspaceContext.files`, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
-| Resolve a reference | [Architecture pack provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
+| Which declaration does an imported name denote? | [Scoped symbols](rule-authoring.md#follow-imports-to-a-declaration) | Resolve the nearest visible introduction, then follow exact export names through re-exports. Supply module identities and visibility layers, not a global collection of matching spellings. |
+| Resolve a reference | [Shared provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
 | Can all integer bounds hold together? | [Difference constraints](rule-authoring.md#check-integer-bounds-together) | Supply one resolved set of required inequalities. Get a feasible assignment or the declarations on a contradictory cycle. |
 | Which writes through helpers survive in caller storage? | [Ordered helper effects](rule-authoring.md#ordered-helper-effects) | Apply resolved summaries on one path. Keep copies private, preserve repeated actuals and distinguish a cached use from the physical read. |
+| What state and handles survive cleanup? | [Correlated paths to effective exits](rule-authoring.md#correlated-paths-to-effective-exits) | Supply immutable choices and cleanup edges. Separate a pending return from delivered ownership and compare surviving values with entry. |
 | Value at a use or argument forwarded by a helper | [Values and positional projections](rule-authoring.md#follow-a-value-through-assignments-and-helpers) | Supply resolved bindings and evaluation order. Separate a value snapshot from a storage alias. Keep uncertain writes and unsupported calls unknown. |
+| Which Rust branches reach a statement? | [`rust_flow::before`](../crates/lintpile-syntax/src/rust_flow.rs) lowers a block prefix from an existing Rust tree. [CLI write guards](../crates/lintpile-cli/examples/write_guards.rs) supply the effects and query every arrival. | Covers `if` and block `else`, not loops or arbitrary helpers. Reject unclassified effects. A syntactic branch need not be feasible. |
 | Must a fact hold at a use or exit? | [Control-flow queries](rule-authoring.md#check-every-arrival-at-a-use-or-exit) | Run `ConditionalGraph::flow_from` on resolved operations. Distinguish a bypass, a guarantee, an unreachable point and missing information. |
 | Conditional paths | [Target-specific witnesses](architecture-checks.md#target-specific-witnesses-for-native-rules) | Use `lintpile_core::graph::ConditionalGraph` on resolved occurrences. Keep source locations, edge kinds and activation per configuration. Unknown is not unreachable. |
 | Dependency graphs | [`is_workspace_manifest` and architecture extraction](../crates/lintpile-arch/src/lib.rs), [C# module declarations](../crates/lintpile-arch/src/build_cs.rs) | Reuse the approach, not an assumed shared graph. Verify edge direction and unresolved names before cycle detection |
@@ -126,10 +133,24 @@ If the needed fact is absent, demonstrate it with a small pack-local experiment.
 A task named `Cook` has no visible registration. Was its provider removed from the target, or did the reader skip it? An index built from visible files alone can't tell.
 
 1. For one snapshot, target and namespace, get the active provider IDs independently of the records you could read. If membership is unknown, don't assume an empty target. Choose IDs at the unit that must be unique, such as a script sidecar or a task registration, not a whole assembly containing several registrations.
-2. Build [`ProviderIndex::for_target`](../crates/lintpile-arch/src/resolution.rs) once. Supply declarations with original locations. An inspected provider with no definitions returns `Some(vec![])`; unavailable evidence returns `None`. Rebuild when membership, records or coverage change.
-3. Keep the use location. The [script and task adapters](../crates/lintpile-arch/src/references.rs) reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
+2. Build [`ProviderIndex::for_target`](../crates/lintpile-resolution/src/resolution.rs) once. Supply declarations with original locations. An inspected provider with no definitions returns `Some(vec![])`; unavailable evidence returns `None`. Rebuild when membership, records or coverage change.
+3. Keep the use location. The [script and task adapters](../crates/lintpile-resolution/src/references.rs) reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
 
-The [paired examples](../crates/lintpile-arch/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
+The [paired examples](../crates/lintpile-resolution/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
+
+For new rules depend on `lintpile-resolution` directly. The architecture pack re-exports the existing `references` and `resolution` modules for compatibility. No pack is required for either adapter.
+
+#### Unity player scripts
+
+After successful compilation, export the active build target and flatten every assembly's `sourceFiles` from [CompilationPipeline.GetAssemblies](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Compilation.CompilationPipeline.GetAssemblies.html) with `AssembliesType.PlayerWithoutTestAssemblies`. Use canonical project-relative paths with forward slashes. Don't filter packages, switch targets or reuse an export from another revision. Only the producer can attest that the list is complete.
+
+```json
+{"target":"StandaloneWindows64","selection":"PlayerWithoutTestAssemblies","complete":true,"sourceFiles":["Assets/Player.cs"]}
+```
+
+Pass that JSON to [`PlayerScripts::from_export`](../crates/lintpile-resolution/src/unity_scripts.rs). A partial export, unsupported target, package or malformed path prevents lookup for the entire target. On success, call `scripts.index(workspace, config)` once and pass the index and each prefab's extracted `fileID`, GUID and type to `references::unity_script`. Keep the prefab's use location separately. A scoped query needs the same provider coverage as a full query.
+
+A move with the sidecar preserves the GUID. A new GUID can leave the old one missing. An omitted active sidecar instead leaves inspection incomplete. The [snapshot tests](../crates/lintpile-resolution/tests/unity_scripts.rs) exercise these distinctions. Only the script summary and bounded version-2 metadata header are needed, not C# contents or a full importer parse. This is evidence of a declaration in one compilation, not a verdict on asset validity, runtime loadability or all Unity dependencies.
 
 ### Compose and test a local fact
 

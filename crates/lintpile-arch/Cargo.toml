@@ -33,6 +33,7 @@ tree-sitter-rust.workspace = true
 tree-sitter-c-sharp.workspace = true
 lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
+lintpile-resolution.workspace = true
 
 [dev-dependencies]
 lintpile-test-support.workspace = true

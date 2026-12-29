@@ -67,6 +67,14 @@ run = ["cargo build --locked -q -p lintpile-cli", "python -B experiments/perforc
 description = "Exercise experimental C# symbol and callback checks on synthetic controls"
 run = "python -B scripts/probe_unity.py"
 
+[tasks.rust-experiments]
+run = [
+  "cargo fmt --manifest-path experiments/rust/Cargo.toml --all -- --check",
+  "cargo deny --manifest-path experiments/rust/Cargo.toml --locked --config deny.toml check",
+  "cargo clippy --target-dir target/experiments --manifest-path experiments/rust/Cargo.toml --locked --workspace --all-targets -- -D warnings",
+  "cargo test --target-dir target/experiments --manifest-path experiments/rust/Cargo.toml --locked --workspace",
+]
+
 [tasks.quick]
 run = [{ task = "check" }, "cargo fmt --all -- --check"]
 
@@ -133,7 +141,10 @@ run = "cargo semver-checks -p lintpile-core --baseline-rev origin/main"
 
 [tasks.vet]
 description = "Dogfood lintpile against this repository"
-run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats"
+run = [
+  "cargo run --quiet --locked -p lintpile-cli --example write_guards",
+  "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats",
+]
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"

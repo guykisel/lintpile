@@ -18,6 +18,29 @@ Use these tasks for faster feedback or optional analysis:
 - **Corpus Regression Check**: `mise run corpus` (or `--only ripgrep` / set `LINTPILE_LYRA_DIR` for Unreal Lyra)
 - **Optional analysis**: Run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. Fetch `origin/main` first if stale for the compatibility check.
 
+## Check CLI write guards
+
+`mise run vet` and CI run the [write guard check](../crates/lintpile-cli/examples/write_guards.rs)
+against [the CLI implementation](../crates/lintpile-app/src/lib.rs). To check a disposable copy:
+
+```sh
+mise exec -- cargo run --quiet --locked -p lintpile-cli --example write_guards -- path/to/copy.rs
+```
+
+Move `base.save` before the incomplete-coverage refusal (after constructing
+`base`), or move `fs::write` before the overwrite refusal in `cmd_init`
+(after constructing `starter`). A bypass reports byte offsets in the copy.
+Moving the refusal into only one arm of an `if` also leaves a bypass.
+The [paired controls](../crates/lintpile-cli/tests/write_guards.rs) put a
+refusal in both arms and replace a checked destination with a new binding.
+
+This checks written structure, not runtime safety. The adapter starts at the
+containing block, treats `bail!` as terminating and follows normal completion
+of the listed setup operations. An unfamiliar statement or changed write
+inventory fails for review, not as a confirmed bypass. When refactoring,
+classify any new effects and keep the independent behavioral tests. Never
+infer file identity or race freedom from the presence of a guard.
+
 ## Check split Rust integration tests
 
 Before moving a test module, compare the files on disk with the declarations

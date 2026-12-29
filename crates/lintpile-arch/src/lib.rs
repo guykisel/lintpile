@@ -3,8 +3,7 @@ mod build_trial;
 mod cargo;
 #[cfg(test)]
 mod coverage_tests;
-pub mod references;
-pub mod resolution;
+pub use lintpile_resolution::{references, resolution};
 mod rust_path;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
