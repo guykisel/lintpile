@@ -1,0 +1,218 @@
+//! Opt-in static Python producer audit. No project imports or execution.
+use ast_grep_language::{LanguageExt, SupportLang};
+use lintpile_core::{
+    protocol::{Rule as Protocol, Step},
+    Confidence, FileContext, Inventory, LintpileConfig, Rule, RuleCategory, RuleContext,
+    RuleMetadata, Severity, Span, WorkspaceAnalysis,
+};
+use lintpile_syntax::python_output::{trace, Line, Stream, Trace};
+use std::collections::BTreeMap;
+#[cfg(not(test))]
+use std::process::ExitCode;
+
+#[derive(Clone, Copy)]
+pub enum Contract {
+    Json,
+    McpStdio,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Routing {
+    Separate,
+    Merged,
+}
+
+struct Input<'a> {
+    file: &'a FileContext,
+    path: Trace,
+    routing: Routing,
+}
+
+#[derive(Clone, Copy)]
+enum Record {
+    Blank,
+    Text,
+    Fragment,
+    Json,
+    Message,
+    Serialized,
+}
+
+impl Input<'_> {
+    fn records(&self) -> impl Iterator<Item = (Record, Span)> + '_ {
+        self.path.writes.iter().filter_map(|write| {
+            if self.routing == Routing::Separate && write.stream == Stream::Stderr {
+                return None;
+            }
+            let record = match write.line {
+                Line::Serialized => Record::Serialized,
+                Line::Literal(content) => {
+                    let text = self.file.snippet(content)?;
+                    if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+                        Record::Blank
+                    } else {
+                        match serde_json::from_str::<serde_json::Value>(text) {
+                            Ok(value) if value["jsonrpc"] == "2.0" => Record::Message,
+                            Ok(_) => Record::Json,
+                            Err(error) if error.is_eof() => Record::Fragment,
+                            Err(_) => Record::Text,
+                        }
+                    }
+                }
+            };
+            Some((record, write.site))
+        })
+    }
+}
+
+fn single(input: &Input<'_>, out: &mut RuleContext<'_>) {
+    let protocol = Protocol {
+        transition: |seen, record| match record {
+            Record::Blank | Record::Fragment => Step::Stay,
+            Record::Text => Step::Reject("Unexpected text on single-document JSON output"),
+            _ if seen.is_some() => Step::Reject("Second JSON value on single-document output"),
+            Record::Json | Record::Message | Record::Serialized => Step::Enter(()),
+        },
+        unfinished: |()| None,
+    };
+    let mut trace = protocol.start();
+    let mut emitted = false;
+    for (record, site) in input.records() {
+        if let Some(hit) = trace.observe((), record, site) {
+            let mut finding = out.report(input.file.location(hit.at), hit.reason);
+            if let Some(previous) = hit.previous {
+                finding.related(input.file.location(previous), "First JSON value");
+            } else if let Some((_, next)) = input
+                .records()
+                .find(|(r, _)| !matches!(r, Record::Blank | Record::Text))
+            {
+                finding.related(input.file.location(next), "JSON value on the same stream");
+            }
+            return;
+        }
+        if !matches!(record, Record::Blank) {
+            emitted = true;
+        }
+    }
+    if !emitted && input.path.stopped_at.is_none() {
+        out.report(
+            input.file.location(input.path.entry),
+            "No JSON document on this output path",
+        );
+    }
+}
+
+fn mcp(input: &Input<'_>, out: &mut RuleContext<'_>) {
+    for (record, site) in input.records() {
+        let why = match record {
+            Record::Serialized | Record::Message => continue,
+            Record::Blank => "Blank line on MCP stdio",
+            Record::Text | Record::Fragment => "Non-JSON line on MCP stdio",
+            Record::Json => "JSON line without the JSON-RPC 2.0 marker on MCP stdio",
+        };
+        out.report(input.file.location(site), why);
+    }
+}
+
+pub fn audit(
+    file: &FileContext,
+    entry: &str,
+    flags: &BTreeMap<String, bool>,
+    contract: Contract,
+    routing: Routing,
+) -> (WorkspaceAnalysis, Option<Span>) {
+    let (id, name) = match contract {
+        Contract::Json => ("io/single-json", "Single JSON document"),
+        Contract::McpStdio => ("io/mcp-stdio", "MCP stdio lines"),
+    };
+    let mut meta = RuleMetadata::new("stdout", id, name, name, Severity::Warning);
+    meta.confidence = Confidence::Medium;
+    meta.category = RuleCategory::Correctness;
+    let rule = match contract {
+        Contract::Json => Rule::new(meta, single),
+        Contract::McpStdio => Rule::new(meta, mcp),
+    };
+    let mut result = WorkspaceAnalysis::default();
+    let path = file.text().and_then(|text| {
+        let tree = SupportLang::Python.ast_grep(text);
+        trace(&tree.root(), entry, flags)
+    });
+    let mut input = path.map(|path| Input {
+        file,
+        path,
+        routing,
+    });
+    // A complete document can span multiple print calls. Stop before an
+    // unfinished value rather than treating its continuation as another one.
+    if let (Contract::Json, Some(input)) = (contract, &mut input) {
+        let fragment = input.records().find(|(r, _)| matches!(r, Record::Fragment));
+        if let Some((_, site)) = fragment {
+            input.path.writes.retain(|w| w.site.start < site.start);
+            input.path.stopped_at = Some(site);
+        }
+    }
+    let stopped_at = input.as_ref().and_then(|i| i.path.stopped_at);
+    if stopped_at.is_some() {
+        result.inventory = Inventory::Partial;
+    }
+    rule.evaluate(&LintpileConfig::default(), || input, &mut result);
+    (result, stopped_at)
+}
+
+#[cfg(not(test))]
+fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    let mut args = std::env::args().skip(1);
+    let usage = "expected json|mcp-stdio FILE.py FUNCTION [--merge-stderr] [FLAG=true|false ...]";
+    let receiver = args.next().ok_or(usage)?;
+    let contract = match receiver.as_str() {
+        "json" => Contract::Json,
+        "mcp-stdio" => Contract::McpStdio,
+        _ => return Err(usage.into()),
+    };
+    let path = args.next().ok_or(usage)?;
+    let entry = args.next().ok_or(usage)?;
+    let mut routing = Routing::Separate;
+    let mut flags = BTreeMap::new();
+    for arg in args {
+        if arg == "--merge-stderr" {
+            routing = Routing::Merged;
+        } else {
+            let (key, value) = arg.split_once('=').ok_or(usage)?;
+            if flags.insert(key.to_owned(), value.parse()?).is_some() {
+                return Err(usage.into());
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?
+        .take(1_048_577)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 {
+        return Err("source exceeds 1 MiB".into());
+    }
+    let file = FileContext::from_bytes(path.clone().into(), path.into(), bytes);
+    let (result, stopped_at) = audit(&file, &entry, &flags, contract, routing);
+    let complete = result.inventory == Inventory::Complete;
+    let report = serde_json::json!({
+        "receiver": receiver, "file": file.rel_path, "function": entry, "flags": flags,
+        "merged_stderr": routing == Routing::Merged, "trace_complete": complete,
+        "stopped_at": stopped_at.map(|s| file.location(s)), "diagnostics": result.diagnostics,
+    });
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{report}")?;
+    stdout.flush()?;
+    Ok(ExitCode::from(if complete {
+        u8::from(!result.diagnostics.is_empty())
+    } else {
+        2
+    }))
+}
+
+#[cfg(not(test))]
+fn main() -> ExitCode {
+    run().unwrap_or_else(|err| {
+        eprintln!("{err}");
+        ExitCode::from(2)
+    })
+}

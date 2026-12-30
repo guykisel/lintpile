@@ -5,6 +5,8 @@ mod exclusions;
 mod fix;
 mod godot;
 mod identifiers;
+mod language;
+use language::{detect_ast_lang, detect_with_target, is_xml_tsx, path_language};
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
 mod scan;
@@ -74,102 +76,6 @@ struct CompiledYamlRule {
     path_filter: PathFilter,
     /// Optional Aho-Corasick pre-filter; if `Some`, the file must contain at least one trigger.
     prefilter: Option<AhoCorasick>,
-}
-
-// Tiled uses .tsx for XML tilesets. A bare <tileset /> can also be valid JSX.
-fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tsx"))
-        && text
-            .trim_start_matches('\u{feff}')
-            .trim_start()
-            .strip_prefix("<?xml")
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-}
-
-/// Language evidence available even when source bytes cannot be read.
-fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<SupportLang> {
-    if matches!(
-        path.extension(),
-        Some("script" | "gui_script" | "render_script")
-    ) && config
-        .targets
-        .keys()
-        .any(|key| key.eq_ignore_ascii_case("defold"))
-    {
-        return Some(SupportLang::Lua);
-    }
-    SupportLang::from_path(path.as_std_path())
-}
-
-/// Resolves the `tree-sitter` language for a file, upgrading ambiguous `.h` headers
-/// to `Cpp` when C++/Unreal syntax or `[targets]` indicate C++.
-fn detect_ast_lang(
-    rel_path: &Utf8Path,
-    text: &str,
-    config: &LintpileConfig,
-) -> Option<SupportLang> {
-    if is_xml_tsx(rel_path, text) {
-        return None;
-    }
-    let lang = path_language(rel_path, config).or_else(|| {
-        if rel_path.extension().is_some() {
-            return None;
-        }
-        let mut words = text.lines().next()?.strip_prefix("#!")?.split_whitespace();
-        let executable = Utf8Path::new(words.next()?).file_name()?;
-        let interpreter = if executable == "env" {
-            words.find(|word| *word != "-S")?
-        } else {
-            executable
-        };
-        match interpreter {
-            "bash" | "sh" => Some(SupportLang::Bash),
-            "python" | "python3" => Some(SupportLang::Python),
-            name if name.strip_prefix("python3.").is_some_and(|version| {
-                version
-                    .split('.')
-                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-            }) =>
-            {
-                Some(SupportLang::Python)
-            }
-            "lua" => Some(SupportLang::Lua),
-            _ => None,
-        }
-    })?;
-    if lang == SupportLang::C
-        && rel_path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("h"))
-        && is_cpp_header(text, config)
-    {
-        return Some(SupportLang::Cpp);
-    }
-    Some(lang)
-}
-
-fn is_cpp_header(text: &str, config: &LintpileConfig) -> bool {
-    const CPP_HEADER_MARKERS: &[&str] = &[
-        "class ",
-        "namespace ",
-        "using namespace",
-        "template<",
-        "template <",
-        "UCLASS",
-        "USTRUCT",
-        "GENERATED_BODY",
-        "nullptr",
-        "public:",
-        "private:",
-        "protected:",
-        "::",
-    ];
-    config
-        .targets
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case("cpp") || k.eq_ignore_ascii_case("unreal"))
-        || CPP_HEADER_MARKERS.iter().any(|m| text.contains(m))
 }
 
 /// Non-overlapping source ranges for advisory machine paths, in byte order.
@@ -490,9 +396,26 @@ fn map_sg_severity(sev: &SgSeverity) -> Severity {
 impl CompiledYamlRule {
     fn eligible(&self, lang: SupportLang, path: &Utf8Path, config: &LintpileConfig) -> bool {
         self.config.language == lang
-            && self.config.severity != SgSeverity::Off
+            && self.selected_path(path)
             && targets_satisfy(&config.targets, &self.ext.requires)
-            && self.matches_path(path)
+    }
+
+    fn needs_target(&self, target: &str, config: &LintpileConfig) -> bool {
+        if !self
+            .ext
+            .requires
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case(target))
+        {
+            return false;
+        }
+        let mut others = self.ext.requires.clone();
+        others.retain(|name, _| !name.eq_ignore_ascii_case(target));
+        targets_satisfy(&config.targets, &others)
+    }
+
+    fn selected_path(&self, path: &Utf8Path) -> bool {
+        self.config.severity != SgSeverity::Off && self.matches_path(path)
     }
 
     fn matches_path(&self, rel_path: &Utf8Path) -> bool {
@@ -520,6 +443,29 @@ impl Linter for SmellsLinter {
             .iter()
             .find(|rule| rule.config.id == id)
             .map_or_else(Vec::new, |rule| exclusions::probes(&rule.definition))
+    }
+
+    fn needs_target(
+        &self,
+        path: &Utf8Path,
+        text: &str,
+        target: &str,
+        config: &LintpileConfig,
+    ) -> bool {
+        if !config.linters.yaml.enabled {
+            return false;
+        }
+        let Some(lang) = detect_with_target(path, text, config, Some(target)) else {
+            return false;
+        };
+        self.rules.iter().any(|r| {
+            r.config.language == lang
+                && r.selected_path(path)
+                && config
+                    .effective_severity(&r.config.id, map_sg_severity(&r.config.severity))
+                    .is_some()
+                && r.needs_target(target, config)
+        })
     }
 
     fn expects_source(&self, path: &Utf8Path, config: &LintpileConfig) -> bool {

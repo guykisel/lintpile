@@ -43,6 +43,9 @@ pub struct SourceCoverage {
     /// Workspace analyses missing required facts, independent of findings or file gaps.
     #[serde(default)]
     pub partial_inventories: usize,
+    /// Distinct unresolved targets needed by selected checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_targets: Option<std::num::NonZeroUsize>,
     pub max_text_read_bytes: u64,
 }
 
@@ -53,6 +56,7 @@ impl SourceCoverage {
             || self.invalid_utf8 != 0
             || self.symlink != 0
             || self.partial_inventories != 0
+            || self.unresolved_targets.is_some()
     }
 }
 

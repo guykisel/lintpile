@@ -158,8 +158,17 @@ fn since_writers_preserve_named_refs_and_symbolic_targets() {
     for name in ["refs/bisect/good", "refs/rewritten/topic"] {
         git(&linked, &["update-ref", name, "HEAD~1"]);
     }
+    let previous = repo.git(&["rev-parse", "HEAD~1"]);
+    repo.git(&["update-ref", "ORIG_HEAD", "HEAD~1"]);
+    for name in ["FETCH_HEAD", "MERGE_HEAD"] {
+        let file = linked.join(git(&linked, &["rev-parse", "--git-path", name]).trim_end());
+        fs::write(file, &previous).unwrap();
+    }
     for (root, base, name) in [
-        (linked.as_path(), "refs/bisect/good", "refs/bisect/good"),
+        (repo.root(), "ORIG_HEAD", "ORIG_HEAD"),
+        (&linked, "FETCH_HEAD^0", "FETCH_HEAD"),
+        (&linked, "MERGE_HEAD", "MERGE_HEAD"),
+        (&linked, "refs/bisect/good", "refs/bisect/good"),
         (&linked, "refs/rewritten/topic", "refs/rewritten/topic"),
         (repo.root(), "release", "refs/heads/release"),
         (&linked, "refs/heads/release", "refs/heads/release"),
@@ -171,6 +180,7 @@ fn since_writers_preserve_named_refs_and_symbolic_targets() {
         let before = fs::read(&file).unwrap();
         let resolve = || git(root, &["rev-parse", "--verify", base]);
         let commit = resolve();
+        assert_eq!(commit, previous);
         let alias = root.join("alias.log");
         fs::hard_link(&file, &alias).unwrap();
         let source = root.join("hero.py");
@@ -194,6 +204,7 @@ fn since_writers_preserve_named_refs_and_symbolic_targets() {
                 error.contains("reference") && error.contains("separate"),
                 "{error}"
             );
+            assert!(!error.contains(commit.trim()));
             assert_eq!(fs::read(&file).unwrap(), before);
             assert_eq!(resolve(), commit);
             assert_eq!(fs::read(&source).unwrap(), b"breakpoint()\n# working");
