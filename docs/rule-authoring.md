@@ -16,7 +16,7 @@ Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
-Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. Follow the [declarative rule contract](decisions.md#2026-12-30--declarative-rule-contract): describe the match, not an execution sequence.
 
 ## Filter Python calls by declaration
 
@@ -33,7 +33,19 @@ lintpile: {python_callee_binding: import}
 
 In `[sleep(1) for sleep in (sleep(2),)]` after `from time import sleep`, only `sleep(2)` qualifies. The first iterable sees the outer import. The element calls the loop variable. Use `parameter` instead of `import` to select calls through parameters, for example to review [callbacks inside a render function](../crates/lintpile-smells/src/utility_tests.rs).
 
-The selector must target only Python `call` nodes and cannot specify a fix. The guard checks the bare callee at that use, not an attribute like `time.sleep`, a module of origin, a runtime value or whether the call blocks. Missing or conflicting declarations, unsupported scopes and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) do not match either option. Omit the guard for ordinary syntax matching.
+For `time.sleep(2)`, check the declaration of `time` instead:
+
+```yaml
+id: studio/imported-wait
+language: Python
+message: Review a possible blocking wait
+rule: {pattern: 'time.sleep($DELAY)'}
+lintpile: {python_receiver_binding: import}
+```
+
+This matches after `import time` but not in `def render(time): time.sleep(2)`. To review injected audio calls instead, pair `audio.play($CLIP)` with `python_receiver_binding: parameter`. The receiver must be a single unparenthesized identifier. Factories, subscripts and chains such as `game.audio.play(clip)` do not qualify.
+
+Choose at most one binding guard. Both require a Python `call` selector without a fix. Neither proves the module of origin, runtime type or behavior. Missing or conflicting declarations, unsupported uses and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) cannot satisfy either guard. Omit both for ordinary syntax matching.
 
 ## Rule or test?
 
@@ -98,6 +110,26 @@ A condition is a function from a shared input to `Coverage<Hit, Miss>`. Pass a r
 Call `out.matched(check(input))` on the **final** result inside `Rule::new`. It returns `Some(witness)` for a match and `None` otherwise, marking the inventory partial only for `Unknown`. Calling it on each operand would mark the transcript example partial too early. Checks do not cache results or acquire inputs.
 
 Run `mise exec -- cargo run -p lintpile-core --example conditions` for [shipping preload and dialogue policies](../crates/lintpile-core/examples/conditions.rs). The example supplies resolved facts, not a game file parser or built-in rules.
+
+### Reuse a whole-file parse
+
+If the caller already has a root, use it. Otherwise, after deciding that a
+check needs syntax, request `ctx.parse(lintpile_syntax::FileGrammar(lang))`.
+Use `tree.root()` on the returned tree. The [grammar adapter](../crates/lintpile-syntax/src/file.rs)
+does not infer the language, reject recovered syntax or decide what a comment
+means. Missing text returns `None`; a valid tree with no matches is different.
+
+Construct each snapshot with `FileContext::from_bytes` or `from_bytes_with_meta`,
+not a struct literal. The context now has one private, lazy [syntax slot](../crates/lintpile-core/src/syntax.rs).
+Its first parser owns the slot. A different parser, grammar, option or source
+gets a separate tree without replacing the first. Clones start empty. Drop
+the context after the file pass to release the tree. For projected text,
+proposed fixes or an independent oracle, parse separately.
+
+In a stock check, suppression comments, path examples and the YAML/CST pass
+can all request one parse. Count `lintpile::ast_parse` spans with `--trace-perf`
+for these requests, not for every parser in the process. A warm diagnostic
+cache hit bypasses these requests altogether.
 
 ### Reuse file bytes in a workspace check
 
@@ -235,6 +267,17 @@ Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a
 
 Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
 
+### Check a projection
+
+Can two inputs look identical to the reader but require different answers? Use [`distinctions::preserves`](../crates/lintpile-core/src/distinctions.rs) for one decision on one target. Supply a map keyed by stable case ID. For each reachable case return `Some((all_reader_inputs, required_answer))`. Compute the required answer from the original evidence, not the projection. Include side information the reader can use. Exclude proven impossible cases; return `None` for uncertain reachability, unresolved bindings or missing observations.
+
+- `Missing` gives the shared observation and two IDs with incompatible answers. Omitted **cases** (`Inventory::Partial`) do not erase this witness. Omitted **reader inputs** could invalidate it.
+- `Covered` requires a nonempty exhaustive domain without gaps. It proves the decision is possible, not that the reader implements it correctly. Otherwise, without a witness, expect `Unknown`.
+
+The [descriptor model](../crates/lintpile-runner/tests/descriptor_decision.rs) distinguishes permission to infer a unique project from a confirmed sighting. The [package example](../crates/lintpile-unreal/tests/package_decision.rs) uses the package key converter: keeping the last path preserves an explicit precedence decision but can hide a second provider. These tests supply the cases, not source recognition or runtime mount discovery.
+
+Use the fixed query for one representation (one stored case per distinct observation). Use the pair search below when choosing between alternative field sets.
+
 ### Distinguish checkpoints
 
 A save stores the phase of two switches (A XOR B). That can preserve the outcome of using a vault even though neither switch is saved. Add a command that inspects A and the same save can lose information. From 00 and 11, entering then inspecting yields different outputs. No change to the saved bytes is necessary to introduce this defect.
@@ -260,6 +303,34 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 3. Call `finish` only at a known end. For a gap affecting one key, `invalidate` it until a proven reset. For an unknown set of affected keys, stop the trace. Preserve proven findings and report incomplete coverage separately. Never infer execution order from the order of branches in a source file.
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
+
+### Follow one selected statement path
+
+Use [`selected_path::walk`](../crates/lintpile-syntax/src/selected_path.rs)
+on a validated block when a rule already knows which branch runs. The rule
+supplies an event type and classifies each statement in execution order:
+
+- `Preserve` needs evidence the operation leaves the tracked facts intact.
+- `Emit(event)` records an observation. `Enter(block)` visits only the
+  selected nested body before resuming the enclosing sequence.
+- `Return` ends the current invocation. `None` stops before an unknown effect or
+  successor, retaining earlier events and the gap span. Never apply end
+  checks to an incomplete path.
+
+For a resolved setup call, use `selected_path::follow` on the callee and
+`Step::Apply` at the call site. This appends the callee events in execution
+order. Only a normal return or fallthrough resumes the caller. Use `Step::Fail`
+for a propagated failure, not an error value the caller may handle. `follow`
+distinguishes `Stop::Failed` from `Stop::Unknown`. Both preserve the prefix.
+Bound expansion in the adapter. This operation neither binds arguments nor
+tracks storage aliases; see [ordered helper effects](#ordered-helper-effects)
+for value transfers.
+
+The adapter owns name resolution, operand effects and stable choices. An
+assignment to a local integer and a property setter need not have the same
+classification. For joins or revisited statements use the [control-flow
+queries](#check-every-arrival-at-a-use-or-exit), not a sequence of guessed
+branches. Keep an inventory of possible sites separate from ordered events.
 
 ### Check a Python command against its stdout consumer
 
@@ -299,14 +370,66 @@ for the human invocation or infer one from a pipe.
   marker alone does not prove a valid message.
 - Exit 0 means no warning on the modeled trace, 1 means warning, 2 means
   incomplete analysis or invocation error. `trace_complete` concerns only
-  statement coverage. Keep prefix findings. Inspect `stopped_at` for the
-  first unsupported statement. Missing entry or parse evidence has no site.
+  the supported path and framing. Keep prefix findings. `reason` distinguishes
+  `entry_unavailable` (including parse failures) from `unsupported_statement`,
+  a JSON `fragment` or `multiline_possible`. Inspect `stopped_at` for a site
+  when available.
+
+`recognized_sites` lists supported spellings in the entry and expanded helper,
+including nested definitions and excluded branches. `reached` lists writes on
+the selected path before routing and framing checks. Both use original UTF-8
+byte spans. Only reached writes can trigger a finding. Neither list counts
+unrecognized writers.
+
+The example follows at most one synchronous, zero-argument setup call per
+path. `setup_call` locates the caller statement. For example, replace
+`print(json.dumps(row))` with `row = load()` followed by the same print and
+add this module function:
+
+```python
+def load():
+    print('loading')
+    return 1
+```
+
+With separate streams the warning now points to `loading` and relates the
+caller’s JSON writer, even when `load` is defined later. Assume module setup
+has completed and names have not been dynamically replaced. Ambiguous,
+decorated and generator helpers do not qualify.
 
 The [trace adapter](../crates/lintpile-syntax/src/python_output.rs) follows
 one undecorated module function, explicit Boolean parameters, simple `if`
 branches and early returns. Use plain `print`, simple unescaped literals,
 `json.dumps(name)` and optional `file=sys.stdout` or `file=sys.stderr` with
-direct module imports. Helpers, loops, other destinations and unknown flags
+direct module imports. Plain docstrings do not stop the path. A literal
+Boolean `sort_keys` or integer `indent` is supported as the sole option.
+
+For Rust, save this as `export.rs` and substitute it for `export.py` above:
+
+```rust
+fn emit(row: u32, machine: bool) -> serde_json::Result<()> {
+    if machine {
+        eprintln!("ready");
+        println!("{}", serde_json::to_string(&row)?);
+    } else {
+        println!("Exported assets");
+    }
+    Ok(())
+}
+```
+
+The [Rust adapter](../crates/lintpile-syntax/src/rust_output.rs) uses the
+same path operation and output policies. Supply a top-level function with
+immutable Boolean choices. Establish that the code is active, that `println!`,
+`eprintln!`, `Ok` and `serde_json` mean the standard APIs shown, and that
+drops have no output effects. This is not macro expansion or type resolution.
+Use `let row = self::load();` for a module helper returning a scalar, not a
+bare name that could refer to a local. For `self::load()?`, assume standard
+`Result` constructors and inert error conversion. An explicit `Ok(1)` resumes
+the caller. `Err(1)` stops the success check with `reason: setup_failed` and
+exit 2, not a missing-document warning. Opaque payloads stay partial.
+`to_string_pretty` and Python `indent` can span lines: don't certify MCP
+framing from them. Further calls, loops, other destinations and unknown flags
 can stop analysis. Use UTF-8 files up to 1 MiB. Assume normal builtins,
 standard modules, plain JSON-compatible data, complete lines and successful
 writes. Literal parsing uses `serde_json` limits. Startup, children, dynamic
@@ -379,6 +502,10 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 1. Build one [`csharp_api::Surface`](../crates/lintpile-syntax/src/csharp_api.rs) per compilation. Supply the exact API and version, visible type identities (assembly and qualified name) with declaration sites, and a `Catalog` of reviewed getter and setter facts. Include every competing type even if it has no fact. A version range for enabling a rule isn't evidence for a particular build.
 2. Call `surface.bind(path, &root)` once per file. Pass an original `member_access_expression` to `file.resolve`. A hit carries the parameter and use nodes, import if any, declaration, target, property, accessor role and supporting fact. Keep gaps as partial coverage. Rebuild on snapshot, target or reference changes.
 3. Apply policy. The [example](../crates/lintpile-syntax/examples/csharp_api.rs) supplies [array writeback](#trace-c-array-stores) with copy and element behavior. A separate policy reviews potentially instantiating reads. `r.material = m` uses the setter, `r.material.color = c` uses the getter, and `(r.material = m).color = c` uses the setter. None proves the statement ran.
+
+For a build manifest, use [`VisibleTypes::collect`](../crates/lintpile-syntax/src/csharp_api/compilation.rs) and then `surface(&catalog)`. Supply the same consuming assembly, target and build revision on the active source list and the visible reference summary. The producer must pin those to the proposed workspace bytes, options and reference identities. Rebuild after any change. The helper checks matching keys, not the truth of an export. Use `Inventory::Partial` if generated sources, reference visibility or other inputs are uncertain. Do not infer membership from discovered `.cs` files.
+
+Active files require complete bounded reads. A missing file is not a removal. The helper indexes ordinary non-generic classes, structs, interfaces and enums with plain names (namespace prefixes under 1,024 bytes). It refuses unsupported shapes such as partial or file-local types and conditional declarations. A source definition hides references with the same qualified name, even without a contract. Two references still compete in its absence. See the [snapshot and precedence controls](../crates/lintpile-syntax/tests/csharp_compilation.rs).
 
 Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_api`. Its closed fixture uses the Unity 6000.1 reference built from `6000.1.17f1`: [vertices](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Mesh-vertices.html) and [sharedMaterials](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-sharedMaterials.html) return copies, while [material](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-material.html) can instantiate a material. The fixture assumes unique pinned assemblies and setter copy-in. Verify those separately before using them in a project.
 

@@ -249,38 +249,33 @@ notify()
             ["sleep(1)", "sleep(2)", "sleep(3)", "notify()", "notify()"]
         );
     }
-    for (yaml, expected) in [
-        (SLEEP, vec![("studio/imported-sleep", "sleep(2)")]),
-        (CALLBACK, vec![("studio/render-callback", "notify()")]),
-        (
-            &both,
-            vec![
-                ("studio/imported-sleep", "sleep(2)"),
-                ("studio/render-callback", "notify()"),
-            ],
-        ),
-    ] {
-        let rules = SmellsLinter::from_yaml_str(yaml).unwrap();
-        for prefix in ["", "# café\n"] {
-            let text = format!("{prefix}{source}");
-            let ctx =
-                FileContext::from_bytes("a.py".into(), "a.py".into(), text.as_bytes().to_vec());
-            let cfg = LintpileConfig::default();
-            let hits = rules.check_file(&ctx, &cfg);
-            assert_eq!(hits, rules.check_file_unfiltered(&ctx, &cfg).unwrap());
-            let actual: Vec<_> = hits
-                .iter()
-                .map(|d| (d.rule_id.as_str(), d.location.span.unwrap()))
-                .collect();
-            let spans: Vec<_> = expected
-                .iter()
-                .map(|&(id, call)| {
-                    let start = text.find(call).unwrap();
-                    (id, lintpile_core::Span::new(start, start + call.len()))
-                })
-                .collect();
-            assert_eq!(actual, spans);
-        }
+    let wait = ("studio/imported-sleep", "sleep(2)");
+    let render = ("studio/render-callback", "notify()");
+    check_bindings(SLEEP, source, &[wait]);
+    check_bindings(CALLBACK, source, &[render]);
+    check_bindings(&both, source, &[wait, render]);
+}
+
+fn check_bindings(yaml: &str, source: &str, expected: &[(&str, &str)]) {
+    let rules = SmellsLinter::from_yaml_str(yaml).unwrap();
+    for prefix in ["", "# café\n"] {
+        let text = format!("{prefix}{source}");
+        let ctx = FileContext::from_bytes("a.py".into(), "a.py".into(), text.as_bytes().to_vec());
+        let cfg = LintpileConfig::default();
+        let hits = rules.check_file(&ctx, &cfg);
+        assert_eq!(hits, rules.check_file_unfiltered(&ctx, &cfg).unwrap());
+        let actual: Vec<_> = hits
+            .iter()
+            .map(|d| (d.rule_id.as_str(), d.location.span.unwrap()))
+            .collect();
+        let spans: Vec<_> = expected
+            .iter()
+            .map(|&(id, call)| {
+                let start = text.find(call).unwrap();
+                (id, lintpile_core::Span::new(start, start + call.len()))
+            })
+            .collect();
+        assert_eq!(actual, spans);
     }
 }
 
@@ -322,4 +317,128 @@ fn python_callee_binding_rejects_unsupported_rules() {
     ] {
         assert!(SmellsLinter::from_yaml_str(&yaml).is_err(), "{yaml}");
     }
+}
+
+const WAIT: &str = r"
+id: studio/imported-wait
+language: Python
+message: Review a possible blocking wait
+rule: {pattern: 'time.sleep($DELAY)'}
+lintpile: {python_receiver_binding: import}
+";
+const PLAY: &str = r"
+id: studio/injected-play
+language: Python
+message: Review playback through injected audio
+rule: {pattern: 'audio.play($CLIP)'}
+lintpile: {python_receiver_binding: parameter}
+";
+
+#[test]
+fn python_receiver_binding_at_each_use() {
+    let source = r"import time
+import audio
+[time.sleep(1) for time in (time.sleep(2),)]
+audio.play(3)
+def render(audio, time):
+    time.sleep(4)
+    audio.play(5)
+    [audio.play(6) for audio in devices]
+";
+    let wait = ("studio/imported-wait", "time.sleep(2)");
+    let play = ("studio/injected-play", "audio.play(5)");
+    check_bindings(WAIT, source, &[wait]);
+    check_bindings(PLAY, source, &[play]);
+    let both = format!("{WAIT}---\n{PLAY}");
+    check_bindings(&both, source, &[wait, play]);
+    let structural = both
+        .replace("lintpile: {python_receiver_binding: import}", "")
+        .replace("lintpile: {python_receiver_binding: parameter}", "");
+    check_bindings(
+        &structural,
+        source,
+        &[
+            (wait.0, "time.sleep(1)"),
+            wait,
+            (wait.0, "time.sleep(4)"),
+            (play.0, "audio.play(3)"),
+            play,
+            (play.0, "audio.play(6)"),
+        ],
+    );
+}
+
+#[test]
+fn python_receiver_binding_does_not_search_for_any_import() {
+    let yaml = WAIT.replace("pattern: 'time.sleep($DELAY)'", "kind: call");
+    let source = r"import clock as t
+from timer import sleep
+t.sleep(1)
+sleep(0)
+t().sleep(2)
+t.clock.sleep(4)
+(t).sleep(5)
+other.sleep(6)
+";
+    check_bindings(&yaml, source, &[("studio/imported-wait", "t.sleep(1)")]);
+    // An unclassified use can also make the name uncertain for the whole scope.
+    for source in [
+        "import t\nt[0].sleep(3)",
+        "import t\nother.sleep(t)",
+        "time.sleep(1)",
+        "import time\ntime = other\ntime.sleep(1)",
+        "import time\nfrom x import *\ntime.sleep(1)",
+        "import time\ntime.sleep(1)\nbroken(",
+    ] {
+        check_bindings(&yaml, source, &[]);
+    }
+}
+
+#[test]
+fn python_receiver_binding_rejects_unsupported_rules() {
+    for yaml in [
+        WAIT.replace(": import}", ": import, python_callee_binding: parameter}"),
+        WAIT.replace(": import}", ": null}"),
+        WAIT.replace(": import}", ": unknown}"),
+        WAIT.replace("Python", "JavaScript"),
+        WAIT.replace("pattern: 'time.sleep($DELAY)'", "kind: identifier"),
+        format!("{WAIT}fix: 'wait($DELAY)'\n"),
+    ] {
+        assert!(SmellsLinter::from_yaml_str(&yaml).is_err(), "{yaml}");
+    }
+}
+
+#[test]
+fn syntax_consumers_publish_a_tree_but_the_fixture_oracle_does_not() {
+    use ast_grep_language::SupportLang;
+    use lintpile_syntax::FileGrammar;
+    use std::borrow::Cow;
+    let cfg = LintpileConfig::default();
+    let rules = SmellsLinter::from_yaml_str(RULE).unwrap();
+    let file = || {
+        FileContext::from_bytes(
+            "a.cpp".into(),
+            "a.cpp".into(),
+            b"void A::Tick(float dt) { FlushAsyncLoading(); }\n".to_vec(),
+        )
+    };
+    // A different grammar is owned only if the first parse occupied the slot.
+    let occupied =
+        |ctx: &FileContext| matches!(ctx.parse(FileGrammar(SupportLang::C)), Some(Cow::Owned(_)));
+
+    let examples = file();
+    assert_eq!(crate::path_example_spans(&examples, &cfg), Some(Vec::new()));
+    assert!(occupied(&examples));
+    let comments = file();
+    assert!(rules.suppressions(&comments, &cfg).is_some());
+    assert!(occupied(&comments));
+    let active = file();
+    assert_eq!(rules.check_file(&active, &cfg).len(), 1);
+    assert!(occupied(&active));
+    let reference = file();
+    assert_eq!(
+        rules.check_file_unfiltered(&reference, &cfg).unwrap().len(),
+        1
+    );
+    assert!(!occupied(&reference));
 }

@@ -247,3 +247,29 @@ fn invalid_invocation_cannot_fall_back_to_a_parent_project() -> Result<(), Error
     assert!(check().is_err());
     Ok(())
 }
+
+#[cfg(feature = "yaml")]
+#[test]
+fn catalog_identity_depends_on_the_loaded_packs_not_the_id_prefix() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    fs::create_dir(root.join("rules"))?;
+    fs::write(root.join("lintpile.toml"), "")?;
+    fs::write(root.join("hero.py"), "report(1)\n")?;
+    fs::write(root.join("rules/test.yaml"), "id: files/final-newline\nlanguage: Python\nseverity: error\nmessage: studio sentinel\nrule: {pattern: 'report($A)'}\n")?;
+    let packs = lintpile::stock_linters(root, &lintpile_core::LintpileConfig::default());
+    let check = Check::new(root).paths(["hero.py"])?.run();
+    if cfg!(feature = "files") {
+        for error in [packs.err().unwrap(), check.unwrap_err()] {
+            let message = error.to_string();
+            assert!(
+                message.contains("files/final-newline") && message.contains("yaml"),
+                "{message}"
+            );
+        }
+    } else {
+        assert!(!packs?.is_empty());
+        assert_eq!(check?.diagnostics[0].message, "studio sentinel");
+    }
+    Ok(())
+}

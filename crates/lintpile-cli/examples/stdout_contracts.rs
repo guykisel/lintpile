@@ -1,11 +1,15 @@
-//! Opt-in static Python producer audit. No project imports or execution.
+//! Opt-in static Python and Rust producer audit. No project imports or execution.
 use ast_grep_language::{LanguageExt, SupportLang};
 use lintpile_core::{
     protocol::{Rule as Protocol, Step},
     Confidence, FileContext, Inventory, LintpileConfig, Rule, RuleCategory, RuleContext,
     RuleMetadata, Severity, Span, WorkspaceAnalysis,
 };
-use lintpile_syntax::python_output::{trace, Line, Stream, Trace};
+use lintpile_syntax::{
+    output::{Line, Stream, Trace, Write},
+    python_output, rust_output,
+    selected_path::Stop,
+};
 use std::collections::BTreeMap;
 #[cfg(not(test))]
 use std::process::ExitCode;
@@ -26,6 +30,7 @@ struct Input<'a> {
     file: &'a FileContext,
     path: Trace,
     routing: Routing,
+    complete: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -45,7 +50,7 @@ impl Input<'_> {
                 return None;
             }
             let record = match write.line {
-                Line::Serialized => Record::Serialized,
+                Line::Pretty | Line::Serialized => Record::Serialized,
                 Line::Literal(content) => {
                     let text = self.file.snippet(content)?;
                     if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
@@ -94,7 +99,7 @@ fn single(input: &Input<'_>, out: &mut RuleContext<'_>) {
             emitted = true;
         }
     }
-    if !emitted && input.path.stopped_at.is_none() {
+    if !emitted && input.complete {
         out.report(
             input.file.location(input.path.entry),
             "No JSON document on this output path",
@@ -114,13 +119,52 @@ fn mcp(input: &Input<'_>, out: &mut RuleContext<'_>) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gap {
+    EntryUnavailable,
+    Statement(Span),
+    FailedSetup(Span),
+    Fragment(Span),
+    Multiline(Span),
+}
+
+impl Gap {
+    pub fn site(self) -> Option<Span> {
+        match self {
+            Self::EntryUnavailable => None,
+            Self::Statement(s) | Self::FailedSetup(s) | Self::Fragment(s) | Self::Multiline(s) => {
+                Some(s)
+            }
+        }
+    }
+
+    #[cfg(not(test))]
+    fn reason(self) -> &'static str {
+        match self {
+            Self::EntryUnavailable => "entry_unavailable",
+            Self::Statement(_) => "unsupported_statement",
+            Self::FailedSetup(_) => "setup_failed",
+            Self::Fragment(_) => "fragment",
+            Self::Multiline(_) => "multiline_possible",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Evidence {
+    pub reached: Vec<Span>,
+    pub setup: Option<Span>,
+    pub sites: Vec<Write>,
+    pub gap: Option<Gap>,
+}
+
 pub fn audit(
     file: &FileContext,
     entry: &str,
     flags: &BTreeMap<String, bool>,
     contract: Contract,
     routing: Routing,
-) -> (WorkspaceAnalysis, Option<Span>) {
+) -> (WorkspaceAnalysis, Evidence) {
     let (id, name) = match contract {
         Contract::Json => ("io/single-json", "Single JSON document"),
         Contract::McpStdio => ("io/mcp-stdio", "MCP stdio lines"),
@@ -133,37 +177,69 @@ pub fn audit(
         Contract::McpStdio => Rule::new(meta, mcp),
     };
     let mut result = WorkspaceAnalysis::default();
-    let path = file.text().and_then(|text| {
-        let tree = SupportLang::Python.ast_grep(text);
-        trace(&tree.root(), entry, flags)
-    });
-    let mut input = path.map(|path| Input {
-        file,
-        path,
-        routing,
-    });
-    // A complete document can span multiple print calls. Stop before an
-    // unfinished value rather than treating its continuation as another one.
-    if let (Contract::Json, Some(input)) = (contract, &mut input) {
-        let fragment = input.records().find(|(r, _)| matches!(r, Record::Fragment));
-        if let Some((_, site)) = fragment {
-            input.path.writes.retain(|w| w.site.start < site.start);
-            input.path.stopped_at = Some(site);
+    let mut evidence = Evidence::default();
+    let input = file.text().and_then(|text| {
+        let (path, sites) = if file.rel_path.extension() == Some("rs") {
+            rust_output::inspect(&SupportLang::Rust.ast_grep(text).root(), entry, flags)?
+        } else {
+            python_output::inspect(&SupportLang::Python.ast_grep(text).root(), entry, flags)?
+        };
+        evidence.sites = sites;
+        evidence.setup = path.call;
+        evidence.reached = path.writes.iter().map(|w| w.site).collect();
+        let mut input = Input {
+            file,
+            path,
+            routing,
+            complete: false,
+        };
+        let gap = match contract {
+            Contract::Json => input
+                .records()
+                .find(|(r, _)| matches!(r, Record::Fragment))
+                .map(|(_, site)| Gap::Fragment(site)),
+            Contract::McpStdio => input
+                .path
+                .writes
+                .iter()
+                .find(|w| {
+                    w.line == Line::Pretty
+                        && (routing == Routing::Merged || w.stream == Stream::Stdout)
+                })
+                .map(|w| Gap::Multiline(w.site)),
+        };
+        // A helper may be defined before or after the caller. Only execution
+        // order, never increasing source offsets, identifies the prefix.
+        if let Some(site) = gap.and_then(Gap::site)
+            && let Some(index) = input.path.writes.iter().position(|w| w.site == site)
+        {
+            input.path.writes.truncate(index);
         }
+        evidence.gap = gap.or_else(|| {
+            input.path.stop.map(|stop| match stop {
+                Stop::Unknown(site) => Gap::Statement(site),
+                Stop::Failed(site) => Gap::FailedSetup(site),
+            })
+        });
+        input.complete = evidence.gap.is_none();
+        Some(input)
+    });
+    if input.is_none() {
+        evidence.gap = Some(Gap::EntryUnavailable);
     }
-    let stopped_at = input.as_ref().and_then(|i| i.path.stopped_at);
-    if stopped_at.is_some() {
+    if evidence.gap.is_some() {
         result.inventory = Inventory::Partial;
     }
     rule.evaluate(&LintpileConfig::default(), || input, &mut result);
-    (result, stopped_at)
+    (result, evidence)
 }
 
 #[cfg(not(test))]
 fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     use std::io::{Read, Write};
     let mut args = std::env::args().skip(1);
-    let usage = "expected json|mcp-stdio FILE.py FUNCTION [--merge-stderr] [FLAG=true|false ...]";
+    let usage =
+        "expected json|mcp-stdio FILE.py|FILE.rs FUNCTION [--merge-stderr] [FLAG=true|false ...]";
     let receiver = args.next().ok_or(usage)?;
     let contract = match receiver.as_str() {
         "json" => Contract::Json,
@@ -192,12 +268,15 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         return Err("source exceeds 1 MiB".into());
     }
     let file = FileContext::from_bytes(path.clone().into(), path.into(), bytes);
-    let (result, stopped_at) = audit(&file, &entry, &flags, contract, routing);
+    let (result, evidence) = audit(&file, &entry, &flags, contract, routing);
     let complete = result.inventory == Inventory::Complete;
     let report = serde_json::json!({
         "receiver": receiver, "file": file.rel_path, "function": entry, "flags": flags,
         "merged_stderr": routing == Routing::Merged, "trace_complete": complete,
-        "stopped_at": stopped_at.map(|s| file.location(s)), "diagnostics": result.diagnostics,
+        "stopped_at": evidence.gap.and_then(Gap::site).map(|s| file.location(s)), "reason": evidence.gap.map(Gap::reason),
+        "setup_call": evidence.setup.map(|s|file.location(s)),
+        "reached": evidence.reached, "recognized_sites": evidence.sites.iter().map(|w|w.site).collect::<Vec<_>>(),
+        "diagnostics": result.diagnostics,
     });
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{report}")?;

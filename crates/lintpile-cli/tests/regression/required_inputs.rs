@@ -436,3 +436,68 @@ forbid=['editor']
         &["arch/forbidden-dependency"],
     );
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn missing_import_row_is_not_a_redirector_repair() {
+    use super::TestRepo;
+    // UE4 summary, a single hashed name and a 28-byte import.
+    let mut asset = 0x9e2a_83c1_u32.to_le_bytes().to_vec();
+    for word in [
+        -7_i32, 0, 515, 0, 0, 121, 0, 0, 1, 68, 0, 0, 0, 0, 1, 93, 17,
+    ] {
+        asset.extend(word.to_le_bytes());
+    }
+    asset.extend(b"ObjectRedirector\0");
+    asset.extend([0; 4]);
+    asset.resize(121, 0);
+    let path = "Content/A.uasset";
+    let repo = TestRepo::new(&[
+        (path, &asset),
+        (
+            "lintpile.toml",
+            b"[workspace]\ninclude=['**/*.uasset']\ncache_dir='.cache'\n",
+        ),
+    ]);
+    let root = repo.root();
+    repo.git(&["add", "."]);
+    repo.commit_fixture("complete table");
+    let save = ["--shadow", "--write-baseline", "saved.json"];
+    let original = scan(root, &save, 0);
+    assert_eq!(
+        original["diagnostics"][0]["rule_id"],
+        "unreal/uasset-object-redirector"
+    );
+    let saved = fs::read(root.join("saved.json")).unwrap();
+    repo.write_files(&[(path, &asset[..120])]);
+    for args in [&["--no-cache"][..], &[path], &[], &[]] {
+        let gap = scan(root, args, 1);
+        assert_eq!(gap["metrics"]["source_coverage"]["partial_inventories"], 1);
+        assert_eq!(
+            gap["input_gaps"],
+            serde_json::json!([{"path":path,"code":"unreal/import-table/v1"}])
+        );
+        assert_eq!(gap["diagnostics"], serde_json::json!([]));
+    }
+    let report = |format| run_json(root, &["check", "--require-source", "--format", format], 1);
+    let agent = report("agent");
+    assert_eq!(agent["summary"]["status"], "incomplete");
+    assert_eq!(agent["summary"]["input_gaps"][0]["path"], path);
+    assert_eq!(
+        report("sarif")["runs"][0]["properties"]["input_gaps"],
+        agent["summary"]["input_gaps"]
+    );
+    run(
+        root,
+        &["check", "--shadow", "--write-baseline", "saved.json"],
+        2,
+    );
+    assert_eq!(fs::read(root.join("saved.json")).unwrap(), saved);
+    repo.git(&["add", path]);
+    repo.write_files(&[(path, &asset)]);
+    assert_eq!(scan(root, &["--staged"], 1)["input_gaps"][0]["path"], path);
+    assert_eq!(scan(root, &save, 0)["diagnostics"], original["diagnostics"]);
+    asset[60..64].fill(0);
+    repo.write_files(&[(path, &asset)]);
+    assert_eq!(scan(root, &save, 0)["diagnostics"], serde_json::json!([]));
+}

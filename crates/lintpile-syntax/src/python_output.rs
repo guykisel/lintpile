@@ -9,39 +9,11 @@ use crate::{
 use lintpile_core::Span;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stream {
-    Stdout,
-    Stderr,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Line {
-    /// One print with a literal argument (content only), or a bare newline.
-    Literal(Span),
-    /// Default `json.dumps` framing, not evidence of any particular schema.
-    Serialized,
-}
-
-#[derive(Debug)]
-pub struct Write {
-    pub stream: Stream,
-    pub line: Line,
-    pub site: Span,
-}
-
-#[derive(Debug)]
-pub struct Trace {
-    pub entry: Span,
-    pub writes: Vec<Write>,
-    /// If present the trace is only a prefix. Do not run end checks.
-    pub stopped_at: Option<Span>,
-}
-
-fn span(node: &Py<'_>) -> Span {
-    let range = node.range();
-    Span::new(range.start, range.end)
-}
+pub use crate::output::{Line, Stream, Trace, Write};
+use crate::{
+    output::span,
+    selected_path::{self, Step},
+};
 
 fn standard<'a>(bindings: &Bindings<'a>, name: &Py<'a>, module: &str) -> bool {
     let Binding::Import(id) = bindings.lookup(name) else {
@@ -93,10 +65,24 @@ fn line<'a>(bindings: &Bindings<'a>, arg: Py<'a>) -> Option<Line> {
     }
     let call = ScriptCall::from_node(arg)?;
     let module = call.api_root("json.dumps")?;
-    (standard(bindings, &module, "json")
-        && call.argument(0)?.kind() == "identifier"
-        && call.argument(1).is_none())
-    .then_some(Line::Serialized)
+    if !standard(bindings, &module, "json")
+        || call.argument(0)?.kind() != "identifier"
+        || call.argument(2).is_some()
+    {
+        return None;
+    }
+    let Some(option) = call.argument(1) else {
+        return Some(Line::Serialized);
+    };
+    if option.kind() != "keyword_argument" {
+        return None;
+    }
+    let value = option.field("value")?;
+    match option.field("name")?.text().as_ref() {
+        "sort_keys" if matches!(value.kind().as_ref(), "true" | "false") => Some(Line::Serialized),
+        "indent" if value.kind() == "integer" => Some(Line::Pretty),
+        _ => None,
+    }
 }
 
 fn write<'a>(bindings: &Bindings<'a>, stmt: &Py<'a>) -> Option<Write> {
@@ -147,12 +133,7 @@ fn scalar_init(stmt: &Py<'_>, flags: &BTreeMap<String, bool>) -> bool {
     };
     assign.kind() == "assignment"
         && parts.next().is_none()
-        && assign.field("type").is_none()
-        && assign.field("left").is_some_and(|id| {
-            id.kind() == "identifier"
-                && id.text().is_ascii()
-                && !flags.contains_key(id.text().as_ref())
-        })
+        && local_target(&assign, flags)
         && assign
             .field("right")
             .is_some_and(|rhs| matches!(rhs.kind().as_ref(), "integer" | "true" | "false" | "none"))
@@ -162,6 +143,15 @@ fn scalar_init(stmt: &Py<'_>, flags: &BTreeMap<String, bool>) -> bool {
 /// parameter values, not guesses about globals. The supported prefix cannot
 /// reassign them. Missing or ambiguous entry evidence returns `None`.
 pub fn trace(root: &Py<'_>, function: &str, flags: &BTreeMap<String, bool>) -> Option<Trace> {
+    inspect(root, function, flags).map(|(trace, _)| trace)
+}
+
+/// The second result is syntactic evidence only, never a second execution trace.
+pub fn inspect(
+    root: &Py<'_>,
+    function: &str,
+    flags: &BTreeMap<String, bool>,
+) -> Option<(Trace, Vec<Write>)> {
     let bindings = Bindings::collect(root)?;
     let mut entries = root
         .named_children()
@@ -189,53 +179,120 @@ pub fn trace(root: &Py<'_>, function: &str, flags: &BTreeMap<String, bool>) -> O
     {
         return None;
     }
-    let mut result = Trace {
-        entry: span(&entry.field("name")?),
-        writes: Vec::new(),
-        stopped_at: None,
-    };
-    let mut stack = vec![entry.field("body")?];
-    while let Some(stmt) = stack.pop() {
-        match stmt.kind().as_ref() {
-            "block" => {
-                let start = stack.len();
-                stack.extend(stmt.named_children().filter(|n| !n.is_extra()));
-                stack[start..].reverse();
+    Trace::collect(
+        &entry,
+        |stmt| classify(&bindings, stmt, flags),
+        |stmt| {
+            let helper = setup(&bindings, stmt, flags)?;
+            if helper.node_id() == entry.node_id() {
+                return None;
             }
-            "pass_statement" => (),
-            "return_statement"
-                if stmt
-                    .named_children()
-                    .all(|n| matches!(n.kind().as_ref(), "integer" | "none" | "identifier")) =>
-            {
-                break
-            }
-            "if_statement" => {
-                if let Some(taken) = choice(&stmt.field("condition")?, flags) {
-                    if taken {
-                        stack.push(stmt.field("consequence")?);
-                        continue;
-                    }
-                    let Some(other) = stmt.field("alternative") else {
-                        continue;
-                    };
-                    if other.kind() == "else_clause" {
-                        stack.push(other.field("body")?);
-                        continue;
-                    }
+            let local = BTreeMap::new();
+            let body = helper.field("body")?;
+            let path = selected_path::follow(&body, |item| {
+                if item.kind() == "return_statement"
+                    && item.named_children().any(|v| v.kind() == "identifier")
+                {
+                    return None;
                 }
-                result.stopped_at = Some(span(&stmt));
-                break;
+                classify(&bindings, item, &local)
+            });
+            Some((body, path))
+        },
+        |n| {
+            if n.kind() == "expression_statement" {
+                write(&bindings, n)
+            } else {
+                None
             }
-            "expression_statement" if scalar_init(&stmt, flags) => (),
-            "expression_statement" if let Some(event) = write(&bindings, &stmt) => {
-                result.writes.push(event);
+        },
+    )
+}
+
+fn plain_string(stmt: &Py<'_>) -> bool {
+    let mut parts = stmt.named_children().filter(|n| !n.is_extra());
+    parts
+        .next()
+        .is_some_and(|n| n.kind() == "string" && n.text().starts_with(['\'', '"']))
+        && parts.next().is_none()
+}
+
+fn classify<'a>(
+    bindings: &Bindings<'a>,
+    stmt: &Py<'a>,
+    flags: &BTreeMap<String, bool>,
+) -> Option<Step<'a, Write>> {
+    match stmt.kind().as_ref() {
+        "pass_statement" => Some(Step::Preserve),
+        "return_statement"
+            if stmt
+                .named_children()
+                .all(|n| matches!(n.kind().as_ref(), "integer" | "none" | "identifier")) =>
+        {
+            Some(Step::Return)
+        }
+        "if_statement" => {
+            if choice(&stmt.field("condition")?, flags)? {
+                return Some(Step::Enter(stmt.field("consequence")?));
             }
-            _ => {
-                result.stopped_at = Some(span(&stmt));
-                break;
+            match stmt.field("alternative") {
+                None => Some(Step::Preserve),
+                Some(other) if other.kind() == "else_clause" => {
+                    Some(Step::Enter(other.field("body")?))
+                }
+                Some(_) => None,
             }
         }
+        "expression_statement" if scalar_init(stmt, flags) || plain_string(stmt) => {
+            Some(Step::Preserve)
+        }
+        "expression_statement" => write(bindings, stmt).map(Step::Emit),
+        _ => None,
     }
-    Some(result)
+}
+
+// Only a bare zero-argument call or simple local capture. Evaluating a
+// receiver, arguments, annotation or setter could itself change output.
+fn setup<'a>(
+    bindings: &Bindings<'a>,
+    stmt: &Py<'a>,
+    flags: &BTreeMap<String, bool>,
+) -> Option<Py<'a>> {
+    if stmt.kind() != "expression_statement" {
+        return None;
+    }
+    let mut parts = stmt.named_children().filter(|n| !n.is_extra());
+    let expr = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let value = if expr.kind() == "assignment" {
+        if !local_target(&expr, flags) {
+            return None;
+        }
+        expr.field("right")?
+    } else {
+        expr
+    };
+    let call = ScriptCall::from_node(value)?;
+    if call.argument(0).is_some() {
+        return None;
+    }
+    let helper = bindings.module_function(&call.callee())?;
+    if helper.field("parameters")?.text() != "()"
+        || helper.children().any(|n| n.kind() == "async")
+        || helper.dfs().any(|n| n.kind() == "yield")
+    {
+        return None;
+    }
+    Some(helper)
+}
+
+fn local_target(assign: &Py<'_>, flags: &BTreeMap<String, bool>) -> bool {
+    assign.field("type").is_none()
+        && assign.field("left").is_some_and(|id| {
+            id.kind() == "identifier"
+                && id.text().is_ascii()
+                && !flags.contains_key(id.text().as_ref())
+        })
 }

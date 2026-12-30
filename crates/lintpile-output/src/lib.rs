@@ -40,6 +40,8 @@ struct JsonReport<'a> {
     version: &'static str,
     diagnostics: &'a [Diagnostic],
     metrics: &'a RunMetrics,
+    #[serde(skip_serializing_if = "lintpile_core::InputGaps::is_empty")]
+    input_gaps: &'a lintpile_core::InputGaps,
 }
 
 /// Renders diagnostics and metrics to `writer` in the requested `OutputFormat`.
@@ -407,7 +409,7 @@ fn render_agent<W: Write>(
         })
         .collect();
 
-    let payload = json!({
+    let mut payload = json!({
         "schema_version": "lintpile.agent.v2",
         "summary": {
             "status": if metrics.source_coverage.incomplete() { "incomplete" } else if diagnostics.is_empty() { "clean" } else { "violations" },
@@ -423,6 +425,9 @@ fn render_agent<W: Write>(
         },
         "findings": findings,
     });
+    if !metrics.input_gaps.is_empty() {
+        payload["summary"]["input_gaps"] = json!(metrics.input_gaps);
+    }
     writeln!(w, "{}", serde_json::to_string_pretty(&payload)?)?;
     Ok(())
 }
@@ -437,6 +442,7 @@ fn render_json<W: Write>(
         version: env!("CARGO_PKG_VERSION"),
         diagnostics,
         metrics,
+        input_gaps: &metrics.input_gaps,
     };
     writeln!(w, "{}", serde_json::to_string_pretty(&report)?)?;
     Ok(())
@@ -502,6 +508,9 @@ fn build_run_sarif(
             "source_coverage": metrics.source_coverage,
             "enforcement": metrics.enforcement,
         });
+        if !metrics.input_gaps.is_empty() {
+            raw["runs"][0]["properties"]["input_gaps"] = json!(metrics.input_gaps);
+        }
     }
     let sarif: serde_sarif::sarif::Sarif = serde_json::from_value(raw)?;
     Ok(sarif)

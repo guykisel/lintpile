@@ -2,13 +2,15 @@ use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Confidence, Diagnostic, Hint, LineCol, Location, RuleCategory, RuleMetadata, Severity,
-    StructuralSmellsConfig, WorkspaceContext,
+    Confidence, Diagnostic, Hint, LineCol, LintpileConfig, Location, RuleCategory, RuleMetadata,
+    Severity, StructuralSmellsConfig, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
 };
 
 use crate::LINTER_NAME;
 
 pub const RULE_DUPLICATE_CODE_CLONE: &str = "smells/duplicate-code-clone";
+
+const MAX_CLONE_BYTES: usize = 512 * 1024;
 
 const SOURCE_EXTENSIONS: &[&str] = &[
     "rs", "c", "cc", "cpp", "cxx", "h", "hpp", "cs", "py", "ts", "tsx", "js", "jsx", "lua", "sh",
@@ -111,26 +113,85 @@ struct Occurrence {
     line: usize,
 }
 
+fn enabled(cfg: &StructuralSmellsConfig) -> bool {
+    cfg.enabled && cfg.detect_clones && cfg.clone_min_tokens >= 10
+}
+
+pub(super) fn active(config: &LintpileConfig) -> bool {
+    config.linters.yaml.enabled
+        && enabled(&config.linters.yaml.smells)
+        && config
+            .effective_severity(RULE_DUPLICATE_CODE_CLONE, Severity::Hint)
+            .is_some()
+}
+
+#[derive(PartialEq, Eq)]
+enum Candidate {
+    Unrelated,
+    OverLimit,
+    Read,
+}
+
+fn classify(file: &WorkspaceFileSummary) -> Candidate {
+    if file.is_binary
+        || !file.rel_path.extension().is_some_and(|ext| {
+            SOURCE_EXTENSIONS
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(ext))
+        })
+    {
+        Candidate::Unrelated
+    } else if file.size > MAX_CLONE_BYTES {
+        Candidate::OverLimit
+    } else {
+        Candidate::Read
+    }
+}
+
+pub(super) fn exclusions(
+    file: &WorkspaceFileSummary,
+    config: &LintpileConfig,
+) -> &'static [&'static str] {
+    if classify(file) == Candidate::OverLimit && active(config) {
+        &[RULE_DUPLICATE_CODE_CLONE]
+    } else {
+        &[]
+    }
+}
+
 /// Runs Winnowing (Schleimer, Wilkerson & Aiken 2003) over normalized token shingles across
 /// workspace source files to detect Type-1 (exact) and Type-2 (renamed-identifier) copy-paste clones.
 pub fn detect_workspace_clones(
     ctx: &WorkspaceContext,
     cfg: &StructuralSmellsConfig,
 ) -> Vec<Diagnostic> {
-    if !cfg.enabled || !cfg.detect_clones || cfg.clone_min_tokens < 10 {
+    if !enabled(cfg) {
         return Vec::new();
     }
+    analyze(ctx, cfg).diagnostics
+}
 
+pub(super) fn analyze(ctx: &WorkspaceContext, cfg: &StructuralSmellsConfig) -> WorkspaceAnalysis {
     let k = cfg.clone_min_tokens;
     let window = 8usize;
     let mut index: BTreeMap<u64, Occurrence> = BTreeMap::new();
     let mut reported_pairs: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut diags = Vec::new();
+    let mut result = WorkspaceAnalysis::default();
 
     for file in &ctx.files {
-        let Some(text) = read_clone_candidate(ctx, file) else {
+        if classify(file) != Candidate::Read {
+            continue;
+        }
+        let Some(text) = result.require(
+            &file.rel_path,
+            "smells/clone-source/v1",
+            read_clone_candidate(ctx, file),
+        ) else {
             continue;
         };
+        if super::is_xml_tsx(&file.rel_path, &text) {
+            continue;
+        }
         let tokens = tokenize_normalized(&text);
         if tokens.len() < k {
             continue;
@@ -142,30 +203,18 @@ pub fn detect_workspace_clones(
             window,
             &mut index,
             &mut reported_pairs,
-            &mut diags,
+            &mut result.diagnostics,
         );
     }
 
-    diags
+    result
 }
 
-fn read_clone_candidate(
-    ctx: &WorkspaceContext,
-    file: &lintpile_core::WorkspaceFileSummary,
-) -> Option<String> {
-    if file.is_binary || file.size > 512 * 1024 {
-        return None;
-    }
-    let ext = file.rel_path.extension()?;
-    if !SOURCE_EXTENSIONS
-        .iter()
-        .any(|e| e.eq_ignore_ascii_case(ext))
-    {
-        return None;
-    }
-    let bytes = ctx.fs.read_bytes(&file.rel_path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    (!super::is_xml_tsx(&file.rel_path, &text)).then_some(text)
+fn read_clone_candidate(ctx: &WorkspaceContext, file: &WorkspaceFileSummary) -> Option<String> {
+    // Clone matching is lexical: unlike graph text, UTF-8 with a late NUL
+    // is still usable. Never follow links or accept a truncated candidate.
+    let bytes = ctx.read_bounded_bytes(file, MAX_CLONE_BYTES as u64).ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 fn record_file_clones(
@@ -463,6 +512,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use lintpile_core::Inventory;
     use lintpile_test_support::workspace;
 
     use super::*;
@@ -511,6 +561,45 @@ fn process_beta(values: &[i32]) -> i32 {
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].rule_id, RULE_DUPLICATE_CODE_CLONE);
         assert_eq!(diags[0].related.len(), 1);
+    }
+
+    #[test]
+    fn unavailable_candidates_keep_independent_hits_but_not_complete_coverage() {
+        use lintpile_core::Linter;
+
+        let pack = crate::SmellsLinter::load_with_builtins(Utf8Path::new("."), false, &[]).unwrap();
+        let body = "frame = ticks / (speed if active else 1)\n".repeat(12);
+        // The file classifier admits a late NUL. A graph text reader would
+        // discard this copy, even though the clone tokens precede the comment.
+        let padded = format!("{body}#{}\0\n", "x".repeat(1024));
+        let mut ctx = workspace([
+            ("A.py", padded.into_bytes()),
+            ("B.py", body.into_bytes()),
+            ("map.tsx", b"<?xml version='1.0'?><tileset/>".to_vec()),
+        ]);
+        let mut cfg = LintpileConfig::default();
+        let intact = pack.analyze_workspace(&ctx, &cfg);
+        assert_eq!(intact.inventory, Inventory::Complete);
+        assert_eq!(intact.diagnostics.len(), 1);
+        let last = ctx.files.last().unwrap().clone();
+        let mut missing = last.clone();
+        missing.rel_path = "missing.py".into();
+        let mut link = last.clone();
+        link.metadata.is_symlink = true;
+        let mut changed = last;
+        changed.size -= 1;
+        changed.metadata.size -= 1;
+        for unavailable in [link, changed, missing] {
+            *ctx.files.last_mut().unwrap() = unavailable;
+            let partial = pack.analyze_workspace(&ctx, &cfg);
+            assert_eq!(partial.inventory, Inventory::Partial);
+            assert!(!partial.input_gaps.is_empty());
+            assert_eq!(partial.diagnostics, intact.diagnostics);
+        }
+        cfg.linters.yaml.smells.detect_clones = false;
+        let disabled = pack.analyze_workspace(&ctx, &cfg);
+        assert_eq!(disabled.inventory, Inventory::Complete);
+        assert_eq!(disabled.diagnostics, Vec::new());
     }
 
     #[test]
