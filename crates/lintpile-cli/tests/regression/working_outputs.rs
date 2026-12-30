@@ -506,3 +506,135 @@ fn changed_fix_protects_clean_tracked_gitignore_with_literal_pathspecs() {
     assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
     assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
 }
+
+#[test]
+fn global_excludes_are_protected_by_the_resolver_that_selected_files() {
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", b"[workspace]\nvcs='git'\ninclude=['*.py']\n[telemetry]\nenabled=true\njsonl_path='events.log'\n".as_slice()),
+        ("hero.py", b"pass\n"),
+    ]);
+    repo.git(&["add", "hero.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
+    repo.write_files(&[
+        ("hero.py", b"breakpoint()\n"),
+        ("generated.py", b"breakpoint()\n"),
+    ]);
+    let root = repo.root();
+    let home = super::project();
+    let global = home.path().join("config");
+    let xdg = home.path().join("xdg");
+    let fallback = xdg.join("git/ignore");
+    fs::create_dir_all(fallback.parent().unwrap()).unwrap();
+    let configured = home.path().join("custom.ignore");
+    let rules = b"generated.py\n";
+    let invoke = |scope: Option<&str>, report: &str, baseline: &str| {
+        command(root)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .args([
+                "check",
+                "--no-cache",
+                "--shadow",
+                "--format",
+                "json",
+                "--output",
+                report,
+                "--write-baseline",
+                baseline,
+            ])
+            .args(scope)
+            .output()
+            .expect("check with disposable global policy")
+    };
+    let events = root.join("events.log");
+    let prior = root.join("previous.log");
+    let alias = root.join("alias.log");
+    for (settings, active, unused) in [
+        ("", &fallback, &configured),
+        (
+            "[core]\nexcludesFile = ~/custom.ignore\n",
+            &configured,
+            &fallback,
+        ),
+    ] {
+        fs::write(&global, settings).unwrap();
+        fs::write(active, rules).unwrap();
+        fs::hard_link(active, &alias).unwrap();
+        for scope in [None, Some("--changed")] {
+            fs::write(&prior, "previous").unwrap();
+            for (report, baseline) in [
+                ("alias.log", "fresh.log"),
+                ("previous.log", active.to_str().unwrap()),
+            ] {
+                let out = invoke(scope, report, baseline);
+                let error = String::from_utf8(out.stderr).unwrap();
+                assert_eq!(out.status.code(), Some(2), "{scope:?} {active:?}: {error}");
+                assert!(
+                    error.contains("separate") && !error.contains("generated.py"),
+                    "{error}"
+                );
+                assert_eq!(fs::read(active).unwrap(), rules);
+                assert_eq!(fs::read(&prior).unwrap(), b"previous");
+                assert!(!events.exists());
+                assert!(!root.join("fresh.log").exists());
+            }
+            // A lower priority or unconfigured path is not an input.
+            fs::write(unused, "previous").unwrap();
+            for _ in 0..2 {
+                let out = invoke(scope, unused.to_str().unwrap(), "separate.log");
+                assert!(out.status.success(), "{out:?}");
+                let report: Value = serde_json::from_slice(&fs::read(unused).unwrap()).unwrap();
+                assert_eq!(report["metrics"]["files_scanned"], 1);
+                assert_eq!(report["diagnostics"][0]["location"]["path"], "hero.py");
+                assert_eq!(fs::read(active).unwrap(), rules);
+            }
+            assert_eq!(fs::read_to_string(&events).unwrap().lines().count(), 2);
+            fs::remove_file(&events).unwrap();
+        }
+        fs::remove_file(&alias).unwrap();
+    }
+}
+
+#[test]
+fn changed_fix_uses_effective_git_excludes_not_a_config_command_override() {
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", b"[workspace]\nvcs='git'\ninclude=['*.py']\n[telemetry]\nenabled=true\njsonl_path='events.log'\n".as_slice()),
+        ("hero.py", b"pass\n"),
+        ("local policy", b"generated.py\n"),
+        ("other.config", b"[core]\nexcludesFile = unused.ignore\n"),
+    ]);
+    let root = repo.root();
+    let policy = root.join("local policy");
+    let events = root.join("events.log");
+    fs::hard_link(&policy, &events).unwrap();
+    repo.git(&["config", "core.excludesFile", "local policy"]);
+    repo.git(&["add", "hero.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
+    let source = root.join("hero.py");
+    fs::write(&source, "# edit").unwrap();
+    fs::write(root.join("generated.py"), "# generated").unwrap();
+    let invoke = || {
+        command(root)
+            .env("GIT_CONFIG", root.join("other.config"))
+            .args(["fix", "--changed", "--unsafe-fixes"])
+            .output()
+            .expect("changed fix")
+    };
+    let out = invoke();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("telemetry") && error.contains("separate"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"# edit");
+    assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+    fs::remove_file(events).unwrap();
+    let out = invoke();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
+    assert_eq!(fs::read(root.join("generated.py")).unwrap(), b"# generated");
+    assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+}

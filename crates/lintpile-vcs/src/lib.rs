@@ -252,6 +252,9 @@ impl VcsProvider for GitProvider {
             ],
         )?;
         let mut paths = vec![git_path(&exclude)?];
+        if let Some(global) = global_excludes(&self.root)? {
+            paths.push(global);
+        }
         // Do not reuse the selected names: an untracked .gitignore can
         // exclude itself and every other file. Keep the pathspec literal
         // configuration of the caller out of this internal glob.
@@ -335,6 +338,34 @@ impl VcsProvider for GitProvider {
         }
         Ok(files.into_iter().collect())
     }
+}
+
+// The untracked-file query runs in the Git root. Use effective config
+// (including local overrides) and let Git expand ~, not the walker.
+fn global_excludes(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    let fallback = match env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        Some(dir) => Utf8PathBuf::try_from(std::path::PathBuf::from(dir))?.join("git/ignore"),
+        None => Utf8PathBuf::from("~/.config/git/ignore"),
+    };
+    // GIT_CONFIG redirects only git config, not the ls-files command
+    // that selected changes. Keep all shared configuration overrides.
+    let raw = run_vcs_output(
+        submission::staged_git(root).env_remove("GIT_CONFIG"),
+        &[
+            "config",
+            "--null",
+            "--path",
+            "--default",
+            fallback.as_str(),
+            "--get",
+            "core.excludesFile",
+        ],
+    )?;
+    let name = raw
+        .strip_suffix('\0')
+        .context("expected Git excludes path")?;
+    let path = root.join(name);
+    Ok(path.is_file().then_some(path))
 }
 
 fn git_path(output: &str) -> Result<Utf8PathBuf> {
