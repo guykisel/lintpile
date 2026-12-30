@@ -265,6 +265,21 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
 
+### Trace C# array stores
+
+`r.sharedMaterials[i] = next` and `r.sharedMaterials[i].tint = next` both start with a getter. If the getter makes a shallow copy of references, the first store replaces a slot in a discarded array. The second edits the shared item. The field is illustrative, not an engine API claim.
+
+Call [`csharp_slots::analyze`](../crates/lintpile-syntax/src/csharp_slots.rs) on a C# method node. The callback receives the original receiver parameter, member, index, optional field and spans of any whole-array setters. Supply a contract **only** for a verified binding and target:
+
+- `Getter::Snapshot` means each read returns a fresh, unretained shallow copy and each setter copies in at that statement. `Getter::Live` gives a stable writable array without a modeled setter.
+- Use `Elements::Inline` for value elements and `Elements::References` for shared items. Verify the actual field effect, independent assignment values, stable index, ordinary array access and normal completion. Unknown symbols, hidden conversions or effects, ref returns and proxy setters require abstention.
+
+The operation builds the [writeback steps](#copies-and-writeback). `store.getter` identifies the particular read even through `var` aliases. `destination` distinguishes the owner, a snapshot and a referenced item. `reaches` answers whether this store survives to the final read of that slot or field. A later setter can overwrite an earlier publication.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_slots`. Two [project rules](../crates/lintpile-syntax/examples/csharp_slots.rs) share [one provider](#share-typed-analysis-providers). One reports only direct discarded stores, not intentional scratch arrays. The other requests review for shared edits. The [controls](../crates/lintpile-syntax/tests/csharp_slots.rs) include a live lookalike, missing contracts and repeated getters. The example's type table only holds for its closed fixture. No stock name-based rule or automatic writeback.
+
+Start with a straight-line block of at most 4096 syntax nodes, one named by-value receiver, one member, one stable index and one projection. Grouping, simple assignments, an initial increment or decrement, `var` aliases and copy-in from a named local are supported. A rejected method returns `None`, not an empty finding set. Preserve partial coverage when it was required.
+
 ### Compare C# operands
 
 Use [`MethodReads::collect`](../crates/lintpile-syntax/src/csharp_reads.rs) once on a C# method in an existing ast-grep tree. Use `argument` on a call or indexer list for a plain written argument. Pass two expression nodes in source order to `compare`. A foreign tree or reversed pair is not a candidate. `Unresolved` means the spellings match but binding evidence is insufficient. Inspect each operand for direct or nested `Pop()` or `Dequeue()` syntax, not proof that it executes.
