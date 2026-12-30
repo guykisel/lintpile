@@ -266,6 +266,18 @@ pub trait Linter: Send + Sync {
         Vec::new()
     }
 
+    /// Could an enabled check for this path need the given target version?
+    /// Asked only for unresolved target evidence, including on cache hits.
+    fn needs_target(
+        &self,
+        _path: &camino::Utf8Path,
+        _text: &str,
+        _target: &str,
+        _config: &LintpileConfig,
+    ) -> bool {
+        false
+    }
+
     /// Text-only shorthand used by the default implementation of `file_input`.
     fn expects_source(&self, _path: &camino::Utf8Path, _config: &LintpileConfig) -> bool {
         false

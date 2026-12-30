@@ -181,7 +181,8 @@ pub fn prepare(
     } = discover(cwd, config, vcs, staged)?;
     let policy = proposed.as_ref().map(|view| &view.policy);
     configure(&mut cfg)?;
-    let mut target_files = context::apply(policy.map_or(&root, |view| &view.root), &mut cfg).inputs;
+    let context = context::apply(policy.map_or(&root, |view| &view.root), &mut cfg);
+    let mut target_files = context.inputs;
     if let Some(view) = policy {
         // Only paths in the policy extract map back to the working project.
         for path in &mut target_files {
@@ -230,6 +231,7 @@ pub fn prepare(
         .map(|p| Baseline::load(&baseline_root.join(p)))
         .transpose()?;
     let options = RunOptions {
+        unresolved_targets: context.unresolved_targets,
         paths: paths
             .iter()
             .map(|p| from_invocation_dir(cwd, p))

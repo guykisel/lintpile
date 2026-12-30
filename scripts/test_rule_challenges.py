@@ -107,7 +107,8 @@ class RuleChallenges(unittest.TestCase):
                 if mutated and scenario == "invalid":
                     raise RuntimeError("loader error")
                 positive = (root / args[-1]).read_text(encoding="utf-8").strip() == CASE.positive
-                hit = {"rule_id": CASE.rule, "line": 1}
+                file = "other.py" if scenario == "decoy" else "control.py"
+                hit = {"rule_id": CASE.rule, "line": 1, "file": file}
                 # Keep the contrast effective even when the positive control is lost.
                 if positive:
                     fires = scenario != ("lost positive" if mutated else "inactive")
@@ -132,6 +133,7 @@ class RuleChallenges(unittest.TestCase):
 
             with patch("rule_challenges.CASES", (CASE,)):
                 for scenario in (
+                    "decoy",
                     "inactive",
                     "lost positive",
                     "unchanged",

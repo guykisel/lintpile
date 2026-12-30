@@ -82,17 +82,18 @@ pub(super) fn collect(
             if value.get("optional").and_then(toml::Value::as_bool) == Some(true) {
                 continue;
             }
-            let (spec, source) =
-                if value.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
-                    // An unresolved alias is not evidence of an edge to a namesake crate.
-                    let Some(owner) = root else { continue };
-                    let Some(entry) = roots[owner].dependencies.get(&key) else {
-                        continue;
-                    };
-                    (entry, Some(owner))
-                } else {
-                    (&value, None)
+            let (spec, source) = if value.get("workspace").and_then(toml::Value::as_bool)
+                == Some(true)
+            {
+                // An unresolved alias is not evidence of an edge to a namesake crate.
+                let Some(entry) = root.and_then(|owner| roots[owner].dependencies.get(&key)) else {
+                    inventory.partial = true;
+                    continue;
                 };
+                (entry, root)
+            } else {
+                (&value, None)
+            };
             let name = spec
                 .get("package")
                 .and_then(toml::Value::as_str)
