@@ -1,0 +1,276 @@
+//! Compare the same proposed bytes across full, explicit, warm and staged checks.
+//! The fixture, not the selector under test, identifies the affected diagnostics.
+use super::{project_with, run_json, Path, TestRepo, Value};
+
+struct Pair {
+    policy: &'static str,
+    reader: &'static str,
+    provider: &'static str,
+    definition: &'static str,
+    token: &'static str,
+    rule: &'static str,
+    incomplete: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Edit {
+    Introduce,
+    Move,
+    Unreadable,
+    Repair,
+    Undo,
+    Unrelated,
+}
+
+fn check(root: &Path, scope: &[&str], files: usize, blocked: bool) -> Value {
+    let args = [
+        &["check", "--require-source", "--format", "json"][..],
+        scope,
+    ]
+    .concat();
+    let report = run_json(root, &args, i32::from(blocked));
+    let metrics = &report["metrics"];
+    assert_eq!(metrics["files_scanned"], files, "{scope:?}");
+    assert_eq!(
+        metrics["enforcement"],
+        if blocked { "block" } else { "pass" }
+    );
+    report
+}
+
+fn rows(report: &Value) -> &[Value] {
+    report["diagnostics"].as_array().expect("diagnostics")
+}
+
+// Require the partner independently: a selector that loses the unchanged reader
+// must not turn a missing full-scan finding into a passing comparison.
+fn verify_full(full: &Value, pair: &Pair, edit: Edit) {
+    let coverage = &full["metrics"]["source_coverage"];
+    let gap = matches!(edit, Edit::Unreadable);
+    for key in ["over_limit", "binary", "symlink"] {
+        assert_eq!(coverage[key], 0, "{edit:?} {key}");
+    }
+    assert_eq!(coverage["invalid_utf8"], usize::from(gap));
+    assert_eq!(
+        coverage["partial_inventories"],
+        usize::from(gap && pair.incomplete.is_some())
+    );
+    let mut expected = vec![("smells/python-breakpoint", "other.py")];
+    match edit {
+        Edit::Repair => {}
+        Edit::Unreadable => {
+            expected.push(("files/utf8-encoding", pair.provider));
+            if let Some(rule) = pair.incomplete {
+                expected.push((rule, pair.provider));
+            }
+        }
+        Edit::Introduce | Edit::Move | Edit::Undo | Edit::Unrelated => {
+            expected.push((pair.rule, "read.py"));
+            let hit = rows(full)
+                .iter()
+                .find(|d| d["rule_id"] == pair.rule)
+                .expect("reader finding");
+            let location = &hit["related"][0]["location"];
+            let offset = if matches!(edit, Edit::Move) { 2 } else { 0 };
+            let start = pair.definition.find(pair.token).expect("provider token") + offset;
+            assert_eq!(location["path"], pair.provider);
+            assert_eq!(location["span"]["start"], start);
+            assert_eq!(location["span"]["end"], start + pair.token.len());
+        }
+    }
+    let mut actual: Vec<_> = rows(full)
+        .iter()
+        .map(|d| {
+            (
+                d["rule_id"].as_str().expect("rule"),
+                d["location"]["path"].as_str().expect("path"),
+            )
+        })
+        .collect();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    assert_eq!(actual, expected, "{edit:?}");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Scope {
+    Provider,
+    Reader,
+    ProviderAndOther,
+}
+
+// Order is not evidence. Multiplicity, messages, fingerprints and related spans are.
+fn records<'a>(hits: impl Iterator<Item = &'a Value>) -> Vec<String> {
+    let mut records: Vec<_> = hits.map(Value::to_string).collect();
+    records.sort_unstable();
+    records
+}
+
+fn compare(full: &Value, scoped: &Value, scope: Scope) {
+    assert_eq!(
+        scoped["metrics"]["source_coverage"],
+        full["metrics"]["source_coverage"]
+    );
+    // Exclude only the known out-of-scope file checks. Retain complete records,
+    // including related locations, and never filter the actual scoped output.
+    let expected = records(rows(full).iter().filter(|d| match d["rule_id"].as_str() {
+        Some("smells/python-breakpoint") => matches!(scope, Scope::ProviderAndOther),
+        Some("files/utf8-encoding") => !matches!(scope, Scope::Reader),
+        _ => true,
+    }));
+    assert_eq!(records(rows(scoped).iter()), expected, "{scope:?}");
+}
+
+// Regular files only. The independent full scan always blocks on other.py.
+fn full_scan(repo: &TestRepo, files: &[(&str, &[u8])]) -> Value {
+    // Materialize from known inputs, not checkout-index (which may convert EOLs).
+    let reference = project_with(files);
+    assert_eq!(
+        repo.git(&["ls-files", "-z"]).split_terminator('\0').count(),
+        files.len()
+    );
+    for &(path, expected) in files {
+        assert_eq!(
+            repo.git_bytes(&[
+                "--no-replace-objects",
+                "cat-file",
+                "blob",
+                &format!(":{path}")
+            ]),
+            expected,
+            "{path}"
+        );
+    }
+    check(
+        reference.path(),
+        &["--vcs", "none", "--no-cache"],
+        files.len(),
+        true,
+    )
+}
+
+fn exercise(pair: &Pair) {
+    let config = format!(
+        "[workspace]\nvcs='git'\ncache_dir='.cache'\n[policy]\nfail_on_severity='warning'\n\
+         min_fail_confidence='medium'\nfail_on_categories=[]\n{}\n",
+        pair.policy
+    );
+    let valid = format!("{}\n", pair.definition.replace("heavy", "haevy"));
+    let other = b"breakpoint()\n";
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", config.as_bytes()),
+        ("read.py", pair.reader.as_bytes()),
+        (pair.provider, valid.as_bytes()),
+        ("other.py", other),
+    ]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("matching provider");
+    let mut original: Vec<Value> = Vec::new();
+    for edit in [
+        Edit::Introduce,
+        Edit::Move,
+        Edit::Unreadable,
+        Edit::Repair,
+        Edit::Undo,
+        Edit::Unrelated,
+    ] {
+        let bytes = match edit {
+            Edit::Introduce | Edit::Undo | Edit::Unrelated => {
+                format!("{}\n\n\n", pair.definition).into_bytes()
+            }
+            Edit::Move => format!("\n\n{}\n", pair.definition).into_bytes(),
+            Edit::Unreadable => vec![0xff, b'\n'],
+            Edit::Repair => format!("\n{valid}").into_bytes(),
+        };
+        let unrelated = matches!(edit, Edit::Unrelated);
+        let note: &[u8] = if unrelated {
+            b"# note\nbreakpoint()\n"
+        } else {
+            other
+        };
+        repo.write_files(&[(pair.provider, &bytes), ("other.py", note)]);
+        repo.git(&["add", pair.provider, "other.py"]);
+        let tree = repo.git(&["write-tree"]);
+        let files: [(&str, &[u8]); 4] = [
+            ("lintpile.toml", config.as_bytes()),
+            ("read.py", pair.reader.as_bytes()),
+            (pair.provider, &bytes),
+            ("other.py", note),
+        ];
+        let full = full_scan(&repo, &files);
+        verify_full(&full, pair, edit);
+        let blocked = !matches!(edit, Edit::Repair);
+        let provider = || check(repo.root(), &[pair.provider], 1, blocked);
+        compare(&full, &provider(), Scope::Provider);
+        let warm = provider();
+        assert_eq!(warm["metrics"]["cache_hits"], 1);
+        compare(&full, &warm, Scope::Provider);
+        let reader = check(repo.root(), &["read.py"], 1, blocked);
+        compare(&full, &reader, Scope::Reader);
+
+        match edit {
+            Edit::Introduce => original = rows(&reader).to_vec(),
+            Edit::Move => {
+                // Seed the previous witness alone, keeping even the new fingerprint.
+                let mut stale = rows(&reader)[0].clone();
+                stale["related"] = original[0]["related"].clone();
+                assert_ne!(
+                    records([&stale].into_iter()),
+                    records(rows(&reader).iter()),
+                    "stale related location accepted"
+                );
+            }
+            Edit::Undo | Edit::Unrelated => assert_eq!(rows(&reader), original),
+            Edit::Unreadable | Edit::Repair => {}
+        }
+        // Leave an opposing answer on disk. Staged must still read the index.
+        let opposite = if blocked {
+            valid.as_str()
+        } else {
+            pair.definition
+        };
+        repo.write_files(&[(pair.provider, opposite.as_bytes())]);
+        let staged = check(
+            repo.root(),
+            &["--staged", "--no-cache"],
+            1 + usize::from(unrelated),
+            blocked,
+        );
+        compare(
+            &full,
+            &staged,
+            if unrelated {
+                Scope::ProviderAndOther
+            } else {
+                Scope::Provider
+            },
+        );
+        assert_eq!(repo.git(&["write-tree"]), tree);
+    }
+}
+
+#[test]
+fn quest_writer_edits() {
+    exercise(&Pair {
+        policy: "[linters.state_keys.quest]\nsources=['read.py','write.py']\nreaders=['flags.get']\nwriters=['flags.set']",
+        reader: "flags.get(\"jump_haevy\")\n",
+        provider: "write.py",
+        definition: r#"flags.set("jump_heavy")"#,
+        token: "jump_heavy",
+        rule: "state-keys/possible-typo",
+        incomplete: None,
+    });
+}
+
+#[test]
+fn action_catalog_edits() {
+    exercise(&Pair {
+        policy: "[linters.identifiers.actions]\ncatalog={path='actions.json',records='actions',field='name'}\ncalls=[{path='read.py',function='input.press'}]",
+        reader: "input.press(\"jump_haevy\")\n",
+        provider: "actions.json",
+        definition: r#"{"actions":[{"name":"jump_heavy"}]}"#,
+        token: r#""jump_heavy""#,
+        rule: "identifiers/unknown",
+        incomplete: Some("identifiers/incomplete"),
+    });
+}

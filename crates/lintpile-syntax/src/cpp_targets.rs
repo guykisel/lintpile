@@ -1,11 +1,13 @@
-//! Bind a globally qualified C++ free call within one closed target. Visible
-//! declarations compete in the caller; only then look for the selected body.
+//! Bind a globally qualified C++ free call or a direct [member call](members)
+//! within one closed target. Establish visibility before ranking overloads.
 //! This is not evidence of reachability, dispatch through an object or a build.
 
 use crate::SyntaxNode;
 use ast_grep_language::SupportLang;
 use std::collections::BTreeMap;
 use std::ptr;
+
+pub mod members;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scalar {
@@ -84,6 +86,7 @@ pub struct Argument<'t> {
     pub rank: Rank,
 }
 
+#[derive(Clone)]
 pub struct Site<'t> {
     pub unit: &'t str,
     pub node: SyntaxNode<'t>,
@@ -126,15 +129,7 @@ impl<'t> Target<'t> {
         let mut functions = BTreeMap::new();
         let mut units = BTreeMap::new();
         for (id, input) in roots {
-            let root = input.ok_or(Gap::IncompleteTarget)?;
-            if root.lang() != &SupportLang::Cpp
-                || root.parent().is_some()
-                || root.kind() != "translation_unit"
-                || root.get_inner_node().has_error()
-                || root.dfs().any(|n| n.kind().starts_with("preproc_"))
-            {
-                return Err(Gap::Unsupported);
-            }
+            let root = checked_root(input)?;
             let mut declarations = BTreeMap::new();
             collect(id, &root, &[], &mut declarations, &mut functions).ok_or(Gap::Unsupported)?;
             units.insert(id, Unit { root, declarations });
@@ -149,7 +144,7 @@ impl<'t> Target<'t> {
         &self,
         caller: &str,
         call: &SyntaxNode<'t>,
-        mut classify: impl FnMut(&SyntaxNode<'t>) -> Option<Scalar>,
+        classify: impl FnMut(&SyntaxNode<'t>) -> Option<Scalar>,
     ) -> Result<Binding<'t>, Gap> {
         let (&unit, source) = self
             .units
@@ -164,39 +159,20 @@ impl<'t> Target<'t> {
             return Err(Gap::Unsupported);
         }
         let key = qualified(function_name).ok_or(Gap::Unsupported)?;
-        let list = call.field("arguments").ok_or(Gap::Unsupported)?;
-        let args = list
-            .named_children()
-            .filter(|n| !n.is_extra())
-            .map(|node| classify(&node).map(|ty| (node, ty)).ok_or(Gap::Unsupported))
-            .collect::<Result<Vec<_>, _>>()?;
+        let args = arguments(call, classify)?;
         let visible = source
             .declarations
             .get(&key)
             .ok_or(Gap::NoViableDeclaration)?;
-        let mut viable = visible.iter().filter(|(params, node)| {
-            params.len() == args.len() && node.range().start < call.range().start
-        });
-        // For this by-value subset, every scalar conversion is viable. One
-        // signature must beat every other, not just win the first difference.
-        let better = |a: &[Scalar], b: &[Scalar]| {
-            let mut wins = false;
-            for ((_, ty), (x, y)) in args.iter().zip(a.iter().zip(b)) {
-                match ty.rank(*x).cmp(&ty.rank(*y)) {
-                    std::cmp::Ordering::Less => wins = true,
-                    std::cmp::Ordering::Greater => return false,
-                    std::cmp::Ordering::Equal => {}
-                }
-            }
-            wins
-        };
-        let (params, declaration) = viable
-            .clone()
-            .reduce(|best, next| if better(next.0, best.0) { next } else { best })
-            .ok_or(Gap::NoViableDeclaration)?;
-        if viable.any(|(other, _)| other != params && !better(params, other)) {
-            return Err(Gap::AmbiguousCall);
-        }
+        let candidates = visible
+            .iter()
+            .filter(|(_, node)| node.range().start < call.range().start)
+            .map(|(params, node)| Candidate {
+                params,
+                adds_const: false,
+                value: (params, node),
+            });
+        let ((params, declaration), arguments) = select(args, candidates)?;
         let body = match self.functions[&key][params].bodies.as_slice() {
             [] => return Err(Gap::MissingDefinition),
             [only] => only,
@@ -208,22 +184,85 @@ impl<'t> Target<'t> {
                 node: call.clone(),
             },
             declaration: declaration.clone(),
-            arguments: args
-                .into_iter()
-                .zip(params)
-                .map(|((expression, from), &to)| Argument {
-                    expression,
-                    from,
-                    to,
-                    rank: from.rank(to),
-                })
-                .collect(),
-            definition: Site {
-                unit: body.unit,
-                node: body.node.clone(),
-            },
+            arguments,
+            definition: body.clone(),
         })
     }
+}
+
+fn checked_root(input: Option<SyntaxNode<'_>>) -> Result<SyntaxNode<'_>, Gap> {
+    let root = input.ok_or(Gap::IncompleteTarget)?;
+    if root.lang() != &SupportLang::Cpp
+        || root.parent().is_some()
+        || root.kind() != "translation_unit"
+        || root.get_inner_node().has_error()
+        || root.dfs().any(|n| n.kind().starts_with("preproc_"))
+    {
+        return Err(Gap::Unsupported);
+    }
+    Ok(root)
+}
+
+struct Candidate<'a, T> {
+    params: &'a [Scalar],
+    adds_const: bool,
+    value: T,
+}
+
+fn arguments<'t>(
+    call: &SyntaxNode<'t>,
+    mut classify: impl FnMut(&SyntaxNode<'t>) -> Option<Scalar>,
+) -> Result<Vec<(SyntaxNode<'t>, Scalar)>, Gap> {
+    let list = call.field("arguments").ok_or(Gap::Unsupported)?;
+    list.named_children()
+        .filter(|n| !n.is_extra())
+        .map(|node| classify(&node).map(|ty| (node, ty)).ok_or(Gap::Unsupported))
+        .collect()
+}
+
+// Every scalar conversion here is viable. Better means no worse on any
+// argument (including the implicit object) and strictly better on at least one.
+fn select<'t, 'a, T>(
+    args: Vec<(SyntaxNode<'t>, Scalar)>,
+    candidates: impl Iterator<Item = Candidate<'a, T>> + Clone,
+) -> Result<(T, Vec<Argument<'t>>), Gap> {
+    let better = |a: &Candidate<'_, T>, b: &Candidate<'_, T>| {
+        if a.adds_const && !b.adds_const {
+            return false;
+        }
+        let mut wins = a.adds_const != b.adds_const;
+        for ((_, ty), (x, y)) in args.iter().zip(a.params.iter().zip(b.params)) {
+            match ty.rank(*x).cmp(&ty.rank(*y)) {
+                std::cmp::Ordering::Less => wins = true,
+                std::cmp::Ordering::Greater => return false,
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+        wins
+    };
+    let mut viable = candidates
+        .filter(|c| c.params.len() == args.len())
+        .enumerate();
+    let (index, best) = viable
+        .clone()
+        .reduce(|best, next| if better(&next.1, &best.1) { next } else { best })
+        .ok_or(Gap::NoViableDeclaration)?;
+    if viable.any(|(i, other)| i != index && !better(&best, &other)) {
+        return Err(Gap::AmbiguousCall);
+    }
+    let params = best.params;
+    Ok((
+        best.value,
+        args.into_iter()
+            .zip(params)
+            .map(|((expression, from), &to)| Argument {
+                expression,
+                from,
+                to,
+                rank: from.rank(to),
+            })
+            .collect(),
+    ))
 }
 
 fn text<'t>(node: &SyntaxNode<'t>) -> &'t str {

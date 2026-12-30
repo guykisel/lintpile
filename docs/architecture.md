@@ -102,9 +102,12 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | After target, path and trigger filtering, multiple YAML rules share a depth-first walk. [`run_yaml_rules`](../crates/lintpile-smells/src/scan.rs) indexes rules by syntax kind, not nodes by file. Preserve rule order and compare against independent `find_all` walks in `test-rules` |
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
 | Repeated C# operands | [Read evidence](rule-authoring.md#compare-c-operands) | Compare the dictionary receiver separately from the key. Even a by-value parameter can be implicitly converted twice with different results. |
+| Which member does this C++ lvalue select? | [Member lookup](rule-authoring.md#bind-a-c-member-call) | Supply the static class and const qualification. Trace hiding and direct base `using` declarations before ranking the receiver and arguments together. |
 | Which C++ helper body does this call select? | [Qualified calls](rule-authoring.md#bind-a-qualified-c-call) | Rank the overloads visible here before looking for the selected signature in the active target. A definition in another file need not be visible to the caller. |
 | Which C++ cleanups run on this return? | [C++ scope exits](rule-authoring.md#c-scope-exits) | Supply immutable choices and lifetime contracts. Follow each evaluated condition and distinguish captured results from state after destruction. |
 | Guarded C++ calls | [Receiver and initializer facts](rule-authoring.md#guarded-c-calls) | Compare declaration and storage spans in the same source. A reference to a copy still names the copy. Supply the contract for the actual effect. |
+| Compose native rule conditions | [Lazy checks](rule-authoring.md#compose-native-conditions) | Combine independent checks or pass proven evidence to a dependent check. Only a final undecided result marks the rule inventory partial. |
+| Can indistinguishable cases share a response? | [Common actions](rule-authoring.md#choose-before-the-cases-are-distinguishable) | Get every shared choice or a source-backed conflict. Pairwise overlap is insufficient. |
 | Coverage across cases | [Alternatives and first-use attribution](rule-authoring.md#coverage-across-legal-cases) | Compare one requirement across supplied cases. Distinguish a shared cache slot from the output credited with its read. Keep a proven gap, a contrasting success and uncertainty separate. |
 | Ordered events per identity | [Protocol rules](rule-authoring.md#ordered-events-per-identity) | Feed a known linear history to `protocol::Rule`. Keep interleaved keys independent, retain evidence and invalidate uncertain histories. No inference of runtime order from source text. |
 | Validate host destinations against selected inputs | [`check_with_preflight`](../crates/lintpile-runner/src/lib.rs), [`SelectedInputs`](../crates/lintpile-engine/src/scope.rs) | The CLI checks artifact identity after workspace analysis but before cache publication or edits. Borrow selected working paths and the graph companions recorded during expansion, not diagnostic paths or a second walk. Git staged checks use the snapshot including companions and deletions. The runner maps target evidence from the policy snapshot to working paths in `Prepared::target_files`. Packs expose loaded policy paths through [`Linter::policy_files`](../crates/lintpile-core/src/rule.rs) so hosts can protect working files without reloading the pack or parsing display names. |
@@ -193,7 +196,9 @@ spaces or wildcards. The mode only applies to `.rs` files under the configured
 `files` and `exclude` globs. It matches written prefixes of imports, types and
 qualified references, not `std::fsExtra` or `other::std::fs`. In
 `use std::{fs, io}` the span is `fs`; `use std::fs::{read, write}` has one
-shared forbidden prefix. Independent references on a line report separately.
+shared forbidden prefix. Extra braces keep the outer prefix: `std::{{fs}}`
+counts, `other::{{std::fs}}` does not. A leading `::` adds no component,
+including in `use ::{std::fs};`. Independent references on a line report separately.
 
 Unlike compiler-based Clippy disallowed method/type checks, this policy runs
 before compilation and can flag the import itself. It does not resolve renamed
