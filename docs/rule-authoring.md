@@ -252,6 +252,18 @@ Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) on
 
 Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
 
+### Check records in one scope
+
+A French mono track and an English stereo track do not provide French stereo. Use [`records::inspect`](../crates/lintpile-core/src/records.rs) with `(scope, id, row)` triples. Put the release, target or effective profile in the scope. Test all required properties **on one row** inside the callback. Return `Covered` with a witness, `Missing` with contrary evidence or `Unknown` for undecided rows. Repeated IDs within the scope are ambiguous, not two matches. The result keeps the evidence in ID order.
+
+- `any()` requires at least one match. A verified empty scope fails.
+- `all()` permits an empty scope. Use it for an if-present policy, not to prove presence.
+- `exactly_one()` counts matches. For a unique occurrence that must pass, check uniqueness **before** testing success. Otherwise one pass and one failure could look like a unique occurrence.
+
+`Inventory::Partial` permits omitted distinct rows. A known match still proves existence, a counterexample refutes universality and two matches refute uniqueness. Otherwise expect `Unknown` when missing evidence could change the answer. If an omitted record could invalidate an existing identity, do not supply that identity as confirmed. Pass final undecided results to `RuleContext::matched` or call `out.incomplete()` when handling the outcomes explicitly.
+
+Run `mise exec -- cargo run -p lintpile-core --example scoped_records` for [track and CI step examples](../crates/lintpile-core/examples/scoped_records.rs). The caller supplies normalized records and validates inventory boundaries. This operation checks one scope at a time and retains its witnesses. For already unique cases where only the first examples matter, use `coverage::compare` below.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
