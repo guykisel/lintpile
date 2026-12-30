@@ -7,10 +7,12 @@ use lintpile_core::{collect_files_recursive, FileContext, FileMetadata, Linter, 
 
 use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
+type Registry = BTreeMap<String, lintpile_core::RuleMetadata>;
+
 mod audit;
 mod evidence;
 mod exact;
-pub use audit::{audit_rule_dirs, audit_rules, audit_with_exclusions};
+pub use audit::{audit_rule_dirs, audit_rules, audit_with_exclusions, AuditReport};
 pub use evidence::{run_inline_rule_dirs_detailed, DetailedReport};
 use evidence::{Capture, Evidence, Lines, Observed};
 use serde::Serialize;
@@ -72,7 +74,13 @@ pub fn run_inline_rule_tests(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
 ) -> Result<RuleTestReport> {
-    run_suite(&[test_dir], linters, config, &mut Capture::Summary)
+    run_suite(
+        &[test_dir],
+        linters,
+        config,
+        &lintpile_core::rule::rule_registry(linters)?,
+        &mut Capture::Summary,
+    )
 }
 
 /// Check multiple packs, keeping each fixture path relative to its own pack root.
@@ -81,21 +89,23 @@ pub fn run_inline_rule_dirs(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
 ) -> Result<RuleTestReport> {
-    run_suite(dirs, linters, config, &mut Capture::Summary)
+    run_suite(
+        dirs,
+        linters,
+        config,
+        &lintpile_core::rule::rule_registry(linters)?,
+        &mut Capture::Summary,
+    )
 }
 
 fn run_suite(
     dirs: &[impl AsRef<Utf8Path>],
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
+    registered: &Registry,
     capture: &mut Capture<'_>,
 ) -> Result<RuleTestReport> {
     let mut report = RuleTestReport::default();
-    let registered: BTreeSet<_> = linters
-        .iter()
-        .flat_map(|linter| linter.rules())
-        .map(|rule| rule.id)
-        .collect();
 
     for dir in dirs {
         let test_dir = dir.as_ref();
@@ -125,7 +135,7 @@ fn run_suite(
                 abs_path,
                 linters,
                 config,
-                &registered,
+                registered,
                 &mut report,
                 capture,
             )?;
@@ -146,7 +156,7 @@ fn run_single_fixture(
     abs_path: &Utf8Path,
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
-    registered: &BTreeSet<String>,
+    registered: &Registry,
     report: &mut RuleTestReport,
     capture: &mut Capture<'_>,
 ) -> Result<()> {
@@ -372,7 +382,7 @@ fn verify_ruleid_assertions(
     rel_path: &Utf8Path,
     expected: &FixtureExpectations,
     actual_by_line: &Lines,
-    registered: &BTreeSet<String>,
+    registered: &Registry,
     report: &mut RuleTestReport,
 ) {
     for (line, expected_rules) in &expected.ruleid {
@@ -415,7 +425,7 @@ fn verify_ok_assertions(
     rel_path: &Utf8Path,
     expected: &FixtureExpectations,
     actual_by_line: &Lines,
-    registered: &BTreeSet<String>,
+    registered: &Registry,
     report: &mut RuleTestReport,
 ) {
     for (line, forbidden_rules) in &expected.ok {
@@ -571,9 +581,9 @@ impl FixtureExpectations {
         line: usize,
         marker: &str,
         id: &str,
-        registered: &BTreeSet<String>,
+        registered: &Registry,
     ) -> Option<String> {
-        if !registered.contains(id) {
+        if !registered.contains_key(id) {
             Some(format!("unknown rule in `{marker}: {id}`"))
         } else if self.dangling.contains(&line) {
             Some(format!("missing target line after `{marker}: {id}`: put a nonblank example immediately below"))

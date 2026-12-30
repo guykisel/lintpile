@@ -7,6 +7,7 @@ mod dependency_checks;
 use dependency_checks::DependencyChecks;
 use lintpile_resolution::unity_assemblies::UnityAsmdef;
 pub use lintpile_resolution::{references, resolution};
+pub mod rust_methods;
 mod rust_path;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
