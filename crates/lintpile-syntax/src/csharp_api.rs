@@ -2,6 +2,8 @@
 //! Visible types are independent of known behaviors: a lookalike without a
 //! contract still participates in lookup. No assembly loading or build.
 
+pub mod compilation;
+
 use crate::SyntaxNode;
 use ast_grep_language::SupportLang;
 use lintpile_core::{
@@ -23,6 +25,12 @@ pub struct Identity<'a> {
     /// An authoritative reference identity, not a file basename.
     pub assembly: &'a str,
     pub qualified: &'a str,
+}
+
+impl Identity<'_> {
+    fn supported(self) -> bool {
+        !self.assembly.trim().is_empty() && self.qualified.split('.').all(plain)
+    }
 }
 
 /// A reviewed effect and its evidence, independent of source spelling.
@@ -213,7 +221,7 @@ impl<'a, E> Surface<'a, E> {
         }
         let mut namespaces = BTreeMap::<_, Vec<_>>::new();
         for (ty, site) in types {
-            if ty.assembly.trim().is_empty() || !ty.qualified.split('.').all(plain) {
+            if !ty.supported() {
                 return Err(Gap::Unsupported);
             }
             let (ns, name) = split(ty.qualified);

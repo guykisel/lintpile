@@ -1,11 +1,15 @@
 //! Closed project fixture, not an SDK inventory or an editor execution claim.
 use ast_grep_language::{LanguageExt, SupportLang};
-use lintpile_core::{Inventory, Location};
+use lintpile_core::{Inventory, LintpileConfig, Location};
 use lintpile_syntax::{
-    csharp_api::{Catalog, Fact, File, Gap, Identity, Property, Role, Surface, Target},
+    csharp_api::{
+        compilation::{Compilation, References, Sources, VisibleTypes},
+        Catalog, Fact, File, Gap, Identity, Property, Role, Target,
+    },
     csharp_slots::{self, Contract, Elements, Getter, Path},
     SyntaxNode,
 };
+use lintpile_test_support::workspace;
 
 pub const UNITY: Target<'static> = Target {
     api: "Unity",
@@ -71,8 +75,8 @@ pub fn catalog() -> Catalog<'static, Effect> {
     }
 }
 
-// This list comes from the active compilation, not from catalog membership.
-pub fn visible() -> Vec<(Identity<'static>, Location)> {
+// The build supplies visible reference types, not just types with contracts.
+pub fn references() -> Vec<(Identity<'static>, Location)> {
     [
         MESH,
         RENDERER,
@@ -87,10 +91,6 @@ pub fn visible() -> Vec<(Identity<'static>, Location)> {
         Identity {
             assembly: MESH.assembly,
             qualified: "UnityEngine.Material",
-        },
-        Identity {
-            assembly: "Game",
-            qualified: "Studio.Mesh",
         },
     ]
     .map(|ty| (ty, Location::file(ty.assembly)))
@@ -140,7 +140,34 @@ pub fn run() -> Result<(), Gap> {
     let tree = SupportLang::CSharp.ast_grep(SOURCE);
     let root = tree.root();
     let api = catalog();
-    let surface = Surface::new(UNITY, Inventory::Complete, visible(), &api)?;
+    let compilation = Compilation {
+        target: UNITY,
+        assembly: "Game",
+        revision: "paint-1",
+    };
+    let ws = workspace([
+        ("Paint.cs", SOURCE.as_bytes().to_vec()),
+        (
+            "Studio.cs",
+            b"namespace Studio { public class Mesh {} }".to_vec(),
+        ),
+    ]);
+    let refs = references();
+    let types = VisibleTypes::collect(
+        &ws,
+        &LintpileConfig::default(),
+        Sources {
+            compilation,
+            inventory: Inventory::Complete,
+            paths: &["Paint.cs", "Studio.cs"],
+        },
+        References {
+            compilation,
+            inventory: Inventory::Complete,
+            types: &refs,
+        },
+    )?;
+    let surface = types.surface(&api)?;
     let file = surface.bind("Paint.cs", &root)?;
     let method = root
         .dfs()

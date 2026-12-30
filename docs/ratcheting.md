@@ -13,6 +13,12 @@ lintpile check --baseline ../approved.json --fail-on warning
 
 Run the first command once on the agreed starting revision. Run the second on each proposed change with the approved snapshot from the trusted base revision. Avoid shadow mode in the enforcement job. New warnings must still satisfy configured policy. A full scan includes unchanged dependencies, which matters for graph checks. This workflow also works with a Perforce workspace or an exported file tree.
 
+Use an independent file for each snapshot. `--write-baseline` refuses to
+refresh a symbolic link or a file with multiple hard links, even if the other
+names are outside the project. Choose a fresh path instead. On platforms
+other than Unix and Windows, only fresh paths are supported. Refresh writes in place;
+this check does not protect against concurrent changes or interrupted writes.
+
 If a merge leaves two counts for the same fingerprint, `check` and `baseline-diff` reject the snapshot (exit 2), even if the counts agree. Use one count per fingerprint and review the intended allowance against the trusted snapshot. Do not add the counts or let a JSON formatter choose one. Repeated version, fingerprint map or version 3 provenance fields also invalidate the input. Repeated elements of a legacy version 1 array still grant one occurrence.
 
 ## Review reductions

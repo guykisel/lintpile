@@ -216,6 +216,71 @@ fn nfc_allowance_only_suppresses_the_reviewed_group() {
 }
 
 #[test]
+fn refreshing_a_hard_link_cannot_grant_new_baseline_allowances() {
+    let dir = super::project_with(&[(
+        "lintpile.toml",
+        "[workspace]\nvcs='none'\ninclude=['hero.py']\n[policy]\nfail_on_categories=[]\n",
+    )]);
+    let root = dir.path();
+    let source = root.join("hero.py");
+    fs::write(&source, "pass\n").unwrap();
+    let approved = root.join("approved.json");
+    let current = root.join("current.json");
+    run(
+        root,
+        &["check", "--shadow", "--write-baseline", "approved.json"],
+        0,
+    );
+    let original = fs::read(&approved).unwrap();
+    fs::hard_link(&approved, &current).unwrap();
+    fs::write(&source, "breakpoint()\n").unwrap();
+    let enforce = ["check", "--baseline", "approved.json", "--format", "json"];
+    let before = run_json(root, &enforce, 1);
+    assert_eq!(
+        before["diagnostics"][0]["rule_id"],
+        "smells/python-breakpoint"
+    );
+    let refresh = ["check", "--shadow", "--write-baseline", "current.json"];
+    let output = command(root).args(refresh).output().unwrap();
+    assert_eq!(fs::read(&approved).unwrap(), original);
+    assert_eq!(fs::read(&current).unwrap(), original);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hard link"));
+    assert_eq!(
+        run_json(root, &enforce, 1)["diagnostics"],
+        before["diagnostics"]
+    );
+
+    // A separate destination supports both initial creation and refresh.
+    fs::remove_file(&current).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&approved, &current).unwrap();
+        run(root, &refresh, 2);
+        assert_eq!(fs::read(&approved).unwrap(), original);
+        fs::remove_file(&current).unwrap();
+    }
+    run(root, &refresh, 0);
+    run(root, &["check", "--baseline", "current.json"], 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&current, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::write(&source, "pass\n").unwrap();
+    run(root, &refresh, 0);
+    assert_eq!(fs::read(&current).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(current).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[test]
 fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     let dir = project();
     let root = dir.path();

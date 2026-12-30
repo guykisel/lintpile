@@ -70,8 +70,12 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
                 // to each checkout, including the main worktree.
                 for dir in directories {
                     paths.push(dir.join("logs/HEAD"));
+                    if dir != local {
+                        private_refs(root, &dir, &mut paths)?;
+                    }
                 }
-                comparison_refs(root, &local, &common, &mut paths)?;
+                let names = git_output(root, &["for-each-ref", "--format=%(refname)"])?;
+                comparison_refs(&names, &local, &common, &mut paths)?;
             }
         }
         "reftable\n" => {
@@ -113,23 +117,40 @@ fn direct_files(dir: &Utf8Path, paths: &mut Vec<Utf8PathBuf>) -> Result<()> {
     Ok(())
 }
 
-// A revision expression need not have a symbolic full name, and resolving
-// a symbolic ref can discard intermediate names. Protect the visible ref
-// namespace in one query instead of trying to parse Git revision syntax.
+// git-worktree(1), REFS: only these namespaces are worktree-private.
+const PRIVATE: [&str; 3] = ["refs/bisect/", "refs/rewritten/", "refs/worktree/"];
+
+// The caller's for-each-ref cannot see another worktree's private names.
+// Query Git only where those namespaces exist. Do not enter a sibling
+// working tree or recursively discover arbitrary files under its gitdir.
+fn private_refs(root: &Utf8Path, dir: &Utf8Path, paths: &mut Vec<Utf8PathBuf>) -> Result<()> {
+    for prefix in PRIVATE {
+        if dir.join(prefix).try_exists()? {
+            let mut args = vec![
+                "--git-dir",
+                dir.as_str(),
+                "for-each-ref",
+                "--format=%(refname)",
+            ];
+            args.extend(PRIVATE);
+            let names = git_output(root, &args)?;
+            return comparison_refs(&names, dir, dir, paths);
+        }
+    }
+    Ok(())
+}
+
+// A revision expression need not have a symbolic full name. Protect
+// visible names and history instead of parsing Git revision syntax.
 fn comparison_refs(
-    root: &Utf8Path,
+    names: &str,
     local: &Utf8Path,
     common: &Utf8Path,
     paths: &mut Vec<Utf8PathBuf>,
 ) -> Result<()> {
-    let names = git_output(root, &["for-each-ref", "--format=%(refname)"])?;
     for record in names.split_inclusive('\n') {
         let name = ref_name(record)?;
-        // git-worktree(1), REFS: these three namespaces are worktree-private.
-        let dir = if name.starts_with("refs/bisect/")
-            || name.starts_with("refs/rewritten/")
-            || name.starts_with("refs/worktree/")
-        {
+        let dir = if PRIVATE.iter().any(|prefix| name.starts_with(prefix)) {
             local
         } else {
             common
