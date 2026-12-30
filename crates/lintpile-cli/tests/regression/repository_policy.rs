@@ -136,6 +136,15 @@ fn scan() {
     let eager = [("project/eager-index", 2), ("project/eager-index", 3)];
     let lookup_paths: &[RouteCase<'_>] = &[("crates/lintpile-core/src/lookup.rs", &eager)];
 
+    let pairs = "fn repeated(values: &[u8]) -> bool {
+    values.windows(2).any(|pair| pair[0] == pair[1])
+}
+";
+    let pair_paths: &[RouteCase<'_>] = &[(
+        "crates/lintpile-unreal/src/scan.rs",
+        &[("project/window-pair", 2)],
+    )];
+
     // A hint should reach test code without blocking the check.
     let fixture = r#"fn setup() {
     let dir = tempfile::tempdir().unwrap();
@@ -157,6 +166,7 @@ fn scan() {
         (output, output_paths, 1),
         (threshold, version_paths, 1),
         (lookup, lookup_paths, 0),
+        (pairs, pair_paths, 0),
         (fixture, fixture_paths, 0),
     ] {
         assert_rule_routes(root, source, exit, cases);

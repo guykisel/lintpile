@@ -1,0 +1,42 @@
+id: project/window-pair
+language: Rust
+severity: hint
+message: Both elements of this adjacent pair are accessed by index.
+rule:
+  pattern: '$VALUES.windows(2).$METHOD(|$PAIR| $BODY)'
+constraints:
+  METHOD:
+    regex: '^(any|all)$'
+  PAIR:
+    kind: identifier
+  BODY:
+    all:
+      - not:
+          matches: scope
+      - matches: left
+      - matches: right
+utils:
+  left:
+    has:
+      pattern: '$PAIR[0]'
+      stopBy:
+        matches: scope
+  right:
+    has:
+      pattern: '$PAIR[1]'
+      stopBy:
+        matches: scope
+  scope:
+    any:
+      - kind: block
+      - kind: closure_expression
+      - kind: match_arm
+      - kind: if_expression
+      - kind: macro_invocation
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [windows]
+  tags: [rust, maintainability]
+  hint:
+    message: For slices, consider array_windows() with a |[left, right]| pattern to express the pair size once.
