@@ -80,7 +80,9 @@ Keep reports, new baselines and enabled telemetry outside the selection. Even a 
 
 For Git scopes (`--staged`, `--changed`, `--since`), these writers must also avoid the active Git index, any shared split index and the files that identify the current revision. Lintpile asks Git for the active directories and paths, including in linked worktrees and with `GIT_INDEX_FILE`. It protects `HEAD`, its symbolic reference chain, `packed-refs` and loose names that would shadow a packed or unborn branch. For reftable repositories it checks the local and common table files instead of assuming loose refs.
 
-This check does not run Git for plain path or workspace scans. It does not cover every file in the Git directory, such as arbitrary other branches, object files or a different loose ref passed to `--since`.
+With `--since`, a revision expression can depend on several names. On the files backend, Lintpile protects all names listed by `git for-each-ref`, including tags, symbolic aliases and loose paths that would shadow packed refs. This costs one additional Git query and a file identity check per name. Use stdout without auxiliary outputs to avoid this work. Ref names must be readable as UTF-8.
+
+This check does not run Git for plain path or workspace scans. It does not protect every file in the Git directory, such as object files, reflogs or pseudorefs outside `refs/` other than `HEAD`.
 
 For Git `check --staged`, keep those writers separate from working copies of staged inputs, too. This includes selected deletions and unchanged graph inputs, such as a scene read because you staged its script. Lintpile checks file identity (including hard links) before writing a report, a new baseline or enabled telemetry. Use a separate output directory or stdout. Windows alternate streams are refused for these destinations.
 

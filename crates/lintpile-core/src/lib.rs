@@ -16,6 +16,7 @@ pub mod json;
 pub mod projection;
 pub mod protocol;
 pub mod provider;
+pub mod records;
 pub mod rule;
 pub mod rule_sources;
 mod source;
