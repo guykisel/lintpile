@@ -9,6 +9,8 @@ mod language;
 use language::{detect_ast_lang, detect_with_target, is_xml_tsx, path_language};
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
+#[cfg(test)]
+mod rule_profile;
 mod scan;
 mod schema_paths;
 mod state_keys;
