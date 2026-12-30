@@ -62,10 +62,23 @@ impl WorkspaceEvidence {
         if let Some(view) = snapshot {
             return validate(SelectedInputs::Staged(view));
         }
+        // WalkBuilder uses this resolver, not necessarily Git's repository
+        // configuration. Relative paths are opened from the host's cwd.
+        let global = if self.ignore_candidates.is_empty() {
+            None
+        } else {
+            ignore::gitignore::gitconfig_excludes_path()
+                .filter(|path| path.is_file())
+                .map(std::path::absolute)
+                .transpose()?
+                .map(Utf8PathBuf::try_from)
+                .transpose()?
+        };
         let mut paths = files
             .iter()
             .map(|(absolute, _)| absolute)
             .chain(self.sources.keys())
+            .chain(global.iter())
             // Only probe candidates if the host consumes working inputs.
             .chain(self.ignore_candidates.iter().filter(|path| path.is_file()))
             .map(Utf8PathBuf::as_path);
