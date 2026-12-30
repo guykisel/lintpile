@@ -27,6 +27,7 @@ pub(super) enum GraphScope<'a> {
 pub(super) struct WorkspaceEvidence {
     // Absolute paths, including metadata-only companions with no byte observation.
     sources: BTreeMap<Utf8PathBuf, Option<Companion>>,
+    ignore_candidates: BTreeSet<Utf8PathBuf>,
     partial_inventories: usize,
 }
 
@@ -36,6 +37,13 @@ struct Companion {
 }
 
 impl WorkspaceEvidence {
+    // Ignore files may hide themselves, or every source below this directory.
+    // Record their locations before selection, not from surviving file names.
+    pub(super) fn walked(&mut self, dir: &Utf8Path) {
+        self.ignore_candidates.insert(dir.join(".ignore"));
+        self.ignore_candidates.insert(dir.join(".gitignore"));
+    }
+
     pub(super) fn preflight(
         &self,
         files: &[(Utf8PathBuf, Utf8PathBuf)],
@@ -49,6 +57,8 @@ impl WorkspaceEvidence {
             .iter()
             .map(|(absolute, _)| absolute)
             .chain(self.sources.keys())
+            // Only probe candidates if the host consumes working inputs.
+            .chain(self.ignore_candidates.iter().filter(|path| path.is_file()))
             .map(Utf8PathBuf::as_path);
         validate(SelectedInputs::Working(&mut paths))
     }
@@ -128,13 +138,13 @@ impl<'a> Checks<'a> {
     pub(super) fn finish(
         self,
         root: &Utf8Path,
+        evidence: &mut WorkspaceEvidence,
         ws_summaries: Vec<WorkspaceFileSummary>,
         scope: Option<GraphScope<'_>>,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<WorkspaceEvidence> {
+    ) -> Result<()> {
         let config = self.config;
-        let mut evidence = WorkspaceEvidence::default();
         let _ws_span = info_span!("lintpile::workspace").entered();
         let ws_ctx = WorkspaceContext {
             root: root.to_path_buf(),
@@ -149,14 +159,7 @@ impl<'a> Checks<'a> {
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
             let analysis = if let Some(scope) = &scope {
-                scoped_graph_checks(
-                    &ws_ctx,
-                    config,
-                    linter,
-                    analyze,
-                    scope,
-                    &mut evidence.sources,
-                )?
+                scoped_graph_checks(&ws_ctx, config, linter, analyze, scope, evidence)?
             } else {
                 analyze(&ws_ctx)
             };
@@ -171,7 +174,7 @@ impl<'a> Checks<'a> {
                 }
             }
         }
-        Ok(evidence)
+        Ok(())
     }
 }
 
@@ -182,7 +185,7 @@ fn scoped_graph_checks(
     linter: &dyn Linter,
     analyze: impl FnOnce(&WorkspaceContext) -> WorkspaceAnalysis,
     scope: &GraphScope<'_>,
-    sources: &mut BTreeMap<Utf8PathBuf, Option<Companion>>,
+    evidence: &mut WorkspaceEvidence,
 ) -> Result<WorkspaceAnalysis> {
     let deleted = match scope {
         GraphScope::Paths => &[][..],
@@ -205,7 +208,7 @@ fn scoped_graph_checks(
         .chain(deleted.iter().map(Utf8PathBuf::as_path))
         .collect();
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-    let paths = discover_targets(&ctx.root, &[], &filter)?;
+    let paths = discover_targets(&ctx.root, &[], &filter, evidence)?;
     let mut files = ctx.files.clone();
     for (abs_path, rel_path) in paths {
         if !linter.needs_workspace_manifest(&rel_path, config)
@@ -223,7 +226,7 @@ fn scoped_graph_checks(
         };
         // Selected files were counted earlier. Several packs can need the same companion.
         let required = linter.file_input(&file.rel_path, config);
-        let observation = sources.entry(file.abs_path.clone()).or_default();
+        let observation = evidence.sources.entry(file.abs_path.clone()).or_default();
         if required != FileInput::Metadata {
             let source = match observation {
                 Some(source) => source,

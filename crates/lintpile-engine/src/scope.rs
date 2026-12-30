@@ -1,15 +1,54 @@
 //! Validate scope and expose the actual selection to host preflight.
-use super::RunOptions;
-use anyhow::{ensure, Result};
-use camino::Utf8Path;
+use super::{workspace, RunOptions};
+use anyhow::{ensure, Context, Result};
+use camino::{Utf8Path, Utf8PathBuf};
+use ignore::WalkBuilder;
 use lintpile_vcs::{ChangeScope, Snapshot};
 
 /// Borrowed after workspace analysis, before cache publication or edits.
 /// Working paths are absolute for an absolute root. They include cache hits
-/// and graph companions, not just files with diagnostics or eligible fixes.
+/// and graph companions, plus existing ignore policies in walked directories
+/// and their parents. These inputs need not have diagnostics or eligible fixes.
 pub enum SelectedInputs<'a> {
     Working(&'a mut dyn Iterator<Item = &'a Utf8Path>),
     Staged(&'a Snapshot),
+}
+
+pub(super) fn walk_directory(
+    target: &Utf8Path,
+    evidence: &mut workspace::WorkspaceEvidence,
+    select: &mut impl FnMut(Utf8PathBuf),
+) -> Result<()> {
+    // WalkBuilder also loads ignore rules from canonical walk-root parents.
+    if let Ok(base) = target.canonicalize_utf8() {
+        for parent in base.ancestors().skip(1) {
+            evidence.walked(parent);
+        }
+    }
+    let mut walker = WalkBuilder::new(target.as_std_path());
+    walker
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true);
+    for entry in walker.build() {
+        let entry = entry?;
+        if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            evidence.walked(
+                Utf8Path::from_path(entry.path()).context("non-UTF-8 workspace directory")?,
+            );
+            continue;
+        }
+        let is_file_or_symlink = entry
+            .file_type()
+            .is_some_and(|ft| ft.is_file() || ft.is_symlink());
+        if !is_file_or_symlink {
+            continue;
+        }
+        let abs = Utf8PathBuf::try_from(entry.into_path()).context("non-UTF-8 workspace path")?;
+        select(abs);
+    }
+    Ok(())
 }
 
 impl RunOptions {

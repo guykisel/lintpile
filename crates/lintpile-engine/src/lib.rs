@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
-use ignore::WalkBuilder;
 use lintpile_core::fs::{working_targets, WorkingTarget};
 use lintpile_core::{
     Baseline, Diagnostic, FileContext, FileInput, FileMetadata, Linter, LintpileConfig, PathFilter,
@@ -245,6 +244,7 @@ impl Engine {
             None
         };
         let root = snapshot.as_ref().map_or(root, |view| view.root.as_path());
+        let mut evidence = workspace::WorkspaceEvidence::default();
         let mut files = if let Some(view) = &snapshot {
             view.paths
                 .iter()
@@ -252,7 +252,7 @@ impl Engine {
                 .collect()
         } else {
             let _disc = info_span!("lintpile::discover").entered();
-            discover_files(root, config, vcs, options)?
+            discover_files(root, config, vcs, options, &mut evidence)?
         };
 
         let linter_timings: Mutex<BTreeMap<String, Duration>> = Mutex::new(BTreeMap::new());
@@ -300,8 +300,9 @@ impl Engine {
             aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
 
         all_diagnostics.extend(staged_diagnostics);
-        let evidence = workspace.finish(
+        workspace.finish(
             root,
+            &mut evidence,
             ws_summaries,
             scoped.then(|| {
                 if options.change_scope.is_some() {
@@ -704,6 +705,7 @@ fn discover_files(
     config: &LintpileConfig,
     vcs: &dyn VcsProvider,
     options: &RunOptions,
+    evidence: &mut workspace::WorkspaceEvidence,
 ) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
 
@@ -711,7 +713,7 @@ fn discover_files(
         return discover_vcs_changed(root, vcs, scope, &filter);
     }
 
-    let mut results = discover_targets(root, &options.paths, &filter)?;
+    let mut results = discover_targets(root, &options.paths, &filter, evidence)?;
     results.sort_by(|a, b| a.1.cmp(&b.1));
     results.dedup_by(|a, b| a.1 == b.1);
     Ok(results)
@@ -748,6 +750,7 @@ fn discover_targets(
     root: &Utf8Path,
     paths: &[Utf8PathBuf],
     filter: &PathFilter,
+    evidence: &mut workspace::WorkspaceEvidence,
 ) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
     let mut results = Vec::new();
     let mut select = |path: Utf8PathBuf| {
@@ -760,31 +763,10 @@ fn discover_targets(
     for target in working_targets(root, paths)? {
         match target {
             WorkingTarget::Entry(path) => select(path),
-            WorkingTarget::Walk(dir) => walk_directory(&dir, &mut select)?,
+            WorkingTarget::Walk(dir) => scope::walk_directory(&dir, evidence, &mut select)?,
         }
     }
     Ok(results)
-}
-
-fn walk_directory(target: &Utf8Path, select: &mut impl FnMut(Utf8PathBuf)) -> Result<()> {
-    let mut walker = WalkBuilder::new(target.as_std_path());
-    walker
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true);
-    for entry in walker.build() {
-        let entry = entry?;
-        let is_file_or_symlink = entry
-            .file_type()
-            .is_some_and(|ft| ft.is_file() || ft.is_symlink());
-        if !is_file_or_symlink {
-            continue;
-        }
-        let abs = Utf8PathBuf::try_from(entry.into_path()).context("non-UTF-8 workspace path")?;
-        select(abs);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -302,3 +302,96 @@ fn changed_fix_refuses_index_telemetry_before_source_edits() {
     assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
     assert_eq!(repo.git_bytes(&["show", ":hero.py"]), b"pass\n");
 }
+
+#[test]
+fn ignore_files_are_inputs_even_when_they_hide_themselves_and_all_children() {
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", b"[workspace]\ninclude=['**/*.py']\n[telemetry]\nenabled=true\njsonl_path='events.log'\n".as_slice()),
+        (".gitignore", b".gitignore\ngenerated.py\n"),
+        ("hero.py", b"breakpoint()\n"),
+        ("generated.py", b"breakpoint()\n"),
+        ("library/.ignore", b"*\n"),
+        ("library/vendor.py", b"breakpoint()\n"),
+    ]);
+    let root = repo.root();
+    let args = ["check", "--shadow", "--format", "json"];
+    let report = root.join("previous.log");
+    fs::write(&report, "previous").unwrap();
+    let events = root.join("events.log");
+    for (name, scope) in [
+        (".gitignore", None),
+        ("library/.ignore", None),
+        (".gitignore", Some("library")),
+    ] {
+        let policy = root.join(name);
+        let original = fs::read(&policy).unwrap();
+        let alias = root.join("alias.log");
+        fs::hard_link(&policy, &alias).unwrap();
+        for (out, baseline) in [("alias.log", "new.log"), ("previous.log", name)] {
+            let result = command(root)
+                .args(args)
+                .args(scope)
+                .args(["--output", out, "--write-baseline", baseline])
+                .output()
+                .unwrap();
+            let error = String::from_utf8(result.stderr).unwrap();
+            assert_eq!(result.status.code(), Some(2), "{name}: {error}");
+            assert!(
+                error.contains("separate") && error.contains("ignore"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&policy).unwrap(), original);
+            assert_eq!(fs::read(&report).unwrap(), b"previous");
+            assert!(!root.join("new.log").exists());
+            assert!(!events.exists());
+        }
+        fs::remove_file(alias).unwrap();
+    }
+    for _ in 0..2 {
+        let result = run_json(root, &args, 0);
+        assert_eq!(result["metrics"]["files_scanned"], 1);
+        let diagnostics = result["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0]["rule_id"], "smells/python-breakpoint");
+        assert_eq!(diagnostics[0]["location"]["path"], "hero.py");
+    }
+    assert_eq!(fs::read_to_string(events).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn discovery_policy_is_not_a_fix_target_or_an_input_to_explicit_file_checks() {
+    let dir = super::project_with(&[
+        ("lintpile.toml", b"[workspace]\nvcs='none'\ninclude=['*.py']\n[telemetry]\nenabled=true\njsonl_path='alias.log'\n".as_slice()),
+        ("hero.py", b"# edit"),
+        (".ignore", b"generated.py\n"),
+    ]);
+    let root = dir.path();
+    let policy = root.join(".ignore");
+    let alias = root.join("alias.log");
+    fs::hard_link(&policy, &alias).unwrap();
+    let args = ["fix", "--unsafe-fixes"];
+    let out = command(root).args(args).output().unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("telemetry") && error.contains(".ignore"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+    assert_eq!(fs::read(root.join("hero.py")).unwrap(), b"# edit");
+    fs::remove_file(alias).unwrap();
+    run(root, &args, 0);
+    assert_eq!(fs::read(root.join("hero.py")).unwrap(), b"# edit\n");
+    assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+    // A direct file check does not walk its directory. With no graph
+    // expansion, even the sibling policy file is not a discovery input.
+    run(
+        root,
+        &[
+            "check", "hero.py", "--format", "json", "--output", ".ignore",
+        ],
+        0,
+    );
+    let result: Value = serde_json::from_slice(&fs::read(&policy).unwrap()).unwrap();
+    assert_eq!(result["metrics"]["files_scanned"], 1);
+}
