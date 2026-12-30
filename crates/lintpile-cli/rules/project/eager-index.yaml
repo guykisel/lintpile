@@ -1,0 +1,24 @@
+id: project/eager-index
+language: Rust
+severity: hint
+message: then_some evaluates the index even when the bounds check fails.
+rule:
+  pattern: '($GUARD).then_some($ITEMS[$INDEX])'
+constraints:
+  ITEMS:
+    kind: identifier
+  INDEX:
+    any:
+      - kind: identifier
+      - kind: integer_literal
+  GUARD:
+    any:
+      - pattern: '!$ITEMS.is_empty()'
+      - pattern: '$INDEX < $ITEMS.len()'
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [then_some]
+  tags: [rust, correctness]
+  hint:
+    message: For slices, use first() or get(index), with copied() for Copy values. Use then(|| ...) if evaluation should be conditional.

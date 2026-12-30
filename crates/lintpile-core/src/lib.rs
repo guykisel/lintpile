@@ -6,6 +6,7 @@ pub mod config;
 pub mod constraints;
 pub mod coverage;
 pub mod diagnostic;
+pub mod distinctions;
 pub mod effects;
 pub mod exits;
 pub mod first_use;
