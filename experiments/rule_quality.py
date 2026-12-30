@@ -285,16 +285,20 @@ constraints:
         ('LoadObject<UTexture>(nullptr, TEXT("/Engine/A")); Log("/Game/A");', False),
         ('LoadObject<UTexture>(nullptr, TEXT("/Engine/A"));', False),
     ]
+    prefix = "void Load(){ "
+    rules = ("probe/game-path", "unreal/cpp-hardcoded-game-path")
     for index, (body, expected) in enumerate(cases):
-        write(root / "asset.cpp", "void Load(){ " + body + " }\n")
+        write(root / "asset.cpp", prefix + body + " }\n")
         seen = [
-            (d["rule_id"], d["line"])
+            (d["rule_id"], d["file"], d["line"], d["span"]["start"], d["span"]["end"])
             for d in findings(root, "asset.cpp", 1)
-            if d["rule_id"] in ("unreal/cpp-hardcoded-game-path", "probe/game-path")
+            if d["rule_id"] in rules
         ]
         print("loader", index, "expected", expected, "observed", seen)
-        wanted = [("probe/game-path", 1), ("unreal/cpp-hardcoded-game-path", 1)]
-        if sorted(seen) != (wanted if expected else []):
+        start = len(prefix.encode())
+        end = start + len(body.removesuffix(";").encode())
+        wanted = [(rule, "asset.cpp", 1, start, end) for rule in rules] if expected else []
+        if sorted(seen) != wanted:
             raise ValueError(f"Loader mismatch in case {index}")
 
 
@@ -418,9 +422,9 @@ def trigger_cost(root):
             calls = sum(
                 e.get("ph") == "B" and e.get("args", {}).get("rule") == rule for e in events
             )
-            matches = [d["line"] for d in actual if d["rule_id"] == rule]
+            matches = [(d["file"], d["line"]) for d in actual if d["rule_id"] == rule]
             print(variant, rule, calls, "calls", matches)
-            if calls != expected or matches != [1]:
+            if calls != expected or matches != [("sources/source0.rs", 1)]:
                 raise ValueError((rule, variant, calls, expected, matches))
 
 

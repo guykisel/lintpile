@@ -7,6 +7,7 @@ use lintpile_core::{
     Diagnostic, FileContext, FileInput, FileMetadata, FilesLinterConfig, Fix, FixSafety, Hint,
     LintpileConfig, RuleCategory, RuleMetadata, Severity, Span, TextEdit,
 };
+use serde_json::Value;
 
 use crate::{RULE_MAX_FILE_SIZE, RULE_NO_BOM, RULE_UTF8_ENCODING};
 use declaration::{Report, Rule};
@@ -170,12 +171,19 @@ fn is_utf16_unreal_localization(ctx: &FileContext) -> bool {
     let Ok(text) = char::decode_utf16(units).collect::<Result<String, _>>() else {
         return false;
     };
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
+    let Ok(root) = lintpile_core::json::Object::parse(&text) else {
         return false;
     };
-    root["FormatVersion"].is_u64()
-        && root["Namespace"].is_string()
-        && (root["Children"].is_array() || root["Subnamespaces"].is_array())
+    root.member("FormatVersion")
+        .unique()
+        .is_some_and(Value::is_u64)
+        && root
+            .member("Namespace")
+            .unique()
+            .is_some_and(Value::is_string)
+        && ["Children", "Subnamespaces"]
+            .iter()
+            .any(|name| root.member(name).unique().is_some_and(Value::is_array))
 }
 
 // Any path may be consumed as exact bytes. Removing a BOM is not a safe edit.

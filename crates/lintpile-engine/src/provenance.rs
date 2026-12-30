@@ -1,10 +1,19 @@
 //! Evidence for baseline reductions, independent of cache hits and report formatting.
 use anyhow::{ensure, Result};
 use lintpile_core::baseline::{Provenance, ScanScope};
-use lintpile_core::{LintpileConfig, VcsSetting};
+use lintpile_core::{Baseline, LintpileConfig, VcsSetting};
 use serde::Serialize;
 
-use super::{Engine, FileAnalysisOutput, RunOptions};
+use super::{Engine, FileAnalysisOutput, RunOptions, RunResult};
+
+impl RunResult {
+    /// Counts and provenance frozen together before report consumers can edit
+    /// diagnostics. Absent for unrecorded or incomplete scans. A scoped record
+    /// is suitable for enforcement, not necessarily for reducing allowances.
+    pub fn recorded_baseline(&self) -> Option<&Baseline> {
+        self.recorded_baseline.as_ref()
+    }
+}
 
 fn digest(value: &impl Serialize) -> Result<String> {
     Ok(blake3::hash(&serde_json::to_vec(value)?)

@@ -142,7 +142,8 @@ def check_controls(root, invoke, case, *, weakened):
     # Don't let the positive example supply a file-wide trigger for its neighbor.
     probe = root / case.probe_dir / ("control" + Path(case.fixture).suffix)
     probe.parent.mkdir(parents=True, exist_ok=True)
-    for source, expected in [(case.positive, [1]), (case.contrast, [1] if weakened else [])]:
+    hit = [(probe.relative_to(root).as_posix(), 1)]
+    for source, expected in [(case.positive, hit), (case.contrast, hit if weakened else [])]:
         probe.write_bytes((source + "\n").encode())
         run = invoke(
             root,
@@ -154,10 +155,10 @@ def check_controls(root, invoke, case, *, weakened):
             str(probe.relative_to(root)),
         )
         findings = shadow_findings(run, 1)
-        actual = [hit["line"] for hit in findings if hit["rule_id"] == case.rule]
+        actual = [(d["file"], d["line"]) for d in findings if d["rule_id"] == case.rule]
         if actual != expected:
             raise ValueError(
-                f"{source!r}: expected lines {expected}, got {actual} (weakened={weakened})"
+                f"{source!r}: expected locations {expected}, got {actual} (weakened={weakened})"
             )
 
 

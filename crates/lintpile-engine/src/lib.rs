@@ -92,6 +92,8 @@ impl SourceInput {
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct RunOptions {
+    /// Invalid target evidence with no effective override. Not a file read failure.
+    pub unresolved_targets: std::collections::BTreeSet<String>,
     /// Explicit paths (files or directories) to analyze; empty means workspace root.
     pub paths: Vec<Utf8PathBuf>,
     /// Optional VCS change scope (`--changed`, `--staged`, `--since`, `--changelist`).
@@ -119,6 +121,7 @@ pub struct RunOptions {
 impl Default for RunOptions {
     fn default() -> Self {
         Self {
+            unresolved_targets: std::collections::BTreeSet::new(),
             paths: Vec::new(),
             change_scope: None,
             submission: None,
@@ -154,7 +157,7 @@ pub struct RunResult {
     pub fix_notices: Vec<FixNotice>,
     pub fix_summaries: Vec<FileFixSummary>,
     pub snapshot: Option<lintpile_vcs::Snapshot>,
-    pub provenance: Option<lintpile_core::baseline::Provenance>,
+    recorded_baseline: Option<Baseline>,
 }
 
 /// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
@@ -266,7 +269,7 @@ impl Engine {
                 None
             };
 
-        let workspace = workspace::Checks::new(&self.linters, config);
+        let workspace = workspace::Checks::new(&self.linters, config, &options.unresolved_targets);
         let file_outputs: Vec<FileAnalysisOutput> = files
             .par_iter()
             .map(|(abs_path, rel_path)| {
@@ -284,6 +287,7 @@ impl Engine {
         // Release the loaded cache before expanding graphs, but defer publication.
         let pending_cache = cache.and_then(|cache| cache.next.into_inner().ok());
         metrics.source_coverage = self.source_coverage(&file_outputs, config);
+        metrics.source_coverage.unresolved_targets = workspace.unresolved_targets();
         let provenance = provenance::capture(
             self,
             config,
@@ -310,7 +314,6 @@ impl Engine {
                     workspace::GraphScope::Paths
                 }
             }),
-            config,
             &linter_timings,
             &mut all_diagnostics,
         )?;
@@ -339,7 +342,12 @@ impl Engine {
         finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
 
         Ok(RunResult {
-            provenance: provenance.filter(|_| !metrics.source_coverage.incomplete()),
+            recorded_baseline: provenance
+                .filter(|_| !metrics.source_coverage.incomplete())
+                .map(|evidence| Baseline {
+                    provenance: Some(evidence),
+                    ..Baseline::from_diagnostics(&all_diagnostics)
+                }),
             snapshot,
             diagnostics: all_diagnostics,
             metrics,

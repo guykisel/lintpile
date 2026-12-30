@@ -242,6 +242,9 @@ pub fn coverage_message(coverage: SourceCoverage) -> String {
             coverage.symlink
         ));
     }
+    if let Some(count) = coverage.unresolved_targets {
+        reasons.push(format!("{count} required target version(s) unresolved. Run lintpile context and correct invalid fields or set explicit targets."));
+    }
     if coverage.partial_inventories != 0 {
         reasons.push(format!(
             "{} workspace inventory check(s) incomplete. Check for missing inputs, parse failures or ambiguous declarations.",

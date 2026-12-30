@@ -188,3 +188,38 @@ fn size_limit_uses_metadata_when_bytes_are_unavailable() {
         "file size (10 bytes) exceeds configured limit (9 bytes)"
     );
 }
+
+#[test]
+fn localization_requires_one_unambiguous_envelope_branch() {
+    let config = LintpileConfig::default();
+    let check = |members: &str| {
+        let text = format!("\u{feff}{{{members}}}");
+        let bytes: Vec<_> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let ctx = ctx_from("Content/Localization/Game/fr/Game.archive", &bytes);
+        FilesLinter
+            .check_file(&ctx, &config)
+            .into_iter()
+            .map(|d| d.rule_id)
+            .collect::<Vec<_>>()
+    };
+    let envelope = |tail: &str| check(&format!(r#""FormatVersion":1,"Namespace":"",{tail}"#));
+    for tail in [
+        r#""Children":[],"Children":false"#,
+        r#""Children":false,"Children":[]"#,
+        r#""Children":[],"Chil\u0064ren":[]"#,
+        r#""Children":[],"FormatVersion":1"#,
+        r#""Namespace":"other","Subnamespaces":[]"#,
+        r#""Subnamespaces":[],"Subnamespaces":[]"#,
+        r#""Children":[],"unused":}"#,
+    ] {
+        assert_eq!(envelope(tail), [RULE_NO_BOM, RULE_UTF8_ENCODING], "{tail}");
+    }
+    for tail in [
+        r#""Children":[],"unused":1,"unused":2"#,
+        r#""Subnamespaces":[{"Namespace":"x","Children":false}]"#,
+        r#""Children":[],"Children":false,"Subnamespaces":[]"#,
+        r#""Subnamespaces":false,"Subnamespaces":[],"Children":[]"#,
+    ] {
+        assert!(envelope(tail).is_empty(), "{tail}");
+    }
+}
