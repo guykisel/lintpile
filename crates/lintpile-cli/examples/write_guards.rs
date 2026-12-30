@@ -1,5 +1,5 @@
 //! Repository-only structural contracts. Check that every syntactic path to
-//! each direct write crosses the successful side of its refusal condition.
+//! each direct write crosses its refusal guard or checked conversion.
 //! Not a proof about arbitrary helpers, file identity, races or macro expansion.
 #[cfg(not(test))]
 use std::{env, fs, process::ExitCode};
@@ -26,14 +26,10 @@ enum Op {
 }
 
 impl Contract {
-    fn operation(self, site: Site<'_>) -> Option<Action<Op>> {
+    fn operation(self, site: Site<'_>, block: &SyntaxNode<'_>) -> Option<Action<Op>> {
         match site {
             Site::Branch(condition, taken) => {
-                let test = match self {
-                    Self::Starter => "target.exists() && !force",
-                    Self::Baseline => "result.metrics.source_coverage.incomplete()",
-                };
-                if condition.matches(test) {
+                if matches!(self, Self::Starter) && condition.matches("target.exists() && !force") {
                     return Some(Action::Next(if taken { Op::Pass } else { Op::Checked }));
                 }
                 // An additional conditional around a refusal need not run.
@@ -53,9 +49,14 @@ impl Contract {
                         "let starter = toml::to_string_pretty(&LintpileConfig::default())?;",
                     ),
                     Self::Baseline => {
-                        node.matches(
-                            "let mut base = Baseline::from_diagnostics(&result.diagnostics);",
-                        ) || node.matches("base.provenance = result.provenance.take()")
+                        // A checked binding inside a branch cannot establish the
+                        // identity of the outer variable used at the write.
+                        if node.parent()?.range() == block.range()
+                            && node.matches("let base = baseline::Snapshot::try_from(&result)?;")
+                        {
+                            return Some(Action::Next(Op::Checked));
+                        }
+                        false
                     }
                 };
                 known.then_some(Action::Next(Op::Pass))
@@ -104,7 +105,7 @@ impl Contract {
         if expected.range() != block.range() {
             return Err("unexpected write scope".into());
         }
-        let prefix = before(&statement, path, |site| self.operation(site))
+        let prefix = before(&statement, path, |site| self.operation(site, &block))
             .ok_or("unsupported statement before write")?;
         let flow = prefix
             .graph

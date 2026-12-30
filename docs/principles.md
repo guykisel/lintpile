@@ -16,11 +16,11 @@ Treat the rule as the unit of authorship and testing. Let a pack run many rules 
 
 ## Use Lintpile as a research platform
 
-A useful check can start with a problem someone needs to fix today. An investigation can start with curiosity about how a program works or an idea borrowed from another field. You don't need to propose a feature. A counterexample, a smaller test case or a result that rules out an approach can answer the [research question](research-workflow.md#start-with-a-question).
+Explore new static analysis techniques even before you know which rule might use them. Start with a failure, a question about how a program works or an idea borrowed from another field. A counterexample, a smaller test case or a result that rules out an approach can answer the [research question](research-workflow.md#start-with-a-question).
 
 For example, a line can contain both `LoadObject<UTexture>(nullptr, TEXT("/Engine/A"))` and `Log("/Game/A")`. Which path is the loader argument? The [experiment](rule-testing-strategy.md#does-the-rule-belong-in-yaml-or-rust) compares a YAML pattern with the native check. Both correctly ignore the logged path. The pattern is useful as a comparison without becoming a second built-in rule.
 
-Keep exploratory tools and their dependencies out of ordinary scans. To propose a [supported change](quality-standards.md), show what someone can catch, understand or fix more easily than before. Test that benefit on representative inputs, including cases that should stay quiet, and weigh it against false alarms, runtime and maintenance.
+Keep exploratory tools and their dependencies out of ordinary scans. Use the [experiment results](research-workflow.md#from-experiment-to-supported-analysis) to decide whether to support a technique, offer a rule or enable it by default. Each decision needs its own evidence.
 
 ## Choose where to enforce a requirement
 
@@ -48,7 +48,9 @@ A reproducible gap is not necessarily the [next priority](roadmap.md#which-chang
 
 Give priority to missed failures and to proven checks that can reach an underserved stack or domain when the alternatives offer similar benefit. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
 
-Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
+**The same finding can have different value.** If a saved scene names a missing asset, a designer might be able to fix the reference before waiting for a cook. A shared lookup can let rules for several languages resolve references without each author building a resolver. Reimplement a technique when the earlier feedback or work saved justifies maintaining it. Judge a novel technique by the same practical benefits when proposing it for use.
+
+Porting rules just to match another linter's catalog is a low priority today. Revisit that tradeoff as authoring and upkeep get cheaper. In the [rule review](rule-audit.md#review-a-proposed-rule), show who benefits now, especially when a rule generalizes to another context or connects evidence that separate tools miss.
 
 ## Prefer broadly useful foundations
 

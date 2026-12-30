@@ -5,7 +5,7 @@ mod policy;
 use policy::Contract;
 
 const STARTER: &str = "if target.exists() && !force { bail!(\"exists\"); }";
-const BASELINE: &str = "if result.metrics.source_coverage.incomplete() { bail!(\"partial\"); }";
+const BASELINE: &str = "let base = baseline::Snapshot::try_from(&result)?;";
 
 fn check(contract: Contract, prefix: &str) -> Result<(), String> {
     let source = match contract {
@@ -30,26 +30,48 @@ fn check(contract: Contract, prefix: &str) -> Result<(), String> {
 
 #[test]
 fn all_arrivals_not_just_a_nearby_check() {
-    for (contract, guard) in [(Contract::Starter, STARTER), (Contract::Baseline, BASELINE)] {
-        check(contract, guard).unwrap();
-        check(
-            contract,
-            &format!("if enabled {{ {guard} }} else {{ {guard} }}"),
-        )
-        .unwrap();
-        for prefix in [
-            String::new(),
-            format!("if enabled {{ {guard} }}"),
-            format!("if enabled {{}} else {{ {guard} }}"),
-            format!("{} {{}}", guard.split_once('{').unwrap().0),
-        ] {
-            assert!(
-                check(contract, &prefix)
-                    .unwrap_err()
-                    .starts_with("unguarded"),
-                "{prefix}"
-            );
-        }
+    check(Contract::Starter, STARTER).unwrap();
+    check(
+        Contract::Starter,
+        &format!("if enabled {{ {STARTER} }} else {{ {STARTER} }}"),
+    )
+    .unwrap();
+    for prefix in [
+        String::new(),
+        format!("if enabled {{ {STARTER} }}"),
+        format!("if enabled {{}} else {{ {STARTER} }}"),
+        format!("{} {{}}", STARTER.split_once('{').unwrap().0),
+    ] {
+        assert!(
+            check(Contract::Starter, &prefix)
+                .unwrap_err()
+                .starts_with("unguarded"),
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
+fn only_the_checked_binding_for_this_run_can_reach_the_write() {
+    check(Contract::Baseline, BASELINE).unwrap();
+    assert!(check(Contract::Baseline, "")
+        .unwrap_err()
+        .starts_with("unguarded"));
+    for prefix in [
+        BASELINE.replace("&result", "&other"),
+        BASELINE.replace('?', ""),
+        BASELINE.replace("let base", "let other"),
+        format!("if enabled {{ {BASELINE} }} else {{ {BASELINE} }}"),
+        format!("{BASELINE} let base = other;"),
+        format!("{BASELINE} base.provenance = other.provenance.take();"),
+        "let mut base = Baseline::from_diagnostics(&result.diagnostics);".into(),
+    ] {
+        assert!(
+            check(Contract::Baseline, &prefix)
+                .unwrap_err()
+                .contains("unsupported"),
+            "{prefix}"
+        );
     }
 }
 

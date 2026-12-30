@@ -27,12 +27,18 @@ against [the CLI implementation](../crates/lintpile-app/src/lib.rs). To check a 
 mise exec -- cargo run --quiet --locked -p lintpile-cli --example write_guards -- path/to/copy.rs
 ```
 
-Move `base.save` before the incomplete-coverage refusal (after constructing
-`base`), or move `fs::write` before the overwrite refusal in `cmd_init`
-(after constructing `starter`). A bypass reports byte offsets in the copy.
-Moving the refusal into only one arm of an `if` also leaves a bypass.
-The [paired controls](../crates/lintpile-cli/tests/write_guards.rs) put a
-refusal in both arms and replace a checked destination with a new binding.
+For engine consumers, `RunResult::recorded_baseline()` replaces the public
+`provenance` field. It borrows counts and evidence captured together before
+report edits. Unrecorded and incomplete runs return `None`. A scoped record
+can be saved, but only a verified full comparison with external confirmation
+can produce a reduction in the [application](../crates/lintpile-app/src/baseline.rs).
+
+Move `base.save` before `baseline::Snapshot::try_from(&result)?`, or move
+`fs::write` before the overwrite refusal in `cmd_init` (after constructing
+`starter`). A bypass reports byte offsets in the copy. The [paired
+controls](../crates/lintpile-cli/tests/write_guards.rs) distinguish a refusal
+in both arms from a branch-local binding that cannot reach the write. They
+also reject substituting a different run or rebinding the checked value.
 
 This checks written structure, not runtime safety. The adapter starts at the
 containing block, treats `bail!` as terminating and follows normal completion

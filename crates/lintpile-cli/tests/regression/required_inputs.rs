@@ -204,6 +204,10 @@ fn duplicate_fields_keep_provable_edges_but_not_completion_evidence() {
         r#"{"Plugins":[{"Name":"A","Enabled":false},{"Name":"B","Enabled":false}]}"#,
     )
     .unwrap();
+    let save = ["check", "--shadow", "--write-baseline", "saved.json"];
+    run(root, &save, 0);
+    let baseline = root.join("saved.json");
+    let saved = fs::read(&baseline).unwrap();
     let original = scan(root, &[], 1);
     assert_eq!(
         original["metrics"]["source_coverage"]["partial_inventories"],
@@ -226,6 +230,8 @@ fn duplicate_fields_keep_provable_edges_but_not_completion_evidence() {
                 1
             );
         }
+        run(root, &save, 2);
+        assert_eq!(fs::read(&baseline).unwrap(), saved);
         assert!(
             run(root, &["check", "--require-source", "--format", "human"], 1)
                 .contains("workspace inventory check(s) incomplete")
@@ -379,5 +385,54 @@ references=[{path='menu.toml',records='buttons',field='tap'},{path='menu.toml',r
     assert_eq!(
         validation["diagnostics"][0]["rule_id"],
         "identifiers/incomplete"
+    );
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn unresolved_workspace_alias_is_not_a_repaired_boundary() {
+    let dir = project();
+    let root = dir.path();
+    let policy = "[workspace]
+vcs='none'
+cache_dir='.cache'
+include=['Cargo.toml','game/Cargo.toml']
+[linters.arch]
+check_circular_dependencies=false
+[[linters.arch.boundaries]]
+from='game'
+forbid=['editor']
+";
+    fs::write(root.join("lintpile.toml"), policy).expect("write boundary policy");
+    fs::create_dir(root.join("game")).unwrap();
+    fs::write(
+        root.join("game/Cargo.toml"),
+        "[package]\nname='game'\n[dependencies]\napi.workspace=true\n",
+    )
+    .unwrap();
+    verify_recovery(
+        root,
+        "Cargo.toml",
+        b"[workspace.dependencies]\napi={package='editor',version='1'}\n",
+        &[
+            Gap {
+                bytes: b"[workspace.dependencies]\nother={package='editor',version='1'}\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+            Gap {
+                bytes: b"[package]\nname='unrelated'\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+        ],
+        |owner| {
+            fs::write(
+                owner,
+                "[workspace.dependencies]\napi={package='shared',version='1'}\n",
+            )
+            .expect("redirect alias to allowed package");
+        },
+        &["arch/forbidden-dependency"],
     );
 }

@@ -107,14 +107,32 @@ fn byte_requirements_do_not_certify_a_skipped_read_or_require_utf8() -> Result<(
         let result = engine.run(&root, &cfg, &provider, &options)?;
         assert_eq!(result.metrics.cache_hits, hits);
         assert_eq!(result.metrics.source_coverage.over_limit, 1);
-        assert!(result.provenance.is_none());
+        assert!(result.recorded_baseline().is_none());
         assert_eq!(result.diagnostics[0].rule_id, "files/max-file-size");
     }
     std::fs::write(root.join(path), [0xff, 0xfe, b'{', 0])?;
-    let result = engine.run(&root, &cfg, &provider, &options)?;
+    let mut result = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(result.diagnostics.len(), 2);
     assert!(!result.metrics.source_coverage.incomplete());
-    assert!(result.provenance.is_some());
+    let expected = lintpile_core::Baseline::from_diagnostics(&result.diagnostics);
+    let mut other = engine.run(
+        &root,
+        &cfg,
+        &provider,
+        &RunOptions {
+            paths: options.paths.clone(),
+            ..Default::default()
+        },
+    )?;
+    other.diagnostics.clear();
+    std::mem::swap(&mut result.diagnostics, &mut other.diagnostics);
+    assert!(other.recorded_baseline().is_none());
+    let recorded = result.recorded_baseline().expect("complete scoped scan");
+    assert_eq!(recorded.fingerprints, expected.fingerprints);
+    assert!(matches!(
+        recorded.provenance.as_ref().unwrap().scope,
+        lintpile_core::baseline::ScanScope::Paths
+    ));
     Ok(())
 }
 
@@ -180,7 +198,7 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
     let bytes = Engine::new(vec![Box::new(Catalog(FileInput::Bytes))]);
     let binary = bytes.run(&root, &cfg, &provider, &options)?;
     assert!(!binary.metrics.source_coverage.incomplete());
-    assert!(binary.provenance.is_some());
+    assert!(binary.recorded_baseline().is_some());
 
     let engine = Engine::new(vec![
         Box::new(Catalog(FileInput::Bytes)),
@@ -209,18 +227,18 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
     assert_eq!(result.metrics.files_scanned, 1);
     assert_eq!(result.metrics.source_coverage.binary, 1);
     // The selected file is readable, but the graph needs shared.xml too.
-    assert!(result.provenance.is_none());
+    assert!(result.recorded_baseline().is_none());
 
     std::fs::write(root.join("shared.xml"), "<Build/")?;
     let partial = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(partial.metrics.source_coverage.partial_inventories, 2);
-    assert!(partial.provenance.is_none());
+    assert!(partial.recorded_baseline().is_none());
 
     std::fs::write(root.join("shared.xml"), "<Build/>")?;
     let restored = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(restored.metrics.files_scanned, 1);
     assert!(!restored.metrics.source_coverage.incomplete());
-    assert!(restored.provenance.is_some());
+    assert!(restored.recorded_baseline().is_some());
     Ok(())
 }
 
