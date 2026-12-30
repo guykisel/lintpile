@@ -116,6 +116,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Carry file facts into a workspace check | [`Linter::workspace_pass` and `WorkspacePass`](../crates/lintpile-core/src/rule.rs) | [Unreal package checks](../crates/lintpile-unreal/src/uasset.rs) keep imports, redirector evidence or a parse error, not the package or name table. The [scene example](../crates/lintpile-engine/tests/authoring.rs) decodes one selected inventory. An unobserved path is not an empty file. |
 | Cross-file lookup | `Linter::check_workspace`, `WorkspaceContext.files`, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
 | Which declaration does an imported name denote? | [Scoped symbols](rule-authoring.md#follow-imports-to-a-declaration) | Resolve the nearest visible introduction, then follow exact export names through re-exports. Supply module identities and visibility layers, not a global collection of matching spellings. |
+| Can the reader discover a shipped asset? | [Reader traces](#trace-an-asset-lookup) | Compare listings, existence guards and ordered lookups by provider identity, not file count. |
 | Resolve a reference | [Shared provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
 | Can all integer bounds hold together? | [Difference constraints](rule-authoring.md#check-integer-bounds-together) | Supply one resolved set of required inequalities. Get a feasible assignment or the declarations on a contradictory cycle. |
 | Did a slot update or a shared item edit reach the owner? | [Copies and writeback](rule-authoring.md#copies-and-writeback) | Supply resolved access and transfer facts. Separate the write destination from what a later read sees, including stale replacement versus additive union. |
@@ -137,6 +138,16 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Rule and fixture review | [Audit](../crates/lintpile-smells/src/audit.rs), [fixture runner](../crates/lintpile-engine/src/rule_tests.rs) | Inline fixtures exercise file rules. Use workspace tests for joins and CLI tests for selection or writes |
 
 If the needed fact is absent, demonstrate it with a small pack-local experiment. A second independent consumer and compatible identity, freshness and coverage requirements are reasons to [revisit the shared interface](decisions.md#evidence-for-widening-the-interface), not reasons to couple two rule crates directly.
+
+### Trace an asset lookup
+
+A resource can remain loadable by key but disappear from a filtered directory listing. Run `mise exec -- cargo run --locked -p lintpile-resolution --example readers` for [Godot and Unity examples](../crates/lintpile-resolution/examples/readers.rs). These use restricted source fragments and explicit target assumptions, not engine execution or general parsers.
+
+1. For one target and snapshot, project each provider separately for each access method. Keep a stable identity across views, logical key, actual spelling, availability and contributing sites. Retain hidden alternatives. Supply `Unknown` for uncertain access, `Inventory::Partial` for gaps such as unknown providers or names. Don't assume an uninspected mount is empty.
+2. Replay the consumer with [`discovery::Reader`](../crates/lintpile-resolution/src/discovery.rs). Filter projected names with `list`; it returns an unordered set, not a filesystem iteration order. Branch on `exists` only when known. Use `first` for ordered alternatives that advance on definite misses. Multiple identities at one tier conflict. The adapter owns path and case rules, target guards and any other fallback conditions.
+3. Compare final identities against the requirement. Use `first_difference` to index the traces and inspect `steps` for the call and contributing rows. An earlier miss can be harmless, two incomplete traces don't prove equivalence, and a predicted selection doesn't prove load success. Track the directory inventory and settings as dependencies even for an empty listing. Rebuild both views after membership, producer or configuration edits, even for unchanged readers.
+
+Bound inputs before replay: each step scans the supplied slice and keeps references to relevant rows. For repeated unique-key lookups without ordering or per-method visibility, prefer the provider index below.
 
 ### Resolve a reference
 
