@@ -33,7 +33,19 @@ lintpile: {python_callee_binding: import}
 
 In `[sleep(1) for sleep in (sleep(2),)]` after `from time import sleep`, only `sleep(2)` qualifies. The first iterable sees the outer import. The element calls the loop variable. Use `parameter` instead of `import` to select calls through parameters, for example to review [callbacks inside a render function](../crates/lintpile-smells/src/utility_tests.rs).
 
-The selector must target only Python `call` nodes and cannot specify a fix. The guard checks the bare callee at that use, not an attribute like `time.sleep`, a module of origin, a runtime value or whether the call blocks. Missing or conflicting declarations, unsupported scopes and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) do not match either option. Omit the guard for ordinary syntax matching.
+For `time.sleep(2)`, check the declaration of `time` instead:
+
+```yaml
+id: studio/imported-wait
+language: Python
+message: Review a possible blocking wait
+rule: {pattern: 'time.sleep($DELAY)'}
+lintpile: {python_receiver_binding: import}
+```
+
+This matches after `import time` but not in `def render(time): time.sleep(2)`. To review injected audio calls instead, pair `audio.play($CLIP)` with `python_receiver_binding: parameter`. The receiver must be a single unparenthesized identifier. Factories, subscripts and chains such as `game.audio.play(clip)` do not qualify.
+
+Choose at most one binding guard. Both require a Python `call` selector without a fix. Neither proves the module of origin, runtime type or behavior. Missing or conflicting declarations, unsupported uses and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) cannot satisfy either guard. Omit both for ordinary syntax matching.
 
 ## Rule or test?
 
