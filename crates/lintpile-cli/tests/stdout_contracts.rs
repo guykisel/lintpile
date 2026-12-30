@@ -2,7 +2,7 @@
 mod policy;
 
 use lintpile_core::{FileContext, Inventory, Severity, WorkspaceAnalysis};
-use policy::{audit, Contract, Routing};
+use policy::{audit, Contract, Gap, Routing};
 use std::collections::BTreeMap;
 
 const REPORT: &str = "print(json.dumps(row))";
@@ -18,7 +18,7 @@ fn source(body: &str) -> FileContext {
 
 fn checked(body: &str, contract: Contract, routing: Routing) -> WorkspaceAnalysis {
     let (result, stop) = audit(&source(body), "emit", &BTreeMap::new(), contract, routing);
-    assert_eq!(stop, None, "{body}");
+    assert_eq!(stop.gap.and_then(Gap::site), None, "{body}");
     assert_eq!(result.inventory, Inventory::Complete, "{body}");
     result
 }
@@ -146,7 +146,10 @@ fn uncertain_writes_do_not_certify_a_clean_stream_or_a_missing_document() {
         "print('x', file=log)",
         "print(row)",
         "print('x', end='')",
-        "print(json.dumps(row, indent=2))",
+        "print(json.dumps(row, cls=Custom))",
+        "print(json.dumps(row, sort_keys=check()))",
+        "print(json.dumps(row, sort_keys=True, default=helper))",
+        "f'{helper()}'",
         "print(x for x in row)",
         "print(f'{row}')",
     ] {
@@ -161,7 +164,7 @@ fn uncertain_writes_do_not_certify_a_clean_stream_or_a_missing_document() {
         assert_eq!(result.inventory, Inventory::Partial, "{body}");
         assert!(result.diagnostics.is_empty(), "{body}");
         assert_eq!(
-            stop.unwrap().start,
+            stop.gap.and_then(Gap::site).unwrap().start,
             "import json, sys\ndef emit(row, machine):\n    ".len()
         );
     }
@@ -197,6 +200,187 @@ fn ambiguous_entries_shadowing_and_invalid_syntax_are_not_proof() {
             Routing::Separate,
         );
         assert_eq!(result.inventory, Inventory::Partial, "{text}");
+        assert_eq!(result.diagnostics.len(), 0);
+    }
+}
+
+fn rust(body: &str) -> FileContext {
+    FileContext::from_bytes(
+        "export.rs".into(),
+        "export.rs".into(),
+        format!("fn emit(machine: bool) {{ {body} }}").into_bytes(),
+    )
+}
+
+fn rust_result(body: &str) -> FileContext {
+    FileContext::from_bytes(
+        "export.rs".into(),
+        "export.rs".into(),
+        format!("fn emit(row: u32) -> serde_json::Result<()> {{ {body} Ok(()) }}").into_bytes(),
+    )
+}
+
+#[test]
+fn selected_paths_keep_statement_order_and_do_not_join_after_return() {
+    let python = source(
+        r#""""Export assets"""
+count=2
+if machine:
+    print('1')
+    return
+else:
+    print('ready')
+print('2')"#,
+    );
+    let equivalent = rust(
+        r#"
+        let count = 2;
+        if machine { println!("1"); return; } else { println!("ready"); }
+        println!("2");"#,
+    );
+    for file in [python, equivalent] {
+        for machine in [true, false] {
+            let (result, e) = audit(
+                &file,
+                "emit",
+                &BTreeMap::from([("machine".into(), machine)]),
+                Contract::Json,
+                Routing::Separate,
+            );
+            assert_eq!(result.inventory, Inventory::Complete, "{e:?}");
+            assert_eq!(e.sites.len(), 3);
+            assert_eq!(e.reached.len(), if machine { 1 } else { 2 });
+            assert_eq!(result.diagnostics.len(), usize::from(!machine));
+            if !machine {
+                let d = &result.diagnostics[0];
+                assert_eq!(d.location.span, Some(e.reached[0]));
+                assert_eq!(d.related[0].location.span, Some(e.reached[1]));
+            }
+        }
+    }
+}
+
+#[test]
+fn opaque_code_retains_prefix_but_not_later_sites() {
+    for file in [
+        source("print('noise')\nhelper()\nprint(json.dumps(row, sort_keys=True))"),
+        rust(r#"println!("noise"); helper(); println!("{}", serde_json::to_string(&report)?);"#),
+    ] {
+        let (result, e) = audit(
+            &file,
+            "emit",
+            &BTreeMap::new(),
+            Contract::Json,
+            Routing::Separate,
+        );
+        assert!(matches!(e.gap, Some(Gap::Statement(_))));
+        assert_eq!(e.sites.len(), 2, "{e:?}");
+        assert_eq!(e.reached, [e.sites[0].site]);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].related.len(), 0);
+        assert_eq!(result.inventory, Inventory::Partial);
+        let (_, missing) = audit(
+            &file,
+            "other",
+            &BTreeMap::new(),
+            Contract::Json,
+            Routing::Separate,
+        );
+        assert_eq!(missing.gap, Some(Gap::EntryUnavailable));
+    }
+}
+
+#[test]
+fn one_document_does_not_imply_one_line() {
+    for file in [
+        source("print(json.dumps(row, indent=2))"),
+        rust_result(r#"println!("{}", serde_json::to_string_pretty(&row)?);"#),
+    ] {
+        let (json, e) = audit(
+            &file,
+            "emit",
+            &BTreeMap::new(),
+            Contract::Json,
+            Routing::Separate,
+        );
+        assert_eq!(json.inventory, Inventory::Complete, "{e:?}");
+        assert_eq!(json.diagnostics.len(), 0);
+        let (mcp, e) = audit(
+            &file,
+            "emit",
+            &BTreeMap::new(),
+            Contract::McpStdio,
+            Routing::Separate,
+        );
+        assert_eq!(mcp.inventory, Inventory::Partial);
+        assert!(matches!(e.gap, Some(Gap::Multiline(_))));
+    }
+}
+
+#[test]
+fn rust_does_not_guess_effects_or_flags() {
+    for body in [
+        "let machine = false;",
+        "let x = helper();",
+        "return log();",
+        "Ok(log())",
+        "let r#machine = false;",
+        r#"custom::println!("1");"#,
+        r#"println!("{row}");"#,
+        r#"println!("{}", serde_json::to_string(&get())?);"#,
+        r#"println!("{}", other::to_string(&row)?);"#,
+    ] {
+        let (result, e) = audit(
+            &rust(body),
+            "emit",
+            &BTreeMap::from([("machine".into(), true)]),
+            Contract::Json,
+            Routing::Separate,
+        );
+        assert!(matches!(e.gap, Some(Gap::Statement(_))), "{body}");
+        assert_eq!(result.diagnostics.len(), 0);
+    }
+}
+
+#[test]
+fn compact_writers_share_routing_and_location_evidence() {
+    let python =
+        source("'Export'\nprint('ready', file=sys.stderr)\nprint(json.dumps(row, sort_keys=True))");
+    let rs = rust_result(r#"eprintln!("ready"); println!("{}", serde_json::to_string(&row)?);"#);
+    for file in [python, rs] {
+        for routing in [Routing::Separate, Routing::Merged] {
+            let (result, e) = audit(&file, "emit", &BTreeMap::new(), Contract::Json, routing);
+            assert_eq!(e.gap, None);
+            assert_eq!(e.reached.len(), 2);
+            assert_eq!(
+                result.diagnostics.len(),
+                usize::from(routing == Routing::Merged)
+            );
+            if let Some(hit) = result.diagnostics.first() {
+                assert_eq!(hit.location.span, Some(e.reached[0]));
+                assert_eq!(hit.related[0].location.span, Some(e.reached[1]));
+            }
+        }
+    }
+}
+
+#[test]
+fn rust_rejects_shadowed_macros_and_unstable_choices() {
+    for text in [
+        "macro_rules! println { () => {} } fn emit(machine: bool) { println!(); }",
+        "fn emit(mut machine: bool) {}",
+        "fn emit(machine: i32) {}",
+    ] {
+        let file =
+            FileContext::from_bytes("tool.rs".into(), "tool.rs".into(), text.as_bytes().to_vec());
+        let (result, e) = audit(
+            &file,
+            "emit",
+            &BTreeMap::from([("machine".into(), true)]),
+            Contract::Json,
+            Routing::Separate,
+        );
+        assert_eq!(e.gap, Some(Gap::EntryUnavailable), "{text}");
         assert_eq!(result.diagnostics.len(), 0);
     }
 }
