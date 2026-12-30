@@ -127,6 +127,15 @@ fn scan() {
         ("crates/lintpile-unreal/src/version.rs", &version),
     ];
 
+    let lookup = "fn lookup(items: &[u8], i: usize) {
+    let _ = (!items.is_empty()).then_some(items[0]);
+    let _ = (i < items.len()).then_some(items[i]);
+    let _ = (i < items.len()).then(|| items[i]);
+}
+";
+    let eager = [("project/eager-index", 2), ("project/eager-index", 3)];
+    let lookup_paths: &[RouteCase<'_>] = &[("crates/lintpile-core/src/lookup.rs", &eager)];
+
     // A hint should reach test code without blocking the check.
     let fixture = r#"fn setup() {
     let dir = tempfile::tempdir().unwrap();
@@ -147,6 +156,7 @@ fn scan() {
         (snapshot, snapshot_paths, 1),
         (output, output_paths, 1),
         (threshold, version_paths, 1),
+        (lookup, lookup_paths, 0),
         (fixture, fixture_paths, 0),
     ] {
         assert_rule_routes(root, source, exit, cases);
