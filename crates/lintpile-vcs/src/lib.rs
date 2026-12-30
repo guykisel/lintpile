@@ -39,6 +39,12 @@ pub trait VcsProvider: Send + Sync {
         )
     }
 
+    /// Absolute index paths to protect from auxiliary writes on VCS-scoped runs.
+    /// Hosts need not query them for stdout-only checks.
+    fn index_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
 
@@ -185,6 +191,25 @@ impl VcsProvider for GitProvider {
         Submission::git(&self.root)
     }
 
+    fn index_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        // Ask the same Git environment as the submission, including linked
+        // worktrees and GIT_INDEX_FILE. One path per command: rev-parse has
+        // no NUL framing and an embedded newline must not split an identity.
+        let index = submission::git_output(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        )?;
+        let mut paths = vec![index_path(&index)?];
+        let shared = submission::git_output(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--shared-index-path"],
+        )?;
+        if !shared.is_empty() {
+            paths.push(index_path(&shared)?);
+        }
+        Ok(paths)
+    }
+
     fn kind(&self) -> VcsSetting {
         VcsSetting::Git
     }
@@ -237,6 +262,17 @@ impl VcsProvider for GitProvider {
         }
         Ok(files.into_iter().collect())
     }
+}
+
+fn index_path(output: &str) -> Result<Utf8PathBuf> {
+    let path = output
+        .strip_suffix('\n')
+        .context("missing Git index path")?;
+    let path = Utf8Path::new(path);
+    if !path.is_absolute() || path.as_str().contains('\n') {
+        bail!("expected one absolute Git index path");
+    }
+    Ok(path.to_owned())
 }
 
 /// Perforce (Helix Core / `p4`) VCS provider.
@@ -496,6 +532,20 @@ fn parse_lore_paths(out: &str, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_identity_requires_one_complete_absolute_path() -> Result<()> {
+        let path = Utf8PathBuf::try_from(std::env::current_dir()?)?.join("alternate index ");
+        assert_eq!(index_path(&format!("{path}\n"))?, path);
+        for invalid in [
+            "relative\n".to_owned(),
+            format!("{path}"),
+            format!("{path}\n{path}\n"),
+        ] {
+            assert!(index_path(&invalid).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn local_selections_never_claim_exact_shelf_bytes() {
