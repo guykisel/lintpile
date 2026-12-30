@@ -218,6 +218,20 @@ Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a
 
 Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
 
+### Distinguish checkpoints
+
+A save stores the phase of two switches (A XOR B). That can preserve the outcome of using a vault even though neither switch is saved. Add a command that inspects A and the same save can lose information. From 00 and 11, entering then inspecting yields different outputs. No change to the saved bytes is necessary to introduce this defect.
+
+Use [`distinctions::agreement`](../crates/lintpile-core/src/distinctions.rs) to search for a continuation instead of replaying one fixed tape. Declare the future commands, deterministic state and required observations independently of the encoding. Emit an output and its source on **every** legal transition, even a self-loop. Model observable rejection as an output. `Illegal` excludes a command from the common language; `Unknown` leaves a gap.
+
+- `Missing` carries both traces, including the first differing output. Breadth-first search breaks ties by input order. `UpperBound` means the witness is real but an unexplored shorter one may exist.
+- `Covered` requires closed exploration. Supply partial alphabet coverage for missing commands. Unresolved searches return `Unknown`, never success by depth cutoff. Limits: 32 commands, 1,024 state pairs and 128 steps per trace.
+- Pass the pair comparison to `distinctions::analyze` with reachable checkpoints, their inventory coverage and exact candidate facts. Every sufficient set must include a differing fact for each conflicting pair. Keep derived facts as candidates. Partial checkpoints or unresolved pairs retain known conflicts without certifying alternatives.
+
+The query tries subsets directly (at most 16 checkpoints and 12 facts). It returns all inclusion-minimal sets or reports an output limit above 128 answers, not a cheapest encoding. No conflicts need no fields; a conflict with no differing facts has no solution. Verify the actual restore separately. Never remove fields based on one observer.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example distinctions` for the [vault and incremental catalog examples](../crates/lintpile-core/examples/distinctions.rs). With two catalogs, a fixed query can agree even though toggling one key and querying again distinguishes the checkpoints. Only include edits the consumer actually permits.
+
 ### Ordered events per identity
 
 Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
