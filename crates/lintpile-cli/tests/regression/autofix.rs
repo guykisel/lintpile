@@ -759,3 +759,63 @@ fn explicit_paths_require_real_directories_before_parent_steps() {
         );
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn named_streams_survive_safe_and_opt_in_fixes() {
+    let dir = namesakes();
+    let root = dir.path();
+    fs::write(root.join("lintpile.toml"), "[workspace]\nvcs='none'\n").unwrap();
+    let file = root.join("example.py");
+    let note = root.join("example.py:asset-note");
+    let revision = root.join("example.py:revision");
+    let secret = "雪-private";
+    if let Err(error) = fs::write(&note, secret) {
+        // The temporary volume may not support named data streams.
+        assert!(
+            matches!(error.raw_os_error(), Some(1 | 50 | 123)),
+            "{error}"
+        );
+        eprintln!("named streams unavailable on fixture volume: {error}");
+        return;
+    }
+    assert_eq!(fs::read(&note).unwrap(), secret.as_bytes());
+    fs::write(&revision, [0, 255, 1]).unwrap();
+    for (input, opt_in) in [
+        ("base = 1 + 0\n", None),
+        ("base = 1", Some("--unsafe-fixes")),
+    ] {
+        fs::write(&file, input).unwrap();
+        let intact = || {
+            assert_eq!(fs::read(&file).unwrap(), input.as_bytes());
+            assert_eq!(fs::read(&note).unwrap(), secret.as_bytes());
+            assert_eq!(fs::read(&revision).unwrap(), [0, 255, 1]);
+        };
+        intact();
+        let mut args = vec!["fix", "--format", "agent", "example.py"];
+        args.extend(opt_in);
+        args.push("--diff");
+        let preview = run_json(root, &args, 0);
+        assert_eq!(preview["summary"]["edits"], 1);
+        intact();
+        args.pop();
+        for _ in 0..2 {
+            let report = run_json(root, &args, 2);
+            intact();
+            assert_eq!(report["summary"]["refused"], 1);
+            assert_eq!(report["summary"]["edits"], 0);
+            let notice = &report["notices"][0];
+            assert_eq!(notice["reason"], "write_failed");
+            assert!(notice["message"]
+                .as_str()
+                .unwrap()
+                .contains("named data stream"));
+            assert!(!report.to_string().contains(secret));
+        }
+    }
+    fs::write(&file, "base = 1\n").unwrap();
+    let noop = run_json(root, &["fix", "--format", "agent", "example.py"], 0);
+    assert_eq!(noop["summary"]["edits"], 0);
+    assert_eq!(fs::read(note).unwrap(), secret.as_bytes());
+    assert_eq!(fs::read(revision).unwrap(), [0, 255, 1]);
+}
