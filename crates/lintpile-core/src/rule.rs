@@ -28,6 +28,52 @@ pub struct RuleMetadata {
     pub docs_url: Option<String>,
 }
 
+/// Final registration conflict, after each pack has resolved its own overlays.
+#[derive(Debug)]
+pub struct DuplicateRule {
+    pub id: String,
+    owners: String,
+}
+
+impl std::fmt::Display for DuplicateRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "duplicate rule ID {:?} registered by {}; give each rule a unique ID",
+            self.id, self.owners
+        )
+    }
+}
+
+impl std::error::Error for DuplicateRule {}
+
+/// Policy and fixtures address a rule by ID alone, even within a single pack.
+pub fn rule_registry(
+    linters: &[Box<dyn Linter>],
+) -> Result<BTreeMap<String, RuleMetadata>, DuplicateRule> {
+    use std::collections::btree_map::Entry;
+
+    let mut registry = BTreeMap::<String, RuleMetadata>::new();
+    for rule in linters.iter().flat_map(|pack| pack.rules()) {
+        match registry.entry(rule.id.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(rule);
+            }
+            Entry::Occupied(slot) => {
+                let previous = slot.get();
+                return Err(DuplicateRule {
+                    id: rule.id,
+                    owners: format!(
+                        "{} ({:?}) and {} ({:?})",
+                        previous.linter, previous.name, rule.linter, rule.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(registry)
+}
+
 /// Read-only view of a single file passed to linters.
 /// Rules never perform direct filesystem I/O; file metadata is pre-populated here.
 #[derive(Debug, Clone)]
