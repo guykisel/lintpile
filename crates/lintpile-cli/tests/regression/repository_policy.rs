@@ -170,6 +170,30 @@ fn path(hit: &Value) -> String {
 }
 
 #[test]
+fn host_paths_in_matches_keep_the_original_byte_span() {
+    let packs = "crates/lintpile-files/src/input.rs";
+    let ini = "crates/unreal-ini/src/input.rs";
+    let env = r#"fn check() { /* α */ let _ = matches!(std::env::var_os("MODE"), Some(_)); }
+"#;
+    let file = r#"fn check() { let _ = std::matches!((std::fs::read("asset"), 1), (Ok(_), 1),); }
+"#;
+    let hits = architecture_hits(&[(packs, env), (ini, file)]);
+    assert_eq!(hits.len(), 2);
+    for (hit, expected, source, prefix) in [
+        (&hits[0], packs, env, "std::env::var_os"),
+        (&hits[1], ini, file, "std::fs"),
+    ] {
+        assert_eq!(path(hit), expected);
+        assert_eq!(hit["rule_id"], "arch/forbidden-import");
+        let start = source.find(prefix).unwrap();
+        assert_eq!(
+            hit["location"]["span"],
+            serde_json::json!({"start": start, "end": start + prefix.len()})
+        );
+    }
+}
+
+#[test]
 fn rule_pack_inputs_come_from_the_context() {
     let read = "fn load() { let _ = std::fs::read(\"sample\"); }\n";
     let hits = architecture_hits(&[
