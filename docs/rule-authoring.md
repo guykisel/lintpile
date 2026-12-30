@@ -16,7 +16,7 @@ Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
-Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. Follow the [declarative rule contract](decisions.md#2026-12-30--declarative-rule-contract): describe the match, not an execution sequence.
 
 ## Filter Python calls by declaration
 
