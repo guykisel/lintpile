@@ -214,14 +214,20 @@ shared forbidden prefix. Extra braces keep the outer prefix: `std::{{fs}}`
 counts, `other::{{std::fs}}` does not. A leading `::` adds no component,
 including in `use ::{std::fs};`. Independent references on a line report separately.
 
-The matcher also checks the first expression of `std::matches!` and
-`core::matches!` (with or without leading `::`). It checks bare `matches!`
-unless a same-file macro definition, import mentioning `matches` or wildcard
-import could shadow it. This conservative file-wide check can skip unrelated
-uses. It parses a single match arm, not arbitrary macro tokens: patterns,
-guards, nested macro arguments and ambiguous top-level commas are outside
-this check. For example, `matches!(std::fs::read(p), Ok(_))` exposes `std::fs`;
-`matches!(stringify!(std::fs::read(p)), _)` does not.
+The matcher also parses selected macro arguments as Rust expressions:
+
+- `matches!`: the first expression, not the pattern or guard. Ambiguous
+  top-level commas are unsupported.
+- `format!`: positional and named arguments after a literal format string.
+  This does not validate placeholders.
+- `vec!`: list elements and both expressions in `[value; count]`.
+
+Use bare names or `std::` (also `core::matches!`, `alloc::format!` and
+`alloc::vec!`, with or without leading `::`). A same-file macro definition
+or import mentioning the name skips that bare form; a wildcard import skips
+all bare forms. This conservative check can miss unrelated uses. Nested
+macro arguments stay opaque: `format!("{:?}", std::fs::read(p))` exposes
+`std::fs`, but `format!("{}", stringify!(std::fs::read(p)))` does not.
 
 Unlike compiler-based Clippy disallowed method/type checks, this policy runs
 before compilation and can flag the import itself. It does not resolve renamed
