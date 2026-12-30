@@ -503,3 +503,33 @@ fn build_trials_and_imports_request_text_independently() {
     assert!(!ArchLinter.expects_source(&path, &cfg));
     assert_eq!(ArchLinter.check_file(&ctx, &cfg).len(), 0);
 }
+
+#[test]
+fn missing_cargo_owner_keeps_proven_edges_without_guessing_aliases() {
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "game".into(),
+        forbid: vec!["api".into(), "editor".into()],
+        reason: None,
+        hint: None,
+    });
+    for (alias, expected) in [
+        ("", Inventory::Complete),
+        ("api={workspace=true,optional=true}", Inventory::Complete),
+        ("api.workspace=true", Inventory::Partial),
+    ] {
+        let member = format!(
+            "[package]\nname='game'\nworkspace='..'\n[build-dependencies]\n{alias}\neditor='1'\n"
+        );
+        let ws = workspace([
+            ("game/Cargo.toml", member.into_bytes()),
+            ("api/Cargo.toml", b"[package]\nname='api'".to_vec()),
+        ]);
+        let analysis = ArchLinter.analyze_workspace(&ws, &cfg);
+        assert_eq!(analysis.inventory, expected, "{alias}");
+        assert_eq!(analysis.diagnostics.len(), 1);
+        let hit = &analysis.diagnostics[0];
+        assert_eq!(hit.rule_id, RULE_FORBIDDEN_DEPENDENCY);
+        assert!(hit.message.contains("editor"));
+    }
+}
