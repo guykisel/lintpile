@@ -329,8 +329,11 @@ fn detect_graph_cycles(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for scc in tarjan_scc(graph) {
-        let is_cycle =
-            scc.len() > 1 || (scc.len() == 1 && graph.find_edge(scc[0], scc[0]).is_some());
+        let is_cycle = match scc.as_slice() {
+            [] => false,
+            [node] => graph.contains_edge(*node, *node),
+            [_, _, ..] => true,
+        };
         if !is_cycle {
             continue;
         }
@@ -493,6 +496,18 @@ mod tests {
         );
         let diags = check_buildgraph_file(&ctx, &UnrealLinterConfig::default());
         assert!(diags.is_empty(), "unexpected diags: {diags:?}");
+    }
+
+    #[test]
+    fn singleton_cycle_requires_a_self_reference() {
+        let diags = check(
+            r#"<BuildGraph>
+  <Node Name="Cook" Requires="Cook"/>
+  <Node Name="Stage" Requires="Cook"/>
+</BuildGraph>"#,
+        );
+        assert!(matches!(diags.as_slice(), [cycle]
+            if cycle.rule_id == RULE_BG_CYCLE && cycle.message.ends_with("Cook")));
     }
 
     #[test]
