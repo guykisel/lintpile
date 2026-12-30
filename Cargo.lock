@@ -811,6 +811,7 @@ dependencies = [
  "camino",
  "lintpile-core",
  "lintpile-test-support",
+ "petgraph",
  "serde",
  "serde_json",
 ]

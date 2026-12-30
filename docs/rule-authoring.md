@@ -318,6 +318,18 @@ Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) on
 
 Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
 
+### Assign exclusive positions
+
+Three units may each have a legal spawn hex but share just two choices. Conversely, if the first unit fits A or B and the second fits only A, picking A first can falsely suggest a shortage. Use [`lintpile_resolution::assignment::assign`](../crates/lintpile-resolution/src/assignment.rs) for bounded groups that must fit **simultaneously**, one slot per demand and at most one demand per slot.
+
+1. Supply a `Pool` for each side, keyed by stable occurrence ID with original locations. Two identical ingredients in different grid positions count twice. Two references to the same hex count once. Resolve inconsistent declarations before constructing the maps. Mark missing members on the affected side with `Inventory::Partial`.
+2. Return `Some(Fit::Confirmed(evidence))` for a legal pair, `Some(Fit::Possible(evidence))` for an independent unresolved pair and `None` only for a known exclusion. The operation checks every pair once in key order. Run separate queries for different profiles; do not pool mutually exclusive choices.
+3. `Assigned` supplies a complete confirmed pairing. `Shortage` gives the demand sites and **all** their possible neighbors, including those reachable only by rearranging other assignments. Report the counts and related sites, not a claim that one particular item is impossible. `Conditional` shows a possible assignment and which of its edges need confirmation. It does not prove those edges are necessary in every solution. Treat it and `Incomplete` as unknown, not violations.
+
+A known shortage survives extra demands but might be repaired by unlisted slots. A confirmed assignment survives extra slots but might fail with unlisted demands. These guarantees require additive inventories. Do not use this operation for stacked capacity, bundles, shared attachments, or constraints between pairings.
+
+Run `mise exec -- cargo run --locked -p lintpile-resolution --example exclusive`. The [examples](../crates/lintpile-resolution/examples/exclusive.rs) model the group-only remainder of [Luanti shapeless crafting](https://github.com/luanti-org/luanti/blob/81b84b8e8a5e17c09e56dbb14dd3090b2a87f2ba/src/craftdef.cpp#L599-L674) and a simultaneous wave with [one unit per occupied map location](https://github.com/wesnoth/wesnoth/blob/7eb44091379031615cd58fc6e4de2da1cf3c4748/src/units/map.cpp#L193-L204). The wave policy supplies legal zones; the examples are not engine parsers or simulations.
+
 ### Check records in one scope
 
 A French mono track and an English stereo track do not provide French stereo. Use [`records::inspect`](../crates/lintpile-core/src/records.rs) with `(scope, id, row)` triples. Put the release, target or effective profile in the scope. Test all required properties **on one row** inside the callback. Return `Covered` with a witness, `Missing` with contrary evidence or `Unknown` for undecided rows. Repeated IDs within the scope are ambiguous, not two matches. The result keeps the evidence in ID order.
