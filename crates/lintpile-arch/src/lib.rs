@@ -5,6 +5,7 @@ mod cargo;
 mod coverage_tests;
 mod dependency_checks;
 use dependency_checks::DependencyChecks;
+use lintpile_resolution::unity_assemblies::UnityAsmdef;
 pub use lintpile_resolution::{references, resolution};
 mod rust_path;
 
@@ -542,13 +543,6 @@ struct ModuleDepInfo {
     locations: BTreeMap<String, Location>,
     inherited: BTreeMap<String, Utf8PathBuf>,
     paths: BTreeMap<String, BTreeSet<Utf8PathBuf>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UnityAsmdef {
-    name: String,
-    #[serde(default)]
-    references: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
