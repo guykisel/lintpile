@@ -13,6 +13,7 @@ pub mod fs;
 pub mod graph;
 pub mod projection;
 pub mod protocol;
+pub mod provider;
 pub mod rule;
 pub mod rule_sources;
 mod source;
@@ -20,6 +21,7 @@ pub mod suppression;
 pub mod symbols;
 pub mod values;
 pub mod version;
+pub mod writeback;
 
 pub use authoring::{Rule, RuleContext};
 pub use baseline::Baseline;
