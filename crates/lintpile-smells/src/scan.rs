@@ -3,13 +3,61 @@
 use std::cell::OnceCell;
 
 use ast_grep_core::matcher::MatcherExt;
-use ast_grep_core::Matcher;
+use ast_grep_core::{Language, Matcher};
 use ast_grep_language::SupportLang;
 use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, RuleCategory, Span};
+use lintpile_syntax::python_bindings::{Binding, Bindings};
 
-use super::{fix, map_sg_severity, CompiledYamlRule, LINTER_NAME};
+use super::{fix, map_sg_severity, CompiledYamlRule, PythonCalleeBinding, LINTER_NAME};
 
 type YamlDoc = ast_grep_core::tree_sitter::StrDoc<SupportLang>;
+
+pub(super) fn validate_callee_binding(
+    rule: &ast_grep_config::RuleConfig<SupportLang>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        rule.language == SupportLang::Python
+            && rule.matcher.potential_kinds().is_some_and(|kinds| {
+                kinds.count() == 1
+                    && kinds.contains(usize::from(SupportLang::Python.kind_to_id("call")))
+            })
+            && rule.fixer.is_empty(),
+        "rule {}: python_callee_binding requires a Python call selector without a fix",
+        rule.id
+    );
+    Ok(())
+}
+
+// Never share a binding index across trees, even for identical source bytes.
+#[derive(Default)]
+struct Evidence<'a>(OnceCell<Option<Bindings<'a>>>);
+
+impl<'a> Evidence<'a> {
+    fn accepts(
+        &self,
+        root: &ast_grep_core::Node<'a, YamlDoc>,
+        rule: &CompiledYamlRule,
+        matched: &ast_grep_core::NodeMatch<'a, YamlDoc>,
+    ) -> bool {
+        let Some(required) = rule.ext.python_callee_binding else {
+            return true;
+        };
+        let Some(name) = matched
+            .field("function")
+            .filter(|n| n.kind() == "identifier")
+        else {
+            return false;
+        };
+        let Some(index) = self.0.get_or_init(|| Bindings::collect(root)) else {
+            return false;
+        };
+        let binding = index.lookup(&name);
+        match required {
+            PythonCalleeBinding::Import => matches!(binding, Binding::Import(_)),
+            PythonCalleeBinding::Parameter => matches!(binding, Binding::Parameter(_)),
+        }
+    }
+}
 
 pub(super) fn run_yaml_rules(
     ctx: &FileContext,
@@ -21,6 +69,7 @@ pub(super) fn run_yaml_rules(
     let _scan = tracing::debug_span!("lintpile::yaml_scan", rules = rules.len()).entered();
     // CombinedScan would apply ast-grep-ignore before Lintpile's suppression policy.
     // Index only the eligible rules, not the tree. Keep DFS order within each rule.
+    let evidence = Evidence::default();
     let mut by_kind: Vec<Vec<usize>> = Vec::new();
     let mut hits = Vec::with_capacity(rules.len());
     for (index, rule) in rules.iter().enumerate() {
@@ -46,7 +95,9 @@ pub(super) fn run_yaml_rules(
         };
         for &index in indices {
             let rule = rules[index];
-            if let Some(matched) = rule.config.matcher.match_node(node.clone()) {
+            if let Some(matched) = rule.config.matcher.match_node(node.clone())
+                && evidence.accepts(root, rule, &matched)
+            {
                 hits[index].push(yaml_diagnostic(ctx, rule, comments, &matched));
             }
         }
@@ -64,8 +115,11 @@ pub(super) fn run_single_yaml_rule(
 ) {
     let rule = &compiled.config;
     let _rspan = tracing::debug_span!("lintpile::yaml_rule", rule = %rule.id).entered();
+    let evidence = Evidence::default();
     for matched in root.find_all(&rule.matcher) {
-        diagnostics.push(yaml_diagnostic(ctx, compiled, comments, &matched));
+        if evidence.accepts(root, compiled, &matched) {
+            diagnostics.push(yaml_diagnostic(ctx, compiled, comments, &matched));
+        }
     }
 }
 

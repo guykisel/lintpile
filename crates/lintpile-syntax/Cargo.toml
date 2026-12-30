@@ -21,4 +21,5 @@ tree-sitter.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
+lintpile-test-support.workspace = true
 proptest.workspace = true
