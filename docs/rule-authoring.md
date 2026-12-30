@@ -99,6 +99,26 @@ Call `out.matched(check(input))` on the **final** result inside `Rule::new`. It 
 
 Run `mise exec -- cargo run -p lintpile-core --example conditions` for [shipping preload and dialogue policies](../crates/lintpile-core/examples/conditions.rs). The example supplies resolved facts, not a game file parser or built-in rules.
 
+### Reuse a whole-file parse
+
+If the caller already has a root, use it. Otherwise, after deciding that a
+check needs syntax, request `ctx.parse(lintpile_syntax::FileGrammar(lang))`.
+Use `tree.root()` on the returned tree. The [grammar adapter](../crates/lintpile-syntax/src/file.rs)
+does not infer the language, reject recovered syntax or decide what a comment
+means. Missing text returns `None`; a valid tree with no matches is different.
+
+Construct each snapshot with `FileContext::from_bytes` or `from_bytes_with_meta`,
+not a struct literal. The context now has one private, lazy [syntax slot](../crates/lintpile-core/src/syntax.rs).
+Its first parser owns the slot. A different parser, grammar, option or source
+gets a separate tree without replacing the first. Clones start empty. Drop
+the context after the file pass to release the tree. For projected text,
+proposed fixes or an independent oracle, parse separately.
+
+In a stock check, suppression comments, path examples and the YAML/CST pass
+can all request one parse. Count `lintpile::ast_parse` spans with `--trace-perf`
+for these requests, not for every parser in the process. A warm diagnostic
+cache hit bypasses these requests altogether.
+
 ### Reuse file bytes in a workspace check
 
 If a workspace check would reopen selected files, return a fresh `WorkspacePass` from `Linter::workspace_pass` for that run. Skip it when disabled. The engine calls `observe` concurrently for selected regular files it loaded, even on file-cache hits. An empty slice is a real empty file. Oversized files, links and unselected companions get no callback. Keep compact facts keyed by the exact relative path, including parse failures, rather than saving the bytes. Apply the same format limits on either path.
