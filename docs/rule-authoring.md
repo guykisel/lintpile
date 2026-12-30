@@ -291,6 +291,18 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
 
+### Bind C# property contracts
+
+`m.vertices[i] = next` reads a property. Whether the write reaches the mesh depends on *which* property and *which* API version. Adding `using Mesh = Studio.Mesh;` can change the answer without changing the method. Never use a list of known effects as a list of visible types.
+
+1. Build one [`csharp_api::Surface`](../crates/lintpile-syntax/src/csharp_api.rs) per compilation. Supply the exact API and version, visible type identities (assembly and qualified name) with declaration sites, and a `Catalog` of reviewed getter and setter facts. Include every competing type even if it has no fact. A version range for enabling a rule isn't evidence for a particular build.
+2. Call `surface.bind(path, &root)` once per file. Pass an original `member_access_expression` to `file.resolve`. A hit carries the parameter and use nodes, import if any, declaration, target, property, accessor role and supporting fact. Keep gaps as partial coverage. Rebuild on snapshot, target or reference changes.
+3. Apply policy. The [example](../crates/lintpile-syntax/examples/csharp_api.rs) supplies [array writeback](#trace-c-array-stores) with copy and element behavior. A separate policy reviews potentially instantiating reads. `r.material = m` uses the setter, `r.material.color = c` uses the getter, and `(r.material = m).color = c` uses the setter. None proves the statement ran.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_api`. Its closed fixture uses the Unity 6000.1 reference built from `6000.1.17f1`: [vertices](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Mesh-vertices.html) and [sharedMaterials](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-sharedMaterials.html) return copies, while [material](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-material.html) can instantiate a material. The fixture assumes unique pinned assemblies and setter copy-in. Verify those separately before using them in a project.
+
+This is not a compiler or SDK inventory. Require valid source with ordinary instance properties, no implicit or global imports, hidden dispatch or nested types. Use file-level namespace imports and type aliases, one global non-partial class with no base list, non-generic block methods and plain named by-value parameters. The [controls](../crates/lintpile-syntax/tests/csharp_api.rs) exercise conflicting types, `global::` qualification, stale targets and unsupported contexts such as `nameof`, lambdas and compound assignments. Accesses must reach the method within 64 ancestors.
+
 ### Trace C# array stores
 
 `r.sharedMaterials[i] = next` and `r.sharedMaterials[i].tint = next` both start with a getter. If the getter makes a shallow copy of references, the first store replaces a slot in a discarded array. The second edits the shared item. The field is illustrative, not an engine API claim.

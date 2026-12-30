@@ -6,6 +6,7 @@ use ast_grep_language::SupportLang;
 pub mod cpp_flow;
 pub mod cpp_receivers;
 pub mod cpp_targets;
+pub mod csharp_api;
 pub mod csharp_reads;
 pub mod csharp_slots;
 pub mod python_bindings;
