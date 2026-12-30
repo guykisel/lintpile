@@ -21,7 +21,7 @@ mod python_debugger;
 pub mod structural;
 #[cfg(test)]
 mod utility_tests;
-use lintpile_syntax::{node_has_error, utilities::Utilities};
+use lintpile_syntax::{node_has_error, utilities::Utilities, FileGrammar};
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -130,7 +130,7 @@ fn rust_test_item(
 fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) -> Option<Vec<Span>> {
     let text = ctx.text()?;
     let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
-    let tree = lang.ast_grep(text);
+    let tree = ctx.parse(FileGrammar(lang))?;
     if matches!(scope, SpanScope::PathExamples)
         && lang == SupportLang::Json
         && ctx.rel_path.extension() == Some("json")
@@ -657,10 +657,14 @@ impl SmellsLinter {
             return diagnostics;
         }
 
-        // Parse the file AST exactly once for all YAML rules & CST smells targeting this language.
-        let grep = {
-            let _parse = tracing::info_span!("lintpile::ast_parse", lang = %lang).entered();
-            lang.ast_grep(text)
+        // Keep the unfiltered fixture oracle independent of any earlier parse.
+        let grep = if use_prefilter {
+            let Some(tree) = ctx.parse(FileGrammar(lang)) else {
+                return diagnostics;
+            };
+            tree
+        } else {
+            std::borrow::Cow::Owned(lang.ast_grep(text))
         };
 
         if run_cst_smells {

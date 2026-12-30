@@ -870,6 +870,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-test-support",
  "proptest",
+ "tracing",
  "tree-sitter",
  "unicode-normalization",
 ]

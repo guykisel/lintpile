@@ -39,6 +39,7 @@ pub struct FileContext {
     pub is_binary: bool,
     pub text: Option<String>,
     pub line_index: Option<LineIndex>,
+    pub(crate) syntax: crate::syntax::Slot,
 }
 
 impl FileContext {
@@ -82,6 +83,7 @@ impl FileContext {
             is_binary,
             text,
             line_index,
+            syntax: crate::syntax::Slot::default(),
         }
     }
 
