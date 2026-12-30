@@ -44,7 +44,7 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
     if marker.is_file() {
         paths.push(marker);
     }
-    let directories = [&local, &common]
+    let mut directories = [local.clone(), common.clone()]
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
     if matches!(scope, Scope::Comparison) {
@@ -54,6 +54,11 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
         for dir in &directories {
             direct_files(dir, &mut paths)?;
         }
+        for dir in linked_directories(&common)? {
+            if directories.insert(dir.clone()) {
+                paths.push(dir.join("HEAD"));
+            }
+        }
     }
     match format {
         // Older Git echoes unknown rev-parse options and uses the files backend.
@@ -61,11 +66,16 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
             paths.push(common.join("packed-refs"));
             loose_refs(root, &mut paths)?;
             if matches!(scope, Scope::Comparison) {
+                // HEAD is absent from for-each-ref. Its reflog is local
+                // to each checkout, including the main worktree.
+                for dir in directories {
+                    paths.push(dir.join("logs/HEAD"));
+                }
                 comparison_refs(root, &local, &common, &mut paths)?;
             }
         }
         "reftable\n" => {
-            // The HEAD file is a placeholder. Both stacks can participate;
+            // The HEAD file is a placeholder. Each stack can participate;
             // protect the manifest and tables without parsing their contents.
             for dir in directories {
                 direct_files(&dir.join("reftable"), &mut paths)?;
@@ -74,6 +84,22 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
         _ => bail!("unknown Git reference format"),
     }
     Ok(paths)
+}
+
+// worktrees/<id>/HEAD can name a different checkout. Inspect only
+// administrative directories, never the sibling working trees.
+fn linked_directories(common: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+    let linked = common.join("worktrees");
+    let mut directories = Vec::new();
+    if linked.try_exists()? {
+        for entry in linked.read_dir_utf8()? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                directories.push(entry.into_path());
+            }
+        }
+    }
+    Ok(directories)
 }
 
 fn direct_files(dir: &Utf8Path, paths: &mut Vec<Utf8PathBuf>) -> Result<()> {
@@ -96,12 +122,6 @@ fn comparison_refs(
     common: &Utf8Path,
     paths: &mut Vec<Utf8PathBuf>,
 ) -> Result<()> {
-    // HEAD is not listed below. A linked checkout can also refer to
-    // main-worktree/HEAD, whose log lives in the common directory.
-    paths.push(local.join("logs/HEAD"));
-    if local != common {
-        paths.push(common.join("logs/HEAD"));
-    }
     let names = git_output(root, &["for-each-ref", "--format=%(refname)"])?;
     for record in names.split_inclusive('\n') {
         let name = ref_name(record)?;
@@ -184,7 +204,8 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let root = Utf8Path::from_path(tmp.path()).context("fixture path")?;
         let local = root.join("worktrees/other");
-        for dir in [root, &local] {
+        let sibling = root.join("worktrees/peer");
+        for dir in [root, &local, &sibling] {
             let tables = dir.join("reftable");
             std::fs::create_dir_all(tables.join("unrelated"))?;
             std::fs::write(dir.join("FETCH_HEAD"), "fixture")?;
@@ -203,6 +224,10 @@ mod tests {
             assert!(files.contains(&dir.join("reftable/tables.list")));
             assert!(!files.contains(&dir.join("reftable/unrelated")));
         }
+        assert!(files.contains(&sibling.join("reftable/one.ref")));
+        assert!(files.contains(&sibling.join("reftable/tables.list")));
+        assert!(!files.contains(&sibling.join("FETCH_HEAD")));
+        assert!(!current.contains(&sibling.join("reftable/one.ref")));
         assert!(storage(root, &format!("{dirs}unknown\n"), Scope::Current).is_err());
         assert!(storage(root, &format!("extra\n{dirs}reftable\n"), Scope::Current).is_err());
         Ok(())
