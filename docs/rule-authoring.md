@@ -57,6 +57,19 @@ let menu = Rule::new(
 
 See the [downstream pack](../crates/lintpile-engine/tests/authoring.rs) for two checks sharing one scene list and an independent file check. Run `mise exec -- cargo test -p lintpile-engine --test authoring`. This is an opt-in Rust API, not a new registry or YAML syntax.
 
+### Compose native conditions
+
+A condition is a function from a shared input to `Coverage<Hit, Miss>`. Pass a reference (or a copyable key or tuple) so checks can borrow exact evidence. `Covered` proves a match, `Missing` rules it out and `Unknown` means neither is proved. Use [`condition`](../crates/lintpile-core/src/condition.rs) to build a reusable check **before** evaluating it. Use `Coverage::and` and `Coverage::or` directly if you already have both results.
+
+- `and(a, b)` keeps both witnesses or the first blocker. It skips `b` when `a` rules out the match. Both checks use the same miss type.
+- `or(a, b)` takes the first match, skipping `b` on success. Both alternatives return the same evidence types. An unknown first result still needs the independent second check in both operations.
+- `then(a, next)` calls `next(input, witness)` only if `a` matched. Return the original witness alongside the new one if you need both sites. The miss type stays the same.
+- `not(exemption)` swaps match and miss evidence, leaving uncertainty alone. For example, `not(or(subtitles, transcript))` matches only when both alternatives are known absent. If subtitles are unknown but a transcript exists, the exclusion is settled.
+
+Call `out.matched(check(input))` on the **final** result inside `Rule::new`. It returns `Some(witness)` for a match and `None` otherwise, marking the inventory partial only for `Unknown`. Calling it on each operand would mark the transcript example partial too early. Checks do not cache results or acquire inputs.
+
+Run `mise exec -- cargo run -p lintpile-core --example conditions` for [shipping preload and dialogue policies](../crates/lintpile-core/examples/conditions.rs). The example supplies resolved facts, not a game file parser or built-in rules.
+
 ### Reuse file bytes in a workspace check
 
 If a workspace check would reopen selected files, return a fresh `WorkspacePass` from `Linter::workspace_pass` for that run. Skip it when disabled. The engine calls `observe` concurrently for selected regular files it loaded, even on file-cache hits. An empty slice is a real empty file. Oversized files, links and unselected companions get no callback. Keep compact facts keyed by the exact relative path, including parse failures, rather than saving the bytes. Apply the same format limits on either path.

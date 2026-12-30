@@ -86,6 +86,8 @@ pub struct Prepared {
     pub options: RunOptions,
     /// Working path of the active baseline, even when read from staged policy.
     pub baseline_path: Option<Utf8PathBuf>,
+    /// Working paths of files consulted for engine target detection.
+    pub target_files: Vec<Utf8PathBuf>,
     // Keep staged rules and baseline alive through rendering.
     _policy: Option<lintpile_vcs::Snapshot>,
 }
@@ -179,7 +181,15 @@ pub fn prepare(
     } = discover(cwd, config, vcs, staged)?;
     let policy = proposed.as_ref().map(|view| &view.policy);
     configure(&mut cfg)?;
-    context::apply(policy.map_or(&root, |view| &view.root), &mut cfg);
+    let mut target_files = context::apply(policy.map_or(&root, |view| &view.root), &mut cfg).inputs;
+    if let Some(view) = policy {
+        // Only paths in the policy extract map back to the working project.
+        for path in &mut target_files {
+            if let Ok(relative) = path.strip_prefix(&view.root) {
+                *path = root.join(relative);
+            }
+        }
+    }
     if !paths.is_empty()
         && let Ok(relative) = root.strip_prefix(cwd)
         && relative.starts_with("..")
@@ -234,6 +244,7 @@ pub fn prepare(
     let baseline_path = baseline_path.map(|path| root.join(path));
     Ok(Prepared {
         baseline_path,
+        target_files,
         cfg,
         root,
         vcs,

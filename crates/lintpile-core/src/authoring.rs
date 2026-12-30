@@ -3,8 +3,8 @@
 use std::borrow::Borrow;
 
 use crate::{
-    targets_satisfy, Diagnostic, Fix, Hint, Inventory, LintpileConfig, Location, RelatedLocation,
-    RuleMetadata, Severity, WorkspaceAnalysis,
+    coverage::Coverage, targets_satisfy, Diagnostic, Fix, Hint, Inventory, LintpileConfig,
+    Location, RelatedLocation, RuleMetadata, Severity, WorkspaceAnalysis,
 };
 
 /// One catalog entry and its decision over a file, workspace or pack-defined fact.
@@ -127,6 +127,19 @@ impl RuleContext<'_> {
     /// Keep proven findings even when some facts are missing.
     pub fn incomplete(&mut self) {
         self.output.inventory = Inventory::Partial;
+    }
+
+    /// Take a final match witness. Only an undecided outcome makes the
+    /// inventory partial; a proven non-match leaves coverage unchanged.
+    pub fn matched<H, M>(&mut self, decision: Coverage<H, M>) -> Option<H> {
+        match decision {
+            Coverage::Covered(hit) => Some(hit),
+            Coverage::Missing(_) => None,
+            Coverage::Unknown => {
+                self.incomplete();
+                None
+            }
+        }
     }
 
     /// Emit immediately. The engine still applies severity overrides and suppressions.
