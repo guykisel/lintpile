@@ -129,6 +129,15 @@ impl RuleContext<'_> {
         self.output.inventory = Inventory::Partial;
     }
 
+    /// Request a shared fact. Missing or partial evidence marks this workspace
+    /// analysis partial, including when a previous rule populated the provider.
+    pub fn request<'p, T>(
+        &mut self,
+        provider: &'p crate::provider::Provider<'_, T>,
+    ) -> Option<&'p crate::provider::Fact<T>> {
+        provider.request(&mut self.output.inventory)
+    }
+
     /// Take a final match witness. Only an undecided outcome makes the
     /// inventory partial; a proven non-match leaves coverage unchanged.
     pub fn matched<H, M>(&mut self, decision: Coverage<H, M>) -> Option<H> {

@@ -57,6 +57,18 @@ let menu = Rule::new(
 
 See the [downstream pack](../crates/lintpile-engine/tests/authoring.rs) for two checks sharing one scene list and an independent file check. Run `mise exec -- cargo test -p lintpile-engine --test authoring`. This is an opt-in Rust API, not a new registry or YAML syntax.
 
+### Share typed analysis providers
+
+If all rules need the same input, use `Rule::evaluate_all` with one loader. If one rule needs a list and another needs an index over that list, give the rules [providers](../crates/lintpile-core/src/provider.rs) instead. A provider computes on first request and keeps its value **and coverage**, including failure. Sharing requires the same instance, not just the same type.
+
+1. Inside one local analysis, construct `Provider::new(|inputs| ...)` over supplied data. Return `Some(value)` for usable facts, including a verified empty collection. Call `inputs.incomplete()` for gaps in that value. Return `None` for unavailable evidence.
+2. To derive a fact, borrow an earlier provider with `let rows = inputs.request(&markers)?;`. The `?` stops on failure. A successful projection still inherits partial coverage. Even a fallback after a failed request cannot restore it. Decide applicability **before** requesting a prerequisite.
+3. Give each rule access to the same providers. Inside the callback, `let Some(index) = out.request(&level.index) else { return };` borrows a fact and propagates gaps to the workspace analysis. Report proven matches from `index.value`. Require `index.inventory == Inventory::Complete` before inferring absence. An unrelated complete provider stays complete even if another request made the overall analysis partial.
+
+Run `mise exec -- cargo run -p lintpile-core --example providers` for [two level rules](../crates/lintpile-core/examples/providers.rs). Disabling the duplicate check skips the index. A malformed line still permits reporting two observed copies of a marker, but not a missing spawn point.
+
+Build an acyclic set of providers per input and configuration. Each uses a local `LazyCell` with a boxed initializer, so prefer one per shared analysis rather than one per syntax node. Do not reenter a provider during initialization or reuse it after an edit. This is not a parallel workspace pass, a disk cache or an input discovery mechanism. Keep required source declarations and snapshot selection with the pack and engine.
+
 ### Compose native conditions
 
 A condition is a function from a shared input to `Coverage<Hit, Miss>`. Pass a reference (or a copyable key or tuple) so checks can borrow exact evidence. `Covered` proves a match, `Missing` rules it out and `Unknown` means neither is proved. Use [`condition`](../crates/lintpile-core/src/condition.rs) to build a reusable check **before** evaluating it. Use `Coverage::and` and `Coverage::or` directly if you already have both results.
