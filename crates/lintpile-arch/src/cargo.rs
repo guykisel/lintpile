@@ -94,19 +94,7 @@ pub(super) fn collect(
             } else {
                 (&value, None)
             };
-            let name = spec
-                .get("package")
-                .and_then(toml::Value::as_str)
-                .map_or(key, str::to_owned);
-            if let Some(relative) = spec.get("path").and_then(toml::Value::as_str) {
-                // Inherited paths are relative to the workspace manifest, not the member.
-                let paths = info.paths.entry(name.clone()).or_default();
-                paths.extend(relative_manifest(source.unwrap_or(path), relative));
-            }
-            if let Some(owner) = source.filter(|p| *p != path) {
-                info.inherited.insert(name.clone(), owner.clone());
-            }
-            info.deps.insert(name);
+            record_dependency(&mut info, path, key, spec, source);
         }
         inventory
             .domains
@@ -114,6 +102,30 @@ pub(super) fn collect(
             .or_default()
             .insert(package.name, path, info);
     }
+}
+
+fn record_dependency(
+    info: &mut ModuleDepInfo,
+    path: &Utf8PathBuf,
+    key: String,
+    spec: &toml::Value,
+    source: Option<&Utf8PathBuf>,
+) {
+    let name = spec
+        .get("package")
+        .and_then(toml::Value::as_str)
+        .map_or(key, str::to_owned);
+    if let Some(relative) = spec.get("path").and_then(toml::Value::as_str) {
+        // Inherited paths are relative to the workspace manifest, not the member.
+        let paths = info.paths.entry(name.clone()).or_default();
+        if let Some(target) = relative_manifest(source.unwrap_or(path), relative) {
+            *paths.entry(target).or_default() |= source.is_some();
+        }
+    }
+    if let Some(owner) = source.filter(|p| *p != path) {
+        info.inherited.insert(name.clone(), owner.clone());
+    }
+    info.deps.insert(name);
 }
 
 fn relative_manifest(path: &Utf8Path, relative: &str) -> Option<Utf8PathBuf> {
