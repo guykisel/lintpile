@@ -2,7 +2,7 @@
 
 Before choosing an implementation, [compare coverage](principles.md#prioritize-gaps-in-coverage) in the intended project context. For a port, identify the original check and the gap in the destination stack.
 
-Use YAML for local syntax and Rust for binary formats, metadata, workspace graphs or stateful parsers. Choose a stable, namespaced rule ID. Describe the observable problem, confidence and a specific remediation.
+Prefer YAML for rule policy when a selector, [shared matcher](architecture.md#capability-inventory) or [binding guard](#filter-python-calls-by-declaration) can express it clearly. Keep parsing, name resolution and graph traversal in Rust. Choose a stable, namespaced rule ID. Describe the observable problem, confidence and a specific remediation.
 
 Run `mise run lint-rules` or `lintpile lint-rules tests --format json` for a private project whose fixtures live under tests. Review the [rule audit examples](rule-audit.md) before trusting a passing fixture. Test a positive case without its annotation and isolate it from unrelated triggers.
 
@@ -16,7 +16,24 @@ Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
-If a matcher starts repeating scope analysis or needs control flow, extract the logic into a native check. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+
+## Filter Python calls by declaration
+
+A build script may import `sleep` but also accept a callback named `sleep`. To review only calls to an imported name, put a positive guard under `lintpile`, outside the structural selector:
+
+```yaml
+id: studio/imported-sleep
+language: Python
+severity: warning
+message: Review a possible blocking wait
+rule: {pattern: 'sleep($DELAY)'}
+lintpile: {python_callee_binding: import}
+```
+
+In `[sleep(1) for sleep in (sleep(2),)]` after `from time import sleep`, only `sleep(2)` qualifies. The first iterable sees the outer import. The element calls the loop variable. Use `parameter` instead of `import` to select calls through parameters, for example to review [callbacks inside a render function](../crates/lintpile-smells/src/utility_tests.rs).
+
+The selector must target only Python `call` nodes and cannot specify a fix. The guard checks the bare callee at that use, not an attribute like `time.sleep`, a module of origin, a runtime value or whether the call blocks. Missing or conflicting declarations, unsupported scopes and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) do not match either option. Omit the guard for ordinary syntax matching.
 
 ## Rule or test?
 
@@ -362,6 +379,10 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 1. Build one [`csharp_api::Surface`](../crates/lintpile-syntax/src/csharp_api.rs) per compilation. Supply the exact API and version, visible type identities (assembly and qualified name) with declaration sites, and a `Catalog` of reviewed getter and setter facts. Include every competing type even if it has no fact. A version range for enabling a rule isn't evidence for a particular build.
 2. Call `surface.bind(path, &root)` once per file. Pass an original `member_access_expression` to `file.resolve`. A hit carries the parameter and use nodes, import if any, declaration, target, property, accessor role and supporting fact. Keep gaps as partial coverage. Rebuild on snapshot, target or reference changes.
 3. Apply policy. The [example](../crates/lintpile-syntax/examples/csharp_api.rs) supplies [array writeback](#trace-c-array-stores) with copy and element behavior. A separate policy reviews potentially instantiating reads. `r.material = m` uses the setter, `r.material.color = c` uses the getter, and `(r.material = m).color = c` uses the setter. None proves the statement ran.
+
+For a build manifest, use [`VisibleTypes::collect`](../crates/lintpile-syntax/src/csharp_api/compilation.rs) and then `surface(&catalog)`. Supply the same consuming assembly, target and build revision on the active source list and the visible reference summary. The producer must pin those to the proposed workspace bytes, options and reference identities. Rebuild after any change. The helper checks matching keys, not the truth of an export. Use `Inventory::Partial` if generated sources, reference visibility or other inputs are uncertain. Do not infer membership from discovered `.cs` files.
+
+Active files require complete bounded reads. A missing file is not a removal. The helper indexes ordinary non-generic classes, structs, interfaces and enums with plain names (namespace prefixes under 1,024 bytes). It refuses unsupported shapes such as partial or file-local types and conditional declarations. A source definition hides references with the same qualified name, even without a contract. Two references still compete in its absence. See the [snapshot and precedence controls](../crates/lintpile-syntax/tests/csharp_compilation.rs).
 
 Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_api`. Its closed fixture uses the Unity 6000.1 reference built from `6000.1.17f1`: [vertices](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Mesh-vertices.html) and [sharedMaterials](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-sharedMaterials.html) return copies, while [material](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-material.html) can instantiate a material. The fixture assumes unique pinned assemblies and setter copy-in. Verify those separately before using them in a project.
 
