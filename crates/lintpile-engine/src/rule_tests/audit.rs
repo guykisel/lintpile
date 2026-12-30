@@ -42,6 +42,28 @@ pub struct Finding {
 }
 
 impl AuditReport {
+    fn empty() -> Self {
+        Self {
+            schema: "lintpile.rule-audit.v1",
+            fixtures: 0,
+            rules: BTreeMap::new(),
+            findings: Vec::new(),
+        }
+    }
+
+    /// Never credit a fixture to one of several owners of the same ID.
+    pub fn duplicate(error: &lintpile_core::rule::DuplicateRule) -> Self {
+        Self {
+            findings: vec![Finding::new(
+                Severity::Error,
+                "duplicate-id",
+                Some(&error.id),
+                &error.to_string(),
+            )],
+            ..Self::empty()
+        }
+    }
+
     pub fn failed(&self) -> bool {
         self.findings.iter().any(|f| f.severity == Severity::Error)
     }
@@ -104,36 +126,27 @@ fn audit(
     config: &LintpileConfig,
     probe_exclusions: bool,
 ) -> Result<AuditReport> {
+    let registry = match lintpile_core::rule::rule_registry(linters) {
+        Ok(registry) => registry,
+        Err(error) => return Ok(AuditReport::duplicate(&error)),
+    };
     let mut cases = Cases::default();
     let tests = run_suite(
         dirs,
         linters,
         config,
+        &registry,
         &mut Capture::Audit {
             cases: &mut cases,
             exclusions: probe_exclusions,
         },
     )?;
     let mut report = AuditReport {
-        schema: "lintpile.rule-audit.v1",
         fixtures: cases.inputs.len(),
-        rules: BTreeMap::new(),
-        findings: Vec::new(),
+        ..AuditReport::empty()
     };
-    let mut registry = BTreeMap::new();
     let mut definitions = BTreeMap::new();
     for linter in linters {
-        for meta in linter.rules() {
-            let id = meta.id.clone();
-            if registry.insert(id.clone(), meta).is_some() {
-                report.findings.push(Finding::new(
-                    Severity::Error,
-                    "duplicate-id",
-                    Some(&id),
-                    "Resolve conflicting IDs across registered rules",
-                ));
-            }
-        }
         for info in linter.audit_rules(&cases.inputs) {
             report.rules.insert(
                 info.id.clone(),
@@ -246,7 +259,7 @@ fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit, cases: &Case
 fn check_controls(
     ctx: &FileContext,
     evidence: &Evidence,
-    registry: &BTreeMap<String, lintpile_core::RuleMetadata>,
+    registry: &super::Registry,
     definitions: &BTreeMap<String, RuleAudit>,
     tests: &RuleTestReport,
     report: &mut AuditReport,

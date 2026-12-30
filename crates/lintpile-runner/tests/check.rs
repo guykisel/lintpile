@@ -18,7 +18,13 @@ impl Linter for Probe {
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
-        vec![]
+        vec![RuleMetadata::new(
+            self.name(),
+            "probe/hero",
+            "Hero",
+            "test",
+            Severity::Warning,
+        )]
     }
 
     fn expects_source(&self, _: &Utf8Path, _: &LintpileConfig) -> bool {
@@ -194,5 +200,36 @@ fn stale_invocation_cannot_select_an_ancestor_workspace() -> Result<()> {
         fs::remove_dir(&game)?;
         reject_invalid();
     }
+    Ok(())
+}
+
+#[test]
+fn two_native_registrations_cannot_share_even_identical_metadata() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let cwd = Utf8Path::from_path(temp.path()).unwrap();
+    fs::write(cwd.join("lintpile.toml"), "")?;
+    let packs = || -> Vec<Box<dyn Linter>> { vec![Box::new(Probe), Box::new(Probe)] };
+    let error = check(
+        Invocation {
+            cwd,
+            config: None,
+            vcs: Some(VcsSetting::None),
+            selection: Selection::Workspace,
+        },
+        Options::default(),
+        Gate::default(),
+        |_| Ok(()),
+        |_, _| Ok(packs()),
+    )
+    .err()
+    .unwrap();
+    assert!(error.to_string().contains("probe/hero"), "{error}");
+    let cfg = LintpileConfig::default();
+    let audit = lintpile_engine::rule_tests::audit_rules(cwd, &packs(), &cfg)?;
+    assert_eq!(audit.findings[0].code, "rule-audit/duplicate-id");
+    assert!(audit.rules.is_empty());
+    let error =
+        lintpile_engine::rule_tests::run_inline_rule_tests(cwd, &packs(), &cfg).unwrap_err();
+    assert!(error.is::<lintpile_core::rule::DuplicateRule>());
     Ok(())
 }

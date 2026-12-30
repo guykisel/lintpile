@@ -3,10 +3,10 @@
 use crate::{
     references::AssetGuid,
     resolution::{ProviderIndex, Resolution},
-    unity::Snapshot,
+    unity,
 };
 use camino::{Utf8Path, Utf8PathBuf};
-use lintpile_core::{LintpileConfig, Location, WorkspaceContext};
+use lintpile_core::{LintpileConfig, Location, SnapshotFiles, WorkspaceContext};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,8 +22,8 @@ struct Folder {
     reference: String,
 }
 
-fn parse<T: serde::de::DeserializeOwned>(files: &Snapshot<'_>, path: &Utf8Path) -> Option<T> {
-    let text = files.text(path)?;
+fn parse<T: serde::de::DeserializeOwned>(files: &SnapshotFiles<'_>, path: &Utf8Path) -> Option<T> {
+    let text = files.text(path).ok()?;
     serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
 }
 
@@ -42,7 +42,7 @@ impl Assemblies {
         workspace: &WorkspaceContext,
         config: &LintpileConfig,
     ) -> Option<Self> {
-        let files = Snapshot::new(workspace, config);
+        let files = SnapshotFiles::new(workspace, config, Some);
         let mut providers = BTreeSet::new();
         let mut folders = BTreeMap::new();
         for path in active {
@@ -70,7 +70,8 @@ impl Assemblies {
         });
         let ids = ProviderIndex::for_target(&providers, |path| {
             definitions.get(path)?;
-            Some(vec![files.guid(
+            Some(vec![unity::guid(
+                &files,
                 path.with_extension("asmdef.meta"),
                 "AssemblyDefinitionImporter:",
             )?])

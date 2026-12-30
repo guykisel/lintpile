@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -26,6 +26,52 @@ pub struct RuleMetadata {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub requires: BTreeMap<String, String>,
     pub docs_url: Option<String>,
+}
+
+/// Final registration conflict, after each pack has resolved its own overlays.
+#[derive(Debug)]
+pub struct DuplicateRule {
+    pub id: String,
+    owners: String,
+}
+
+impl std::fmt::Display for DuplicateRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "duplicate rule ID {:?} registered by {}; give each rule a unique ID",
+            self.id, self.owners
+        )
+    }
+}
+
+impl std::error::Error for DuplicateRule {}
+
+/// Policy and fixtures address a rule by ID alone, even within a single pack.
+pub fn rule_registry(
+    linters: &[Box<dyn Linter>],
+) -> Result<BTreeMap<String, RuleMetadata>, DuplicateRule> {
+    use std::collections::btree_map::Entry;
+
+    let mut registry = BTreeMap::<String, RuleMetadata>::new();
+    for rule in linters.iter().flat_map(|pack| pack.rules()) {
+        match registry.entry(rule.id.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(rule);
+            }
+            Entry::Occupied(slot) => {
+                let previous = slot.get();
+                return Err(DuplicateRule {
+                    id: rule.id,
+                    owners: format!(
+                        "{} ({:?}) and {} ({:?})",
+                        previous.linter, previous.name, rule.linter, rule.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(registry)
 }
 
 /// Read-only view of a single file passed to linters.
@@ -133,6 +179,76 @@ pub struct WorkspaceContext {
     pub root: Utf8PathBuf,
     pub files: Vec<WorkspaceFileSummary>,
     pub fs: Arc<dyn ReadOnlyFs>,
+}
+
+/// Summary evidence from a single workspace, not a target membership list.
+/// Missing and duplicate entries say nothing about authoritative removal.
+pub struct SnapshotFiles<'a, K: ?Sized = Utf8Path> {
+    workspace: &'a WorkspaceContext,
+    config: &'a LintpileConfig,
+    files: BTreeMap<&'a K, Result<&'a WorkspaceFileSummary, FileGap>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileGap {
+    Missing,
+    Duplicate,
+    Symlink,
+    Unreadable,
+}
+
+impl<'a, K: Ord + ?Sized> SnapshotFiles<'a, K> {
+    /// Index selected relative paths without reading files. Return `None` to
+    /// skip unrelated paths. Use `Some` for path equality or project to `str`
+    /// for exact spelling. Keep every occurrence of each requested key.
+    pub fn new(
+        workspace: &'a WorkspaceContext,
+        config: &'a LintpileConfig,
+        key: impl Fn(&'a Utf8Path) -> Option<&'a K>,
+    ) -> Self {
+        let mut files = BTreeMap::new();
+        for file in &workspace.files {
+            if let Some(path) = key(&file.rel_path) {
+                files
+                    .entry(path)
+                    .and_modify(|slot| *slot = Err(FileGap::Duplicate))
+                    .or_insert_with(|| {
+                        if file.metadata.is_symlink {
+                            Err(FileGap::Symlink)
+                        } else {
+                            Ok(file)
+                        }
+                    });
+            }
+        }
+        Self {
+            workspace,
+            config,
+            files,
+        }
+    }
+
+    /// Check all selected paths before reading any of them.
+    pub fn has_duplicates(&self) -> bool {
+        self.files
+            .values()
+            .any(|entry| matches!(entry, Err(FileGap::Duplicate)))
+    }
+
+    /// A unique non-link summary, not proof that the contents are readable.
+    pub fn file(&self, path: &K) -> Result<&'a WorkspaceFileSummary, FileGap> {
+        self.files
+            .get(path)
+            .copied()
+            .unwrap_or(Err(FileGap::Missing))
+    }
+
+    /// Bounded complete text from the same snapshot. Does not cache bytes.
+    pub fn text(&self, path: &K) -> Result<String, FileGap> {
+        self.workspace
+            .read_text(self.file(path)?, self.config)
+            .ok_or(FileGap::Unreadable)
+    }
 }
 
 impl WorkspaceContext {
@@ -250,6 +366,8 @@ pub enum FileInput {
 pub struct WorkspaceAnalysis {
     pub diagnostics: Vec<Diagnostic>,
     pub inventory: Inventory,
+    /// Bounded examples for consumers that declare a required observation.
+    pub input_gaps: crate::InputGaps,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -410,7 +528,7 @@ pub trait Linter: Send + Sync {
         self.check_workspace_changes(ctx, config, selected)
             .map(|diagnostics| WorkspaceAnalysis {
                 diagnostics,
-                inventory: Inventory::Complete,
+                ..WorkspaceAnalysis::default()
             })
     }
 
@@ -432,7 +550,7 @@ pub trait Linter: Send + Sync {
     ) -> WorkspaceAnalysis {
         WorkspaceAnalysis {
             diagnostics: self.check_workspace(ctx, config),
-            inventory: Inventory::Complete,
+            ..WorkspaceAnalysis::default()
         }
     }
 
@@ -488,6 +606,36 @@ mod tests {
                 line_col: None,
             }
         );
+    }
+
+    #[test]
+    fn snapshot_keys_preserve_the_callers_path_equivalence() {
+        let summary = |path: &str| WorkspaceFileSummary {
+            abs_path: path.into(),
+            rel_path: path.into(),
+            size: 0,
+            metadata: FileMetadata::default(),
+            is_binary: false,
+        };
+        let mut link = summary("link");
+        link.metadata.is_symlink = true;
+        let config = LintpileConfig::default();
+        let mut ws = WorkspaceContext::with_memory_fs(
+            ".".into(),
+            vec![summary("a/b"), summary("a/./b"), link],
+        );
+        for _ in 0..2 {
+            let paths = SnapshotFiles::new(&ws, &config, Some);
+            assert!(paths.has_duplicates());
+            assert_eq!(paths.text(Utf8Path::new("a/b")), Err(FileGap::Duplicate));
+            let exact = SnapshotFiles::new(&ws, &config, |p| Some(p.as_str()));
+            assert!(!exact.has_duplicates());
+            assert_eq!(exact.text("link"), Err(FileGap::Symlink));
+            assert!(exact.file("a/b").is_ok());
+            assert_eq!(exact.text("a/b"), Err(FileGap::Unreadable));
+            assert_eq!(exact.text("a//b"), Err(FileGap::Missing));
+            ws.files.reverse();
+        }
     }
 
     #[test]
@@ -564,8 +712,13 @@ mod tests {
 
         // Identical path and summary, different snapshots. Limits count bytes, not characters.
         for text in ["é!", "à!"] {
-            let (other, source) = snapshot(text);
-            assert_eq!(other.read_text(&file, &cfg).as_deref(), Some(text));
+            let (mut other, source) = snapshot(text);
+            other.files.push(file.clone());
+            let index = SnapshotFiles::new(&other, &cfg, Some);
+            assert!(index.file(&file.rel_path).is_ok());
+            assert_eq!(index.text(Utf8Path::new("missing")), Err(FileGap::Missing));
+            assert!(source.limits.lock().unwrap().is_empty());
+            assert_eq!(index.text(&file.rel_path).as_deref(), Ok(text));
             assert_eq!(*source.limits.lock().unwrap(), [4]);
         }
 

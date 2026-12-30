@@ -1,52 +1,14 @@
 use crate::references::AssetGuid;
-use camino::{Utf8Path, Utf8PathBuf};
-use lintpile_core::{
-    LineCol, LintpileConfig, Location, SourceSlice, WorkspaceContext, WorkspaceFileSummary,
-};
-use std::collections::BTreeMap;
+use camino::Utf8PathBuf;
+use lintpile_core::{LineCol, Location, SnapshotFiles, SourceSlice};
 
-pub(crate) struct Snapshot<'a> {
-    workspace: &'a WorkspaceContext,
-    config: &'a LintpileConfig,
-    files: BTreeMap<&'a Utf8Path, Option<&'a WorkspaceFileSummary>>,
-}
-
-impl<'a> Snapshot<'a> {
-    pub(crate) fn new(workspace: &'a WorkspaceContext, config: &'a LintpileConfig) -> Self {
-        let mut files = BTreeMap::new();
-        for file in &workspace.files {
-            files
-                .entry(file.rel_path.as_path())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(file));
-        }
-        Self {
-            workspace,
-            config,
-            files,
-        }
-    }
-
-    pub(crate) fn file(&self, path: &Utf8Path) -> Option<&WorkspaceFileSummary> {
-        self.files
-            .get(path)
-            .copied()
-            .flatten()
-            .filter(|file| !file.metadata.is_symlink)
-    }
-
-    pub(crate) fn text(&self, path: &Utf8Path) -> Option<String> {
-        self.workspace.read_text(self.file(path)?, self.config)
-    }
-
-    pub(crate) fn guid(
-        &self,
-        sidecar: Utf8PathBuf,
-        importer: &str,
-    ) -> Option<(AssetGuid, Location)> {
-        let text = self.text(&sidecar)?;
-        declaration(&text, sidecar, importer)
-    }
+pub(crate) fn guid(
+    files: &SnapshotFiles<'_>,
+    sidecar: Utf8PathBuf,
+    importer: &str,
+) -> Option<(AssetGuid, Location)> {
+    let text = files.text(&sidecar).ok()?;
+    declaration(&text, sidecar, importer)
 }
 
 fn declaration(text: &str, sidecar: Utf8PathBuf, importer: &str) -> Option<(AssetGuid, Location)> {

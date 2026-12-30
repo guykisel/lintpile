@@ -53,7 +53,7 @@ pub struct ScriptCall<'tree> {
 
 // Both comments and Python line continuations are named grammar extras.
 // Skip trivia, never a real operand (even when it isn't a literal).
-fn is_operand(node: &SyntaxNode<'_>) -> bool {
+pub(crate) fn is_operand(node: &SyntaxNode<'_>) -> bool {
     node.is_named() && !node.is_extra()
 }
 
