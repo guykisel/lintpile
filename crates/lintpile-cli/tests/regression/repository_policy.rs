@@ -127,6 +127,15 @@ fn scan() {
         ("crates/lintpile-unreal/src/version.rs", &version),
     ];
 
+    let lookup = "fn lookup(items: &[u8], i: usize) {
+    let _ = (!items.is_empty()).then_some(items[0]);
+    let _ = (i < items.len()).then_some(items[i]);
+    let _ = (i < items.len()).then(|| items[i]);
+}
+";
+    let eager = [("project/eager-index", 2), ("project/eager-index", 3)];
+    let lookup_paths: &[RouteCase<'_>] = &[("crates/lintpile-core/src/lookup.rs", &eager)];
+
     // A hint should reach test code without blocking the check.
     let fixture = r#"fn setup() {
     let dir = tempfile::tempdir().unwrap();
@@ -147,6 +156,7 @@ fn scan() {
         (snapshot, snapshot_paths, 1),
         (output, output_paths, 1),
         (threshold, version_paths, 1),
+        (lookup, lookup_paths, 0),
         (fixture, fixture_paths, 0),
     ] {
         assert_rule_routes(root, source, exit, cases);
@@ -207,13 +217,30 @@ fn path(hit: &Value) -> String {
 }
 
 #[test]
-fn host_paths_in_matches_keep_the_original_byte_span() {
+fn host_paths_in_macros_keep_the_original_byte_span() {
+    for (env, file) in [
+        (
+            r#"matches!(std::env::var_os("MODE"), Some(_))"#,
+            r#"std::matches!((std::fs::read("asset"), 1), (Ok(_), 1),)"#,
+        ),
+        (
+            r#"format!("{mode:?}", mode = std::env::var_os("MODE"))"#,
+            r#"std::format!("{:?}", std::fs::read("asset"))"#,
+        ),
+        (
+            r#"vec![std::env::var_os("MODE"); 2]"#,
+            r#"std::vec![std::fs::read("asset"),]"#,
+        ),
+    ] {
+        let env = format!("fn check() {{ /* α */ let _ = {env}; }}\n");
+        let file = format!("fn check() {{ /* α */ let _ = {file}; }}\n");
+        assert_host_spans(&env, &file);
+    }
+}
+
+fn assert_host_spans(env: &str, file: &str) {
     let packs = "crates/lintpile-files/src/input.rs";
     let ini = "crates/unreal-ini/src/input.rs";
-    let env = r#"fn check() { /* α */ let _ = matches!(std::env::var_os("MODE"), Some(_)); }
-"#;
-    let file = r#"fn check() { let _ = std::matches!((std::fs::read("asset"), 1), (Ok(_), 1),); }
-"#;
     let hits = architecture_hits(&[(packs, env), (ini, file)]);
     assert_eq!(hits.len(), 2);
     for (hit, expected, source, prefix) in [
@@ -222,7 +249,9 @@ fn host_paths_in_matches_keep_the_original_byte_span() {
     ] {
         assert_eq!(path(hit), expected);
         assert_eq!(hit["rule_id"], "arch/forbidden-import");
-        let start = source.find(prefix).unwrap();
+        let start = source
+            .find(prefix)
+            .expect("fixture contains forbidden path");
         assert_eq!(
             hit["location"]["span"],
             serde_json::json!({"start": start, "end": start + prefix.len()})

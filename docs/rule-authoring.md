@@ -318,6 +318,18 @@ Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) on
 
 Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
 
+### Check records in one scope
+
+A French mono track and an English stereo track do not provide French stereo. Use [`records::inspect`](../crates/lintpile-core/src/records.rs) with `(scope, id, row)` triples. Put the release, target or effective profile in the scope. Test all required properties **on one row** inside the callback. Return `Covered` with a witness, `Missing` with contrary evidence or `Unknown` for undecided rows. Repeated IDs within the scope are ambiguous, not two matches. The result keeps the evidence in ID order.
+
+- `any()` requires at least one match. A verified empty scope fails.
+- `all()` permits an empty scope. Use it for an if-present policy, not to prove presence.
+- `exactly_one()` counts matches. For a unique occurrence that must pass, check uniqueness **before** testing success. Otherwise one pass and one failure could look like a unique occurrence.
+
+`Inventory::Partial` permits omitted distinct rows. A known match still proves existence, a counterexample refutes universality and two matches refute uniqueness. Otherwise expect `Unknown` when missing evidence could change the answer. If an omitted record could invalidate an existing identity, do not supply that identity as confirmed. Pass final undecided results to `RuleContext::matched` or call `out.incomplete()` when handling the outcomes explicitly.
+
+Run `mise exec -- cargo run -p lintpile-core --example scoped_records` for [track and CI step examples](../crates/lintpile-core/examples/scoped_records.rs). The caller supplies normalized records and validates inventory boundaries. This operation checks one scope at a time and retains its witnesses. For already unique cases where only the first examples matter, use `coverage::compare` below.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
@@ -330,6 +342,18 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
+### Bind C# property contracts
+
+`m.vertices[i] = next` reads a property. Whether the write reaches the mesh depends on *which* property and *which* API version. Adding `using Mesh = Studio.Mesh;` can change the answer without changing the method. Never use a list of known effects as a list of visible types.
+
+1. Build one [`csharp_api::Surface`](../crates/lintpile-syntax/src/csharp_api.rs) per compilation. Supply the exact API and version, visible type identities (assembly and qualified name) with declaration sites, and a `Catalog` of reviewed getter and setter facts. Include every competing type even if it has no fact. A version range for enabling a rule isn't evidence for a particular build.
+2. Call `surface.bind(path, &root)` once per file. Pass an original `member_access_expression` to `file.resolve`. A hit carries the parameter and use nodes, import if any, declaration, target, property, accessor role and supporting fact. Keep gaps as partial coverage. Rebuild on snapshot, target or reference changes.
+3. Apply policy. The [example](../crates/lintpile-syntax/examples/csharp_api.rs) supplies [array writeback](#trace-c-array-stores) with copy and element behavior. A separate policy reviews potentially instantiating reads. `r.material = m` uses the setter, `r.material.color = c` uses the getter, and `(r.material = m).color = c` uses the setter. None proves the statement ran.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_api`. Its closed fixture uses the Unity 6000.1 reference built from `6000.1.17f1`: [vertices](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Mesh-vertices.html) and [sharedMaterials](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-sharedMaterials.html) return copies, while [material](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-material.html) can instantiate a material. The fixture assumes unique pinned assemblies and setter copy-in. Verify those separately before using them in a project.
+
+This is not a compiler or SDK inventory. Require valid source with ordinary instance properties, no implicit or global imports, hidden dispatch or nested types. Use file-level namespace imports and type aliases, one global non-partial class with no base list, non-generic block methods and plain named by-value parameters. The [controls](../crates/lintpile-syntax/tests/csharp_api.rs) exercise conflicting types, `global::` qualification, stale targets and unsupported contexts such as `nameof`, lambdas and compound assignments. Accesses must reach the method within 64 ancestors.
 
 ### Trace C# array stores
 

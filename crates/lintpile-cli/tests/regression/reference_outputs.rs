@@ -141,3 +141,112 @@ fn changed_fix_refuses_telemetry_aliasing_head() {
     assert_eq!(fs::read(head).unwrap(), before);
     assert_eq!(fs::read(root.join("hero.py")).unwrap(), b"# edit");
 }
+
+#[test]
+fn since_writers_preserve_named_refs_and_symbolic_targets() {
+    let repo = base();
+    repo.git(&["branch", "release"]);
+    repo.git(&["tag", "build"]);
+    repo.git(&["symbolic-ref", "refs/heads/latest", "refs/heads/release"]);
+    // Give HEAD a different commit so --since selects a real change.
+    repo.write_files(&[("hero.py", b"breakpoint()\n")]);
+    repo.git(&["add", "hero.py"]);
+    repo.commit_fixture("debug");
+    let dir = super::project();
+    let linked = dir.path().join("linked");
+    repo.git(&["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    for name in ["refs/bisect/good", "refs/rewritten/topic"] {
+        git(&linked, &["update-ref", name, "HEAD~1"]);
+    }
+    for (root, base, name) in [
+        (linked.as_path(), "refs/bisect/good", "refs/bisect/good"),
+        (&linked, "refs/rewritten/topic", "refs/rewritten/topic"),
+        (repo.root(), "release", "refs/heads/release"),
+        (&linked, "refs/heads/release", "refs/heads/release"),
+        (&linked, "build^0", "refs/tags/build"),
+        (repo.root(), "latest", "refs/heads/latest"),
+        (repo.root(), "latest", "refs/heads/release"),
+    ] {
+        let file = root.join(git(root, &["rev-parse", "--git-path", name]).trim_end());
+        let before = fs::read(&file).unwrap();
+        let resolve = || git(root, &["rev-parse", "--verify", base]);
+        let commit = resolve();
+        let alias = root.join("alias.log");
+        fs::hard_link(&file, &alias).unwrap();
+        let source = root.join("hero.py");
+        fs::write(&source, "breakpoint()\n# working").unwrap();
+        let check = ["check", "--since", base, "--shadow", "--format", "json"];
+        let report = root.join("prior.log");
+        fs::write(&report, "previous").unwrap();
+        let events = root.join("events.log");
+        for (output, baseline) in [
+            ("alias.log", "new.log"),
+            ("prior.log", file.to_str().unwrap()),
+        ] {
+            let out = command(root)
+                .args(check)
+                .args(["--output", output, "--write-baseline", baseline])
+                .output()
+                .unwrap();
+            let error = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{base}: {error}");
+            assert!(
+                error.contains("reference") && error.contains("separate"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&file).unwrap(), before);
+            assert_eq!(resolve(), commit);
+            assert_eq!(fs::read(&source).unwrap(), b"breakpoint()\n# working");
+            assert_eq!(fs::read(&report).unwrap(), b"previous");
+            assert!(!root.join("new.log").exists());
+            assert!(!events.exists());
+        }
+        fs::remove_file(alias).unwrap();
+        let result = run_json(root, &check, 0);
+        assert_eq!(result["metrics"]["files_scanned"], 1);
+        assert!(result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["rule_id"] == "smells/python-breakpoint"));
+        assert_eq!(resolve(), commit);
+        fs::remove_file(events).unwrap();
+    }
+}
+
+#[test]
+fn since_fix_preserves_worktree_private_reference_and_source() {
+    let repo = base();
+    let dir = super::project();
+    let root = dir.path().join("linked");
+    repo.git(&["worktree", "add", "--detach", root.to_str().unwrap()]);
+    let name = "refs/worktree/release";
+    git(&root, &["update-ref", name, "HEAD"]);
+    let source = root.join("hero.py");
+    fs::write(&source, "# edit").unwrap();
+    git(&root, &["add", "hero.py"]);
+    super::commit_fixture(
+        &|args| {
+            git(&root, args);
+        },
+        "edit",
+    );
+    let file = root.join(git(&root, &["rev-parse", "--git-path", name]).trim_end());
+    let before = fs::read(&file).unwrap();
+    let events = root.join("events.log");
+    fs::hard_link(&file, &events).unwrap();
+    let args = ["fix", "--since", name, "--unsafe-fixes"];
+    let out = command(&root).args(args).output().unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("telemetry") && error.contains("reference"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert_eq!(fs::read(&source).unwrap(), b"# edit");
+    fs::remove_file(events).unwrap();
+    super::run(&root, &args, 0);
+    assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
+    assert_eq!(fs::read(&file).unwrap(), before);
+}

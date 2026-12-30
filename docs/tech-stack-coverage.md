@@ -80,9 +80,13 @@ runtime checks for inherited scenes, instanced receivers, C#, binds, payloads,
 custom bases and dynamic behavior.
 
 Keep the descriptor, scene, script and sidecar in scope. The graph revisits
-unchanged scenes on script edits, including in the Git index. Missing inputs,
-multiple visible project roots and unsupported forms can yield no warning;
-source coverage does not measure how many connections were resolved.
+unchanged scenes on script edits, including in the Git index. If the active
+check sees a `.tscn` and a nested `project.godot`, it skips signal analysis
+rather than resolving `res://` against the wrong project. This counts as one
+partial inventory: `--require-source` blocks normal enforcement and baseline
+writes are refused even in shadow mode. Scan each project separately. Missing
+inputs and unsupported forms can still yield no warning; source coverage does
+not measure how many connections were resolved.
 See the [offline controls](../crates/lintpile-cli/tests/regression/godot.rs).
 
 ## Languages and toolchains

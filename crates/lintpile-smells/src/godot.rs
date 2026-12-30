@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, LineIndex, Linter, LintpileConfig, Location,
-    RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext, WorkspaceFileSummary,
+    Confidence, Diagnostic, FileContext, Hint, Inventory, LineIndex, Linter, LintpileConfig,
+    Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceFileSummary,
 };
 
 const ID: &str = "godot/missing-signal-handler";
@@ -65,8 +66,12 @@ impl Linter for GodotLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
+        self.analyze_workspace(ctx, cfg).diagnostics
+    }
+
+    fn analyze_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> WorkspaceAnalysis {
         if !self.active {
-            return Vec::new();
+            return WorkspaceAnalysis::default();
         }
         let files: BTreeMap<_, _> = ctx
             .files
@@ -74,12 +79,23 @@ impl Linter for GodotLinter {
             .filter(|f| self.is_workspace_manifest(&f.rel_path))
             .map(|f| (f.rel_path.as_path(), f))
             .collect();
-        // res:// is project-relative, never relative to a nested demo or add-on.
+        // With no scenes there are no signal bindings to check.
+        let mut scenes = files
+            .values()
+            .filter(|f| f.rel_path.extension() == Some("tscn"))
+            .peekable();
+        if scenes.peek().is_none() {
+            return WorkspaceAnalysis::default();
+        }
+        // res:// is project-relative. Abstaining across roots is not a repair.
         if files
             .keys()
             .any(|p| p.file_name() == Some("project.godot") && p.as_str() != "project.godot")
         {
-            return Vec::new();
+            return WorkspaceAnalysis {
+                diagnostics: Vec::new(),
+                inventory: Inventory::Partial,
+            };
         }
         let read = |f: &WorkspaceFileSummary| ctx.read_text(f, cfg);
         if files
@@ -87,16 +103,13 @@ impl Linter for GodotLinter {
             .and_then(|f| read(f))
             .is_none()
         {
-            return Vec::new();
+            return WorkspaceAnalysis::default();
         }
         // Group requests, not script contents: only one receiver's names and UID
         // need to be resident, even when every scene uses a different script.
         let mut requests = BTreeMap::new();
         let mut order = 0;
-        for file in files
-            .values()
-            .filter(|f| f.rel_path.extension() == Some("tscn"))
-        {
+        for file in scenes {
             let Some(scene) = read(file) else { continue };
             let Some(bindings) = parse(&scene) else {
                 continue;
@@ -155,7 +168,10 @@ impl Linter for GodotLinter {
         }
         // Preserve scene and resource order, including multiple handlers per binding.
         out.sort_by_key(|(order, _)| *order);
-        out.into_iter().map(|(_, diagnostic)| diagnostic).collect()
+        WorkspaceAnalysis {
+            diagnostics: out.into_iter().map(|(_, diagnostic)| diagnostic).collect(),
+            inventory: Inventory::Complete,
+        }
     }
 }
 
@@ -490,6 +506,35 @@ script = ExtResource("1")
 [connection signal="pressed" from="Apply" to="." method="_on_apply_pressed"]
 [connection signal="pressed" from="Save" to="." method="_on_save_pressed"]
 "#;
+
+    #[test]
+    fn nested_project_only_limits_active_scene_analysis() {
+        let mut cfg = LintpileConfig::default();
+        cfg.targets.insert("godot".into(), "4.4".into());
+        let projects = [("project.godot", vec![]), ("Demo/project.godot", vec![])];
+        let active = GodotLinter::new(&cfg);
+        let empty = workspace(projects.clone());
+        assert_eq!(
+            active.analyze_workspace(&empty, &cfg).inventory,
+            Inventory::Complete
+        );
+        let scenes = workspace(
+            projects
+                .into_iter()
+                .chain([("dock.tscn", DOCK.as_bytes().to_vec())]),
+        );
+        assert_eq!(
+            active.analyze_workspace(&scenes, &cfg).inventory,
+            Inventory::Partial
+        );
+        cfg.rules
+            .insert(ID.into(), lintpile_core::RuleSeverityOverride::Off);
+        let disabled = GodotLinter::new(&cfg);
+        assert_eq!(
+            disabled.analyze_workspace(&scenes, &cfg).inventory,
+            Inventory::Complete
+        );
+    }
 
     #[test]
     fn shared_receiver_reads_once_but_compares_each_scene_uid() {
