@@ -117,7 +117,7 @@ impl Check {
             self.gate,
             |_| Ok(()),
             |root, cfg| {
-                let packs = stock_linters(root, cfg)?;
+                let packs = stock::assemble(root, cfg)?;
                 lintpile_runner::require_yaml(cfg, &packs, false)?;
                 unregistered_overrides = lintpile_runner::rule_overrides(cfg, &packs)
                     .1
