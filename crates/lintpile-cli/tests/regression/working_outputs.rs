@@ -102,7 +102,8 @@ fn check_can_skip_configured_telemetry_without_changing_enforcement() {
     args.pop();
     let normal = run_json(root, &args, 1);
     let saved = fs::read(&sink).unwrap();
-    assert!(!saved.is_empty());
+    let recorded: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(recorded["enforcement"], "block");
     assert_eq!(quiet["diagnostics"], normal["diagnostics"]);
     assert_eq!(quiet["metrics"]["enforcement"], "block");
     args.extend(["--no-telemetry", "--stats", "--shadow"]);
