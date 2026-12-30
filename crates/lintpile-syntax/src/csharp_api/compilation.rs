@@ -3,8 +3,8 @@
 use super::{id, qualified, Catalog, Gap, Identity, Surface, Target};
 use crate::SyntaxNode;
 use ast_grep_language::{LanguageExt, SupportLang};
-use lintpile_core::{Inventory, LintpileConfig, Location, Span, WorkspaceContext};
-use std::collections::BTreeMap;
+use lintpile_core::{Inventory, LintpileConfig, Location, SnapshotFiles, Span, WorkspaceContext};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Producer identity. `revision` must identify this exact set of inputs,
 /// references, visibility and compilation options, not just the engine version.
@@ -65,7 +65,7 @@ impl<'a> VisibleTypes<'a> {
         {
             return Err(Gap::Unsupported);
         }
-        let mut active = BTreeMap::new();
+        let mut active = BTreeSet::new();
         for &path in sources.paths {
             if !std::path::Path::new(path)
                 .extension()
@@ -75,22 +75,21 @@ impl<'a> VisibleTypes<'a> {
             {
                 return Err(Gap::Unsupported);
             }
-            if active.insert(path, None).is_some() {
+            if !active.insert(path) {
                 return Err(Gap::Conflict);
             }
         }
-        for file in &workspace.files {
-            if let Some(slot) = active.get_mut(file.rel_path.as_str())
-                && slot.replace(file).is_some()
-            {
-                return Err(Gap::Conflict);
-            }
+        let files = SnapshotFiles::new(workspace, config, |path| {
+            active.contains(path.as_str()).then_some(path.as_str())
+        });
+        // Duplicate summaries invalidate the manifest join before any reads,
+        // even when another active path is missing or malformed.
+        if files.has_duplicates() {
+            return Err(Gap::Conflict);
         }
         let mut local = BTreeMap::new();
-        for (path, file) in active {
-            let text = workspace
-                .read_text(file.ok_or(Gap::Partial)?, config)
-                .ok_or(Gap::Partial)?;
+        for path in active {
+            let text = files.text(path).map_err(|_| Gap::Partial)?;
             let tree = SupportLang::CSharp.ast_grep(&text);
             declarations(path, &tree.root(), &mut local)?;
         }

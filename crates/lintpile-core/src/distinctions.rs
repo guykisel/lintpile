@@ -2,7 +2,7 @@
 //! are encoded. Then ask which combinations of exact facts separate every
 //! conflicting pair. Neither operation runs a loader or infers reachability.
 use crate::{coverage::Coverage, Inventory};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, VecDeque};
 
 /// Output on the edge, not a property of the successor. Evidence can be a
 /// source location or a borrowed handle; it is not compared as output.
@@ -232,4 +232,55 @@ fn minimal<'a, F: Copy + Ord + 'a>(
         }
     }
     Alternatives::Complete(answers)
+}
+
+/// Two reachable cases with the same reader inputs but different required answers.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Collision<S, V, D> {
+    pub observation: V,
+    pub first: (S, D),
+    pub second: (S, D),
+}
+
+/// Can one fixed observation determine the required decision? Supply unique
+/// case IDs in one scope. Return **all** reader inputs (including side channels)
+/// and the independently required answer. Return `None` for uncertain reachability,
+/// unresolved bindings, incomplete observations or unknown requirements.
+///
+/// The first contradiction in ID order survives gaps elsewhere. Agreement needs
+/// a nonempty exhaustive domain. It says nothing about the actual reader's code.
+/// Unlike [`analyze`], this indexes one representative per observation instead
+/// of enumerating pairs and alternative field sets.
+pub fn preserves<'a, S, T, V: Ord, D: Eq>(
+    cases: &'a BTreeMap<S, T>,
+    inventory: Inventory,
+    observe: impl Fn(&'a T) -> Option<(V, D)>,
+) -> Coverage<(), Collision<&'a S, V, D>> {
+    let mut complete = inventory == Inventory::Complete && !cases.is_empty();
+    let mut seen = BTreeMap::new();
+    for (id, case) in cases {
+        let Some((observation, decision)) = observe(case) else {
+            complete = false;
+            continue;
+        };
+        match seen.entry(observation) {
+            Entry::Vacant(slot) => {
+                slot.insert((id, decision));
+            }
+            Entry::Occupied(slot) if slot.get().1 != decision => {
+                let (observation, first) = slot.remove_entry();
+                return Coverage::Missing(Collision {
+                    observation,
+                    first,
+                    second: (id, decision),
+                });
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+    if complete {
+        Coverage::Covered(())
+    } else {
+        Coverage::Unknown
+    }
 }

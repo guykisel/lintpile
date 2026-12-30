@@ -407,3 +407,38 @@ fn python_receiver_binding_rejects_unsupported_rules() {
         assert!(SmellsLinter::from_yaml_str(&yaml).is_err(), "{yaml}");
     }
 }
+
+#[test]
+fn syntax_consumers_publish_a_tree_but_the_fixture_oracle_does_not() {
+    use ast_grep_language::SupportLang;
+    use lintpile_syntax::FileGrammar;
+    use std::borrow::Cow;
+    let cfg = LintpileConfig::default();
+    let rules = SmellsLinter::from_yaml_str(RULE).unwrap();
+    let file = || {
+        FileContext::from_bytes(
+            "a.cpp".into(),
+            "a.cpp".into(),
+            b"void A::Tick(float dt) { FlushAsyncLoading(); }\n".to_vec(),
+        )
+    };
+    // A different grammar is owned only if the first parse occupied the slot.
+    let occupied =
+        |ctx: &FileContext| matches!(ctx.parse(FileGrammar(SupportLang::C)), Some(Cow::Owned(_)));
+
+    let examples = file();
+    assert_eq!(crate::path_example_spans(&examples, &cfg), Some(Vec::new()));
+    assert!(occupied(&examples));
+    let comments = file();
+    assert!(rules.suppressions(&comments, &cfg).is_some());
+    assert!(occupied(&comments));
+    let active = file();
+    assert_eq!(rules.check_file(&active, &cfg).len(), 1);
+    assert!(occupied(&active));
+    let reference = file();
+    assert_eq!(
+        rules.check_file_unfiltered(&reference, &cfg).unwrap().len(),
+        1
+    );
+    assert!(!occupied(&reference));
+}

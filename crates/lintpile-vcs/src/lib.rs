@@ -1,3 +1,4 @@
+mod configuration;
 mod references;
 mod submission;
 pub use submission::{Change, Manifest, PreparedSnapshot, Snapshot, StagedSource, Submission};
@@ -56,6 +57,12 @@ pub trait VcsProvider: Send + Sync {
     /// Hosts writing artifacts for a change scope should use this method.
     fn reference_paths_for(&self, _scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
         self.reference_paths()
+    }
+
+    /// Files supplying configuration to scoped VCS queries. Hosts publishing
+    /// auxiliary outputs should keep these separate from writable artifacts.
+    fn configuration_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
     }
 
     /// Exclusion policy paths used to discover working changes. Only needed
@@ -239,6 +246,10 @@ impl VcsProvider for GitProvider {
         } else {
             self.reference_paths()
         }
+    }
+
+    fn configuration_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        configuration::paths(&self.root)
     }
 
     fn working_excludes(&self) -> Result<Vec<Utf8PathBuf>> {

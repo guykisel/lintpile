@@ -111,6 +111,26 @@ Call `out.matched(check(input))` on the **final** result inside `Rule::new`. It 
 
 Run `mise exec -- cargo run -p lintpile-core --example conditions` for [shipping preload and dialogue policies](../crates/lintpile-core/examples/conditions.rs). The example supplies resolved facts, not a game file parser or built-in rules.
 
+### Reuse a whole-file parse
+
+If the caller already has a root, use it. Otherwise, after deciding that a
+check needs syntax, request `ctx.parse(lintpile_syntax::FileGrammar(lang))`.
+Use `tree.root()` on the returned tree. The [grammar adapter](../crates/lintpile-syntax/src/file.rs)
+does not infer the language, reject recovered syntax or decide what a comment
+means. Missing text returns `None`; a valid tree with no matches is different.
+
+Construct each snapshot with `FileContext::from_bytes` or `from_bytes_with_meta`,
+not a struct literal. The context now has one private, lazy [syntax slot](../crates/lintpile-core/src/syntax.rs).
+Its first parser owns the slot. A different parser, grammar, option or source
+gets a separate tree without replacing the first. Clones start empty. Drop
+the context after the file pass to release the tree. For projected text,
+proposed fixes or an independent oracle, parse separately.
+
+In a stock check, suppression comments, path examples and the YAML/CST pass
+can all request one parse. Count `lintpile::ast_parse` spans with `--trace-perf`
+for these requests, not for every parser in the process. A warm diagnostic
+cache hit bypasses these requests altogether.
+
 ### Reuse file bytes in a workspace check
 
 If a workspace check would reopen selected files, return a fresh `WorkspacePass` from `Linter::workspace_pass` for that run. Skip it when disabled. The engine calls `observe` concurrently for selected regular files it loaded, even on file-cache hits. An empty slice is a real empty file. Oversized files, links and unselected companions get no callback. Keep compact facts keyed by the exact relative path, including parse failures, rather than saving the bytes. Apply the same format limits on either path.
@@ -247,6 +267,17 @@ Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a
 
 Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
 
+### Check a projection
+
+Can two inputs look identical to the reader but require different answers? Use [`distinctions::preserves`](../crates/lintpile-core/src/distinctions.rs) for one decision on one target. Supply a map keyed by stable case ID. For each reachable case return `Some((all_reader_inputs, required_answer))`. Compute the required answer from the original evidence, not the projection. Include side information the reader can use. Exclude proven impossible cases; return `None` for uncertain reachability, unresolved bindings or missing observations.
+
+- `Missing` gives the shared observation and two IDs with incompatible answers. Omitted **cases** (`Inventory::Partial`) do not erase this witness. Omitted **reader inputs** could invalidate it.
+- `Covered` requires a nonempty exhaustive domain without gaps. It proves the decision is possible, not that the reader implements it correctly. Otherwise, without a witness, expect `Unknown`.
+
+The [descriptor model](../crates/lintpile-runner/tests/descriptor_decision.rs) distinguishes permission to infer a unique project from a confirmed sighting. The [package example](../crates/lintpile-unreal/tests/package_decision.rs) uses the package key converter: keeping the last path preserves an explicit precedence decision but can hide a second provider. These tests supply the cases, not source recognition or runtime mount discovery.
+
+Use the fixed query for one representation (one stored case per distinct observation). Use the pair search below when choosing between alternative field sets.
+
 ### Distinguish checkpoints
 
 A save stores the phase of two switches (A XOR B). That can preserve the outcome of using a vault even though neither switch is saved. Add a command that inspects A and the same save can lose information. From 00 and 11, entering then inspecting yields different outputs. No change to the saved bytes is necessary to introduce this defect.
@@ -282,9 +313,18 @@ supplies an event type and classifies each statement in execution order:
 - `Preserve` needs evidence the operation leaves the tracked facts intact.
 - `Emit(event)` records an observation. `Enter(block)` visits only the
   selected nested body before resuming the enclosing sequence.
-- `Return` ends the whole path. `None` stops before an unknown effect or
+- `Return` ends the current invocation. `None` stops before an unknown effect or
   successor, retaining earlier events and the gap span. Never apply end
   checks to an incomplete path.
+
+For a resolved setup call, use `selected_path::follow` on the callee and
+`Step::Apply` at the call site. This appends the callee events in execution
+order. Only a normal return or fallthrough resumes the caller. Use `Step::Fail`
+for a propagated failure, not an error value the caller may handle. `follow`
+distinguishes `Stop::Failed` from `Stop::Unknown`. Both preserve the prefix.
+Bound expansion in the adapter. This operation neither binds arguments nor
+tracks storage aliases; see [ordered helper effects](#ordered-helper-effects)
+for value transfers.
 
 The adapter owns name resolution, operand effects and stable choices. An
 assignment to a local integer and a property setter need not have the same
@@ -335,11 +375,27 @@ for the human invocation or infer one from a pipe.
   a JSON `fragment` or `multiline_possible`. Inspect `stopped_at` for a site
   when available.
 
-`recognized_sites` lists supported spellings anywhere under the function body,
+`recognized_sites` lists supported spellings in the entry and expanded helper,
 including nested definitions and excluded branches. `reached` lists writes on
 the selected path before routing and framing checks. Both use original UTF-8
 byte spans. Only reached writes can trigger a finding. Neither list counts
 unrecognized writers.
+
+The example follows at most one synchronous, zero-argument setup call per
+path. `setup_call` locates the caller statement. For example, replace
+`print(json.dumps(row))` with `row = load()` followed by the same print and
+add this module function:
+
+```python
+def load():
+    print('loading')
+    return 1
+```
+
+With separate streams the warning now points to `loading` and relates the
+caller’s JSON writer, even when `load` is defined later. Assume module setup
+has completed and names have not been dynamically replaced. Ambiguous,
+decorated and generator helpers do not qualify.
 
 The [trace adapter](../crates/lintpile-syntax/src/python_output.rs) follows
 one undecorated module function, explicit Boolean parameters, simple `if`
@@ -367,8 +423,13 @@ same path operation and output policies. Supply a top-level function with
 immutable Boolean choices. Establish that the code is active, that `println!`,
 `eprintln!`, `Ok` and `serde_json` mean the standard APIs shown, and that
 drops have no output effects. This is not macro expansion or type resolution.
+Use `let row = self::load();` for a module helper returning a scalar, not a
+bare name that could refer to a local. For `self::load()?`, assume standard
+`Result` constructors and inert error conversion. An explicit `Ok(1)` resumes
+the caller. `Err(1)` stops the success check with `reason: setup_failed` and
+exit 2, not a missing-document warning. Opaque payloads stay partial.
 `to_string_pretty` and Python `indent` can span lines: don't certify MCP
-framing from them. Helpers, loops, other destinations and unknown flags
+framing from them. Further calls, loops, other destinations and unknown flags
 can stop analysis. Use UTF-8 files up to 1 MiB. Assume normal builtins,
 standard modules, plain JSON-compatible data, complete lines and successful
 writes. Literal parsing uses `serde_json` limits. Startup, children, dynamic

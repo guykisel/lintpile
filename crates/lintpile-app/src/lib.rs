@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use lintpile_core::rule::rule_registry;
 use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::Engine;
@@ -395,6 +396,7 @@ where
         Commands::SuppressionDiff(args) => {
             let config = suppression_diff::fixed_policy(cfg_arg)?;
             let linters = build_linters(&cwd, &config)?;
+            rule_registry(&linters)?;
             suppression_diff::run(&args, &config, &linters)
         }
         Commands::Context => {
@@ -428,12 +430,15 @@ where
             exclusions,
         } => {
             let (cfg, root) = load_config_and_root(&cwd, cfg_arg)?;
-            let linters = build_linters(&root, &cfg)?;
             let dirs = fixture_dirs(&root, &dirs);
-            let report = if exclusions {
-                lintpile_engine::rule_tests::audit_with_exclusions(&dirs, &linters, &cfg)?
-            } else {
-                lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?
+            let report = match build_linters(&root, &cfg) {
+                Ok(linters) if exclusions => {
+                    lintpile_engine::rule_tests::audit_with_exclusions(&dirs, &linters, &cfg)?
+                }
+                Ok(linters) => lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?,
+                Err(error) => {
+                    lintpile_engine::rule_tests::AuditReport::duplicate(&error.downcast()?)
+                }
             };
             write_rule_report("rule audit", |out| {
                 match format {
@@ -542,8 +547,9 @@ where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    let rules = engine.all_rules();
+    let rules: Vec<_> = rule_registry(&build_linters(&root, &cfg)?)?
+        .into_values()
+        .collect();
     write_rule_report("rule list", |out| {
         match format {
             SimpleFormat::Json => writeln!(out, "{}", serde_json::to_string_pretty(&rules)?)?,
@@ -581,17 +587,16 @@ where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    let rules = engine.all_rules();
-    let Some(rule) = rules.iter().find(|r| r.id == rule_id) else {
-        let hint = suggestion::hint(rule_id, rules.iter().map(|r| r.id.as_str()));
+    let linters = build_linters(&root, &cfg)?;
+    let rules = rule_registry(&linters)?;
+    let Some(rule) = rules.get(rule_id) else {
+        let hint = suggestion::hint(rule_id, rules.keys().map(String::as_str));
         bail!("unknown rule `{rule_id}`{hint} (run `rules` to list registered rule IDs)");
     };
     let effective = cfg
         .effective_severity(&rule.id, rule.default_severity)
         .map_or("off", Severity::as_str);
-    let origins = engine
-        .linters()
+    let origins = linters
         .iter()
         .filter(|linter| linter.name() == rule.linter)
         .flat_map(|linter| linter.audit_rules(&[]))
@@ -724,6 +729,7 @@ where
 {
     let (cfg, root) = load_base_config(cwd, options)?;
     let engine = Engine::new(build_linters(&root, &cfg)?);
+    rule_registry(engine.linters())?;
     let manifest = if args.manifest.is_absolute() {
         args.manifest
     } else {
