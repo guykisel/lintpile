@@ -22,6 +22,10 @@ lintpile-core.workspace = true
 lintpile-telemetry.workspace = true
 lintpile-vcs.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# Safe FileStreamInfo enumeration. Re-review the pre-release API before upgrading.
+fence-windows = "=0.1.0-alpha.2"
+
 [dev-dependencies]
 proptest.workspace = true
 lintpile-files.workspace = true
