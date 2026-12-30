@@ -604,8 +604,8 @@ mod tests {
         let mut sorted = paths.to_vec();
         sorted.sort_unstable();
         sorted
-            .windows(2)
-            .all(|pair| pair[0] != pair[1])
+            .array_windows()
+            .all(|[left, right]| left != right)
             .then_some(sorted)
     }
 

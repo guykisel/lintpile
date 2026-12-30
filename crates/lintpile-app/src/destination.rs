@@ -73,8 +73,8 @@ fn may_alias(a: &str, b: &str) -> bool {
         let ambiguous = |s: &str| {
             s.contains(':')
                 || s.as_bytes()
-                    .windows(2)
-                    .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
+                    .array_windows()
+                    .any(|pair| matches!(pair, [b'~', b'0'..=b'9']))
         };
         let key = |s: &str| s.trim_end_matches([' ', '.']).to_uppercase();
         ambiguous(a) || ambiguous(b) || key(a) == key(b)
