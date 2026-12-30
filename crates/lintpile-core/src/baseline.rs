@@ -169,7 +169,11 @@ impl Baseline {
             ("rules", &old.rules, &new.rules),
             ("filters", &old.filters, &new.filters),
             ("configuration", &old.configuration, &new.configuration),
-            ("file inventory", &old.inventory, &new.inventory),
+            (
+                "file inventory (selected paths or rule exclusions)",
+                &old.inventory,
+                &new.inventory,
+            ),
         ] {
             ensure!(
                 before == after && blake3::Hash::from_hex(before).is_ok(),
