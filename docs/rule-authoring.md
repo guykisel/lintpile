@@ -16,7 +16,7 @@ Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.
 
-Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. See [when to revisit YAML](decisions.md#when-to-revisit-yaml).
+Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. Follow the [declarative rule contract](decisions.md#2026-12-30--declarative-rule-contract): describe the match, not an execution sequence.
 
 ## Filter Python calls by declaration
 
@@ -98,6 +98,26 @@ A condition is a function from a shared input to `Coverage<Hit, Miss>`. Pass a r
 Call `out.matched(check(input))` on the **final** result inside `Rule::new`. It returns `Some(witness)` for a match and `None` otherwise, marking the inventory partial only for `Unknown`. Calling it on each operand would mark the transcript example partial too early. Checks do not cache results or acquire inputs.
 
 Run `mise exec -- cargo run -p lintpile-core --example conditions` for [shipping preload and dialogue policies](../crates/lintpile-core/examples/conditions.rs). The example supplies resolved facts, not a game file parser or built-in rules.
+
+### Reuse a whole-file parse
+
+If the caller already has a root, use it. Otherwise, after deciding that a
+check needs syntax, request `ctx.parse(lintpile_syntax::FileGrammar(lang))`.
+Use `tree.root()` on the returned tree. The [grammar adapter](../crates/lintpile-syntax/src/file.rs)
+does not infer the language, reject recovered syntax or decide what a comment
+means. Missing text returns `None`; a valid tree with no matches is different.
+
+Construct each snapshot with `FileContext::from_bytes` or `from_bytes_with_meta`,
+not a struct literal. The context now has one private, lazy [syntax slot](../crates/lintpile-core/src/syntax.rs).
+Its first parser owns the slot. A different parser, grammar, option or source
+gets a separate tree without replacing the first. Clones start empty. Drop
+the context after the file pass to release the tree. For projected text,
+proposed fixes or an independent oracle, parse separately.
+
+In a stock check, suppression comments, path examples and the YAML/CST pass
+can all request one parse. Count `lintpile::ast_parse` spans with `--trace-perf`
+for these requests, not for every parser in the process. A warm diagnostic
+cache hit bypasses these requests altogether.
 
 ### Reuse file bytes in a workspace check
 

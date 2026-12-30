@@ -542,3 +542,77 @@ fn published_yaml_matches_the_embedded_packs() {
     // Now exercise the same fixtures without loading any definitions from disk.
     run(root, &["test-rules", smells, unreal], 0);
 }
+
+fn install_rule(root: &Path, id: &str, pattern: &str) {
+    let yaml = format!("id: {id}\nlanguage: Python\nseverity: error\nmessage: studio sentinel\nrule: {{pattern: '{pattern}'}}\n");
+    fs::write(root.join("rules/test.yaml"), yaml).expect("install project rule");
+}
+
+#[test]
+fn a_native_hit_cannot_supply_an_unrelated_yaml_fixture() {
+    let dir = project_with(&[
+        ("rules/test.yaml", ""),
+        (
+            "tests/probe.py",
+            "import pdb\n# lintpile-exact: smells/python-debugger-call 0..15\npdb.set_trace()\n",
+        ),
+    ]);
+    let root = dir.path();
+    let id = "smells/python-debugger-call";
+    install_rule(root, id, "missing()");
+    rejected(root, &["test-rules", "tests"], id);
+    rejected(
+        root,
+        &["test-rules", "tests", "--format", "json"],
+        "Python debugger calls",
+    );
+    let audit = run_json(
+        root,
+        &["lint-rules", "tests", "--exclusions", "--format", "json"],
+        1,
+    );
+    assert_eq!(audit["findings"][0]["code"], "rule-audit/duplicate-id");
+    assert_eq!(audit["findings"][0]["rule_id"], id);
+    assert_eq!(audit["fixtures"], 0);
+    assert_eq!(audit["rules"], serde_json::json!({}));
+    install_rule(root, id, "pdb.set_trace()");
+    run(root, &["--no-builtin-rules", "test-rules", "tests"], 0);
+}
+
+#[test]
+fn disabling_a_native_rule_cannot_hide_a_studio_error() {
+    let dir = project_with(&[
+        ("hero.py", "import pdb\npdb.set_trace()\n"),
+        ("saved.json", "original"),
+        ("rules/test.yaml", ""),
+    ]);
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[rules]\n'files/final-newline'='off'\n[policy]\nfail_on_categories=[]\n",
+    )
+    .unwrap();
+    install_rule(root, "files/final-newline", "pdb.set_trace()");
+    for args in [
+        &["rules"][..],
+        &["explain", "files/final-newline"],
+        &[
+            "check",
+            "--shadow",
+            "--write-baseline",
+            "saved.json",
+            "hero.py",
+        ],
+        &["--strict-rule-ids", "fix", "hero.py"],
+    ] {
+        rejected(root, args, "duplicate rule ID");
+    }
+    assert_eq!(fs::read(root.join("saved.json")).unwrap(), b"original");
+    install_rule(root, "studio/debug", "pdb.set_trace()");
+    let report = run_json(root, &["check", "hero.py", "--format", "json"], 1);
+    assert!(report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["rule_id"] == "studio/debug"));
+}

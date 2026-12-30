@@ -4,6 +4,12 @@ use lintpile_core::{Linter, LintpileConfig};
 
 /// Construct the same feature-selected packs for embedded checks and the umbrella CLI.
 pub fn stock_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
+    let linters = assemble(root, cfg)?;
+    lintpile_core::rule::rule_registry(&linters)?;
+    Ok(linters)
+}
+
+pub(super) fn assemble(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
     let linters: Vec<Box<dyn Linter>> = vec![
         #[cfg(feature = "files")]
         {

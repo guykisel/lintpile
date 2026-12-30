@@ -17,6 +17,17 @@ The audit runs locally in memory and leaves source, definitions and golden files
 
 If a downstream reader such as `head` closes the pipe early, `lint-rules`, `rules`, `explain` and `test-rules` keep their exit status, including a failed fixture result. Other output errors return 2. Read the full stream before parsing JSON.
 
+Rule IDs must be unique across the final set of loaded packs, including
+native and YAML checks with the same linter name. Permitted replacements
+between YAML layers resolve before this check. Disabling an ID in `[rules]`
+does not remove its registration. Give a project rule a distinct ID and
+update its fixtures and overrides together.
+
+On a registration collision `lint-rules` reports the first
+`rule-audit/duplicate-id` and exits 1 without running fixtures or assigning
+coverage. Other commands that load the conflicting rules, including
+`test-rules`, exit 2 even without `--strict-rule-ids`.
+
 The JSON report uses `lintpile.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
 
 Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well.

@@ -28,6 +28,52 @@ pub struct RuleMetadata {
     pub docs_url: Option<String>,
 }
 
+/// Final registration conflict, after each pack has resolved its own overlays.
+#[derive(Debug)]
+pub struct DuplicateRule {
+    pub id: String,
+    owners: String,
+}
+
+impl std::fmt::Display for DuplicateRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "duplicate rule ID {:?} registered by {}; give each rule a unique ID",
+            self.id, self.owners
+        )
+    }
+}
+
+impl std::error::Error for DuplicateRule {}
+
+/// Policy and fixtures address a rule by ID alone, even within a single pack.
+pub fn rule_registry(
+    linters: &[Box<dyn Linter>],
+) -> Result<BTreeMap<String, RuleMetadata>, DuplicateRule> {
+    use std::collections::btree_map::Entry;
+
+    let mut registry = BTreeMap::<String, RuleMetadata>::new();
+    for rule in linters.iter().flat_map(|pack| pack.rules()) {
+        match registry.entry(rule.id.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(rule);
+            }
+            Entry::Occupied(slot) => {
+                let previous = slot.get();
+                return Err(DuplicateRule {
+                    id: rule.id,
+                    owners: format!(
+                        "{} ({:?}) and {} ({:?})",
+                        previous.linter, previous.name, rule.linter, rule.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(registry)
+}
+
 /// Read-only view of a single file passed to linters.
 /// Rules never perform direct filesystem I/O; file metadata is pre-populated here.
 #[derive(Debug, Clone)]
@@ -39,6 +85,7 @@ pub struct FileContext {
     pub is_binary: bool,
     pub text: Option<String>,
     pub line_index: Option<LineIndex>,
+    pub(crate) syntax: crate::syntax::Slot,
 }
 
 impl FileContext {
@@ -82,6 +129,7 @@ impl FileContext {
             is_binary,
             text,
             line_index,
+            syntax: crate::syntax::Slot::default(),
         }
     }
 
@@ -141,10 +189,20 @@ impl WorkspaceContext {
         file: &WorkspaceFileSummary,
         config: &LintpileConfig,
     ) -> anyhow::Result<Vec<u8>> {
+        self.read_bounded_bytes(file, config.workspace.max_text_read_bytes)
+    }
+
+    /// Read the exact size of a regular input under a caller-specified byte cap.
+    /// Like `read_source_bytes`, this cannot detect same-size substitutions.
+    pub fn read_bounded_bytes(
+        &self,
+        file: &WorkspaceFileSummary,
+        max_bytes: u64,
+    ) -> anyhow::Result<Vec<u8>> {
         use anyhow::{ensure, Context};
         ensure!(
             !file.metadata.is_symlink
-                && file.metadata.size <= config.workspace.max_text_read_bytes
+                && file.metadata.size <= max_bytes
                 && file.metadata.size == file.size as u64,
             "unavailable graph input: {}",
             file.rel_path
@@ -335,6 +393,18 @@ pub trait Linter: Send + Sync {
     /// Use paths relative to the project being loaded, not a temporary snapshot
     /// prefix. Absolute paths designate external policy. Omit embedded rules.
     fn policy_files(&self) -> &[std::path::PathBuf] {
+        &[]
+    }
+
+    /// Active rule IDs that deliberately skip this selected path under a
+    /// pack-local limit. Baseline reductions require the same exclusions on
+    /// both sides. Use stable order and only the supplied summary (also on
+    /// cache hits). Missing required inputs still need partial coverage.
+    fn baseline_exclusions(
+        &self,
+        _file: &WorkspaceFileSummary,
+        _config: &LintpileConfig,
+    ) -> &'static [&'static str] {
         &[]
     }
 
