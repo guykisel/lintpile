@@ -1,3 +1,4 @@
+mod baseline;
 mod baseline_diff;
 pub mod corpus;
 mod destination;
@@ -17,7 +18,7 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use lintpile_core::{Baseline, Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
+use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::Engine;
 use lintpile_output::render_report;
@@ -752,7 +753,7 @@ where
 {
     let Checked {
         project,
-        mut result,
+        result,
         advisories,
     } = lintpile_runner::check_with_preflight(
         args.scope.invocation(cwd, options, args.changelist)?,
@@ -778,18 +779,11 @@ where
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
-        if result.metrics.source_coverage.incomplete() {
-            bail!(
-                "refusing to write baseline with incomplete source coverage. {}",
-                lintpile_output::coverage_message(result.metrics.source_coverage)
-            );
-        }
-        let mut base = Baseline::from_diagnostics(&result.diagnostics);
-        base.provenance = result.provenance.take();
+        let base = baseline::Snapshot::try_from(&result)?;
         base.save(&write_path)?;
         eprintln!(
             "Wrote baseline with {} fingerprint(s) to `{write_path}`",
-            base.fingerprints.len()
+            base.fingerprint_count()
         );
     }
 

@@ -157,7 +157,7 @@ pub struct RunResult {
     pub fix_notices: Vec<FixNotice>,
     pub fix_summaries: Vec<FileFixSummary>,
     pub snapshot: Option<lintpile_vcs::Snapshot>,
-    pub provenance: Option<lintpile_core::baseline::Provenance>,
+    recorded_baseline: Option<Baseline>,
 }
 
 /// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
@@ -342,7 +342,12 @@ impl Engine {
         finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
 
         Ok(RunResult {
-            provenance: provenance.filter(|_| !metrics.source_coverage.incomplete()),
+            recorded_baseline: provenance
+                .filter(|_| !metrics.source_coverage.incomplete())
+                .map(|evidence| Baseline {
+                    provenance: Some(evidence),
+                    ..Baseline::from_diagnostics(&all_diagnostics)
+                }),
             snapshot,
             diagnostics: all_diagnostics,
             metrics,

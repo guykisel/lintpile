@@ -204,6 +204,10 @@ fn duplicate_fields_keep_provable_edges_but_not_completion_evidence() {
         r#"{"Plugins":[{"Name":"A","Enabled":false},{"Name":"B","Enabled":false}]}"#,
     )
     .unwrap();
+    let save = ["check", "--shadow", "--write-baseline", "saved.json"];
+    run(root, &save, 0);
+    let baseline = root.join("saved.json");
+    let saved = fs::read(&baseline).unwrap();
     let original = scan(root, &[], 1);
     assert_eq!(
         original["metrics"]["source_coverage"]["partial_inventories"],
@@ -226,6 +230,8 @@ fn duplicate_fields_keep_provable_edges_but_not_completion_evidence() {
                 1
             );
         }
+        run(root, &save, 2);
+        assert_eq!(fs::read(&baseline).unwrap(), saved);
         assert!(
             run(root, &["check", "--require-source", "--format", "human"], 1)
                 .contains("workspace inventory check(s) incomplete")

@@ -252,7 +252,12 @@ fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     let next: Value = serde_json::from_slice(&fs::read(root.join("next.json")).unwrap()).unwrap();
     assert_eq!(next["fingerprints"], serde_json::json!({"a":1,"b":1}));
     assert_eq!(next["fingerprints"], report["persistent"]);
+    assert_eq!(next["provenance"], data["provenance"]);
+    let sentinel = b"existing candidate\n";
+    fs::write(root.join("next.json"), sentinel).unwrap();
     run(root, &args, 2);
+    assert_eq!(fs::read(root.join("next.json")).unwrap(), sentinel);
+    fs::write(root.join("next.json"), next.to_string()).unwrap();
     assert_eq!(fs::read_to_string(root.join("old.json")).unwrap(), old);
     fs::write(
         root.join("v1.json"),
