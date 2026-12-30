@@ -180,6 +180,15 @@ Pass that JSON to [`PlayerScripts::from_export`](../crates/lintpile-resolution/s
 
 A move with the sidecar preserves the GUID. A new GUID can leave the old one missing. An omitted active sidecar instead leaves inspection incomplete. The [snapshot tests](../crates/lintpile-resolution/tests/unity_scripts.rs) exercise these distinctions. Only the script summary and bounded version-2 metadata header are needed, not C# contents or a full importer parse. This is evidence of a declaration in one compilation, not a verdict on asset validity, runtime loadability or all Unity dependencies.
 
+### Resolve Unity assembly selectors
+
+Build one [`Assemblies`](../crates/lintpile-resolution/src/unity_assemblies.rs) per project, target and snapshot. Pass `Assemblies::new` the complete set of active `.asmdef` and `.asmref` paths, even those unavailable to the reader. Never combine inventories from independent games or assume a filtered checkout is complete. Rebuild after a sidecar-only change too.
+
+- `dependencies(path)` returns one result per `.asmdef` reference. Keep the path and array index as the use site. For a unique match, `name(hit.provider)` gives the declared assembly name even after a GUID-preserving rename.
+- `owner(path)` resolves the `.asmref` selector for that folder. This is not a dependency edge. Both calls return `None` for an inactive or unreadable input, not an empty dependency list.
+
+The [paired tests](../crates/lintpile-resolution/tests/unity_assemblies.rs) show why exact names and `GUID:` references need separate coverage. A missing version-2 sidecar leaves GUID lookup incomplete but need not obscure a name. This library operation does not select packages, evaluate platform constraints, walk child folders or change CLI graph checks.
+
 ### Compose and test a local fact
 
 A helper can earn its place with one rule if it makes a tricky question easy to test. Keep rule-specific helpers private. Put reusable syntax operations in `lintpile-syntax` so other packs can call them without importing the rule. Return evidence from the supplied input, not a severity or a decision to report. For example:
