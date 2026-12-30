@@ -387,3 +387,52 @@ references=[{path='menu.toml',records='buttons',field='tap'},{path='menu.toml',r
         "identifiers/incomplete"
     );
 }
+
+#[cfg(feature = "arch")]
+#[test]
+fn unresolved_workspace_alias_is_not_a_repaired_boundary() {
+    let dir = project();
+    let root = dir.path();
+    let policy = "[workspace]
+vcs='none'
+cache_dir='.cache'
+include=['Cargo.toml','game/Cargo.toml']
+[linters.arch]
+check_circular_dependencies=false
+[[linters.arch.boundaries]]
+from='game'
+forbid=['editor']
+";
+    fs::write(root.join("lintpile.toml"), policy).expect("write boundary policy");
+    fs::create_dir(root.join("game")).unwrap();
+    fs::write(
+        root.join("game/Cargo.toml"),
+        "[package]\nname='game'\n[dependencies]\napi.workspace=true\n",
+    )
+    .unwrap();
+    verify_recovery(
+        root,
+        "Cargo.toml",
+        b"[workspace.dependencies]\napi={package='editor',version='1'}\n",
+        &[
+            Gap {
+                bytes: b"[workspace.dependencies]\nother={package='editor',version='1'}\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+            Gap {
+                bytes: b"[package]\nname='unrelated'\n",
+                counter: "partial_inventories",
+                remaining: &[],
+            },
+        ],
+        |owner| {
+            fs::write(
+                owner,
+                "[workspace.dependencies]\napi={package='shared',version='1'}\n",
+            )
+            .expect("redirect alias to allowed package");
+        },
+        &["arch/forbidden-dependency"],
+    );
+}
