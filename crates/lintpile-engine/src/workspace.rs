@@ -42,6 +42,15 @@ impl WorkspaceEvidence {
     pub(super) fn walked(&mut self, dir: &Utf8Path) {
         self.ignore_candidates.insert(dir.join(".ignore"));
         self.ignore_candidates.insert(dir.join(".gitignore"));
+        let marker = dir.join(".git");
+        if marker.is_file() {
+            self.ignore_candidates.insert(marker.clone());
+            if let Some(common) = crate::scope::linked_common_dir(&marker) {
+                self.ignore_candidates.insert(common.join("info/exclude"));
+            }
+        } else {
+            self.ignore_candidates.insert(marker.join("info/exclude"));
+        }
     }
 
     pub(super) fn preflight(

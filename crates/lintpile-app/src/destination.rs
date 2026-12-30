@@ -127,6 +127,14 @@ fn check_vcs_inputs(
     {
         counterpart("VCS reference", vcs.root(), path.as_std_path())?;
     }
+    if matches!(scope, lintpile_vcs::ChangeScope::WorkingTree) {
+        for path in vcs
+            .working_excludes()
+            .context("cannot resolve VCS exclusion policy")?
+        {
+            counterpart("VCS exclusion policy", vcs.root(), path.as_std_path())?;
+        }
+    }
     Ok(())
 }
 
