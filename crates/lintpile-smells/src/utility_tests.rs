@@ -191,3 +191,135 @@ rule:
         "{error}"
     );
 }
+
+const SLEEP: &str = r"
+id: studio/imported-sleep
+language: Python
+severity: warning
+message: Review a possible blocking wait
+rule: {pattern: 'sleep($DELAY)'}
+lintpile: {python_callee_binding: import}
+";
+const CALLBACK: &str = r"
+id: studio/render-callback
+language: Python
+severity: hint
+message: Review callback invocation during rendering
+rule:
+  pattern: notify()
+  inside: {kind: function_definition, stopBy: end, has: {field: name, regex: '^render$'}}
+lintpile: {python_callee_binding: parameter}
+";
+
+#[test]
+fn python_callee_binding_at_each_use() {
+    let source = r"from time import sleep
+from events import notify
+[sleep(1) for sleep in (sleep(2),)]
+def render(notify, sleep):
+    notify()
+    sleep(3)
+    [notify() for notify in handlers]
+def update(notify):
+    notify()
+notify()
+";
+    let both = format!("{SLEEP}---\n{CALLBACK}");
+    // Both spelling alone and the shared call utility admit shadowed calls.
+    let structural = both
+        .replace("lintpile: {python_callee_binding: import}", "")
+        .replace("lintpile: {python_callee_binding: parameter}", "");
+    let utility = structural.replace(
+        "pattern: 'sleep($DELAY)'",
+        "matches: {lintpile-script-call: {CALLEE: {pattern: sleep}}}",
+    );
+    let ctx = FileContext::from_bytes("a.py".into(), "a.py".into(), source.as_bytes().to_vec());
+    for yaml in [&structural, &utility] {
+        let rules = SmellsLinter::from_yaml_str(yaml).unwrap();
+        let hits = rules.check_file(&ctx, &LintpileConfig::default());
+        let calls: Vec<_> = hits
+            .iter()
+            .map(|d| {
+                let span = d.location.span.unwrap();
+                &source[span.start..span.end]
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            ["sleep(1)", "sleep(2)", "sleep(3)", "notify()", "notify()"]
+        );
+    }
+    for (yaml, expected) in [
+        (SLEEP, vec![("studio/imported-sleep", "sleep(2)")]),
+        (CALLBACK, vec![("studio/render-callback", "notify()")]),
+        (
+            &both,
+            vec![
+                ("studio/imported-sleep", "sleep(2)"),
+                ("studio/render-callback", "notify()"),
+            ],
+        ),
+    ] {
+        let rules = SmellsLinter::from_yaml_str(yaml).unwrap();
+        for prefix in ["", "# café\n"] {
+            let text = format!("{prefix}{source}");
+            let ctx =
+                FileContext::from_bytes("a.py".into(), "a.py".into(), text.as_bytes().to_vec());
+            let cfg = LintpileConfig::default();
+            let hits = rules.check_file(&ctx, &cfg);
+            assert_eq!(hits, rules.check_file_unfiltered(&ctx, &cfg).unwrap());
+            let actual: Vec<_> = hits
+                .iter()
+                .map(|d| (d.rule_id.as_str(), d.location.span.unwrap()))
+                .collect();
+            let spans: Vec<_> = expected
+                .iter()
+                .map(|&(id, call)| {
+                    let start = text.find(call).unwrap();
+                    (id, lintpile_core::Span::new(start, start + call.len()))
+                })
+                .collect();
+            assert_eq!(actual, spans);
+        }
+    }
+}
+
+#[test]
+fn python_callee_binding_requires_positive_evidence() {
+    let yaml = SLEEP.replace("sleep($DELAY)", "$F($DELAY)");
+    let rules = SmellsLinter::from_yaml_str(&yaml).unwrap();
+    assert_ne!(
+        rules.cache_key(),
+        SmellsLinter::from_yaml_str(&yaml.replace(": import}", ": parameter}"))
+            .unwrap()
+            .cache_key()
+    );
+    for source in [
+        "sleep(1)",
+        "import time\ntime.sleep(1)",
+        "from time import sleep\nsleep = wait\nsleep(1)",
+        "from time import sleep\nfrom other import *\nsleep(1)",
+        "from time import sleep\nsleep(1)\nbroken(",
+    ] {
+        let ctx = FileContext::from_bytes("a.py".into(), "a.py".into(), source.as_bytes().to_vec());
+        assert!(
+            rules
+                .check_file(&ctx, &LintpileConfig::default())
+                .is_empty(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn python_callee_binding_rejects_unsupported_rules() {
+    for yaml in [
+        SLEEP.replace("Python", "JavaScript"),
+        SLEEP.replace("pattern: 'sleep($DELAY)'", "kind: identifier"),
+        SLEEP.replace(": import}", ": global}"),
+        SLEEP.replace(": import}", ": null}"),
+        format!("{SLEEP}fix: 'wait($DELAY)'\n"),
+    ] {
+        assert!(SmellsLinter::from_yaml_str(&yaml).is_err(), "{yaml}");
+    }
+}
