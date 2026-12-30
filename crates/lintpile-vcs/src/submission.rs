@@ -15,7 +15,7 @@ use lintpile_core::PathFilter;
 
 // Replacement refs can substitute both the base tree and blob bytes, even
 // when cat-file --batch echoes the requested object ID in its header.
-fn staged_git(root: &Utf8Path) -> Command {
+pub(super) fn staged_git(root: &Utf8Path) -> Command {
     let mut git = Command::new("git");
     git.current_dir(root)
         .arg("--no-replace-objects")

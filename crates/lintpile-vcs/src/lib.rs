@@ -1,3 +1,4 @@
+mod references;
 mod submission;
 pub use submission::{Change, Manifest, PreparedSnapshot, Snapshot, StagedSource, Submission};
 
@@ -42,6 +43,12 @@ pub trait VcsProvider: Send + Sync {
     /// Absolute index paths to protect from auxiliary writes on VCS-scoped runs.
     /// Hosts need not query them for stdout-only checks.
     fn index_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    /// Absolute paths supporting the current revision, including reference storage.
+    /// Like index paths, these are for hosts writing auxiliary outputs.
+    fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
         Ok(Vec::new())
     }
 
@@ -199,15 +206,19 @@ impl VcsProvider for GitProvider {
             &self.root,
             &["rev-parse", "--path-format=absolute", "--git-path", "index"],
         )?;
-        let mut paths = vec![index_path(&index)?];
+        let mut paths = vec![git_path(&index)?];
         let shared = submission::git_output(
             &self.root,
             &["rev-parse", "--path-format=absolute", "--shared-index-path"],
         )?;
         if !shared.is_empty() {
-            paths.push(index_path(&shared)?);
+            paths.push(git_path(&shared)?);
         }
         Ok(paths)
+    }
+
+    fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        references::paths(&self.root)
     }
 
     fn kind(&self) -> VcsSetting {
@@ -264,13 +275,11 @@ impl VcsProvider for GitProvider {
     }
 }
 
-fn index_path(output: &str) -> Result<Utf8PathBuf> {
-    let path = output
-        .strip_suffix('\n')
-        .context("missing Git index path")?;
+fn git_path(output: &str) -> Result<Utf8PathBuf> {
+    let path = output.strip_suffix('\n').context("missing Git path")?;
     let path = Utf8Path::new(path);
     if !path.is_absolute() || path.as_str().contains('\n') {
-        bail!("expected one absolute Git index path");
+        bail!("expected one absolute Git path");
     }
     Ok(path.to_owned())
 }
@@ -536,13 +545,13 @@ mod tests {
     #[test]
     fn index_identity_requires_one_complete_absolute_path() -> Result<()> {
         let path = Utf8PathBuf::try_from(std::env::current_dir()?)?.join("alternate index ");
-        assert_eq!(index_path(&format!("{path}\n"))?, path);
+        assert_eq!(git_path(&format!("{path}\n"))?, path);
         for invalid in [
             "relative\n".to_owned(),
             format!("{path}"),
             format!("{path}\n{path}\n"),
         ] {
-            assert!(index_path(&invalid).is_err());
+            assert!(git_path(&invalid).is_err());
         }
         Ok(())
     }
@@ -554,6 +563,10 @@ mod tests {
         let lore = LoreProvider::new(root.to_owned());
         let fs = FsProvider::new(root.to_owned());
         for provider in [&p4 as &dyn VcsProvider, &lore, &fs] {
+            assert_eq!(
+                provider.reference_paths().unwrap(),
+                Vec::<Utf8PathBuf>::new()
+            );
             assert_eq!(provider.index_paths().unwrap(), Vec::<Utf8PathBuf>::new());
         }
         for provider in [&p4 as &dyn VcsProvider, &lore] {

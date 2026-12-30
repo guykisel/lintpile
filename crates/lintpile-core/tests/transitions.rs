@@ -42,10 +42,10 @@ fn replay_all_catalogs_and_bridge_subsets() {
         assert_eq!(route.width, [3, 3, 3, 2, 3, 2, 2, 1][mask]);
         assert_eq!(route.states.first(), Some(&[0; 3]));
         assert_eq!(route.states.last(), Some(&[3; 3]));
-        for pair in route.states.windows(2) {
-            assert!(model.moves.contains_key(&(pair[0], pair[1])));
-            assert!(matches!(model.states[&pair[1]], Covered(())));
-            assert!((0..3).filter(|&i| pair[0][i] != pair[1][i]).count() <= route.width);
+        for &[from, to] in route.states.array_windows() {
+            assert!(model.moves.contains_key(&(from, to)));
+            assert!(matches!(model.states[&to], Covered(())));
+            assert!((0..3).filter(|&i| from[i] != to[i]).count() <= route.width);
         }
         let cut = route.narrower.unwrap();
         assert_eq!(cut.cap + 1, route.width);
