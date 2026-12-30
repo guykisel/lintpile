@@ -562,12 +562,18 @@ fn global_excludes_are_protected_by_the_resolver_that_selected_files() {
         fs::write(&global, settings).unwrap();
         fs::write(active, rules).unwrap();
         fs::hard_link(active, &alias).unwrap();
+        let selector = root.join("selector.log");
+        fs::hard_link(&global, &selector).unwrap();
         for scope in [None, Some("--changed")] {
             fs::write(&prior, "previous").unwrap();
-            for (report, baseline) in [
+            let mut conflicts = vec![
                 ("alias.log", "fresh.log"),
                 ("previous.log", active.to_str().unwrap()),
-            ] {
+            ];
+            if !settings.is_empty() {
+                conflicts.push(("selector.log", "fresh.log"));
+            }
+            for (report, baseline) in conflicts {
                 let out = invoke(scope, report, baseline);
                 let error = String::from_utf8(out.stderr).unwrap();
                 assert_eq!(out.status.code(), Some(2), "{scope:?} {active:?}: {error}");
@@ -576,6 +582,7 @@ fn global_excludes_are_protected_by_the_resolver_that_selected_files() {
                     "{error}"
                 );
                 assert_eq!(fs::read(active).unwrap(), rules);
+                assert_eq!(fs::read(&global).unwrap(), settings.as_bytes());
                 assert_eq!(fs::read(&prior).unwrap(), b"previous");
                 assert!(!events.exists());
                 assert!(!root.join("fresh.log").exists());
@@ -594,6 +601,7 @@ fn global_excludes_are_protected_by_the_resolver_that_selected_files() {
             fs::remove_file(&events).unwrap();
         }
         fs::remove_file(&alias).unwrap();
+        fs::remove_file(selector).unwrap();
     }
 }
 
@@ -637,4 +645,59 @@ fn changed_fix_uses_effective_git_excludes_not_a_config_command_override() {
     assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
     assert_eq!(fs::read(root.join("generated.py")).unwrap(), b"# generated");
     assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+}
+
+#[test]
+fn scoped_checks_protect_git_config_and_its_includes_before_publication() {
+    let repo = TestRepo::new(&[
+        (
+            "lintpile.toml",
+            b"[workspace]\nvcs='git'\ninclude=['*.py']\n".as_slice(),
+        ),
+        ("hero.py", b"pass\n"),
+    ]);
+    repo.git(&["add", "hero.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
+    repo.write_files(&[("hero.py", b"breakpoint()\n")]);
+    repo.git(&["add", "hero.py"]);
+    let root = repo.root();
+    let home = super::project();
+    let global = home.path().join("config");
+    let included = home.path().join("shared settings");
+    let empty = home.path().join("empty");
+    let directive = b"[includeIf \"onbranch:main\"]\npath = shared settings\npath = empty\n";
+    let policy = b"[core]\nexcludesFile = private-value\n";
+    fs::write(&global, directive).unwrap();
+    fs::write(&empty, b"# comment").unwrap();
+    fs::hard_link(&empty, root.join("empty.log")).unwrap();
+    fs::write(&included, policy).unwrap();
+    fs::hard_link(&included, root.join("alias.log")).unwrap();
+    for scope in ["--changed", "--staged"] {
+        for report in ["empty.log", "alias.log", global.to_str().unwrap()] {
+            let out = command(root)
+                .env("GIT_CONFIG_GLOBAL", &global)
+                .args([
+                    "check",
+                    scope,
+                    "--shadow",
+                    "--no-cache",
+                    "--output",
+                    report,
+                    "--write-baseline",
+                    "fresh.log",
+                ])
+                .output()
+                .unwrap();
+            let error = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{error}");
+            assert!(
+                error.contains("VCS configuration") && !error.contains("private-value"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&empty).unwrap(), b"# comment");
+            assert_eq!(fs::read(&global).unwrap(), directive);
+            assert_eq!(fs::read(&included).unwrap(), policy);
+            assert!(!root.join("fresh.log").exists());
+        }
+    }
 }

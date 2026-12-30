@@ -36,6 +36,34 @@ struct Companion {
     missing: bool,
 }
 
+// The ignore walker can run without Git. Mirror the bounded config
+// candidates in ignore::gitignore::gitconfig_excludes_path, including
+// fallbacks if a higher-priority file does not specify an excludes file.
+fn walk_policy() -> Result<Vec<Utf8PathBuf>> {
+    use std::{env, path::PathBuf};
+
+    let home = env::home_dir();
+    let xdg = env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|dir| dir.join(".config")));
+    let system = env::var_os("GIT_CONFIG_SYSTEM")
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from);
+    [
+        ignore::gitignore::gitconfig_excludes_path(),
+        env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from),
+        home.map(|dir| dir.join(".gitconfig")),
+        xdg.map(|dir| dir.join("git/config")),
+        Some(system),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|path| path.is_file())
+    .map(|path| Ok(Utf8PathBuf::try_from(std::path::absolute(path)?)?))
+    .collect()
+}
+
 impl WorkspaceEvidence {
     // Ignore files may hide themselves, or every source below this directory.
     // Record their locations before selection, not from surviving file names.
@@ -65,14 +93,9 @@ impl WorkspaceEvidence {
         // WalkBuilder uses this resolver, not necessarily Git's repository
         // configuration. Relative paths are opened from the host's cwd.
         let global = if self.ignore_candidates.is_empty() {
-            None
+            Vec::new()
         } else {
-            ignore::gitignore::gitconfig_excludes_path()
-                .filter(|path| path.is_file())
-                .map(std::path::absolute)
-                .transpose()?
-                .map(Utf8PathBuf::try_from)
-                .transpose()?
+            walk_policy()?
         };
         let mut paths = files
             .iter()
