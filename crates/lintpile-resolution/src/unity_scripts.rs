@@ -2,11 +2,11 @@
 //! independent of which project files are available to this scan.
 //! Only the Windows x64 player without tests, project Assets and canonical
 //! version-2 script sidecars. Not an assembly evaluator or asset importer.
-use crate::{references::ScriptGuid, resolution::ProviderIndex};
+use crate::{references::ScriptGuid, resolution::ProviderIndex, unity::Snapshot};
 use camino::Utf8PathBuf;
-use lintpile_core::{LineCol, LintpileConfig, Location, SourceSlice, WorkspaceContext};
+use lintpile_core::{LintpileConfig, WorkspaceContext};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -86,51 +86,12 @@ impl PlayerScripts {
         workspace: &WorkspaceContext,
         config: &LintpileConfig,
     ) -> ProviderIndex<ScriptGuid, Utf8PathBuf> {
-        let mut files = BTreeMap::new();
-        for file in &workspace.files {
-            files
-                .entry(&file.rel_path)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(file));
-        }
+        let files = Snapshot::new(workspace, config);
         ProviderIndex::for_target(&self.active, |script| {
-            let source = files.get(script).copied().flatten()?;
-            if source.metadata.is_symlink {
-                return None;
-            }
+            files.file(script)?;
             let sidecar = script.with_extension("cs.meta");
-            let meta = files.get(&sidecar).copied().flatten()?;
-            let text = workspace.read_text(meta, config)?;
-            let (guid, location) = declaration(&text, sidecar)?;
+            let (guid, location) = files.guid(sidecar, "MonoImporter:")?;
             Some(vec![(guid, location)])
         })
     }
-}
-
-fn declaration(text: &str, sidecar: Utf8PathBuf) -> Option<(ScriptGuid, Location)> {
-    let mut lines = SourceSlice::new(text).lines();
-    let header = lines.next()?.text();
-    if header.strip_prefix('\u{feff}').unwrap_or(header) != "fileFormatVersion: 2" {
-        return None;
-    }
-    let line = lines.next()?;
-    let prefix = "guid: ";
-    let guid = ScriptGuid::parse(line.text().strip_prefix(prefix)?)?;
-    // Unity can omit the entire importer block when it has no settings.
-    if lines
-        .next()
-        .is_some_and(|line| line.text() != "MonoImporter:")
-        || lines.any(|line| !line.text().is_empty() && !line.text().starts_with(' '))
-    {
-        return None;
-    }
-    let span = line.get(prefix.len()..line.text().len())?.span();
-    let location = Location::file(sidecar).with_span(
-        span,
-        Some(LineCol {
-            line: 2,
-            column: prefix.len() + 1,
-        }),
-    );
-    Some((guid, location))
 }
