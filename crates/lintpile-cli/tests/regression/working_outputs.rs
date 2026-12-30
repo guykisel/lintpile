@@ -272,3 +272,33 @@ fn scoped_checks_and_fixes_protect_unchanged_graph_inputs() {
     run(root, &["check", "A.asmdef", "--output", "alias.log"], 2);
     assert_eq!(fs::read(companion).unwrap(), quiet);
 }
+
+#[test]
+fn changed_fix_refuses_index_telemetry_before_source_edits() {
+    let repo = TestRepo::new(&[("hero.py", b"pass\n".as_slice())]);
+    let root = repo.root();
+    let cfg = root.join("lintpile.toml");
+    let policy = "[workspace]\nvcs='git'\ninclude=['*.py']\n[telemetry]\nenabled=true\njsonl_path='alias.log'\n";
+    fs::write(&cfg, policy).unwrap();
+    repo.git(&["add", "hero.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
+    let index = root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    fs::hard_link(&index, root.join("alias.log")).unwrap();
+    let source = root.join("hero.py");
+    fs::write(&source, "# edit").unwrap();
+    let args = ["fix", "--changed", "--unsafe-fixes"];
+    let out = command(root).args(args).output().unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("index") && error.contains("telemetry"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"# edit");
+    assert_eq!(fs::read(&index).unwrap(), before);
+    fs::write(cfg, policy.replace("alias.log", "events.log")).unwrap();
+    run(root, &args, 0);
+    assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
+    assert_eq!(repo.git_bytes(&["show", ":hero.py"]), b"pass\n");
+}

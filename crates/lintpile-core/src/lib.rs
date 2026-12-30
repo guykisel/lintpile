@@ -20,6 +20,7 @@ pub mod suppression;
 pub mod symbols;
 pub mod values;
 pub mod version;
+pub mod writeback;
 
 pub use authoring::{Rule, RuleContext};
 pub use baseline::Baseline;
