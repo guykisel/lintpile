@@ -227,12 +227,14 @@ impl TextEdit {
         // the spans so reporting preserves the original replacement order.
         if edits.is_sorted_by_key(|edit| edit.span.start) {
             return edits
-                .windows(2)
-                .any(|pair| conflict(pair[0].span, pair[1].span));
+                .array_windows()
+                .any(|[left, right]| conflict(left.span, right.span));
         }
         let mut spans: Vec<_> = edits.iter().map(|edit| edit.span).collect();
         spans.sort_unstable_by_key(|span| span.start);
-        spans.windows(2).any(|pair| conflict(pair[0], pair[1]))
+        spans
+            .array_windows()
+            .any(|&[left, right]| conflict(left, right))
     }
 }
 

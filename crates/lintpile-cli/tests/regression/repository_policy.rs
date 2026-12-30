@@ -69,9 +69,16 @@ fn project_rules_reach_their_intended_paths() {
     let snapshot = "fn scan(file: FileContext, ctx: WorkspaceContext) {
     let _ = file.abs_path.is_file();
     let _ = ctx.fs.exists(&file.rel_path);
+    let _ = ctx.fs.exists(&file.abs_path);
+    let _ = Location::file(file.abs_path.clone());
+    let _ = Location::file(file.rel_path.clone());
 }
 ";
-    let probe = [("project/snapshot-path", 2)];
+    let probe = [
+        ("project/snapshot-path", 2),
+        ("project/absolute-rule-path", 4),
+        ("project/absolute-rule-path", 5),
+    ];
     let snapshot_paths: &[RouteCase<'_>] = &[
         ("crates/lintpile-arch/src/lib.rs", &probe),
         ("crates/lintpile-smells/src/nested/scan.rs", &probe),
@@ -167,6 +174,30 @@ fn path(hit: &Value) -> String {
         .as_str()
         .expect("diagnostic path")
         .replace('\\', "/")
+}
+
+#[test]
+fn host_paths_in_matches_keep_the_original_byte_span() {
+    let packs = "crates/lintpile-files/src/input.rs";
+    let ini = "crates/unreal-ini/src/input.rs";
+    let env = r#"fn check() { /* α */ let _ = matches!(std::env::var_os("MODE"), Some(_)); }
+"#;
+    let file = r#"fn check() { let _ = std::matches!((std::fs::read("asset"), 1), (Ok(_), 1),); }
+"#;
+    let hits = architecture_hits(&[(packs, env), (ini, file)]);
+    assert_eq!(hits.len(), 2);
+    for (hit, expected, source, prefix) in [
+        (&hits[0], packs, env, "std::env::var_os"),
+        (&hits[1], ini, file, "std::fs"),
+    ] {
+        assert_eq!(path(hit), expected);
+        assert_eq!(hit["rule_id"], "arch/forbidden-import");
+        let start = source.find(prefix).unwrap();
+        assert_eq!(
+            hit["location"]["span"],
+            serde_json::json!({"start": start, "end": start + prefix.len()})
+        );
+    }
 }
 
 #[test]
