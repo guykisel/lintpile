@@ -87,6 +87,35 @@ fn project_rules_reach_their_intended_paths() {
         ("crates/lintpile-engine/src/lib.rs", &[]),
     ];
 
+    let output = r#"use std::io::{self, stdout as report, Write};
+fn scan() {
+    println!("debug");
+    std::print!("progress");
+    ::std::println!("done");
+    let _ = std::io::stdout();
+    let _ = io::stdout().lock();
+    let _ = vendor::io::stdout();
+    let _ = format!("message");
+    other::println!("custom");
+}
+"#;
+    let writes = [
+        ("arch/forbidden-import", 1),
+        ("project/rule-stdout", 3),
+        ("arch/forbidden-import", 4),
+        ("arch/forbidden-import", 5),
+        ("arch/forbidden-import", 6),
+        ("arch/forbidden-import", 7),
+    ];
+    let output_paths: &[RouteCase<'_>] = &[
+        ("crates/lintpile-arch/src/lib.rs", &writes),
+        ("crates/lintpile-files/src/nested/scan.rs", &writes),
+        ("crates/lintpile-smells/src/lib.rs", &writes),
+        ("crates/lintpile-unreal/src/nested/scan.rs", &writes),
+        ("crates/lintpile-app/src/lib.rs", &[]),
+        ("crates/lintpile-cli/src/main.rs", &[]),
+    ];
+
     let threshold = "fn check(version: i32) {
     if version >= 1016 {}
     if version >= UE5_PACKAGE_SAVED_HASH {}
@@ -116,6 +145,7 @@ fn project_rules_reach_their_intended_paths() {
     for (source, cases, exit) in [
         (sample, paths, 1),
         (snapshot, snapshot_paths, 1),
+        (output, output_paths, 1),
         (threshold, version_paths, 1),
         (fixture, fixture_paths, 0),
     ] {

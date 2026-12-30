@@ -118,6 +118,15 @@ patterns = [
 message = "Rule packs must not read host files, directories or environment variables directly or launch subprocesses"
 hint = "Use FileContext or WorkspaceContext.fs for files. Pass other inputs through configuration."
 
+# Qualified paths and imports complement the bare print macros in project/rule-stdout.
+[[linters.arch.forbidden_imports]]
+name = "no-rule-stdout"
+files = ["crates/lintpile-files/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**"]
+mode = "rust-path"
+patterns = ["std::io::stdout", "io::stdout", "std::print", "std::println"]
+message = "Rule packs must not write to the CLI report stream"
+hint = "Return diagnostics and let the host render them."
+
 [output]
 format = "human"
 
