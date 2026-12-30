@@ -244,6 +244,58 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Check a Python command against its stdout consumer
+
+A build exporter can print a human summary or return one JSON document. The
+[stdout example](../crates/lintpile-cli/examples/stdout_contracts.rs) checks
+one declared invocation without importing or running the file. It is not
+part of `lintpile check`. Save this example as `export.py`:
+
+```python
+import json, sys
+
+def emit(row, machine):
+    if not machine:
+        print('Exported assets')
+        return
+    print('ready', file=sys.stderr)
+    print(json.dumps(row))
+```
+
+```sh
+mise exec -- cargo run --locked -p lintpile-cli --example stdout_contracts -- json export.py emit machine=true
+```
+
+This passes. Append `--merge-stderr` to model a launcher combining the
+streams. Now `ready` competes with the document. The warning relates the
+two calls on the selected path, not the unreachable human summary. The
+report shows the supplied parameter values and routing. Merging models
+membership, not OS buffering or arrival order. Don't select a JSON contract
+for the human invocation or infer one from a pipe.
+
+- `json` requires exactly one value, ignoring JSON whitespace. A second
+  serialized value is a conflict even if a streaming parser accepts both.
+- Substitute `mcp-stdio` for an [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+  producer. Blank lines, text and literal JSON without the JSON-RPC 2.0 marker
+  trigger warnings. Multiple messages are allowed. This is a framing check:
+  it cannot establish the identity or schema of serialized data, and the
+  marker alone does not prove a valid message.
+- Exit 0 means no warning on the modeled trace, 1 means warning, 2 means
+  incomplete analysis or invocation error. `trace_complete` concerns only
+  statement coverage. Keep prefix findings. Inspect `stopped_at` for the
+  first unsupported statement. Missing entry or parse evidence has no site.
+
+The [trace adapter](../crates/lintpile-syntax/src/python_output.rs) follows
+one undecorated module function, explicit Boolean parameters, simple `if`
+branches and early returns. Use plain `print`, simple unescaped literals,
+`json.dumps(name)` and optional `file=sys.stdout` or `file=sys.stderr` with
+direct module imports. Helpers, loops, other destinations and unknown flags
+can stop analysis. Use UTF-8 files up to 1 MiB. Assume normal builtins,
+standard modules, plain JSON-compatible data, complete lines and successful
+writes. Literal parsing uses `serde_json` limits. Startup, children, dynamic
+rebinding and runtime failures are outside this model. Separately capture a
+trusted command's exit status and both streams and test the actual receiver.
+
 ### Find a safe release route
 
 If a producer must publish both formats before a reader switches, a precedence edge can express that order. When alternative versions or cyclic references leave several possible routes, use [`graph::transitions::Model::minimum`](../crates/lintpile-core/src/graph/transitions.rs). Run `mise exec -- cargo run --locked -p lintpile-core --example transitions` for [a catalog rename and a dual-output producer](../crates/lintpile-core/examples/transitions.rs).
@@ -266,6 +318,18 @@ Use [`common_actions::common`](../crates/lintpile-core/src/common_actions.rs) on
 
 Run `mise exec -- cargo run --locked -p lintpile-core --example common_actions`. The [examples](../crates/lintpile-core/examples/common_actions.rs) compare a signal at and just after a declared cutoff, then derive permissible installation orders by checking each prefix. The timing numbers are fixture inputs, not human performance estimates. Reactions to later observations require a different model.
 
+### Check records in one scope
+
+A French mono track and an English stereo track do not provide French stereo. Use [`records::inspect`](../crates/lintpile-core/src/records.rs) with `(scope, id, row)` triples. Put the release, target or effective profile in the scope. Test all required properties **on one row** inside the callback. Return `Covered` with a witness, `Missing` with contrary evidence or `Unknown` for undecided rows. Repeated IDs within the scope are ambiguous, not two matches. The result keeps the evidence in ID order.
+
+- `any()` requires at least one match. A verified empty scope fails.
+- `all()` permits an empty scope. Use it for an if-present policy, not to prove presence.
+- `exactly_one()` counts matches. For a unique occurrence that must pass, check uniqueness **before** testing success. Otherwise one pass and one failure could look like a unique occurrence.
+
+`Inventory::Partial` permits omitted distinct rows. A known match still proves existence, a counterexample refutes universality and two matches refute uniqueness. Otherwise expect `Unknown` when missing evidence could change the answer. If an omitted record could invalidate an existing identity, do not supply that identity as confirmed. Pass final undecided results to `RuleContext::matched` or call `out.incomplete()` when handling the outcomes explicitly.
+
+Run `mise exec -- cargo run -p lintpile-core --example scoped_records` for [track and CI step examples](../crates/lintpile-core/examples/scoped_records.rs). The caller supplies normalized records and validates inventory boundaries. This operation checks one scope at a time and retains its witnesses. For already unique cases where only the first examples matter, use `coverage::compare` below.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
@@ -278,6 +342,18 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
+### Bind C# property contracts
+
+`m.vertices[i] = next` reads a property. Whether the write reaches the mesh depends on *which* property and *which* API version. Adding `using Mesh = Studio.Mesh;` can change the answer without changing the method. Never use a list of known effects as a list of visible types.
+
+1. Build one [`csharp_api::Surface`](../crates/lintpile-syntax/src/csharp_api.rs) per compilation. Supply the exact API and version, visible type identities (assembly and qualified name) with declaration sites, and a `Catalog` of reviewed getter and setter facts. Include every competing type even if it has no fact. A version range for enabling a rule isn't evidence for a particular build.
+2. Call `surface.bind(path, &root)` once per file. Pass an original `member_access_expression` to `file.resolve`. A hit carries the parameter and use nodes, import if any, declaration, target, property, accessor role and supporting fact. Keep gaps as partial coverage. Rebuild on snapshot, target or reference changes.
+3. Apply policy. The [example](../crates/lintpile-syntax/examples/csharp_api.rs) supplies [array writeback](#trace-c-array-stores) with copy and element behavior. A separate policy reviews potentially instantiating reads. `r.material = m` uses the setter, `r.material.color = c` uses the getter, and `(r.material = m).color = c` uses the setter. None proves the statement ran.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_api`. Its closed fixture uses the Unity 6000.1 reference built from `6000.1.17f1`: [vertices](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Mesh-vertices.html) and [sharedMaterials](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-sharedMaterials.html) return copies, while [material](https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Renderer-material.html) can instantiate a material. The fixture assumes unique pinned assemblies and setter copy-in. Verify those separately before using them in a project.
+
+This is not a compiler or SDK inventory. Require valid source with ordinary instance properties, no implicit or global imports, hidden dispatch or nested types. Use file-level namespace imports and type aliases, one global non-partial class with no base list, non-generic block methods and plain named by-value parameters. The [controls](../crates/lintpile-syntax/tests/csharp_api.rs) exercise conflicting types, `global::` qualification, stale targets and unsupported contexts such as `nameof`, lambdas and compound assignments. Accesses must reach the method within 64 ancestors.
 
 ### Trace C# array stores
 

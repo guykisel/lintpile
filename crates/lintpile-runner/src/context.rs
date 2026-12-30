@@ -1,10 +1,13 @@
 //! Resolve evidence from the checkout without launching an engine or a VCS client.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use lintpile_core::LintpileConfig;
+use lintpile_core::{
+    json::{Member, Object},
+    LintpileConfig,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -12,6 +15,8 @@ use serde_json::Value;
 pub struct Project {
     #[serde(skip)]
     pub(super) inputs: Vec<Utf8PathBuf>,
+    #[serde(skip)]
+    pub(super) unresolved_targets: BTreeSet<String>,
     detected_targets: BTreeMap<String, String>,
     unreal_descriptors: Vec<String>,
     engine_association: Option<String>,
@@ -102,21 +107,44 @@ fn godot_version(text: &str) -> Option<String> {
     numeric_version(items.trim_start().strip_prefix('"')?.split_once('"')?.0)
 }
 
-fn source_build(root: &Utf8Path, inputs: &mut Vec<Utf8PathBuf>) -> Option<String> {
+// Only an absent patch may default to zero. Keep invalid evidence
+// distinct from not finding a source build at all.
+fn build_version(build: &Object) -> Result<String, &'static str> {
+    let number = |key| {
+        build
+            .member(key)
+            .unique()
+            .and_then(Value::as_u64)
+            .ok_or(key)
+    };
+    let major = number("MajorVersion")?;
+    let minor = number("MinorVersion")?;
+    let patch = match build.member("PatchVersion") {
+        Member::Absent => 0,
+        Member::One(_) | Member::Repeated => number("PatchVersion")?,
+    };
+    Ok(format!("{major}.{minor}.{patch}"))
+}
+
+fn source_build(
+    root: &Utf8Path,
+    inputs: &mut Vec<Utf8PathBuf>,
+) -> Result<Option<String>, &'static str> {
     for parent in root.ancestors() {
         let version_file = parent.join("Engine/Build/Build.version");
         if version_file.is_file() {
-            let build: Value = serde_json::from_str(&read_small(&version_file, inputs)?).ok()?;
-            let major = build["MajorVersion"].as_u64()?;
-            let minor = build["MinorVersion"].as_u64()?;
-            let patch = build["PatchVersion"].as_u64().unwrap_or_default();
-            return Some(format!("{major}.{minor}.{patch}"));
+            let Some(build) =
+                read_small(&version_file, inputs).and_then(|s| Object::parse(&s).ok())
+            else {
+                return Err("Build.version");
+            };
+            return build_version(&build).map(Some);
         }
         if parent.join(".git").exists() || parent.join(".p4config").exists() {
             break;
         }
     }
-    None
+    Ok(None)
 }
 
 pub(super) fn is_input(path: &Utf8Path) -> bool {
@@ -161,40 +189,59 @@ impl Project {
             }
             return;
         };
-        let Some(doc) = read_small(path, &mut self.inputs)
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .filter(Value::is_object)
+        let Some(doc) = read_small(path, &mut self.inputs).and_then(|s| Object::parse(&s).ok())
         else {
+            self.unresolved_targets.insert("unreal".into());
             self.warnings
                 .push("Unreadable, oversized or invalid .uproject file.".into());
             return;
         };
-        self.engine_association = doc["EngineAssociation"].as_str().map(str::to_owned);
-        if let Some(platforms) = doc["TargetPlatforms"].as_array() {
-            self.target_platforms = platforms
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
+        match doc.member("TargetPlatforms") {
+            Member::One(Value::Array(platforms)) => {
+                self.target_platforms = platforms
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+            }
+            Member::Repeated => self
+                .warnings
+                .push("Repeated TargetPlatforms in .uproject. Ignoring platform list.".into()),
+            Member::Absent | Member::One(_) => {}
         }
-        let association = self
-            .engine_association
-            .as_deref()
-            .unwrap_or_default()
-            .trim();
-        let version = if association.is_empty() {
-            source_build(root, &mut self.inputs)
-        } else {
-            numeric_version(association)
-        };
-        if let Some(version) = version {
-            self.detected_targets.insert("unreal".into(), version);
-        } else {
-            self.warnings.push(
+        match self.unreal_version(root, &doc) {
+            Ok(Some(version)) => {
+                self.detected_targets.insert("unreal".into(), version);
+            }
+            Ok(None) => self.warnings.push(
                 "Unresolved Unreal version. Set targets.unreal to enable version-specific rules."
                     .into(),
-            );
+            ),
+            Err(field) => {
+                self.unresolved_targets.insert("unreal".into());
+                self.warnings.push(format!(
+                    "Cannot infer Unreal version from {field}. Check for unreadable JSON, missing, invalid or repeated fields, or set targets.unreal explicitly."
+                ));
+            }
         }
+    }
+
+    fn unreal_version(
+        &mut self,
+        root: &Utf8Path,
+        doc: &Object,
+    ) -> Result<Option<String>, &'static str> {
+        match doc.member("EngineAssociation") {
+            Member::Absent => {}
+            Member::One(Value::String(raw)) => {
+                self.engine_association = Some(raw.clone());
+                if !raw.trim().is_empty() {
+                    return Ok(numeric_version(raw.trim()));
+                }
+            }
+            Member::Repeated | Member::One(_) => return Err("EngineAssociation"),
+        }
+        source_build(root, &mut self.inputs)
     }
 }
 
@@ -230,6 +277,12 @@ pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
             config.targets.insert(key.clone(), version.clone());
         }
     }
+    project.unresolved_targets.retain(|target| {
+        !config
+            .targets
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case(target))
+    });
     project
 }
 

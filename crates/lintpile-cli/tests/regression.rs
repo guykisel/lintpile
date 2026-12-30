@@ -164,6 +164,8 @@ fn project_context_respects_vcs_and_engine_overrides() {
 mod corpus_git;
 #[path = "regression/engine_versions.rs"]
 mod engine_versions;
+#[path = "regression/unreal_members.rs"]
+mod unreal_members;
 
 #[test]
 fn extensionless_python_and_sibling_names() {
