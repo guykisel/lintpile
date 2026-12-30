@@ -18,11 +18,25 @@ Use the [static analysis experiments](research/static-analysis.md) to test the s
 
 Keep declarative AST rules for local syntax and native packs for metadata, binary formats and graphs. Share diagnostic types and the CLI runner. This keeps most rules easy to vendor while allowing reduced builds without parser dependencies. Revisit if a new pack requires sharing mutable analysis state.
 
+## 2026-12-30 · Declarative rule contract
+
+Keep YAML as the supported rule format. The boundary applies to any future frontend: **authors describe violations; the engine computes evidence and controls execution.** A pattern can match a loop without giving the author a loop to run.
+
+- **Select and combine.** Allow structural patterns, captures, relationships, boolean conditions, shared matchers, target filters and typed, read-only evidence. Keep analysis algorithms, scheduling and caches in Rust. Rules cannot depend on another rule running first or emitting a finding.
+- **Traverse, don't program.** Engine-defined traversal is allowed. A matcher can recognize successively nested parentheses by matching a child against the same utility. That is different from an author-controlled loop. Do not add arbitrary recursion, mutable variables, statement sequences, callbacks or dynamic evaluation.
+- **Keep inputs explicit.** No rule-controlled file reads, environment access, clock, network, process execution or plugin loading. Use the supplied snapshot and declared configuration. The same inputs must produce the same findings regardless of cache state or which unrelated rules are enabled.
+- **Require evidence.** Validate operations and their applicable inputs at load time. For native facts, distinguish unavailable evidence from a negative answer. Negation must not turn uncertainty into proof. The [Python guard](rule-authoring.md#filter-python-calls-by-declaration) accepts only positive evidence.
+- **Declare outputs.** Allow diagnostics, capture transformations and proposed replacements, never direct writes. The engine owns [fix safety](quality-standards.md#what-qualifies-as-safe) and explicit write intent.
+
+### Enforcement and review
+
+The [loader](../crates/lintpile-smells/src/lib.rs) reads Lintpile metadata and passes the remaining YAML to `ast-grep-config`. It [compiles](../crates/lintpile-syntax/src/utilities.rs) matchers for [execution with ast-grep-core](../crates/lintpile-smells/src/scan.rs). Reuse upstream declarative capabilities unless a concrete conflict justifies a restriction. Do not reject a feature just because a simpler matcher exists.
+
+[Contract tests](../crates/lintpile-smells/src/rule_profile.rs) require review when fields change on the rule document, matcher core, selector, rewriter or Lintpile extension. They exercise unknown operation keys and legal lookalikes. They do **not** detect every new meaning inside an existing field or guarantee termination or cost bounds. Review those on dependency updates. For new operations, identify who bounds the work, what happens on exhaustion and how to test that incomplete analysis cannot authorize an edit. Do not pass off an audit warning as a loading restriction.
+
 ### When to revisit YAML
 
-The [JavaScript console rule](../crates/lintpile-smells/src/patterns/js-smells.yaml) already nests several matchers to exclude locally declared names. If another rule needs the same scope analysis, implement it once in Rust. Keep loops, mutable state and custom control flow out of YAML.
-
-Revisit scripting if several packs need reusable helpers that are awkward to express as structural patterns. Compare Python authoring that emits existing rule data with an embedded Lua runtime. Require equivalent diagnostics on the same golden fixtures, measure startup and distribution costs, and define runtime limits for executable rules. Loading executable rules must require explicit trust from the caller. Scanning a repository must never opt into running its scripts.
+First compare a local selector, a shared utility and a typed fact on two real policies. If authoring still obscures the decision, compare another frontend on the same fixtures, including rejected inputs, spans, edits, startup and distribution costs. An external generator is a separate trusted step. Scanning a checkout must never opt into executing its scripts.
 
 ## 2026-12-23 · Explicit write intent
 

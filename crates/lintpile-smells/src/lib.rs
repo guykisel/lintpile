@@ -9,6 +9,8 @@ mod language;
 use language::{detect_ast_lang, detect_with_target, is_xml_tsx, path_language};
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
+#[cfg(test)]
+mod rule_profile;
 mod scan;
 mod schema_paths;
 mod state_keys;
@@ -21,7 +23,7 @@ mod python_debugger;
 pub mod structural;
 #[cfg(test)]
 mod utility_tests;
-use lintpile_syntax::{node_has_error, utilities::Utilities};
+use lintpile_syntax::{node_has_error, utilities::Utilities, FileGrammar};
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -35,7 +37,8 @@ use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     targets_satisfy, Confidence, Diagnostic, FileContext, FixSafety, Hint, Linter, LintpileConfig,
-    PathFilter, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext, YamlLinterConfig,
+    PathFilter, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceFileSummary, YamlLinterConfig,
 };
 use serde::Deserialize;
 
@@ -130,7 +133,7 @@ fn rust_test_item(
 fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) -> Option<Vec<Span>> {
     let text = ctx.text()?;
     let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
-    let tree = lang.ast_grep(text);
+    let tree = ctx.parse(FileGrammar(lang))?;
     if matches!(scope, SpanScope::PathExamples)
         && lang == SupportLang::Json
         && ctx.rel_path.extension() == Some("json")
@@ -504,6 +507,14 @@ impl Linter for SmellsLinter {
         &self.policy_files
     }
 
+    fn baseline_exclusions(
+        &self,
+        file: &WorkspaceFileSummary,
+        config: &LintpileConfig,
+    ) -> &'static [&'static str] {
+        clones::exclusions(file, config)
+    }
+
     fn cache_key(&self) -> &str {
         &self.source_hash
     }
@@ -595,10 +606,18 @@ impl Linter for SmellsLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
-        if !config.linters.yaml.enabled {
-            return Vec::new();
+        self.analyze_workspace(ctx, config).diagnostics
+    }
+
+    fn analyze_workspace(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> WorkspaceAnalysis {
+        if !clones::active(config) {
+            return WorkspaceAnalysis::default();
         }
-        clones::detect_workspace_clones(ctx, &config.linters.yaml.smells)
+        clones::analyze(ctx, &config.linters.yaml.smells)
     }
 }
 
@@ -657,10 +676,14 @@ impl SmellsLinter {
             return diagnostics;
         }
 
-        // Parse the file AST exactly once for all YAML rules & CST smells targeting this language.
-        let grep = {
-            let _parse = tracing::info_span!("lintpile::ast_parse", lang = %lang).entered();
-            lang.ast_grep(text)
+        // Keep the unfiltered fixture oracle independent of any earlier parse.
+        let grep = if use_prefilter {
+            let Some(tree) = ctx.parse(FileGrammar(lang)) else {
+                return diagnostics;
+            };
+            tree
+        } else {
+            std::borrow::Cow::Owned(lang.ast_grep(text))
         };
 
         if run_cst_smells {
