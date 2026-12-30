@@ -270,9 +270,18 @@ supplies an event type and classifies each statement in execution order:
 - `Preserve` needs evidence the operation leaves the tracked facts intact.
 - `Emit(event)` records an observation. `Enter(block)` visits only the
   selected nested body before resuming the enclosing sequence.
-- `Return` ends the whole path. `None` stops before an unknown effect or
+- `Return` ends the current invocation. `None` stops before an unknown effect or
   successor, retaining earlier events and the gap span. Never apply end
   checks to an incomplete path.
+
+For a resolved setup call, use `selected_path::follow` on the callee and
+`Step::Apply` at the call site. This appends the callee events in execution
+order. Only a normal return or fallthrough resumes the caller. Use `Step::Fail`
+for a propagated failure, not an error value the caller may handle. `follow`
+distinguishes `Stop::Failed` from `Stop::Unknown`. Both preserve the prefix.
+Bound expansion in the adapter. This operation neither binds arguments nor
+tracks storage aliases; see [ordered helper effects](#ordered-helper-effects)
+for value transfers.
 
 The adapter owns name resolution, operand effects and stable choices. An
 assignment to a local integer and a property setter need not have the same
@@ -323,11 +332,27 @@ for the human invocation or infer one from a pipe.
   a JSON `fragment` or `multiline_possible`. Inspect `stopped_at` for a site
   when available.
 
-`recognized_sites` lists supported spellings anywhere under the function body,
+`recognized_sites` lists supported spellings in the entry and expanded helper,
 including nested definitions and excluded branches. `reached` lists writes on
 the selected path before routing and framing checks. Both use original UTF-8
 byte spans. Only reached writes can trigger a finding. Neither list counts
 unrecognized writers.
+
+The example follows at most one synchronous, zero-argument setup call per
+path. `setup_call` locates the caller statement. For example, replace
+`print(json.dumps(row))` with `row = load()` followed by the same print and
+add this module function:
+
+```python
+def load():
+    print('loading')
+    return 1
+```
+
+With separate streams the warning now points to `loading` and relates the
+caller’s JSON writer, even when `load` is defined later. Assume module setup
+has completed and names have not been dynamically replaced. Ambiguous,
+decorated and generator helpers do not qualify.
 
 The [trace adapter](../crates/lintpile-syntax/src/python_output.rs) follows
 one undecorated module function, explicit Boolean parameters, simple `if`
@@ -355,8 +380,13 @@ same path operation and output policies. Supply a top-level function with
 immutable Boolean choices. Establish that the code is active, that `println!`,
 `eprintln!`, `Ok` and `serde_json` mean the standard APIs shown, and that
 drops have no output effects. This is not macro expansion or type resolution.
+Use `let row = self::load();` for a module helper returning a scalar, not a
+bare name that could refer to a local. For `self::load()?`, assume standard
+`Result` constructors and inert error conversion. An explicit `Ok(1)` resumes
+the caller. `Err(1)` stops the success check with `reason: setup_failed` and
+exit 2, not a missing-document warning. Opaque payloads stay partial.
 `to_string_pretty` and Python `indent` can span lines: don't certify MCP
-framing from them. Helpers, loops, other destinations and unknown flags
+framing from them. Further calls, loops, other destinations and unknown flags
 can stop analysis. Use UTF-8 files up to 1 MiB. Assume normal builtins,
 standard modules, plain JSON-compatible data, complete lines and successful
 writes. Literal parsing uses `serde_json` limits. Startup, children, dynamic
