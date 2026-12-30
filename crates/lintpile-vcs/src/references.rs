@@ -44,6 +44,17 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
     if marker.is_file() {
         paths.push(marker);
     }
+    let directories = [&local, &common]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    if matches!(scope, Scope::Comparison) {
+        // Even --include-root-refs can omit FETCH_HEAD and MERGE_HEAD.
+        // Git can also resolve ordinary filenames here as revisions. Do not
+        // parse the expression or walk into object stores and other subtrees.
+        for dir in &directories {
+            direct_files(dir, &mut paths)?;
+        }
+    }
     match format {
         // Older Git echoes unknown rev-parse options and uses the files backend.
         "files\n" | "--show-ref-format\n" => {
@@ -56,21 +67,24 @@ fn storage(root: &Utf8Path, output: &str, scope: Scope) -> Result<Vec<Utf8PathBu
         "reftable\n" => {
             // The HEAD file is a placeholder. Both stacks can participate;
             // protect the manifest and tables without parsing their contents.
-            for dir in [local, common]
-                .into_iter()
-                .collect::<std::collections::BTreeSet<_>>()
-            {
-                for entry in dir.join("reftable").read_dir_utf8()? {
-                    let entry = entry?;
-                    if !entry.file_type()?.is_dir() {
-                        paths.push(entry.into_path());
-                    }
-                }
+            for dir in directories {
+                direct_files(&dir.join("reftable"), &mut paths)?;
             }
         }
         _ => bail!("unknown Git reference format"),
     }
     Ok(paths)
+}
+
+fn direct_files(dir: &Utf8Path, paths: &mut Vec<Utf8PathBuf>) -> Result<()> {
+    for entry in dir.read_dir_utf8()? {
+        let path = entry?.into_path();
+        // Follow a live file alias, but never open directories or special files.
+        if path.metadata()?.is_file() {
+            paths.push(path);
+        }
+    }
+    Ok(())
 }
 
 // A revision expression need not have a symbolic full name, and resolving
@@ -161,12 +175,18 @@ mod tests {
         for dir in [root, &local] {
             let tables = dir.join("reftable");
             std::fs::create_dir_all(tables.join("unrelated"))?;
+            std::fs::write(dir.join("FETCH_HEAD"), "fixture")?;
+            std::fs::write(tables.join("unrelated/nested"), "fixture")?;
             std::fs::write(tables.join("tables.list"), "one.ref\n")?;
             std::fs::write(tables.join("one.ref"), "fixture")?;
         }
         let dirs = format!("{local}\n{root}\n");
         let files = storage(root, &format!("{dirs}reftable\n"), Scope::Comparison)?;
+        let current = storage(root, &format!("{dirs}reftable\n"), Scope::Current)?;
         for dir in [root, &local] {
+            assert!(files.contains(&dir.join("FETCH_HEAD")));
+            assert!(!current.contains(&dir.join("FETCH_HEAD")));
+            assert!(!files.contains(&dir.join("reftable/unrelated/nested")));
             assert!(files.contains(&dir.join("reftable/one.ref")));
             assert!(files.contains(&dir.join("reftable/tables.list")));
             assert!(!files.contains(&dir.join("reftable/unrelated")));

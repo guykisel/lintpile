@@ -96,11 +96,13 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | File bytes, metadata, text or diagnostic coordinates | [`FileContext`, `location`, `snippet`](../crates/lintpile-core/src/rule.rs) | Use `ctx.location(span)` for primary and related locations in the same file. It derives coordinates from the start of the file-relative byte span. Test multibyte prefixes and unavailable text rather than assuming UTF-8 |
 | Exact locations inside derived text | [Copied UTF-8 segments](rule-authoring.md#project-derived-text) | The reader supplies origins. A stripped indent changes the offset; a decoded entity need not have a byte-for-byte origin |
 | Binary prefix and extent | [Format evidence](rule-authoring.md#inspect-an-asset-prefix) | `lintpile-formats` takes supplied bytes and optional whole-object length. Keep filename, role, import stage and validation policy with the caller. |
+| JSON field presence and repetition | [`lintpile_core::json::Object`](../crates/lintpile-core/src/json.rs) | Parse bounded input once. Compare decoded, case-sensitive root keys. Match `Member::Absent` before applying defaults. Only the consumer knows the expected type or alternate evidence. Child objects use ordinary JSON values, not uniqueness evidence. |
 | Literal matches, lines and nested byte ranges | [`SourceSlice`](rule-authoring.md#match-text-without-counting-bytes-between-lines) | Start with the complete file. Test repeated matches and multibyte prefixes. Only unchanged source slices retain exact spans |
 | Scope and source eligibility | [`PathFilter` and `ReadOnlyFs`](../crates/lintpile-core/src/fs.rs), [`Linter::file_input`](../crates/lintpile-core/src/rule.rs) | Declare the minimum input for a path under the active policy: metadata, bytes or UTF-8 text. The default maps `expects_source` to text or metadata. Reuse the reader's eligibility predicate. Check the pack alone and with a second consumer |
 | Partial workspace results | `Linter::analyze_workspace`, [architecture inventory](../crates/lintpile-arch/src/lib.rs) | Return proven diagnostics with `Inventory::Partial` when required facts are unavailable. If overriding change projection, use `analyze_workspace_changes` too. Legacy diagnostics-only hooks cannot signal partial results. Test [skip, restore and repair](../crates/lintpile-cli/tests/regression/required_inputs.rs) |
 | Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | After target, path and trigger filtering, multiple YAML rules share a depth-first walk. [`run_yaml_rules`](../crates/lintpile-smells/src/scan.rs) indexes rules by syntax kind, not nodes by file. Preserve rule order and compare against independent `find_all` walks in `test-rules` |
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
+| Which C# accessor does this use? | [Target API binding](rule-authoring.md#bind-c-property-contracts) | Resolve parameter types against all visible competitors before consulting version-specific getter or setter facts. |
 | Where did this C# array store land? | [Indexed stores](rule-authoring.md#trace-c-array-stores) | Supply verified array and element contracts. Follow fresh getters, local aliases and explicit setters to separate discarded stores from shared edits. |
 | Repeated C# operands | [Read evidence](rule-authoring.md#compare-c-operands) | Compare the dictionary receiver separately from the key. Even a by-value parameter can be implicitly converted twice with different results. |
 | Which member does this C++ lvalue select? | [Member lookup](rule-authoring.md#bind-a-c-member-call) | Use `resolve_sites` for named parameters and simple `auto` chains, or supply a known lvalue type and access. Trace hiding and direct base `using` declarations before ranking the receiver and arguments together. |
@@ -111,6 +113,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Share facts across native rules | [Local providers](rule-authoring.md#share-typed-analysis-providers) | Request only the projections a rule needs. Cache values and gaps together for one analysis, never across snapshots. |
 | Compose native rule conditions | [Lazy checks](rule-authoring.md#compose-native-conditions) | Combine independent checks or pass proven evidence to a dependent check. Only a final undecided result marks the rule inventory partial. |
 | Can indistinguishable cases share a response? | [Common actions](rule-authoring.md#choose-before-the-cases-are-distinguishable) | Get every shared choice or a source-backed conflict. Pairwise overlap is insufficient. |
+| Does one record satisfy the entire rule? | [Scoped records](rule-authoring.md#check-records-in-one-scope) | Evaluate one predicate per unambiguous ID. Ask for any, all or exactly one match without pooling evidence across releases or attempts. |
 | Coverage across cases | [Alternatives and first-use attribution](rule-authoring.md#coverage-across-legal-cases) | Compare one requirement across supplied cases. Distinguish a shared cache slot from the output credited with its read. Keep a proven gap, a contrasting success and uncertainty separate. |
 | Which saved facts preserve future behavior? | [Distinguish checkpoints](rule-authoring.md#distinguish-checkpoints) | Find a shared input sequence that exposes a difference and enumerate minimal field combinations. |
 | Ordered events per identity | [Protocol rules](rule-authoring.md#ordered-events-per-identity) | Feed a known linear history to `protocol::Rule`. Keep interleaved keys independent, retain evidence and invalidate uncertain histories. No inference of runtime order from source text. |
@@ -216,14 +219,20 @@ shared forbidden prefix. Extra braces keep the outer prefix: `std::{{fs}}`
 counts, `other::{{std::fs}}` does not. A leading `::` adds no component,
 including in `use ::{std::fs};`. Independent references on a line report separately.
 
-The matcher also checks the first expression of `std::matches!` and
-`core::matches!` (with or without leading `::`). It checks bare `matches!`
-unless a same-file macro definition, import mentioning `matches` or wildcard
-import could shadow it. This conservative file-wide check can skip unrelated
-uses. It parses a single match arm, not arbitrary macro tokens: patterns,
-guards, nested macro arguments and ambiguous top-level commas are outside
-this check. For example, `matches!(std::fs::read(p), Ok(_))` exposes `std::fs`;
-`matches!(stringify!(std::fs::read(p)), _)` does not.
+The matcher also parses selected macro arguments as Rust expressions:
+
+- `matches!`: the first expression, not the pattern or guard. Ambiguous
+  top-level commas are unsupported.
+- `format!`: positional and named arguments after a literal format string.
+  This does not validate placeholders.
+- `vec!`: list elements and both expressions in `[value; count]`.
+
+Use bare names or `std::` (also `core::matches!`, `alloc::format!` and
+`alloc::vec!`, with or without leading `::`). A same-file macro definition
+or import mentioning the name skips that bare form; a wildcard import skips
+all bare forms. This conservative check can miss unrelated uses. Nested
+macro arguments stay opaque: `format!("{:?}", std::fs::read(p))` exposes
+`std::fs`, but `format!("{}", stringify!(std::fs::read(p)))` does not.
 
 Unlike compiler-based Clippy disallowed method/type checks, this policy runs
 before compilation and can flag the import itself. It does not resolve renamed

@@ -1,6 +1,9 @@
 //! Expand graph dependencies without changing the selected paths for file checks.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -63,25 +66,63 @@ struct Check<'a> {
     pass: Option<Box<dyn WorkspacePass + 'a>>,
 }
 
-pub(super) struct Checks<'a>(Vec<Check<'a>>);
+pub(super) struct Checks<'a> {
+    packs: Vec<Check<'a>>,
+    config: &'a LintpileConfig,
+    targets: Vec<(&'a str, AtomicBool)>,
+}
 
 impl<'a> Checks<'a> {
-    pub(super) fn new(linters: &'a [Box<dyn Linter>], config: &'a LintpileConfig) -> Self {
-        Self(
-            linters
-                .iter()
-                .map(|linter| Check {
-                    linter: linter.as_ref(),
-                    pass: linter.workspace_pass(config),
-                })
-                .collect(),
-        )
+    pub(super) fn new(
+        linters: &'a [Box<dyn Linter>],
+        config: &'a LintpileConfig,
+        unresolved: &'a BTreeSet<String>,
+    ) -> Self {
+        let packs = linters
+            .iter()
+            .map(|linter| Check {
+                linter: linter.as_ref(),
+                pass: linter.workspace_pass(config),
+            })
+            .collect();
+        let targets = unresolved
+            .iter()
+            .map(|target| (target.as_str(), AtomicBool::new(false)))
+            .collect();
+        Self {
+            packs,
+            config,
+            targets,
+        }
     }
 
     pub(super) fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
-        for pass in self.0.iter().filter_map(|check| check.pass.as_ref()) {
+        for pass in self.packs.iter().filter_map(|check| check.pass.as_ref()) {
             pass.observe(path, bytes);
         }
+        // A diagnostic cache hit doesn't establish why a rule didn't run.
+        // Check each failed target until one selected consumer needs it.
+        for (target, needed) in &self.targets {
+            if !needed.load(Ordering::Relaxed)
+                && !FileContext::is_binary_content(bytes)
+                && let Ok(text) = std::str::from_utf8(bytes)
+                && self
+                    .packs
+                    .iter()
+                    .any(|c| c.linter.needs_target(path, text, target, self.config))
+            {
+                needed.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn unresolved_targets(&self) -> Option<std::num::NonZeroUsize> {
+        std::num::NonZeroUsize::new(
+            self.targets
+                .iter()
+                .filter(|(_, needed)| needed.load(Ordering::Relaxed))
+                .count(),
+        )
     }
 
     pub(super) fn finish(
@@ -89,10 +130,10 @@ impl<'a> Checks<'a> {
         root: &Utf8Path,
         ws_summaries: Vec<WorkspaceFileSummary>,
         scope: Option<GraphScope<'_>>,
-        config: &LintpileConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<WorkspaceEvidence> {
+        let config = self.config;
         let mut evidence = WorkspaceEvidence::default();
         let _ws_span = info_span!("lintpile::workspace").entered();
         let ws_ctx = WorkspaceContext {
@@ -100,7 +141,7 @@ impl<'a> Checks<'a> {
             files: ws_summaries,
             fs: Arc::new(OsReadOnlyFs::new(root.to_path_buf())),
         };
-        for Check { linter, pass } in self.0 {
+        for Check { linter, pass } in self.packs {
             let analyze = |ctx: &WorkspaceContext| match pass {
                 Some(pass) => pass.finish(ctx),
                 None => linter.analyze_workspace(ctx, config),
