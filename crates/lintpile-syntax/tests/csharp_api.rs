@@ -10,7 +10,20 @@ use lintpile_syntax::{
     csharp_slots::{self, Destination},
     SyntaxNode,
 };
-use project::{catalog, review_getter, slot, visible, Effect, UNITY};
+use project::{catalog, review_getter, slot, Effect, UNITY};
+
+// Low-level Surface controls supply a closed inventory directly.
+fn visible() -> Vec<(Identity<'static>, Location)> {
+    let mut types = project::references();
+    types.push((
+        Identity {
+            assembly: "Game",
+            qualified: "Studio.Mesh",
+        },
+        Location::file("Game"),
+    ));
+    types
+}
 
 fn accesses<'t>(root: &SyntaxNode<'t>) -> Vec<SyntaxNode<'t>> {
     root.dfs()

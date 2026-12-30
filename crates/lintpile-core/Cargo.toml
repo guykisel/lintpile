@@ -18,5 +18,8 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
 [dev-dependencies]
 roxmltree.workspace = true
