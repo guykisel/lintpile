@@ -179,6 +179,21 @@ Use [`lintpile_core::effects`](../crates/lintpile-core/src/effects.rs) when a si
 
 The [C++ definition view](../crates/lintpile-syntax/src/cpp_receivers.rs) recognizes member sites or one bare call forwarding named parameters. The example supplies a closed API and rejects branches. Rebuild summaries after input, path or target changes. Mark unresolved effects partial. Missing targets, incomplete paths, bad bindings or arity, recursion and budget exhaustion return uncertainty, never a clean prefix. This is not a solver for arbitrary control flow, escaping references or merges. Prefer [a positional projection](#follow-a-value-through-assignments-and-helpers) for just one forwarded value.
 
+### Copies and writeback
+
+A getter returns a shallow copy of an inventory array. `copy[0].Damage()` changes the original item. `copy[0] = next` changes only the copied slot. To check a later read, first decide whether it observes the slot, the item it points to **now**, or an item saved earlier.
+
+Use [`lintpile_core::writeback::observe`](../crates/lintpile-core/src/writeback.rs) on one resolved path. Unlike [whole-value helper effects](#ordered-helper-effects), this operation can follow a link through a copied slot or combine independent contributions at a writeback. It does not resolve calls.
+
+1. Project just the state in question. Give each distinct storage root a key (`Root`), each new binding a fresh key and each step a site such as a source span. Use `Plain` for a field, `Link(key)` for a slot pointing to already known storage, or `Set` for independent additions. Don't assign separate roots to possible aliases.
+2. `Bind` a borrow or a copy (ordinary, defensive or container), or follow a link with `Dereference`. Copies duplicate the selected slot. A dereference captures the target at that step. Dereference again after a slot replacement to inspect the new item.
+3. Supply proven `Write` replacements, `Insert` additions and `Transfer` operations. `Replace` discards the destination's previous content. `Union` keeps contributions from both sets. Do not use it to model deletions, conflicting keys or arbitrary merge functions.
+4. Stop the input at the read. Pass `observe` the ordered steps, observed key, inventory and step budget. Inspect each event's `storage` for where it landed and `contributes` for whether the read gets content from it. This tracks origins, not value differences or whether a redundant transfer was necessary. A borrow selects storage but supplies no content itself.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example writeback`. The [two checks](../crates/lintpile-core/examples/writeback.rs) ask whether a slot replacement was lost and which new atlas labels disappeared. Replacing the manifest with a snapshot can publish a helper's label while erasing another edit. The [controls](../crates/lintpile-core/tests/writeback.rs) also cover a reference to a copy, a proxy and a later overwrite.
+
+Supply complete evidence for the selected path and target, including the mutation contract. Unresolved destinations, possible escapes or opaque effects require `Inventory::Partial`, not a guessed update or a skipped step. An incomplete path, missing binding, incompatible operation or exhausted budget yields no conclusion. This is not heap inference or advice to change a copy into a reference.
+
 ### Correlated paths to effective exits
 
 A drawing helper changes the tint and acquires a target. Its `finally` assigns white and releases the target. That satisfies the ownership contract but loses a caller's blue tint. Run `mise exec -- cargo run --locked -p lintpile-syntax --example cleanup` to see both policies vary independently on the same four paths.
