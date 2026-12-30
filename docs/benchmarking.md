@@ -44,7 +44,7 @@ The [utility](../scripts/scan_repo.py) builds the local debug CLI and shallow-fe
 
 Snapshots live under `~/.lintpile-corpus/repos-v1`, separate from pinned samples. Repeated scans of a URL reuse one checkout. Run them sequentially. The utility refuses dirty checkouts, including untracked and ignored files. Git LFS objects and submodules are skipped.
 
-Lintpile runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode.
+After synchronizing the checkout, Lintpile runs `check --no-cache --no-telemetry` from the sample root. This uses the sample configuration if present but skips the incremental disk cache and configured JSONL writes. It does not sandbox Git or the build. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode.
 
 ## Cargo dependencies and developer tools
 

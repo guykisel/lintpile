@@ -93,7 +93,7 @@ def main() -> int:
             (parent / "lintpile.toml").is_file() for parent in root.parents
         ):
             raise ValueError("A parent lintpile.toml would redirect this scan outside the sample")
-        command = [exe, "check", "--no-cache", "--format", args.format]
+        command = [exe, "check", "--no-cache", "--no-telemetry", "--format", args.format]
         if args.format == "human":
             command.append("--stats")
         if not args.strict:

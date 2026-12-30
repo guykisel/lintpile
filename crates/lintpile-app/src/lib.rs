@@ -277,6 +277,10 @@ struct CheckArgs {
     #[arg(long)]
     no_cache: bool,
 
+    /// Do not append to the configured telemetry file. Does not disable --stats or caching.
+    #[arg(long)]
+    no_telemetry: bool,
+
     /// Print run telemetry and per-linter timing statistics.
     #[arg(long)]
     stats: bool,
@@ -763,7 +767,13 @@ where
             record_provenance: args.write_baseline.is_some(),
         },
         args.gate.into(),
-        |cfg| options.apply(cwd, cfg),
+        |cfg| {
+            options.apply(cwd, cfg)?;
+            if args.no_telemetry {
+                cfg.telemetry.enabled = false;
+            }
+            Ok(())
+        },
         build_linters,
         |project, inputs| {
             destination::check_outputs(

@@ -78,6 +78,40 @@ fn working_outputs_guard_the_actual_selection_before_any_write() {
 }
 
 #[test]
+fn check_can_skip_configured_telemetry_without_changing_enforcement() {
+    let repo = TestRepo::new(&[("hero.txt", b"hero".as_slice())]);
+    let root = repo.root();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[telemetry]\nenabled=true\njsonl_path='metrics.jsonl'\n",
+    )
+    .unwrap();
+    let sink = root.join("metrics.jsonl");
+    let mut args = vec![
+        "check",
+        "--no-cache",
+        "--format",
+        "json",
+        "--fail-on",
+        "warning",
+        "hero.txt",
+    ];
+    args.push("--no-telemetry");
+    let quiet = run_json(root, &args, 1);
+    assert!(!sink.exists());
+    args.pop();
+    let normal = run_json(root, &args, 1);
+    let saved = fs::read(&sink).unwrap();
+    assert!(!saved.is_empty());
+    assert_eq!(quiet["diagnostics"], normal["diagnostics"]);
+    assert_eq!(quiet["metrics"]["enforcement"], "block");
+    args.extend(["--no-telemetry", "--stats", "--shadow"]);
+    let shadow = run_json(root, &args, 0);
+    assert_eq!(shadow["diagnostics"], normal["diagnostics"]);
+    assert_eq!(fs::read(sink).unwrap(), saved);
+}
+
+#[test]
 fn telemetry_alias_refuses_before_edits_but_previews_and_disabled_sinks_are_inert() {
     let repo = TestRepo::new(&[("hero.txt", b"hero".as_slice())]);
     let root = repo.root();
@@ -105,6 +139,12 @@ fn telemetry_alias_refuses_before_edits_but_previews_and_disabled_sinks_are_iner
         assert_eq!(fs::read(&source).unwrap(), b"hero");
     }
     run(root, &["fix", "--dry-run", "hero.txt"], 0);
+    assert_eq!(fs::read(&source).unwrap(), b"hero");
+    run(
+        root,
+        &["check", "--no-telemetry", "--shadow", "hero.txt"],
+        0,
+    );
     assert_eq!(fs::read(&source).unwrap(), b"hero");
     config(false);
     let report = run_json(
