@@ -89,7 +89,10 @@ impl Linter for GodotLinter {
         {
             return Vec::new();
         }
-        let mut out = Vec::new();
+        // Group requests, not script contents: only one receiver's names and UID
+        // need to be resident, even when every scene uses a different script.
+        let mut requests = BTreeMap::new();
+        let mut order = 0;
         for file in files
             .values()
             .filter(|f| f.rel_path.extension() == Some("tscn"))
@@ -106,66 +109,123 @@ impl Linter for GodotLinter {
                 let Some(script) = files.get(Utf8Path::new(binding.path)) else {
                     continue;
                 };
-                let sidecar = if let Some(uid) = binding.uid {
-                    let sidecar = format!("{}.uid", binding.path);
-                    let Some(file) = files.get(Utf8Path::new(&sidecar)) else {
-                        continue;
-                    };
-                    if read(file).as_deref().map(str::trim) != Some(uid) {
-                        continue;
-                    }
-                    Some(file.rel_path.as_path())
-                } else {
-                    None
-                };
-                let Some(code) = read(script) else { continue };
-                if !direct_script(&code) {
-                    continue;
-                }
+                requests
+                    .entry(script.rel_path.as_path())
+                    .or_insert_with(Vec::new)
+                    .push(Request::new(order, binding, file, &scene, &index));
+                order += 1;
+            }
+        }
+        let mut out = Vec::new();
+        for (path, mut bindings) in requests {
+            let sidecar = bindings
+                .iter()
+                .any(|b| b.uid.is_some())
+                .then(|| format!("{path}.uid"))
+                .and_then(|uid| files.get(Utf8Path::new(&uid)));
+            let actual = sidecar.and_then(|file| read(file));
+            let uid = actual.as_deref().map(str::trim);
+            bindings.retain(|b| {
+                b.uid
+                    .as_deref()
+                    .is_none_or(|expected| uid == Some(expected))
+            });
+            if bindings.is_empty() {
+                continue;
+            }
+            let Some(code) = read(files[path]) else {
+                continue;
+            };
+            if !direct_script(&code) {
+                continue;
+            }
+            let names: BTreeSet<_> = code
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|word| word.starts_with("_on_"))
+                .collect();
+            for binding in bindings {
                 report(
                     &mut out,
-                    (&scene, &index),
-                    file,
                     binding,
-                    &code,
-                    script,
-                    sidecar,
+                    &names,
+                    path,
+                    sidecar.map(|f| f.rel_path.as_path()),
                 );
             }
         }
-        out
+        // Preserve scene and resource order, including multiple handlers per binding.
+        out.sort_by_key(|(order, _)| *order);
+        out.into_iter().map(|(_, diagnostic)| diagnostic).collect()
     }
+}
+
+struct Request {
+    order: usize,
+    path: String,
+    uid: Option<String>,
+    handlers: Vec<PendingHandler>,
+}
+
+impl Request {
+    fn new(
+        order: usize,
+        binding: Binding<'_>,
+        file: &WorkspaceFileSummary,
+        scene: &str,
+        index: &LineIndex,
+    ) -> Self {
+        let handlers = binding
+            .handlers
+            .into_iter()
+            .map(
+                |Handler {
+                     target,
+                     method,
+                     offset,
+                 }| PendingHandler {
+                    target: target.into(),
+                    method: method.into(),
+                    location: Location::file(file.rel_path.clone()).with_span(
+                        Span::new(offset, offset + method.len()),
+                        Some(index.line_col(scene, offset)),
+                    ),
+                },
+            )
+            .collect();
+        Self {
+            order,
+            path: binding.path.into(),
+            uid: binding.uid.map(str::to_owned),
+            handlers,
+        }
+    }
+}
+
+struct PendingHandler {
+    target: String,
+    method: String,
+    location: Location,
 }
 
 // rule-source: godot/missing-signal-handler lookup
 fn report(
-    out: &mut Vec<Diagnostic>,
-    (scene, index): (&str, &LineIndex),
-    file: &WorkspaceFileSummary,
-    binding: Binding<'_>,
-    code: &str,
-    script: &WorkspaceFileSummary,
+    out: &mut Vec<(usize, Diagnostic)>,
+    binding: Request,
+    names: &BTreeSet<&str>,
+    script: &Utf8Path,
     sidecar: Option<&Utf8Path>,
 ) {
-    let names: BTreeSet<_> = code
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|word| word.starts_with("_on_"))
-        .collect();
-    for Handler {
+    for PendingHandler {
         target,
         method,
-        offset,
+        location,
     } in binding.handlers
     {
         // Even an ambiguous mention (e.g. an annotation or multiline
         // declaration) is reason to abstain, not to infer absence.
-        if names.contains(method) {
+        if names.contains(method.as_str()) {
             continue;
         }
-        let loc = Location::file(file.rel_path.clone()).with_span(
-            Span::new(offset, offset + method.len()),
-            Some(index.line_col(scene, offset)),
-        );
         let receiver = if target == "." {
             "scene root".to_owned()
         } else {
@@ -179,17 +239,17 @@ fn report(
                 "Signal handler `{method}` is absent from the {receiver} script `{}`",
                 binding.path
             ),
-            loc,
+            location,
         )
         .with_confidence(Confidence::Medium)
-        .with_related(Location::file(script.rel_path.clone()), "Receiver script")
+        .with_related(Location::file(script), "Receiver script")
         .with_hint(Hint::new(
             "Check for a renamed handler or stale connection in the scene editor.",
         ));
-        if let Some(path) = sidecar {
+        if let Some(path) = binding.uid.as_ref().and(sidecar) {
             diagnostic = diagnostic.with_related(Location::file(path), "Receiver script UID");
         }
-        out.push(diagnostic);
+        out.push((binding.order, diagnostic));
     }
 }
 
@@ -430,6 +490,104 @@ script = ExtResource("1")
 [connection signal="pressed" from="Apply" to="." method="_on_apply_pressed"]
 [connection signal="pressed" from="Save" to="." method="_on_save_pressed"]
 "#;
+
+    #[test]
+    fn shared_receiver_reads_once_but_compares_each_scene_uid() {
+        use anyhow::Result;
+        use camino::Utf8PathBuf;
+        use lintpile_core::{FileMetadata, ReadOnlyFs};
+        use std::sync::{Arc, Mutex};
+
+        struct Probe {
+            fs: Arc<dyn ReadOnlyFs>,
+            reads: Mutex<BTreeMap<Utf8PathBuf, usize>>,
+        }
+        impl ReadOnlyFs for Probe {
+            fn exists(&self, path: &Utf8Path) -> bool {
+                self.fs.exists(path)
+            }
+            fn metadata(&self, path: &Utf8Path) -> Result<FileMetadata> {
+                self.fs.metadata(path)
+            }
+            fn read_dir(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+                self.fs.read_dir(path)
+            }
+            fn read_bytes(&self, _: &Utf8Path) -> Result<Vec<u8>> {
+                panic!("expected bounded workspace reads")
+            }
+            fn read_prefix(&self, path: &Utf8Path, limit: usize) -> Result<Vec<u8>> {
+                *self.reads.lock().unwrap().entry(path.into()).or_default() += 1;
+                self.fs.read_prefix(path, limit)
+            }
+        }
+
+        let mut cfg = LintpileConfig::default();
+        cfg.targets.insert("godot".into(), "4.4".into());
+        let linter = GodotLinter::new(&cfg);
+        let script = b"extends Panel\n# _on_save_pressed\n".as_slice();
+        for (uid, code, expected_reads, expected_scenes) in [
+            ("abc", script, 1, &["a.tscn", "c.tscn"][..]),
+            ("xyz", script, 1, &["b.tscn"][..]),
+            ("other", script, 0, &[][..]),
+            ("abc", b"extends Panel\n# \x81", 1, &[][..]),
+            ("abc", b"extends CustomBase", 1, &[][..]),
+        ] {
+            let mut ctx = workspace([
+                ("project.godot", b"config_version=5\n".to_vec()),
+                ("a.tscn", DOCK.as_bytes().to_vec()),
+                (
+                    "b.tscn",
+                    DOCK.replace("uid://abc", "uid://xyz").into_bytes(),
+                ),
+                ("c.tscn", DOCK.as_bytes().to_vec()),
+                ("dock.gd", code.to_vec()),
+                ("dock.gd.uid", format!("uid://{uid}\n").into_bytes()),
+            ]);
+            let probe = Arc::new(Probe {
+                fs: ctx.fs,
+                reads: Mutex::default(),
+            });
+            ctx.fs = probe.clone();
+            let hits = linter.check_workspace(&ctx, &cfg);
+            let scenes: Vec<_> = hits.iter().map(|d| d.location.path.as_str()).collect();
+            assert_eq!(scenes, expected_scenes);
+            let reads = probe.reads.lock().unwrap();
+            assert_eq!(
+                reads
+                    .get(Utf8Path::new("dock.gd"))
+                    .copied()
+                    .unwrap_or_default(),
+                expected_reads
+            );
+            assert_eq!(reads[Utf8Path::new("dock.gd.uid")], 1);
+        }
+    }
+
+    #[test]
+    fn receiver_order_does_not_change_scene_order_or_attach_an_unused_uid() {
+        let mut cfg = LintpileConfig::default();
+        cfg.targets.insert("godot".into(), "4.4".into());
+        let script = b"extends Panel\n# _on_save_pressed\n";
+        let ctx = workspace([
+            ("project.godot", b"config_version=5\n".to_vec()),
+            (
+                "a.tscn",
+                DOCK.replace(r#" uid="uid://abc""#, "").into_bytes(),
+            ),
+            ("b.tscn", DOCK.replace("dock.gd", "alt.gd").into_bytes()),
+            ("c.tscn", DOCK.as_bytes().to_vec()),
+            ("dock.gd", script.to_vec()),
+            ("dock.gd.uid", b"uid://abc\n".to_vec()),
+            ("alt.gd", script.to_vec()),
+            ("alt.gd.uid", b"uid://abc\n".to_vec()),
+        ]);
+        let hits = GodotLinter::new(&cfg).check_workspace(&ctx, &cfg);
+        let sites: Vec<_> = hits
+            .iter()
+            .map(|d| (d.location.path.as_str(), d.related.len()))
+            .collect();
+        assert_eq!(sites, [("a.tscn", 1), ("b.tscn", 2), ("c.tscn", 2)]);
+    }
 
     fn dock_findings(header: &str, apply: &str, uid: Option<&str>) -> Vec<Diagnostic> {
         let mut cfg = LintpileConfig::default();
