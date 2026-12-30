@@ -4,7 +4,10 @@ import importlib
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 from typing import Any
+
+load = run_path(str(Path(__file__).resolve().with_name("unreal_json.py")))["load"]
 
 
 def classes(mapping: Any, field: str) -> list[str]:
@@ -53,7 +56,7 @@ def snapshot(ue: Any, plan: dict) -> dict:
 
 
 def main() -> None:
-    plan = json.loads(Path(os.environ["LINTPILE_INPUT_PLAN"]).read_text(encoding="utf-8"))
+    plan = load(Path(os.environ["LINTPILE_INPUT_PLAN"]))
     dest = Path(os.environ["LINTPILE_INPUT_OUTPUT"])
     if not dest.name.endswith(".unreal-input.json"):
         raise ValueError("Use a new *.unreal-input.json file")

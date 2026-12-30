@@ -22,6 +22,8 @@ Supply canonical object paths, not package names. Choose `gamepad` or `keyboard`
 
 ## Export and check
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter and merger. Use each JSON field name only once per object in the plan.
+
 Run the optional [editor script](../scripts/export_unreal_input.py) with Unreal's Python plugin. From the repository root in PowerShell, set `$editor` and `$project` to the full paths of UnrealEditor-Cmd and a trusted .uproject, and `$scratch` to a fresh directory containing the plan:
 
 ```powershell
