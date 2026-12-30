@@ -18,6 +18,12 @@ Apply the [product requirements](requirements-review.md) to each claimed capabil
 
 Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
 
+## Test the verifier with plausible wrong evidence
+
+When a verification tool could accept the right result for the wrong input, try a planted failure. Start with a passing report. Substitute one detail while keeping the exit status and finding count unchanged. Check that the verifier rejects the substitution for the intended reason. A setup error does not count.
+
+The [rule-quality tests](../scripts/test_rule_quality.py) replay a single-line loader call’s byte span for a multiline call and give both trigger variants the same findings in the wrong file. The two variants still agree. Derive the expected file and span from the fixture, not the reports being compared. For a quiet case, check coverage separately: an empty finding list cannot tell you which files the tool scanned.
+
 ## Choosing a binary reader
 
 Start with the question the rule must answer and the bytes it can afford to read. For example, checking a texture's dimensions may require only a header. A decoder that loads every pixel exceeds that budget. For text such as JSON, XML or YAML, use a parser for that format.

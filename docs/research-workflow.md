@@ -49,7 +49,7 @@ For example, [Pylint’s walker](https://github.com/pylint-dev/pylint/blob/efec6
 
 ## Try to disprove the claim
 
-Choose the smallest test that could expose a mistake. State the expected outcome first. Include a working control, a near miss and a counterexample that would reveal a weak test. Keep untrusted projects inert. Use controlled temporary fixtures for execution.
+Choose the smallest test that could expose a mistake. State the expected outcome first. Include a working control, a near miss and a counterexample that would reveal a weak test. If both variants could agree on the wrong input, [test the verifier](quality-standards.md#test-the-verifier-with-plausible-wrong-evidence) with the same substitution in both reports. Keep untrusted projects inert. Use controlled temporary fixtures for execution.
 
 Record the revision, toolchain, platform, configuration, input, commands and observed results. Separate setup failures from negative results. For fixes, compare bytes, parse validity, behavior and a second run. For performance, compare equivalent outputs first and use the [measurement protocol](benchmarking.md). See [rule validation](rule-validation.md) and [quality standards](quality-standards.md).
 
