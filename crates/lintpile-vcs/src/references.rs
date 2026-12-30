@@ -96,6 +96,12 @@ fn comparison_refs(
     common: &Utf8Path,
     paths: &mut Vec<Utf8PathBuf>,
 ) -> Result<()> {
+    // HEAD is not listed below. A linked checkout can also refer to
+    // main-worktree/HEAD, whose log lives in the common directory.
+    paths.push(local.join("logs/HEAD"));
+    if local != common {
+        paths.push(common.join("logs/HEAD"));
+    }
     let names = git_output(root, &["for-each-ref", "--format=%(refname)"])?;
     for record in names.split_inclusive('\n') {
         let name = ref_name(record)?;
@@ -109,6 +115,12 @@ fn comparison_refs(
             common
         };
         paths.push(dir.join(name));
+        // Packing a ref does not move its history into packed-refs.
+        // Use the same worktree mapping for both, without reading logs.
+        let history = dir.join("logs").join(name);
+        if history.try_exists()? {
+            paths.push(history);
+        }
     }
     Ok(())
 }

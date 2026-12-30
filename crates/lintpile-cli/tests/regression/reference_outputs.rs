@@ -159,12 +159,18 @@ fn since_writers_preserve_named_refs_and_symbolic_targets() {
         git(&linked, &["update-ref", name, "HEAD~1"]);
     }
     let previous = repo.git(&["rev-parse", "HEAD~1"]);
+    repo.git(&["branch", "history", "HEAD~1"]);
+    repo.git(&["branch", "-f", "history", "HEAD"]);
     repo.git(&["update-ref", "ORIG_HEAD", "HEAD~1"]);
     for name in ["FETCH_HEAD", "MERGE_HEAD"] {
         let file = linked.join(git(&linked, &["rev-parse", "--git-path", name]).trim_end());
         fs::write(file, &previous).unwrap();
     }
     for (root, base, name) in [
+        (repo.root(), "history@{1}", "logs/refs/heads/history"),
+        (&linked, "history@{1}^0", "logs/refs/heads/history"),
+        (repo.root(), "HEAD@{1}", "logs/HEAD"),
+        (&linked, "main-worktree/HEAD@{1}", "logs/HEAD"),
         (repo.root(), "ORIG_HEAD", "ORIG_HEAD"),
         (&linked, "FETCH_HEAD^0", "FETCH_HEAD"),
         (&linked, "MERGE_HEAD", "MERGE_HEAD"),
@@ -176,7 +182,12 @@ fn since_writers_preserve_named_refs_and_symbolic_targets() {
         (repo.root(), "latest", "refs/heads/latest"),
         (repo.root(), "latest", "refs/heads/release"),
     ] {
-        let file = root.join(git(root, &["rev-parse", "--git-path", name]).trim_end());
+        let owner = if base.starts_with("main-worktree/") {
+            repo.root()
+        } else {
+            root
+        };
+        let file = owner.join(git(owner, &["rev-parse", "--git-path", name]).trim_end());
         let before = fs::read(&file).unwrap();
         let resolve = || git(root, &["rev-parse", "--verify", base]);
         let commit = resolve();
@@ -260,4 +271,52 @@ fn since_fix_preserves_worktree_private_reference_and_source() {
     super::run(&root, &args, 0);
     assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
     assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn linked_since_fix_preserves_local_head_and_private_reflogs() {
+    let repo = base();
+    let dir = super::project();
+    let root = dir.path().join("linked");
+    repo.git(&["worktree", "add", "--detach", root.to_str().unwrap()]);
+    let name = "refs/worktree/history";
+    git(&root, &["update-ref", "--create-reflog", name, "HEAD"]);
+    let previous = git(&root, &["rev-parse", "HEAD"]);
+    let source = root.join("hero.py");
+    fs::write(&source, "# edit").unwrap();
+    git(&root, &["add", "hero.py"]);
+    super::commit_fixture(
+        &|args| {
+            git(&root, args);
+        },
+        "edit",
+    );
+    git(&root, &["update-ref", name, "HEAD"]);
+    let events = root.join("events.log");
+    for (expr, log) in [
+        ("HEAD@{1}", "logs/HEAD"),
+        ("refs/worktree/history@{1}", "logs/refs/worktree/history"),
+    ] {
+        let resolve = || git(&root, &["rev-parse", "--verify", expr]);
+        assert_eq!(resolve(), previous);
+        let file = root.join(git(&root, &["rev-parse", "--git-path", log]).trim_end());
+        let before = fs::read(&file).unwrap();
+        fs::hard_link(&file, &events).unwrap();
+        let out = command(&root)
+            .args(["fix", "--since", expr, "--unsafe-fixes"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{expr}: {error}");
+        assert!(
+            error.contains("telemetry") && error.contains("reference"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert_eq!(resolve(), previous);
+        assert_eq!(fs::read(&source).unwrap(), b"# edit");
+        fs::remove_file(&events).unwrap();
+    }
+    super::run(&root, &["fix", "--since", "HEAD@{1}", "--unsafe-fixes"], 0);
+    assert_eq!(fs::read(source).unwrap(), b"# edit\n");
 }
