@@ -244,6 +244,58 @@ Run `mise exec -- cargo run -p lintpile-core --example release_plan` to see `gam
 
 For a single local predicate, use a function instead. A trace retains one state and evidence per active key plus a marker for each invalidated key. It does not schedule a scan or register an ID.
 
+### Check a Python command against its stdout consumer
+
+A build exporter can print a human summary or return one JSON document. The
+[stdout example](../crates/lintpile-cli/examples/stdout_contracts.rs) checks
+one declared invocation without importing or running the file. It is not
+part of `lintpile check`. Save this example as `export.py`:
+
+```python
+import json, sys
+
+def emit(row, machine):
+    if not machine:
+        print('Exported assets')
+        return
+    print('ready', file=sys.stderr)
+    print(json.dumps(row))
+```
+
+```sh
+mise exec -- cargo run --locked -p lintpile-cli --example stdout_contracts -- json export.py emit machine=true
+```
+
+This passes. Append `--merge-stderr` to model a launcher combining the
+streams. Now `ready` competes with the document. The warning relates the
+two calls on the selected path, not the unreachable human summary. The
+report shows the supplied parameter values and routing. Merging models
+membership, not OS buffering or arrival order. Don't select a JSON contract
+for the human invocation or infer one from a pipe.
+
+- `json` requires exactly one value, ignoring JSON whitespace. A second
+  serialized value is a conflict even if a streaming parser accepts both.
+- Substitute `mcp-stdio` for an [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+  producer. Blank lines, text and literal JSON without the JSON-RPC 2.0 marker
+  trigger warnings. Multiple messages are allowed. This is a framing check:
+  it cannot establish the identity or schema of serialized data, and the
+  marker alone does not prove a valid message.
+- Exit 0 means no warning on the modeled trace, 1 means warning, 2 means
+  incomplete analysis or invocation error. `trace_complete` concerns only
+  statement coverage. Keep prefix findings. Inspect `stopped_at` for the
+  first unsupported statement. Missing entry or parse evidence has no site.
+
+The [trace adapter](../crates/lintpile-syntax/src/python_output.rs) follows
+one undecorated module function, explicit Boolean parameters, simple `if`
+branches and early returns. Use plain `print`, simple unescaped literals,
+`json.dumps(name)` and optional `file=sys.stdout` or `file=sys.stderr` with
+direct module imports. Helpers, loops, other destinations and unknown flags
+can stop analysis. Use UTF-8 files up to 1 MiB. Assume normal builtins,
+standard modules, plain JSON-compatible data, complete lines and successful
+writes. Literal parsing uses `serde_json` limits. Startup, children, dynamic
+rebinding and runtime failures are outside this model. Separately capture a
+trusted command's exit status and both streams and test the actual receiver.
+
 ### Find a safe release route
 
 If a producer must publish both formats before a reader switches, a precedence edge can express that order. When alternative versions or cyclic references leave several possible routes, use [`graph::transitions::Model::minimum`](../crates/lintpile-core/src/graph/transitions.rs). Run `mise exec -- cargo run --locked -p lintpile-core --example transitions` for [a catalog rename and a dual-output producer](../crates/lintpile-core/examples/transitions.rs).
