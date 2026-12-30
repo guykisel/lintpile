@@ -52,6 +52,12 @@ pub trait VcsProvider: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Include reference storage needed by the comparison as well as HEAD.
+    /// Hosts writing artifacts for a change scope should use this method.
+    fn reference_paths_for(&self, _scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        self.reference_paths()
+    }
+
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
 
@@ -218,7 +224,15 @@ impl VcsProvider for GitProvider {
     }
 
     fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
-        references::paths(&self.root)
+        references::paths(&self.root, references::Scope::Current)
+    }
+
+    fn reference_paths_for(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        if matches!(scope, ChangeScope::SinceRef(_)) {
+            references::paths(&self.root, references::Scope::Comparison)
+        } else {
+            self.reference_paths()
+        }
     }
 
     fn kind(&self) -> VcsSetting {
@@ -553,6 +567,31 @@ mod tests {
         ] {
             assert!(git_path(&invalid).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_queries_keep_existing_provider_reference_inputs() -> Result<()> {
+        struct Host(Utf8PathBuf);
+        impl VcsProvider for Host {
+            fn kind(&self) -> VcsSetting {
+                VcsSetting::None
+            }
+            fn root(&self) -> &Utf8Path {
+                &self.0
+            }
+            fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+                Ok(vec![self.root().join("revision")])
+            }
+            fn changed_files(&self, _: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+                bail!("reference lookup must not repeat selection")
+            }
+        }
+        let host = Host(Utf8PathBuf::try_from(std::env::current_dir()?)?);
+        assert_eq!(
+            host.reference_paths_for(&ChangeScope::SinceRef("release".into()))?,
+            host.reference_paths()?
+        );
         Ok(())
     }
 
