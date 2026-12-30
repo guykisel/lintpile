@@ -9,12 +9,15 @@ pub mod cpp_targets;
 pub mod csharp_api;
 pub mod csharp_reads;
 pub mod csharp_slots;
+pub mod output;
 pub mod python_bindings;
 pub mod python_output;
 pub mod rust_calls;
 pub mod rust_command;
 pub mod rust_flow;
+pub mod rust_output;
 pub mod script;
+pub mod selected_path;
 #[cfg(feature = "yaml")]
 pub mod utilities;
 

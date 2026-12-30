@@ -13,6 +13,12 @@ lintpile check --baseline ../approved.json --fail-on warning
 
 Run the first command once on the agreed starting revision. Run the second on each proposed change with the approved snapshot from the trusted base revision. Avoid shadow mode in the enforcement job. New warnings must still satisfy configured policy. A full scan includes unchanged dependencies, which matters for graph checks. This workflow also works with a Perforce workspace or an exported file tree.
 
+Use an independent file for each snapshot. `--write-baseline` refuses to
+refresh a symbolic link or a file with multiple hard links, even if the other
+names are outside the project. Choose a fresh path instead. On platforms
+other than Unix and Windows, only fresh paths are supported. Refresh writes in place;
+this check does not protect against concurrent changes or interrupted writes.
+
 If a merge leaves two counts for the same fingerprint, `check` and `baseline-diff` reject the snapshot (exit 2), even if the counts agree. Use one count per fingerprint and review the intended allowance against the trusted snapshot. Do not add the counts or let a JSON formatter choose one. Repeated version, fingerprint map or version 3 provenance fields also invalidate the input. Repeated elements of a legacy version 1 array still grant one occurrence.
 
 ## Review reductions
@@ -41,6 +47,8 @@ The candidate is a new file. Review it before replacing the approved snapshot. F
 A version 3 snapshot records scope and digests, not a list of paths or raw settings. `--complete` requires two full workspace scans with matching effective analysis settings, host and targets, pack keys and rule metadata, include/exclude filters, selected paths and suppression evidence. Explicit paths (even `.`), `--changed`, `--since` and `--staged` are scoped. They can produce snapshots for enforcement or preview, but never authorize a reduction. An incompatible comparison exits 2 before creating a candidate. A successful candidate retains the current scan evidence.
 
 This check is deliberately conservative. An ignored file and a legitimate deletion both remove a path. Even an addition or rename changes the inventory. An edit in a file with suppressed findings could move a suppression between findings, so its bytes also matter. If these checks fail, inspect the read-only comparison and review the changed inputs rather than automatically shrinking the baseline. For a version 1 or 2 baseline, rescan the trusted revision with the same build and policy and review the allowances before adopting version 3. Do not grant new allowances merely to migrate.
+
+The inventory also records which candidate paths exceed the active clone rule’s 512 KiB limit. This uses the source extension and binary classification before reading clone text, so even an oversized `.tsx` tileset can count. A larger comment can make a duplicate disappear without fixing it. Crossing the limit changes the inventory even for the related file; preview still works, but `--complete` refuses a reduction. Changes that stay above the limit, unrelated assets and disabled clone checks do not trigger this guard. For older snapshots, rescan both revisions with the same build. If a selected clone input is a symlink, changes size during the read, cannot be read or fails UTF-8 decoding, workspace coverage is incomplete and snapshot creation fails.
 
 **Limits.** Use trusted snapshots. Matching evidence does not authenticate files or prove that both checkouts were complete, every input parsed or a native implementation stayed identical across builds. Confirm those conditions before passing `--complete`. Fingerprints ignore line numbers but incorporate paths and matched context or message. Moves between files may look new. Equal replacements with the same fingerprint and multiplicity are indistinguishable. This workflow gates new occurrences, independent of whether they fall on edited lines.
 

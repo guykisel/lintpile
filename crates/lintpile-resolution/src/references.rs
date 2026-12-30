@@ -4,13 +4,15 @@
 
 use crate::resolution::{ProviderIndex, Resolution};
 
-/// A nonzero, 32-digit hexadecimal script asset ID. Use the same conversion
+/// A nonzero, 32-digit hexadecimal Unity asset ID. Use the same conversion
 /// for sidecar declarations and for references. An unreadable required
 /// sidecar leaves its provider unexamined, not successfully empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ScriptGuid(u128);
+pub struct AssetGuid(u128);
 
-impl ScriptGuid {
+pub use AssetGuid as ScriptGuid;
+
+impl AssetGuid {
     #[must_use]
     pub fn parse(hex: &str) -> Option<Self> {
         if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {

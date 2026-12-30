@@ -756,6 +756,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "winapi-util",
 ]
 
 [[package]]
@@ -879,6 +880,7 @@ dependencies = [
  "ast-grep-language",
  "blake3",
  "lintpile-core",
+ "lintpile-test-support",
  "proptest",
  "tree-sitter",
  "unicode-normalization",

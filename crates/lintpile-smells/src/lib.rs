@@ -35,7 +35,8 @@ use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     targets_satisfy, Confidence, Diagnostic, FileContext, FixSafety, Hint, Linter, LintpileConfig,
-    PathFilter, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext, YamlLinterConfig,
+    PathFilter, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceFileSummary, YamlLinterConfig,
 };
 use serde::Deserialize;
 
@@ -55,6 +56,23 @@ pub struct LintpileRuleExt {
     /// Optional literal trigger strings for fast Aho-Corasick pre-filtering before AST matching.
     pub triggers: Vec<String>,
     pub hint: Option<Hint>,
+    /// Positive lexical evidence for a Python call with a bare callee.
+    #[serde(deserialize_with = "PythonCalleeBinding::required")]
+    pub python_callee_binding: Option<PythonCalleeBinding>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PythonCalleeBinding {
+    Import,
+    Parameter,
+}
+
+impl PythonCalleeBinding {
+    // An explicit null must not silently drop the guard.
+    fn required<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Self>, D::Error> {
+        Self::deserialize(input).map(Some)
+    }
 }
 
 /// Companion header deserialized alongside `ast-grep-config` so lintpile-specific metadata
@@ -356,6 +374,9 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
             .with_context(|| format!("missing YAML metadata for compiled rule {}", cfg.id))?;
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.lintpile.unwrap_or_default();
+        if ext.python_callee_binding.is_some() {
+            scan::validate_callee_binding(&cfg)?;
+        }
         for (key, requirement) in &ext.requires {
             if let Err(clause) = lintpile_core::version::validate_requirement(requirement) {
                 anyhow::bail!("rule {}: invalid requires.{key} clause {clause:?} in {requirement:?}; expected a version comparison such as >=5.4", cfg.id);
@@ -484,6 +505,14 @@ impl Linter for SmellsLinter {
         &self.policy_files
     }
 
+    fn baseline_exclusions(
+        &self,
+        file: &WorkspaceFileSummary,
+        config: &LintpileConfig,
+    ) -> &'static [&'static str] {
+        clones::exclusions(file, config)
+    }
+
     fn cache_key(&self) -> &str {
         &self.source_hash
     }
@@ -575,10 +604,18 @@ impl Linter for SmellsLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
-        if !config.linters.yaml.enabled {
-            return Vec::new();
+        self.analyze_workspace(ctx, config).diagnostics
+    }
+
+    fn analyze_workspace(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> WorkspaceAnalysis {
+        if !clones::active(config) {
+            return WorkspaceAnalysis::default();
         }
-        clones::detect_workspace_clones(ctx, &config.linters.yaml.smells)
+        clones::analyze(ctx, &config.linters.yaml.smells)
     }
 }
 
