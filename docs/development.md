@@ -117,6 +117,14 @@ Use `test-rules` for focused fixtures. Narrowing the fixture directory for
 other packs can appear to have no examples. Use the repository task above
 for the full audit. Exit 0 can include audit warnings.
 
+For **built-in YAML** run `mise exec -- cargo test --locked -p lintpile-cli --test regression published_yaml`.
+The [pack policy](../crates/lintpile-cli/tests/regression/pack_policy.rs)
+compares each rule's disk and embedded origins, rejects changed definitions
+and requires both a finding and a quiet fixture. It then runs the fixtures
+against the binary alone. If a new file passes locally but has only a disk
+origin, add it to the owning `RULE_FILES` list. Project rules and downstream
+overrides are outside this check.
+
 `mise run cli` forwards CLI flags including `--help` and runs
 `cargo run --quiet --locked -p lintpile-cli --` in this checkout.
 Like other repository tasks it starts at the **checkout root**, even when

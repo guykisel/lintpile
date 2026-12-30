@@ -6,7 +6,8 @@ use super::{
     arguments, checked_root, identifier, parameters, select, text, Argument, Candidate, Gap,
     Scalar, Site,
 };
-use crate::SyntaxNode;
+use crate::{cpp_receivers as written, SyntaxNode};
+use lintpile_core::Inventory;
 use std::{collections::BTreeMap, ptr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +21,36 @@ pub enum Access {
 pub struct Receiver<'a> {
     pub class: &'a str,
     pub access: Access,
+}
+
+impl<'t> TryFrom<written::Receiver<'t>> for Receiver<'t> {
+    type Error = Gap;
+
+    fn try_from(object: written::Receiver<'t>) -> Result<Self, Gap> {
+        use written::Qualification;
+        let access = match object.qualification {
+            Qualification::Mutable => Access::Mutable,
+            Qualification::Const(_) => Access::Const,
+            Qualification::Unknown => return Err(Gap::Unsupported),
+        };
+        Ok(Self {
+            class: object.type_name,
+            access,
+        })
+    }
+}
+
+/// Preserve storage and guard evidence even when a call cannot be bound.
+pub struct ResolvedSite<'t> {
+    pub site: written::Site<'t>,
+    pub binding: Result<Binding<'t>, Gap>,
+}
+
+#[must_use]
+pub struct Sites<'t> {
+    pub sites: Vec<ResolvedSite<'t>>,
+    /// Partial if the receiver walk was partial or any site failed to bind.
+    pub inventory: Inventory,
 }
 
 pub struct Step<'t> {
@@ -123,6 +154,37 @@ impl<'t> Members<'t> {
             }
         }
         Ok(Self { roots, classes })
+    }
+
+    /// Bind the [receiver walk](crate::cpp_receivers)'s statement and
+    /// initializer sites in one indexed caller. The caller must establish
+    /// that the simple type names denote the indexed classes directly.
+    /// Guards remain conditions on each site, not standalone executions.
+    pub fn resolve_sites(
+        &self,
+        caller: &str,
+        mut classify: impl FnMut(&SyntaxNode<'t>) -> Option<Scalar>,
+    ) -> Result<Sites<'t>, Gap> {
+        let root = self.roots.get(caller).ok_or(Gap::IncompleteTarget)?;
+        let facts = written::from_root(root);
+        let mut inventory = facts.inventory;
+        let mut sites = Vec::with_capacity(facts.sites.len());
+        // Both streams are in source order. Join only within this tree and
+        // consume each node at most once, including calls outside the subset.
+        let mut calls = root.dfs().filter(|n| n.kind() == "call_expression");
+        for site in facts.sites {
+            let at = site.call.span;
+            let call = calls
+                .find(|n| n.range() == (at.start..at.end))
+                .ok_or(Gap::Unsupported)?;
+            let binding = Receiver::try_from(site.call.receiver)
+                .and_then(|receiver| self.resolve(caller, &call, receiver, &mut classify));
+            if binding.is_err() {
+                inventory = Inventory::Partial;
+            }
+            sites.push(ResolvedSite { site, binding });
+        }
+        Ok(Sites { sites, inventory })
     }
 
     /// Resolve `object.method(args)` in the original caller tree. Supply a

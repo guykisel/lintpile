@@ -591,6 +591,9 @@ mod behavior;
 #[path = "regression/cache_parity.rs"]
 mod cache_parity;
 
+#[path = "regression/scoped_comparison.rs"]
+mod scoped_comparison;
+
 #[test]
 fn default_fix_preserves_multiline_literals_and_debug_expressions() {
     let dir = project();

@@ -474,3 +474,71 @@ fn project_cpp_rules_use_tick_scope_and_direct_calls_independently() {
         ]
     );
 }
+
+#[test]
+// The C++ fixtures also assert native Unreal findings.
+#[cfg(feature = "unreal")]
+fn published_yaml_matches_the_embedded_packs() {
+    // Only load publishable roots. Repository rules and downstream overrides
+    // need not have any embedded counterpart.
+    let dir = project();
+    let root = dir.path();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates");
+    let smells = crates.join("lintpile-smells/src/patterns");
+    let unreal = crates.join("lintpile-unreal/src/cpp/patterns");
+    let smells = smells.to_str().expect("smells pack path");
+    let unreal = unreal.to_str().expect("Unreal pack path");
+
+    // The disk audit sees additions even before they have a fixture. Each ID
+    // should have exactly one embedded origin followed by its source file.
+    let report = run_json(
+        root,
+        &[
+            "lint-rules",
+            "--format",
+            "json",
+            "--rule-dir",
+            smells,
+            "--rule-dir",
+            unreal,
+            smells,
+            unreal,
+        ],
+        0,
+    );
+    let rules = report["rules"].as_object().expect("audited YAML rules");
+    assert!(!rules.is_empty());
+    for (id, rule) in rules {
+        let origins = rule["origins"].as_array().expect("rule origins");
+        let [builtin, disk] = origins.as_slice() else {
+            panic!("{id}: check the pack's RULE_FILES registration: {origins:?}");
+        };
+        let file = Path::new(disk.as_str().expect("source path"));
+        let expected = [(smells, "ai-smells"), (unreal, "unreal")]
+            .into_iter()
+            .find_map(|(pack, prefix)| {
+                let relative = file.strip_prefix(pack).ok()?;
+                Some(format!("builtin:{prefix}/{}", relative.display()).replace('\\', "/"))
+            })
+            .unwrap_or_else(|| panic!("{id}: unexpected source {disk}"));
+        assert_eq!(builtin, &expected, "{id}: {disk}");
+    }
+    for finding in report["findings"].as_array().expect("audit findings") {
+        assert!(
+            !matches!(
+                finding["code"].as_str(),
+                Some(
+                    "rule-audit/override"
+                        | "rule-audit/missing-positive"
+                        | "rule-audit/missing-negative"
+                )
+            ),
+            "{finding}"
+        );
+    }
+
+    // Now exercise the same fixtures without loading any definitions from disk.
+    run(root, &["test-rules", smells, unreal], 0);
+}
