@@ -54,6 +54,7 @@ reviewed_fields!(LintpileRuleExt {
     triggers,
     hint,
     python_callee_binding,
+    python_receiver_binding,
 });
 
 const RULE: &str =
