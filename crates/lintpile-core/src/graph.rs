@@ -6,6 +6,7 @@ use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
 use crate::{coverage::Coverage, Inventory, Location};
 
 pub mod flow;
+pub mod transitions;
 
 /// Activation evidence for one occurrence. Omitted configurations are unknown,
 /// not inactive. Use `Always` only for genuinely unconditional edges.

@@ -31,6 +31,18 @@ pub enum Passing {
     Pointer,
 }
 
+/// Access through the current binding, independent of which object it names.
+/// For ordinary nonvolatile objects of the written class, not type aliases
+/// that hide qualifiers, proxies or overloaded dereferencing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Qualification {
+    Mutable,
+    /// The `const` token on this binding or inherited through a reference.
+    Const(Span),
+    /// Includes pointers: the pointer and its pointee have separate qualifiers.
+    Unknown,
+}
+
 /// A chain starting at a parameter with a simple written type name. Spans
 /// identify names in this source only. `binding` is the visible declaration;
 /// `storage` follows references and pointer copies but stops at a value copy.
@@ -40,6 +52,7 @@ pub enum Passing {
 pub struct Receiver<'s> {
     pub type_name: &'s str,
     pub passing: Passing,
+    pub qualification: Qualification,
     pub parameter: Span,
     pub binding: Span,
     pub storage: Span,
@@ -320,7 +333,16 @@ impl<'s> Walk<'s> {
                 return None;
             }
             let parameter = span(name);
+            let qualification = if passing == Passing::Pointer {
+                Qualification::Unknown
+            } else {
+                self.specifiers(param, ty, decl)
+                    .map_or(Qualification::Unknown, |(_, site)| {
+                        site.map_or(Qualification::Mutable, Qualification::Const)
+                    })
+            };
             let receiver = Receiver {
+                qualification,
                 type_name: self.text(ty),
                 passing,
                 parameter,
@@ -388,14 +410,20 @@ impl<'s> Walk<'s> {
         })
     }
 
-    fn duration(&self, node: Node<'_>, ty: Node<'_>, init: Node<'_>) -> Option<Duration> {
+    fn specifiers(
+        &self,
+        node: Node<'_>,
+        ty: Node<'_>,
+        declarator: Node<'_>,
+    ) -> Option<(Duration, Option<Span>)> {
+        let mut qualifier = None;
         let mut duration = Duration::Automatic;
         for child in node.named_children(&mut node.walk()) {
-            if child == ty || child == init || child.is_extra() {
+            if child == ty || child == declarator || child.is_extra() {
                 continue;
             }
             match (child.kind(), self.text(child)) {
-                ("type_qualifier", "const") => (),
+                ("type_qualifier", "const") => qualifier = Some(span(child)),
                 ("storage_class_specifier", "static") if duration == Duration::Automatic => {
                     duration = Duration::Static;
                 }
@@ -403,13 +431,13 @@ impl<'s> Walk<'s> {
                 _ => return None,
             }
         }
-        Some(duration)
+        Some((duration, qualifier))
     }
 
     fn declaration(&mut self, node: Node<'_>) -> Option<()> {
         let ty = node.child_by_field_name("type")?;
         let init = node.child_by_field_name("declarator")?;
-        let duration = self.duration(node, ty, init)?;
+        let (duration, qualifier) = self.specifiers(node, ty, init)?;
         if init.kind() != "init_declarator" {
             return None;
         }
@@ -450,7 +478,7 @@ impl<'s> Walk<'s> {
                 });
                 Local::Result(binding)
             } else if duration == Duration::Automatic {
-                self.alias(dest, value, binding)?
+                self.alias(dest, value, binding, qualifier)?
             } else {
                 // A persistent alias might still name a previous invocation's object.
                 return None;
@@ -459,7 +487,13 @@ impl<'s> Walk<'s> {
         Some(())
     }
 
-    fn alias(&self, dest: Node<'_>, value: Node<'_>, binding: Span) -> Option<Local<'s>> {
+    fn alias(
+        &self,
+        dest: Node<'_>,
+        value: Node<'_>,
+        binding: Span,
+        qualifier: Option<Span>,
+    ) -> Option<Local<'s>> {
         let Local::Object(mut object) = self.lookup(value)? else {
             return None;
         };
@@ -471,6 +505,15 @@ impl<'s> Walk<'s> {
         // object itself starts new storage, even if the source was a reference.
         if dest.kind() == "identifier" && object.passing != Passing::Pointer {
             object.storage = binding;
+        }
+        // Plain auto drops top-level const. auto& inherits it. Either can
+        // introduce a new const witness; neither recovers an unknown type.
+        if object.qualification != Qualification::Unknown {
+            object.qualification = match qualifier {
+                Some(at) => Qualification::Const(at),
+                None if dest.kind() == "identifier" => Qualification::Mutable,
+                None => object.qualification,
+            };
         }
         Some(Local::Object(object))
     }
