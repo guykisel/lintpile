@@ -179,6 +179,16 @@ file, and a change-scoped workspace check compares primary and related
 locations against relative paths. The rule checks direct arguments, not
 variables assigned earlier or paths derived with `strip_prefix`.
 
+### Who writes the report?
+
+Return diagnostics from native packs. Even a single `println!` can invalidate
+JSON output or a patch preview. [project/rule-stdout](../crates/lintpile-cli/rules/project/rule-stdout.yaml)
+checks bare `print!` and `println!` calls. The [import policy](../lintpile.toml)
+checks `std`-qualified forms and access to `std::io::stdout` or `io::stdout`.
+Use `format!` to construct a message or `write!` into a buffer. The checks
+match written names, not macro expansions or resolved aliases. The host
+remains responsible for writing the report.
+
 ### Does formatting change what a native rule sees?
 
 `project/physical-line-syntax` is repository policy, not a bundled rule.
