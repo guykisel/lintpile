@@ -82,7 +82,7 @@ For Git scopes (`--staged`, `--changed`, `--since`), these writers must also avo
 
 With `--since`, a revision expression can depend on several names. On the files backend, Lintpile protects all names listed by `git for-each-ref`, including tags, symbolic aliases and loose paths that would shadow packed refs. This costs one additional Git query and a file identity check per name. Use stdout without auxiliary outputs to avoid this work. Ref names must be readable as UTF-8.
 
-This check does not run Git for plain path or workspace scans. It does not protect every file in the Git directory, such as object files, reflogs or pseudorefs outside `refs/` other than `HEAD`.
+For either storage format, `--since` also checks regular files directly inside the active and common Git directories. This covers comparison inputs such as `ORIG_HEAD`, `FETCH_HEAD` and `MERGE_HEAD` even when Git does not list them as refs. Keep auxiliary files outside those directories. Plain path and workspace scans do not run Git for this check. The check does not descend into object stores, reflogs or other worktrees.
 
 For Git `check --staged`, keep those writers separate from working copies of staged inputs, too. This includes selected deletions and unchanged graph inputs, such as a scene read because you staged its script. Lintpile checks file identity (including hard links) before writing a report, a new baseline or enabled telemetry. Use a separate output directory or stdout. Windows alternate streams are refused for these destinations.
 
