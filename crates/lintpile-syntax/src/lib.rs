@@ -10,6 +10,7 @@ pub mod csharp_api;
 pub mod csharp_reads;
 pub mod csharp_slots;
 pub mod python_bindings;
+pub mod python_output;
 pub mod rust_calls;
 pub mod rust_command;
 pub mod rust_flow;
