@@ -78,7 +78,9 @@ Keep `--output`, the active or new baseline (`--baseline`, `workspace.baseline` 
 
 Keep reports, new baselines and enabled telemetry outside the selection. Even a clean file or cache hit is an input. Scoped checks and fixes also protect graph inputs outside the selection, such as an unchanged Unity assembly definition used to check another assembly. These inputs do not become fix targets. A full scan can select a previous run's output: write outside the scanned tree or exclude that directory consistently. `fix` checks the telemetry sink before editing; this does not forbid the requested source edits themselves.
 
-For Git scopes (`--staged`, `--changed`, `--since`), these writers must also avoid the active Git index and any shared split index. Lintpile asks Git for their paths, including in linked worktrees and with `GIT_INDEX_FILE`. This check does not run Git for plain path or workspace scans and does not protect every file in the Git directory.
+For Git scopes (`--staged`, `--changed`, `--since`), these writers must also avoid the active Git index, any shared split index and the files that identify the current revision. Lintpile asks Git for the active directories and paths, including in linked worktrees and with `GIT_INDEX_FILE`. It protects `HEAD`, its symbolic reference chain, `packed-refs` and loose names that would shadow a packed or unborn branch. For reftable repositories it checks the local and common table files instead of assuming loose refs.
+
+This check does not run Git for plain path or workspace scans. It does not cover every file in the Git directory, such as arbitrary other branches, object files or a different loose ref passed to `--since`.
 
 For Git `check --staged`, keep those writers separate from working copies of staged inputs, too. This includes selected deletions and unchanged graph inputs, such as a scene read because you staged its script. Lintpile checks file identity (including hard links) before writing a report, a new baseline or enabled telemetry. Use a separate output directory or stdout. Windows alternate streams are refused for these destinations.
 

@@ -921,3 +921,6 @@ mod working_outputs;
 
 #[path = "regression/rule_outputs.rs"]
 mod rule_outputs;
+
+#[path = "regression/reference_outputs.rs"]
+mod reference_outputs;

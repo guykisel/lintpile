@@ -94,12 +94,109 @@ pub(super) fn check(
     let Some(tree) = parser.parse(text, None) else {
         return;
     };
-    let mut cursor = tree.walk();
-    loop {
-        let node = cursor.node();
-        if candidate(node) && !node.has_error() {
-            report_paths(ctx, text, node, rules, out);
+    let mut shadowed = false;
+    let mut invocations = Vec::new();
+    visit(tree.root_node(), |node| {
+        match node.kind() {
+            "macro_definition" => {
+                shadowed |= node.child_by_field_name("name").is_some_and(|name| {
+                    text[name.byte_range()].trim_start_matches("r#") == "matches"
+                });
+            }
+            // Abstain on potential imports file-wide rather than resolve scopes.
+            "use_declaration" => {
+                visit(node, |part| {
+                    shadowed |= part.kind() == "use_wildcard"
+                        || (part.kind() == "identifier"
+                            && text[part.byte_range()].trim_start_matches("r#") == "matches");
+                });
+            }
+            "macro_invocation" if !node.has_error() => {
+                if let Some(name) = node.child_by_field_name("macro") {
+                    match &text[name.byte_range()] {
+                        "matches" => invocations.push((node, true)),
+                        "std::matches" | "core::matches" | "::std::matches" | "::core::matches" => {
+                            invocations.push((node, false));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
         }
+        report_paths(ctx, text, node, 0, rules, out);
+    });
+    for (invocation, bare) in invocations {
+        if bare && shadowed {
+            continue;
+        }
+        let Some((fragment, offset)) = matches_fragment(invocation, text) else {
+            continue;
+        };
+        let Some(parsed) = parser.parse(&fragment, None) else {
+            continue;
+        };
+        if let Some(value) = match_value(parsed.root_node()) {
+            visit(value, |node| {
+                report_paths(ctx, &fragment, node, offset, rules, out);
+            });
+        }
+    }
+}
+
+// Parse one standard matches! shape as a real Rust match, without expanding
+// macros. Token trees keep nested commas together. Reject extra separators
+// (including ambiguous ungrouped generic arguments) rather than guessing.
+fn matches_fragment(node: Node<'_>, text: &str) -> Option<(String, usize)> {
+    let mut cursor = node.walk();
+    let args = node
+        .named_children(&mut cursor)
+        .find(|n| n.kind() == "token_tree")?;
+    let mut cursor = args.walk();
+    let mut tokens = args.children(&mut cursor).filter(|n| !n.is_extra());
+    let start = tokens.next()?.end_byte();
+    let comma = tokens.find(|n| n.kind() == ",")?;
+    let end = tokens.find(|n| matches!(n.kind(), "," | ")" | "]" | "}"))?;
+    if end.kind() == "," && !matches!(tokens.next()?.kind(), ")" | "]" | "}") {
+        return None;
+    }
+    let expr = &text[start..comma.start_byte()];
+    let pattern = &text[comma.end_byte()..end.start_byte()];
+    // Only the expression is inspected, so its bytes need one constant shift.
+    let prefix = "match ";
+    Some((
+        format!("{prefix}{expr}{{{pattern} => ()}}"),
+        start.checked_sub(prefix.len())?,
+    ))
+}
+
+fn match_value(root: Node<'_>) -> Option<Node<'_>> {
+    // A malformed argument can complete the match early or add an arm.
+    // Accept only one unrecovered expression with exactly one arm.
+    if root.has_error() || root.named_child_count() != 1 {
+        return None;
+    }
+    let expression = root.named_child(0)?.named_child(0)?;
+    if expression.kind() != "match_expression" {
+        return None;
+    }
+    let body = expression.child_by_field_name("body")?;
+    let mut cursor = body.walk();
+    if body
+        .named_children(&mut cursor)
+        .filter(|n| !n.is_extra())
+        .count()
+        != 1
+    {
+        return None;
+    }
+    expression.child_by_field_name("value")
+}
+
+fn visit<'a>(root: Node<'a>, mut inspect: impl FnMut(Node<'a>)) {
+    let mut cursor = root.walk();
+    loop {
+        inspect(cursor.node());
         if !cursor.goto_first_child() {
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
@@ -114,9 +211,13 @@ fn report_paths(
     ctx: &FileContext,
     text: &str,
     node: Node<'_>,
+    offset: usize,
     rules: &[&ForbiddenImportRule],
     out: &mut Vec<Diagnostic>,
 ) {
+    if !candidate(node) || node.has_error() {
+        return;
+    }
     for rule in rules {
         for pat in &rule.patterns {
             if matches(node, text, pat) {
@@ -124,7 +225,7 @@ fn report_paths(
                     ctx,
                     rule,
                     pat,
-                    Span::new(node.start_byte(), node.end_byte()),
+                    Span::new(offset + node.start_byte(), offset + node.end_byte()),
                     &text[node.byte_range()],
                 ));
             }
@@ -178,6 +279,37 @@ mod tests {
                 .map(|d| ctx.snippet(d.location.span.unwrap()).unwrap())
                 .collect();
             assert_eq!(spans, expected.as_slice(), "{clause}");
+        }
+    }
+
+    #[test]
+    fn matches_is_not_a_general_token_search() {
+        let cfg = policy("std::fs");
+        for (source, count) in [
+            ("matches!(std::fs::read(p), Ok(_))", 1),
+            ("::core::matches![std::fs::read(p), Ok(_) | Err(_),]", 1),
+            ("matches!((std::fs::read(p), std::fs::read(q)), (_, _))", 2),
+            ("matches!(stringify!(std::fs::read(p)), _)", 0),
+            ("stringify!(matches!(std::fs::read(p), Ok(_)))", 0),
+            (r#"matches!("std::fs::read(p)", _)"#, 0),
+            ("matches!(value /* std::fs::read(p) */, _)", 0),
+            ("matches!(value, std::fs::Marker)", 0),
+            ("matches!(std::fs::read(p), )", 0),
+            ("matches!(std::fs::read(p), _, extra)", 0),
+            ("matches!(std::fs::read(p), _ => {} _)", 0),
+            ("matches!(std::fs::read(p) { _ => () }; match q, _)", 0),
+            ("matches!(std::fs::read(p), _ if )", 0),
+            ("use other::matcher /* comment */; matches!(std::fs::read(p), _)", 1),
+            ("use other::*; matches!(std::fs::read(p), _)", 0),
+            ("use other::*; std::matches!(std::fs::read(p), _)", 1),
+            ("other::matches!(std::fs::read(p), _)", 0),
+            ("macro_rules! matches { ($e:expr, $p:pat) => { false } } matches!(std::fs::read(p), _)", 0),
+            ("use other::ignore as matches; matches!(std::fs::read(p), _)", 0),
+        ] {
+            let code = format!("fn f() {{ {source}; }}");
+            let ctx = FileContext::from_bytes("lib.rs".into(), "lib.rs".into(), code.into_bytes());
+            let hits = ArchLinter.check_file(&ctx, &cfg);
+            assert_eq!(hits.len(), count, "{source}");
         }
     }
 
