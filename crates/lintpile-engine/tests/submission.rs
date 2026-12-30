@@ -206,6 +206,9 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
         Box::new(Catalog(FileInput::Text)),
     ]);
     std::fs::write(root.join("unrelated.txt"), "quiet")?;
+    std::fs::create_dir_all(root.join(".git/info"))?;
+    std::fs::write(root.join(".git/info/exclude"), "exported.xml\n")?;
+    std::fs::write(root.join("exported.xml"), "<Build/>")?;
     std::fs::write(root.join(".ignore"), ".ignore\nunrelated.txt\n")?;
     let mut protected = Vec::new();
     let result = engine.run_with_preflight(&root, &cfg, &provider, &options, |inputs| {
@@ -222,7 +225,14 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
     protected.sort();
     assert_eq!(
         protected,
-        [".ignore", "metadata.json", "selected.xml", "shared.xml"].map(|name| root.join(name))
+        [
+            ".git/info/exclude",
+            ".ignore",
+            "metadata.json",
+            "selected.xml",
+            "shared.xml"
+        ]
+        .map(|name| root.join(name))
     );
     assert_eq!(result.metrics.files_scanned, 1);
     assert_eq!(result.metrics.source_coverage.binary, 1);

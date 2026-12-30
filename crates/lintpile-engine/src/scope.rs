@@ -51,6 +51,32 @@ pub(super) fn walk_directory(
     Ok(())
 }
 
+// Match the first-line worktree pointers used by ignore 0.4.35 for
+// info/exclude. A directory walk must not require a Git executable.
+pub(super) fn linked_common_dir(marker: &Utf8Path) -> Option<Utf8PathBuf> {
+    fn first_line(path: &Utf8Path) -> Option<String> {
+        use std::io::{BufRead, BufReader, Read};
+        // Bound pointer reads even for a malformed marker. Never resolve a
+        // truncated line as a directory name.
+        const LIMIT: u64 = 131_072;
+        let file = std::fs::File::open(path).ok()?;
+        let mut line = String::new();
+        BufReader::new(file).take(LIMIT).read_line(&mut line).ok()?;
+        if u64::try_from(line.len()).ok()? == LIMIT {
+            return None;
+        }
+        line.lines().next().map(str::to_owned)
+    }
+    let line = first_line(marker)?;
+    let local = marker.parent()?.join(line.strip_prefix("gitdir: ")?);
+    let pointer = local.join("commondir");
+    if !pointer.is_file() {
+        return None;
+    }
+    let common = first_line(&pointer)?;
+    Some(local.join(common))
+}
+
 impl RunOptions {
     pub(super) fn validate_scope(&self) -> Result<()> {
         let staged = matches!(self.change_scope, Some(ChangeScope::Staged));
@@ -78,6 +104,23 @@ impl RunOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_pointer_reads_one_complete_line() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = Utf8Path::from_path(dir.path()).context("UTF-8 fixture")?;
+        let marker = root.join(".git");
+        let local = root.join("worktrees/artist");
+        std::fs::create_dir_all(&local)?;
+        std::fs::write(&marker, format!("gitdir: {local}\r\nunused\n"))?;
+        assert_eq!(linked_common_dir(&marker), None);
+        let pointer = local.join("commondir");
+        std::fs::write(&pointer, "../..\r\nunused")?;
+        assert_eq!(linked_common_dir(&marker), Some(local.join("../..")));
+        std::fs::write(&pointer, "a".repeat(131_073))?;
+        assert_eq!(linked_common_dir(&marker), None);
+        Ok(())
+    }
 
     #[test]
     fn pending_scope_refuses_writes() {

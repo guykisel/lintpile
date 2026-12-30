@@ -58,6 +58,12 @@ pub trait VcsProvider: Send + Sync {
         self.reference_paths()
     }
 
+    /// Exclusion policy paths used to discover working changes. Only needed
+    /// by hosts publishing artifacts with a working-tree change scope.
+    fn working_excludes(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
 
@@ -233,6 +239,48 @@ impl VcsProvider for GitProvider {
         } else {
             self.reference_paths()
         }
+    }
+
+    fn working_excludes(&self) -> Result<Vec<Utf8PathBuf>> {
+        let exclude = submission::git_output(
+            &self.root,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "info/exclude",
+            ],
+        )?;
+        let mut paths = vec![git_path(&exclude)?];
+        // Do not reuse the selected names: an untracked .gitignore can
+        // exclude itself and every other file. Keep the pathspec literal
+        // configuration of the caller out of this internal glob.
+        let mut git = submission::staged_git(&self.root);
+        for key in [
+            "GIT_LITERAL_PATHSPECS",
+            "GIT_GLOB_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+        ] {
+            git.env_remove(key);
+        }
+        let names = run_vcs_output(
+            &mut git,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "-z",
+                "--",
+                ":(icase,glob)**/.gitignore",
+            ],
+        )?;
+        paths.extend(
+            names
+                .split_terminator('\0')
+                .map(|name| self.root.join(name)),
+        );
+        Ok(paths)
     }
 
     fn kind(&self) -> VcsSetting {
@@ -604,6 +652,10 @@ mod tests {
         for provider in [&p4 as &dyn VcsProvider, &lore, &fs] {
             assert_eq!(
                 provider.reference_paths().unwrap(),
+                Vec::<Utf8PathBuf>::new()
+            );
+            assert_eq!(
+                provider.working_excludes().unwrap(),
                 Vec::<Utf8PathBuf>::new()
             );
             assert_eq!(provider.index_paths().unwrap(), Vec::<Utf8PathBuf>::new());

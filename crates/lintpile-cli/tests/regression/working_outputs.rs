@@ -395,3 +395,114 @@ fn discovery_policy_is_not_a_fix_target_or_an_input_to_explicit_file_checks() {
     let result: Value = serde_json::from_slice(&fs::read(&policy).unwrap()).unwrap();
     assert_eq!(result["metrics"]["files_scanned"], 1);
 }
+
+#[test]
+fn git_exclusion_inputs_survive_working_and_changed_writers() {
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", b"[workspace]\nvcs='git'\ninclude=['**/*.py']\n[telemetry]\nenabled=true\njsonl_path='events.log'\n".as_slice()),
+        ("src/hero.py", b"pass\n"),
+    ]);
+    repo.git(&["add", "src/hero.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
+    let dir = super::project();
+    let linked = dir.path().join("linked");
+    repo.git(&["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    let exclude = repo.root().join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    for root in [repo.root(), linked.as_path()] {
+        let source = root.join("src/hero.py");
+        fs::write(&source, "breakpoint()\n").unwrap();
+        fs::write(root.join("src/generated.py"), "breakpoint()\n").unwrap();
+        for (path, scope) in [
+            (exclude.clone(), None),
+            (exclude.clone(), Some("--changed")),
+            (root.join(".gitignore"), Some("--changed")),
+            (root.join("src/.gitignore"), Some("--changed")),
+        ] {
+            let original = b".gitignore\ngenerated.py\n";
+            fs::write(&path, original).unwrap();
+            let alias = root.join("alias.log");
+            fs::hard_link(&path, &alias).unwrap();
+            let prior = root.join("previous.log");
+            fs::write(&prior, "previous").unwrap();
+            let events = root.join("events.log");
+            let args = ["check", "--shadow", "--format", "json"];
+            for (out, baseline) in [
+                ("alias.log", "fresh.log"),
+                ("previous.log", path.to_str().unwrap()),
+            ] {
+                let result = command(root)
+                    .args(args)
+                    .args(scope)
+                    .args(["--output", out, "--write-baseline", baseline])
+                    .output()
+                    .unwrap();
+                let err = String::from_utf8(result.stderr).unwrap();
+                assert_eq!(result.status.code(), Some(2), "{path:?} {scope:?} {err}");
+                assert!(
+                    err.contains("separate") && !err.contains("generated.py"),
+                    "{err}"
+                );
+                assert_eq!(fs::read(&path).unwrap(), original);
+                assert_eq!(fs::read(&source).unwrap(), b"breakpoint()\n");
+                assert_eq!(fs::read(&prior).unwrap(), b"previous");
+                assert!(!events.exists());
+                assert!(!root.join("fresh.log").exists());
+            }
+            fs::remove_file(alias).unwrap();
+            let check: Vec<_> = args.into_iter().chain(scope).collect();
+            let result = run_json(root, &check, 0);
+            assert_eq!(result["metrics"]["files_scanned"], 1);
+            assert_eq!(
+                result["diagnostics"][0]["rule_id"],
+                "smells/python-breakpoint"
+            );
+            assert_eq!(
+                std::path::Path::new(
+                    result["diagnostics"][0]["location"]["path"]
+                        .as_str()
+                        .unwrap()
+                ),
+                std::path::Path::new("src/hero.py")
+            );
+            assert_eq!(fs::read(&path).unwrap(), original);
+            fs::remove_file(events).unwrap();
+            fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn changed_fix_protects_clean_tracked_gitignore_with_literal_pathspecs() {
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", b"[workspace]\nvcs='git'\ninclude=['**/*.py']\n[telemetry]\nenabled=true\njsonl_path='events.log'\n".as_slice()),
+        ("src/hero.py", b"pass\n"),
+        ("src/.gitignore", b"generated.py\n"),
+    ]);
+    let root = repo.root();
+    let policy = root.join("src/.gitignore");
+    let events = root.join("events.log");
+    fs::hard_link(&policy, &events).unwrap();
+    repo.git(&["add", "lintpile.toml", "src"]);
+    repo.commit_fixture("base");
+    let source = root.join("src/hero.py");
+    fs::write(&source, "# edit").unwrap();
+    let args = ["fix", "--changed", "--unsafe-fixes"];
+    let out = command(root)
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("telemetry") && error.contains(".gitignore"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"# edit");
+    assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+    fs::remove_file(events).unwrap();
+    run(root, &args, 0);
+    assert_eq!(fs::read(&source).unwrap(), b"# edit\n");
+    assert_eq!(fs::read(&policy).unwrap(), b"generated.py\n");
+}
