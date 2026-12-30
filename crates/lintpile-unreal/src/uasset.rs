@@ -17,8 +17,8 @@ use std::collections::{BTreeSet, HashMap};
 use binrw::{io::Cursor, BinRead, Endian};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Confidence, Diagnostic, Hint, Location, RuleCategory, Severity, UnrealLinterConfig,
-    WorkspaceAnalysis, WorkspaceContext, WorkspacePass,
+    Confidence, Diagnostic, Hint, LintpileConfig, Location, RuleCategory, Severity,
+    UnrealLinterConfig, WorkspaceAnalysis, WorkspaceContext, WorkspacePass,
 };
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -437,28 +437,36 @@ struct Imports {
     has_object_redirector: bool,
 }
 
-type Observation = Result<Imports, HeaderParseError>;
+enum Observation {
+    Invalid(HeaderParseError),
+    Incomplete,
+    Complete(Imports),
+}
 
 fn imports(prefix: &[u8]) -> Observation {
-    let mut header = parse_uasset_header(prefix)?;
+    let mut header = match parse_uasset_header(prefix) {
+        Err(error) => return Observation::Invalid(error),
+        Ok(header) if !header.import_table_complete => return Observation::Incomplete,
+        Ok(header) => header,
+    };
     header
         .imported_packages
         .retain(|name| name.starts_with("/Game/") || has_editor_package_name(name));
-    Ok(Imports {
+    Observation::Complete(Imports {
         imported_packages: header.imported_packages,
         has_object_redirector: header.has_object_redirector,
     })
 }
 
 pub(super) struct PackagePass<'a> {
-    cfg: &'a UnrealLinterConfig,
+    config: &'a LintpileConfig,
     observed: std::sync::Mutex<HashMap<Utf8PathBuf, Observation>>,
 }
 
 impl<'a> PackagePass<'a> {
-    pub(super) fn new(cfg: &'a UnrealLinterConfig) -> Self {
+    pub(super) fn new(config: &'a LintpileConfig) -> Self {
         Self {
-            cfg,
+            config,
             observed: std::sync::Mutex::default(),
         }
     }
@@ -467,7 +475,9 @@ impl<'a> PackagePass<'a> {
 impl WorkspacePass for PackagePass<'_> {
     fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
         if is_uasset_path(path) {
-            let prefix = &bytes[..bytes.len().min(self.cfg.uasset_max_header_read_bytes)];
+            let prefix = &bytes[..bytes
+                .len()
+                .min(self.config.linters.unreal.uasset_max_header_read_bytes)];
             let result = imports(prefix);
             let mut observed = self
                 .observed
@@ -482,10 +492,9 @@ impl WorkspacePass for PackagePass<'_> {
             .observed
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        WorkspaceAnalysis {
-            diagnostics: analyze(ctx, self.cfg, observed),
-            ..WorkspaceAnalysis::default()
-        }
+        analyze(ctx, &self.config.linters.unreal, observed, |id, default| {
+            self.config.effective_severity(id, default).is_some()
+        })
     }
 }
 
@@ -494,15 +503,23 @@ pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) 
     if !cfg.check_uasset {
         return Vec::new();
     }
-    analyze(ctx, cfg, HashMap::new())
+    analyze(ctx, cfg, HashMap::new(), |_, _| true).diagnostics
 }
 
 fn analyze(
     ctx: &WorkspaceContext,
     cfg: &UnrealLinterConfig,
     mut observed: HashMap<Utf8PathBuf, Observation>,
-) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
+    enabled: impl Fn(&str, Severity) -> bool,
+) -> WorkspaceAnalysis {
+    let mut result = WorkspaceAnalysis::default();
+    let validate = enabled(RULE_UASSET_INVALID_HEADER, Severity::Error);
+    let budget = enabled(RULE_UASSET_EXCESSIVE_HARD_REFS, Severity::Warning)
+        .then_some(cfg.uasset_max_hard_imports);
+    let redirectors =
+        cfg.forbid_object_redirectors && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning);
+    let cycles = enabled(RULE_UASSET_CIRCULAR_REF, Severity::Error);
+    let editor = cfg.report_editor_imports && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint);
     let mut pkg_to_rel: HashMap<String, String> = HashMap::new();
     let mut pkg_imports: HashMap<String, BTreeSet<String>> = HashMap::new();
 
@@ -517,56 +534,77 @@ fn analyze(
                 .ok()
                 .map(|prefix| imports(&prefix))
         });
-        let Some(observation) = observation else {
+        let game_package = rel_path_to_game_package(&file.rel_path).filter(|_| cycles);
+        let review_editor = editor && !is_editor_content_path(&file.rel_path);
+        let needs_imports =
+            budget.is_some() || redirectors || game_package.is_some() || review_editor;
+        let observation = if validate {
+            result.require(&file.rel_path, "unreal/package-header/v1", observation)
+        } else {
+            observation
+        };
+        let imports = match observation {
+            Some(Observation::Complete(imports)) => Some(imports),
+            Some(Observation::Invalid(err)) if validate => {
+                result
+                    .diagnostics
+                    .push(invalid_header(&file.rel_path, &err));
+                None
+            }
+            _ => None,
+        };
+        if !needs_imports {
+            continue;
+        }
+        let Some(header) = result.require(&file.rel_path, "unreal/import-table/v1", imports) else {
             continue;
         };
-        let header = match observation {
-            Ok(h) => h,
-            Err(err) => {
-                diagnostics.push(
-                    Diagnostic::new(
-                        RULE_UASSET_INVALID_HEADER,
-                        LINTER_NAME,
-                        Severity::Error,
-                        format!("Invalid Unreal asset header in `{}`: {err}", file.rel_path),
-                        Location::file(file.rel_path.clone()),
-                    )
-                    .with_category(RuleCategory::Correctness)
-                    .with_confidence(Confidence::High)
-                    .with_hint(Hint::new(
-                        "Verify the asset was not corrupted by Git LFS/Perforce text-mode mangling or a failed save.",
-                    )),
-                );
-                continue;
-            }
-        };
+        inspect_single_asset(
+            &file.rel_path,
+            &header,
+            redirectors,
+            budget,
+            review_editor,
+            &mut result.diagnostics,
+        );
 
-        inspect_single_asset(&file.rel_path, &header, cfg, &mut diagnostics);
-
-        if let Some(game_pkg) = rel_path_to_game_package(&file.rel_path) {
-            let mut hard_deps = BTreeSet::new();
-            for dep in &header.imported_packages {
-                if dep.starts_with("/Game/") && dep != &game_pkg {
-                    hard_deps.insert(dep.clone());
-                }
-            }
+        if let Some(game_pkg) = game_package {
+            let mut hard_deps = header.imported_packages;
+            hard_deps.retain(|dep| dep.starts_with("/Game/") && dep != &game_pkg);
             pkg_to_rel.insert(game_pkg.clone(), file.rel_path.to_string());
             pkg_imports.insert(game_pkg, hard_deps);
         }
     }
 
-    detect_uasset_cycles(&pkg_to_rel, &pkg_imports, &mut diagnostics);
-    diagnostics
+    detect_uasset_cycles(&pkg_to_rel, &pkg_imports, &mut result.diagnostics);
+    result
+}
+
+fn invalid_header(path: &Utf8Path, err: &HeaderParseError) -> Diagnostic {
+    Diagnostic::new(
+        RULE_UASSET_INVALID_HEADER,
+        LINTER_NAME,
+        Severity::Error,
+        format!("Invalid Unreal asset header in `{path}`: {err}"),
+        Location::file(path.to_owned()),
+    )
+    .with_category(RuleCategory::Correctness)
+    .with_confidence(Confidence::High)
+    .with_hint(Hint::new(
+        "Verify the asset was not corrupted by Git LFS/Perforce text-mode mangling or a failed save.",
+    ))
 }
 
 fn inspect_single_asset(
     rel_path: &Utf8Path,
     header: &Imports,
-    cfg: &UnrealLinterConfig,
+    redirectors: bool,
+    budget: Option<usize>,
+    review_editor: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // rule-source: unreal/uasset-object-redirector header
-    if cfg.forbid_object_redirectors && header.has_object_redirector {
+    if redirectors && header.has_object_redirector {
         diagnostics.push(
             Diagnostic::new(
                 RULE_UASSET_OBJECT_REDIRECTOR,
@@ -589,7 +627,9 @@ fn inspect_single_asset(
         .iter()
         .filter(|p| p.starts_with("/Game/"))
         .collect();
-    if game_imports.len() > cfg.uasset_max_hard_imports {
+    if let Some(limit) = budget
+        && game_imports.len() > limit
+    {
         diagnostics.push(
             Diagnostic::new(
                 RULE_UASSET_EXCESSIVE_HARD_REFS,
@@ -598,7 +638,7 @@ fn inspect_single_asset(
                 format!(
                     "Asset `{rel_path}` has {} hard `/Game/` package references (budget: {})",
                     game_imports.len(),
-                    cfg.uasset_max_hard_imports
+                    limit
                 ),
                 Location::file(rel_path.to_path_buf()),
             )
@@ -611,7 +651,7 @@ fn inspect_single_asset(
     }
 
     // rule-source: unreal/uasset-editor-only-ref header
-    if cfg.report_editor_imports && !is_editor_content_path(rel_path) {
+    if review_editor {
         let editor_deps: Vec<&str> = header
             .imported_packages
             .iter()

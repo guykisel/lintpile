@@ -315,11 +315,9 @@ fn parses_ue5_uasset_and_detects_redirector_editor_ref_and_cycle() {
     assert!(ids.contains(&RULE_UASSET_CIRCULAR_REF), "ids={ids:?}");
     assert!(ids.contains(&RULE_UASSET_INVALID_HEADER), "ids={ids:?}");
 
-    let config = UnrealLinterConfig {
-        report_editor_imports: true,
-        ..UnrealLinterConfig::default()
-    };
-    let opted_in = check_uasset_workspace(&ws, &config);
+    let mut config = LintpileConfig::default();
+    config.linters.unreal.report_editor_imports = true;
+    let opted_in = check_uasset_workspace(&ws, &config.linters.unreal);
     let pass = Box::new(PackagePass::new(&config));
     for file in &ws.files {
         pass.observe(&file.rel_path, &ws.fs.read_bytes(&file.rel_path).unwrap());
@@ -398,4 +396,66 @@ proptest! {
     fn uasset_header_parser_never_panics_on_arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
         let _ = parse_uasset_header(&bytes);
     }
+}
+
+#[test]
+fn import_evidence_depends_on_the_table_and_its_consumers() {
+    use lintpile_core::{Inventory, Linter, LintpileConfig, RuleSeverityOverride};
+    let a = "Content/A.uasset";
+    let b = "Content/B.umap";
+    let row = |version| {
+        build_asset(
+            "/Game/A",
+            &["ObjectRedirector", "/Game/B"],
+            &[(0, 1)],
+            522,
+            version,
+            40,
+        )
+    };
+    let mut cfg = LintpileConfig::default();
+    let mut raw = row(1008);
+    let end = raw.len();
+    raw.push(0);
+    for cap in [end - 1, end, end + 1] {
+        cfg.linters.unreal.uasset_max_header_read_bytes = cap;
+        let pass = crate::UnrealLinter.workspace_pass(&cfg).unwrap();
+        pass.observe(Utf8Path::new(a), &raw);
+        let out = pass.finish(&workspace([(a, raw.clone())]));
+        assert_eq!(out.inventory == Inventory::Complete, cap >= end);
+        assert_eq!(out.diagnostics.len(), usize::from(cap >= end));
+    }
+    cfg = LintpileConfig::default();
+    let positive =
+        build_synthetic_ue5_uasset("/Game/B", &["ObjectRedirector", "/Game/A"], &[(0, 1)]);
+    let empty = build_synthetic_ue5_uasset("/Game/A", &[], &[]);
+    for (bytes, expected) in [
+        (empty, Inventory::Complete),
+        (row(1019), Inventory::Partial),
+        (raw[..end - 1].to_vec(), Inventory::Partial),
+    ] {
+        let ctx = workspace([(a, bytes), (b, positive.clone())]);
+        let out = crate::UnrealLinter.analyze_workspace(&ctx, &cfg);
+        assert_eq!(out.inventory, expected);
+        assert_eq!(out.diagnostics.len(), 1);
+        assert_eq!(out.diagnostics[0].rule_id, RULE_UASSET_OBJECT_REDIRECTOR);
+        assert_eq!(out.diagnostics[0].location.path, b);
+    }
+    cfg.linters.unreal.forbid_object_redirectors = false;
+    cfg.rules.insert(
+        RULE_UASSET_EXCESSIVE_HARD_REFS.into(),
+        RuleSeverityOverride::Off,
+    );
+    let check = |path, config: &LintpileConfig| {
+        crate::UnrealLinter
+            .analyze_workspace(&workspace([(path, row(1019))]), config)
+            .inventory
+    };
+    assert_eq!(check("Other.umap", &cfg), Inventory::Complete);
+    assert_eq!(check(a, &cfg), Inventory::Partial);
+    cfg.rules
+        .insert(RULE_UASSET_CIRCULAR_REF.into(), RuleSeverityOverride::Off);
+    assert_eq!(check(a, &cfg), Inventory::Complete);
+    cfg.linters.unreal.report_editor_imports = true;
+    assert_eq!(check(a, &cfg), Inventory::Partial);
 }
