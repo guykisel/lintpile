@@ -214,6 +214,15 @@ shared forbidden prefix. Extra braces keep the outer prefix: `std::{{fs}}`
 counts, `other::{{std::fs}}` does not. A leading `::` adds no component,
 including in `use ::{std::fs};`. Independent references on a line report separately.
 
+The matcher also checks the first expression of `std::matches!` and
+`core::matches!` (with or without leading `::`). It checks bare `matches!`
+unless a same-file macro definition, import mentioning `matches` or wildcard
+import could shadow it. This conservative file-wide check can skip unrelated
+uses. It parses a single match arm, not arbitrary macro tokens: patterns,
+guards, nested macro arguments and ambiguous top-level commas are outside
+this check. For example, `matches!(std::fs::read(p), Ok(_))` exposes `std::fs`;
+`matches!(stringify!(std::fs::read(p)), _)` does not.
+
 Unlike compiler-based Clippy disallowed method/type checks, this policy runs
 before compilation and can flag the import itself. It does not resolve renamed
 crates, local shadowing or aliases at use sites, expand macros or evaluate
