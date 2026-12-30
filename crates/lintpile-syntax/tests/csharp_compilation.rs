@@ -261,6 +261,20 @@ fn declarations_require_complete_matching_inputs() {
         check(&ws, CLIENT, Complete, Complete, &["Call.cs", "Call.cs"]),
         Some(Gap::Conflict)
     );
+    // A duplicate outside the manifest cannot invalidate a unique active file.
+    // Once active, it takes precedence over a missing earlier path in either order.
+    let mut extra = workspace([("Other.cs", vec![])]).files.remove(0);
+    ws.files.push(extra.clone());
+    extra.metadata.is_symlink = true;
+    ws.files.push(extra);
+    for _ in 0..2 {
+        assert_eq!(check(&ws, CLIENT, Complete, Complete, &PATHS[..1]), None);
+        assert_eq!(
+            check(&ws, CLIENT, Complete, Complete, &["Absent.cs", "Other.cs"]),
+            Some(Gap::Conflict)
+        );
+        ws.files.reverse();
+    }
     ws.files[0].metadata.is_symlink = true;
     assert_eq!(
         check(&ws, CLIENT, Complete, Complete, &PATHS[..1]),
