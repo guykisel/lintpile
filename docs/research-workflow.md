@@ -23,6 +23,8 @@ Test the boundary with synthetic instructions and terminal escapes in a title, c
 
 ## Start with a question
 
+Look for ideas wherever the same problem occurs. Trace an assumption through a project's architecture, source and tests. Look for where it broke in issues, discussions, review comments or reverts. Search industry reports and academic work by mechanism, even outside static analysis. Suppose a build reuses an empty asset list after someone adds the first matching file. How do databases update a materialized view when an insertion changes an empty result? Identify what could transfer and where the analogy breaks. These are leads, not required steps or independent confirmation.
+
 Start with the [research vocabulary](research/vocabulary.md) to connect a symptom to existing investigations and counterexamples. Write down what you want to learn, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
 
 For historical failures, [trace an engineering account to a replay candidate](upstream-replay.md#find-a-replay-candidate). A failed hypothesis can suggest a useful control even when the original fix no longer applies.
@@ -50,6 +52,14 @@ For example, [Pylint’s walker](https://github.com/pylint-dev/pylint/blob/efec6
 Choose the smallest test that could expose a mistake. State the expected outcome first. Include a working control, a near miss and a counterexample that would reveal a weak test. Keep untrusted projects inert. Use controlled temporary fixtures for execution.
 
 Record the revision, toolchain, platform, configuration, input, commands and observed results. Separate setup failures from negative results. For fixes, compare bytes, parse validity, behavior and a second run. For performance, compare equivalent outputs first and use the [measurement protocol](benchmarking.md). See [rule validation](rule-validation.md) and [quality standards](quality-standards.md).
+
+## From experiment to supported analysis
+
+A counterexample or a negative result can finish an investigation. If a technique looks useful, use the smallest comparison that could change the decision:
+
+- **Support an operation?** Compare with the simplest credible alternative on a real task. Include a failure, a valid neighbor and missing evidence. Measure what matters: time from edit to useful correction, expensive steps avoided or work saved on the next check. Include setup, false alarms, upkeep and any validation still needed. For a shared operation, try an independent second consumer. If a new stack needs the analysis rewritten, keep the result local and share the examples.
+- **Offer a rule?** Show how the evidence supports an actionable decision in its intended context. Follow the [quality standards](quality-standards.md). A useful operation need not become a built-in rule.
+- **Enable it by default?** Use the [rule portfolio review](rule-portfolio.md) to check reach, missed cases, noise and cost on representative projects. A successful prototype alone does not justify a new default.
 
 ## Close the loop
 
