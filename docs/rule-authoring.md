@@ -218,6 +218,20 @@ Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a
 
 Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
 
+### Distinguish checkpoints
+
+A save stores the phase of two switches (A XOR B). That can preserve the outcome of using a vault even though neither switch is saved. Add a command that inspects A and the same save can lose information. From 00 and 11, entering then inspecting yields different outputs. No change to the saved bytes is necessary to introduce this defect.
+
+Use [`distinctions::agreement`](../crates/lintpile-core/src/distinctions.rs) to search for a continuation instead of replaying one fixed tape. Declare the future commands, deterministic state and required observations independently of the encoding. Emit an output and its source on **every** legal transition, even a self-loop. Model observable rejection as an output. `Illegal` excludes a command from the common language; `Unknown` leaves a gap.
+
+- `Missing` carries both traces, including the first differing output. Breadth-first search breaks ties by input order. `UpperBound` means the witness is real but an unexplored shorter one may exist.
+- `Covered` requires closed exploration. Supply partial alphabet coverage for missing commands. Unresolved searches return `Unknown`, never success by depth cutoff. Limits: 32 commands, 1,024 state pairs and 128 steps per trace.
+- Pass the pair comparison to `distinctions::analyze` with reachable checkpoints, their inventory coverage and exact candidate facts. Every sufficient set must include a differing fact for each conflicting pair. Keep derived facts as candidates. Partial checkpoints or unresolved pairs retain known conflicts without certifying alternatives.
+
+The query tries subsets directly (at most 16 checkpoints and 12 facts). It returns all inclusion-minimal sets or reports an output limit above 128 answers, not a cheapest encoding. No conflicts need no fields; a conflict with no differing facts has no solution. Verify the actual restore separately. Never remove fields based on one observer.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example distinctions` for the [vault and incremental catalog examples](../crates/lintpile-core/examples/distinctions.rs). With two catalogs, a fixed query can agree even though toggling one key and querying again distinguishes the checkpoints. Only include edits the consumer actually permits.
+
 ### Ordered events per identity
 
 Use [`lintpile_core::protocol::Rule`](../crates/lintpile-core/src/protocol.rs) when an event is valid only after another event **for the same key**. A release plan can verify `game`, change it, verify `tools` and then publish `game` without rechecking it. Neither a local pattern nor a single “verified” flag captures that error.
@@ -276,6 +290,21 @@ Run `mise exec -- cargo run --locked -p lintpile-core --example worker_reads`. T
 4. Call `compare` across the cases. A proven gap can coexist with partial inventory. Preserve both. `all_covered()` requires a nonempty, fully covered domain. Set the case inventory to `Partial` for an enumeration cutoff. Do not pass a truncated history as a complete case.
 
 `compare` visits the supplied cases once per requirement and keeps only the first witness of each kind in key order. It does not generate permutations. Each attribution retains one entry per slot and one per credit key, not the whole event stream. Prefer [protocol rules](#ordered-events-per-identity) for transitions on a single identity.
+
+### Trace C# array stores
+
+`r.sharedMaterials[i] = next` and `r.sharedMaterials[i].tint = next` both start with a getter. If the getter makes a shallow copy of references, the first store replaces a slot in a discarded array. The second edits the shared item. The field is illustrative, not an engine API claim.
+
+Call [`csharp_slots::analyze`](../crates/lintpile-syntax/src/csharp_slots.rs) on a C# method node. The callback receives the original receiver parameter, member, index, optional field and spans of any whole-array setters. Supply a contract **only** for a verified binding and target:
+
+- `Getter::Snapshot` means each read returns a fresh, unretained shallow copy and each setter copies in at that statement. `Getter::Live` gives a stable writable array without a modeled setter.
+- Use `Elements::Inline` for value elements and `Elements::References` for shared items. Verify the actual field effect, independent assignment values, stable index, ordinary array access and normal completion. Unknown symbols, hidden conversions or effects, ref returns and proxy setters require abstention.
+
+The operation builds the [writeback steps](#copies-and-writeback). `store.getter` identifies the particular read even through `var` aliases. `destination` distinguishes the owner, a snapshot and a referenced item. `reaches` answers whether this store survives to the final read of that slot or field. A later setter can overwrite an earlier publication.
+
+Run `mise exec -- cargo run --locked -p lintpile-syntax --example csharp_slots`. Two [project rules](../crates/lintpile-syntax/examples/csharp_slots.rs) share [one provider](#share-typed-analysis-providers). One reports only direct discarded stores, not intentional scratch arrays. The other requests review for shared edits. The [controls](../crates/lintpile-syntax/tests/csharp_slots.rs) include a live lookalike, missing contracts and repeated getters. The example's type table only holds for its closed fixture. No stock name-based rule or automatic writeback.
+
+Start with a straight-line block of at most 4096 syntax nodes, one named by-value receiver, one member, one stable index and one projection. Grouping, simple assignments, an initial increment or decrement, `var` aliases and copy-in from a named local are supported. A rejected method returns `None`, not an empty finding set. Preserve partial coverage when it was required.
 
 ### Compare C# operands
 

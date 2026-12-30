@@ -115,13 +115,14 @@ impl Artifacts<'_> {
 
 fn check_vcs_inputs(
     vcs: &dyn lintpile_vcs::VcsProvider,
+    scope: &lintpile_vcs::ChangeScope,
     counterpart: impl Fn(&str, &Utf8Path, &Path) -> Result<()>,
 ) -> Result<()> {
     for path in vcs.index_paths().context("cannot resolve VCS index")? {
         counterpart("VCS index", vcs.root(), path.as_std_path())?;
     }
     for path in vcs
-        .reference_paths()
+        .reference_paths_for(scope)
         .context("cannot resolve VCS references")?
     {
         counterpart("VCS reference", vcs.root(), path.as_std_path())?;
@@ -181,8 +182,8 @@ pub(super) fn check_outputs(
         })?;
         compare(kind, &working, &input)
     };
-    if project.options.change_scope.is_some() {
-        check_vcs_inputs(project.vcs.as_ref(), counterpart)?;
+    if let Some(scope) = &project.options.change_scope {
+        check_vcs_inputs(project.vcs.as_ref(), scope, counterpart)?;
     }
     // Staged config identities are repository-relative, even for nested
     // projects. Disk config identities are already absolute.

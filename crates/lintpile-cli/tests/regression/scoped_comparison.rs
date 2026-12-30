@@ -14,6 +14,8 @@ struct Pair {
 
 #[derive(Clone, Copy, Debug)]
 enum Edit {
+    Delete,
+    Rename,
     Introduce,
     Move,
     Unreadable,
@@ -46,20 +48,23 @@ fn rows(report: &Value) -> &[Value] {
 // must not turn a missing full-scan finding into a passing comparison.
 fn verify_full(full: &Value, pair: &Pair, edit: Edit) {
     let coverage = &full["metrics"]["source_coverage"];
-    let gap = matches!(edit, Edit::Unreadable);
+    let unreadable = matches!(edit, Edit::Unreadable);
+    let unavailable = unreadable || matches!(edit, Edit::Delete | Edit::Rename);
     for key in ["over_limit", "binary", "symlink"] {
         assert_eq!(coverage[key], 0, "{edit:?} {key}");
     }
-    assert_eq!(coverage["invalid_utf8"], usize::from(gap));
+    assert_eq!(coverage["invalid_utf8"], usize::from(unreadable));
     assert_eq!(
         coverage["partial_inventories"],
-        usize::from(gap && pair.incomplete.is_some())
+        usize::from(unavailable && pair.incomplete.is_some())
     );
     let mut expected = vec![("smells/python-breakpoint", "other.py")];
     match edit {
         Edit::Repair => {}
-        Edit::Unreadable => {
-            expected.push(("files/utf8-encoding", pair.provider));
+        Edit::Unreadable | Edit::Delete | Edit::Rename => {
+            if unreadable {
+                expected.push(("files/utf8-encoding", pair.provider));
+            }
             if let Some(rule) = pair.incomplete {
                 expected.push((rule, pair.provider));
             }
@@ -149,6 +154,32 @@ fn full_scan(repo: &TestRepo, files: &[(&str, &[u8])]) -> Value {
     )
 }
 
+fn check_staged(
+    repo: &TestRepo,
+    pair: &Pair,
+    edit: Edit,
+    valid: &str,
+    blocked: bool,
+    full: &Value,
+) {
+    // Leave an opposing answer on disk. Staged must still read the index.
+    let opposite = if blocked { valid } else { pair.definition };
+    repo.write_files(&[(pair.provider, opposite.as_bytes())]);
+    // Deleted paths affect selection but contribute no scanned file.
+    let (count, scope) = match edit {
+        Edit::Delete => (0, Scope::Provider),
+        Edit::Unrelated => (2, Scope::ProviderAndOther),
+        Edit::Rename
+        | Edit::Introduce
+        | Edit::Move
+        | Edit::Unreadable
+        | Edit::Repair
+        | Edit::Undo => (1, Scope::Provider),
+    };
+    let staged = check(repo.root(), &["--staged", "--no-cache"], count, blocked);
+    compare(full, &staged, scope);
+}
+
 fn exercise(pair: &Pair) {
     let config = format!(
         "[workspace]\nvcs='git'\ncache_dir='.cache'\n[policy]\nfail_on_severity='warning'\n\
@@ -165,6 +196,10 @@ fn exercise(pair: &Pair) {
     ]);
     repo.git(&["add", "."]);
     repo.commit_fixture("matching provider");
+    let typo = format!("{}\n\n\n", pair.definition);
+    let shifted = format!("\n\n{}\n", pair.definition);
+    let repaired = format!("\n{valid}");
+    let moved = format!("moved-{}", pair.provider);
     let mut original: Vec<Value> = Vec::new();
     for edit in [
         Edit::Introduce,
@@ -173,39 +208,61 @@ fn exercise(pair: &Pair) {
         Edit::Repair,
         Edit::Undo,
         Edit::Unrelated,
+        Edit::Delete,
+        Edit::Rename,
     ] {
-        let bytes = match edit {
-            Edit::Introduce | Edit::Undo | Edit::Unrelated => {
-                format!("{}\n\n\n", pair.definition).into_bytes()
-            }
-            Edit::Move => format!("\n\n{}\n", pair.definition).into_bytes(),
-            Edit::Unreadable => vec![0xff, b'\n'],
-            Edit::Repair => format!("\n{valid}").into_bytes(),
-        };
-        let unrelated = matches!(edit, Edit::Unrelated);
-        let note: &[u8] = if unrelated {
+        let note: &[u8] = if matches!(edit, Edit::Unrelated) {
             b"# note\nbreakpoint()\n"
         } else {
             other
         };
-        repo.write_files(&[(pair.provider, &bytes), ("other.py", note)]);
-        repo.git(&["add", pair.provider, "other.py"]);
-        let tree = repo.git(&["write-tree"]);
-        let files: [(&str, &[u8]); 4] = [
+        let mut files: Vec<(&str, &[u8])> = vec![
             ("lintpile.toml", config.as_bytes()),
             ("read.py", pair.reader.as_bytes()),
-            (pair.provider, &bytes),
             ("other.py", note),
         ];
+        let bytes: Option<&[u8]> = match edit {
+            Edit::Introduce | Edit::Undo | Edit::Unrelated => Some(typo.as_bytes()),
+            Edit::Move => Some(shifted.as_bytes()),
+            Edit::Unreadable => Some(b"\xff\n"),
+            Edit::Repair => Some(repaired.as_bytes()),
+            Edit::Delete | Edit::Rename => None,
+        };
+        repo.write_files(&[("other.py", note)]);
+        if let Some(bytes) = bytes {
+            files.push((pair.provider, bytes));
+            repo.write_files(&[(pair.provider, bytes)]);
+        } else {
+            // The old path may be untracked after the previous staged check.
+            std::fs::remove_file(repo.root().join(pair.provider)).expect("remove old provider");
+            if matches!(edit, Edit::Rename) {
+                // Same bytes as HEAD, but the declared path no longer exists.
+                files.push((&moved, valid.as_bytes()));
+                repo.write_files(&[(&moved, valid.as_bytes())]);
+                repo.git(&["add", &moved]);
+            }
+        }
+        repo.git(&["add", "-u"]);
+        let tree = repo.git(&["write-tree"]);
         let full = full_scan(&repo, &files);
         verify_full(&full, pair, edit);
-        let blocked = !matches!(edit, Edit::Repair);
-        let provider = || check(repo.root(), &[pair.provider], 1, blocked);
-        compare(&full, &provider(), Scope::Provider);
-        let warm = provider();
-        assert_eq!(warm["metrics"]["cache_hits"], 1);
-        compare(&full, &warm, Scope::Provider);
+        let removed = bytes.is_none();
+        let blocked = if removed {
+            pair.incomplete.is_some()
+        } else {
+            !matches!(edit, Edit::Repair)
+        };
+        if !removed {
+            let provider = || check(repo.root(), &[pair.provider], 1, blocked);
+            compare(&full, &provider(), Scope::Provider);
+            let warm = provider();
+            assert_eq!(warm["metrics"]["cache_hits"], 1);
+            compare(&full, &warm, Scope::Provider);
+        }
         let reader = check(repo.root(), &["read.py"], 1, blocked);
+        if removed {
+            assert_eq!(reader["metrics"]["cache_hits"], 1);
+        }
         compare(&full, &reader, Scope::Reader);
 
         match edit {
@@ -221,30 +278,9 @@ fn exercise(pair: &Pair) {
                 );
             }
             Edit::Undo | Edit::Unrelated => assert_eq!(rows(&reader), original),
-            Edit::Unreadable | Edit::Repair => {}
+            Edit::Unreadable | Edit::Repair | Edit::Delete | Edit::Rename => {}
         }
-        // Leave an opposing answer on disk. Staged must still read the index.
-        let opposite = if blocked {
-            valid.as_str()
-        } else {
-            pair.definition
-        };
-        repo.write_files(&[(pair.provider, opposite.as_bytes())]);
-        let staged = check(
-            repo.root(),
-            &["--staged", "--no-cache"],
-            1 + usize::from(unrelated),
-            blocked,
-        );
-        compare(
-            &full,
-            &staged,
-            if unrelated {
-                Scope::ProviderAndOther
-            } else {
-                Scope::Provider
-            },
-        );
+        check_staged(&repo, pair, edit, &valid, blocked, &full);
         assert_eq!(repo.git(&["write-tree"]), tree);
     }
 }

@@ -1,5 +1,6 @@
 //! Match written Rust path prefixes, not resolved definitions or macro expansions.
 use lintpile_core::{Diagnostic, FileContext, ForbiddenImportRule, Span};
+use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 use super::import_diagnostic;
@@ -72,16 +73,7 @@ pub(super) fn check(
     rules: &[&ForbiddenImportRule],
     out: &mut Vec<Diagnostic>,
 ) {
-    // Even grouped or raw identifiers must spell the first component.
-    if !rules.iter().flat_map(|rule| &rule.patterns).any(|pattern| {
-        text.contains(
-            pattern
-                .trim_start_matches("::")
-                .split("::")
-                .next()
-                .unwrap_or_default(),
-        )
-    }) {
+    if !may_match(text, rules) {
         return;
     }
     let mut parser = tree_sitter::Parser::new();
@@ -94,31 +86,35 @@ pub(super) fn check(
     let Some(tree) = parser.parse(text, None) else {
         return;
     };
-    let mut shadowed = false;
+    let mut shadowed = BTreeSet::new();
+    let mut note_name = |name: Node<'_>| {
+        if let Some(kind) = ExpressionMacro::parse(text[name.byte_range()].trim_start_matches("r#"))
+        {
+            shadowed.insert(kind);
+        }
+    };
+    let mut wildcard = false;
     let mut invocations = Vec::new();
     visit(tree.root_node(), |node| {
         match node.kind() {
             "macro_definition" => {
-                shadowed |= node.child_by_field_name("name").is_some_and(|name| {
-                    text[name.byte_range()].trim_start_matches("r#") == "matches"
-                });
+                if let Some(name) = node.child_by_field_name("name") {
+                    note_name(name);
+                }
             }
             // Abstain on potential imports file-wide rather than resolve scopes.
             "use_declaration" => {
-                visit(node, |part| {
-                    shadowed |= part.kind() == "use_wildcard"
-                        || (part.kind() == "identifier"
-                            && text[part.byte_range()].trim_start_matches("r#") == "matches");
+                visit(node, |part| match part.kind() {
+                    "use_wildcard" => wildcard = true,
+                    "identifier" => note_name(part),
+                    _ => {}
                 });
             }
             "macro_invocation" if !node.has_error() => {
                 if let Some(name) = node.child_by_field_name("macro") {
-                    match &text[name.byte_range()] {
-                        "matches" => invocations.push((node, true)),
-                        "std::matches" | "core::matches" | "::std::matches" | "::core::matches" => {
-                            invocations.push((node, false));
-                        }
-                        _ => {}
+                    let spelling = &text[name.byte_range()];
+                    if let Some(kind) = ExpressionMacro::parse(spelling) {
+                        invocations.push((node, name.kind() == "identifier", kind));
                     }
                 }
             }
@@ -126,17 +122,17 @@ pub(super) fn check(
         }
         report_paths(ctx, text, node, 0, rules, out);
     });
-    for (invocation, bare) in invocations {
-        if bare && shadowed {
+    for (invocation, bare, kind) in invocations {
+        if bare && (wildcard || shadowed.contains(&kind)) {
             continue;
         }
-        let Some((fragment, offset)) = matches_fragment(invocation, text) else {
+        let Some((fragment, offset)) = kind.fragment(invocation, text, rules) else {
             continue;
         };
         let Some(parsed) = parser.parse(&fragment, None) else {
             continue;
         };
-        if let Some(value) = match_value(parsed.root_node()) {
+        if let Some(value) = kind.input(parsed.root_node()) {
             visit(value, |node| {
                 report_paths(ctx, &fragment, node, offset, rules, out);
             });
@@ -144,14 +140,91 @@ pub(super) fn check(
     }
 }
 
-// Parse one standard matches! shape as a real Rust match, without expanding
-// macros. Token trees keep nested commas together. Reject extra separators
+// Even grouped or raw identifiers must spell the first component.
+fn may_match(text: &str, rules: &[&ForbiddenImportRule]) -> bool {
+    rules.iter().flat_map(|rule| &rule.patterns).any(|pattern| {
+        text.contains(
+            pattern
+                .trim_start_matches("::")
+                .split("::")
+                .next()
+                .unwrap_or_default(),
+        )
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ExpressionMacro {
+    Matches,
+    Format,
+    Vector,
+}
+
+impl ExpressionMacro {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "matches" | "std::matches" | "core::matches" | "::std::matches" | "::core::matches" => {
+                Some(Self::Matches)
+            }
+            "format" | "std::format" | "alloc::format" | "::std::format" | "::alloc::format" => {
+                Some(Self::Format)
+            }
+            "vec" | "std::vec" | "alloc::vec" | "::std::vec" | "::alloc::vec" => Some(Self::Vector),
+            _ => None,
+        }
+    }
+
+    // Parse complete Rust expressions, not individual tokens. Keep the original
+    // argument bytes so every reported span needs only one constant shift.
+    fn fragment(
+        self,
+        node: Node<'_>,
+        text: &str,
+        rules: &[&ForbiddenImportRule],
+    ) -> Option<(String, usize)> {
+        let mut cursor = node.walk();
+        let args = node
+            .named_children(&mut cursor)
+            .find(|n| n.kind() == "token_tree")?;
+        let start = args.start_byte() + 1;
+        let body = &text[start..args.end_byte() - 1];
+        if !may_match(body, rules) {
+            return None;
+        }
+        let (prefix, suffix) = match self {
+            Self::Matches => return matches_fragment(args, text),
+            // Named formatting arguments parse as assignments in an argument list.
+            Self::Format => ("f(", ");"),
+            // Array syntax covers both a list and a repeated value.
+            Self::Vector => ("[", "];"),
+        };
+        Some((
+            format!("{prefix}{body}{suffix}"),
+            start.checked_sub(prefix.len())?,
+        ))
+    }
+
+    fn input(self, root: Node<'_>) -> Option<Node<'_>> {
+        if root.has_error() || root.named_child_count() != 1 {
+            return None;
+        }
+        let expression = root.named_child(0)?.named_child(0)?;
+        match self {
+            Self::Matches => match_value(expression),
+            Self::Vector => (expression.kind() == "array_expression").then_some(expression),
+            Self::Format => {
+                let args = expression.child_by_field_name("arguments")?;
+                let mut cursor = args.walk();
+                let first = args.named_children(&mut cursor).find(|n| !n.is_extra())?;
+                matches!(first.kind(), "string_literal" | "raw_string_literal").then_some(args)
+            }
+        }
+    }
+}
+
+// Token trees keep nested commas together. Reject extra separators
 // (including ambiguous ungrouped generic arguments) rather than guessing.
-fn matches_fragment(node: Node<'_>, text: &str) -> Option<(String, usize)> {
-    let mut cursor = node.walk();
-    let args = node
-        .named_children(&mut cursor)
-        .find(|n| n.kind() == "token_tree")?;
+fn matches_fragment(args: Node<'_>, text: &str) -> Option<(String, usize)> {
     let mut cursor = args.walk();
     let mut tokens = args.children(&mut cursor).filter(|n| !n.is_extra());
     let start = tokens.next()?.end_byte();
@@ -170,13 +243,8 @@ fn matches_fragment(node: Node<'_>, text: &str) -> Option<(String, usize)> {
     ))
 }
 
-fn match_value(root: Node<'_>) -> Option<Node<'_>> {
-    // A malformed argument can complete the match early or add an arm.
-    // Accept only one unrecovered expression with exactly one arm.
-    if root.has_error() || root.named_child_count() != 1 {
-        return None;
-    }
-    let expression = root.named_child(0)?.named_child(0)?;
+fn match_value(expression: Node<'_>) -> Option<Node<'_>> {
+    // A malformed argument can add an arm.
     if expression.kind() != "match_expression" {
         return None;
     }
@@ -283,9 +351,28 @@ mod tests {
     }
 
     #[test]
-    fn matches_is_not_a_general_token_search() {
+    fn macro_arguments_are_not_a_general_token_search() {
         let cfg = policy("std::fs");
         for (source, count) in [
+            (r#"format!("{:?}", std::fs::read(p),)"#, 1),
+            (r##"::alloc::format!(r#"{a:?}"#, a = std::fs::read(p))"##, 1),
+            (r#"format!("{}", stringify!(std::fs::read(p)))"#, 0),
+            (r#"format!("std::fs::read(p)")"#, 0),
+            (r#"format!("{}", std::fs::read(p), v = )"#, 0),
+            ("format!(dynamic, std::fs::read(p))", 0),
+            (r#"format!("{}", std::fs::read(p); 1)"#, 0),
+            (r#"macro_rules! format { ($($t:tt)*) => { 0 } } format!("{}", std::fs::read(p))"#, 0),
+            (r#"use other::format; format!("{}", std::fs::read(p))"#, 0),
+            (r#"use other::vec; format!("{:?}", std::fs::read(p))"#, 1),
+            ("vec![std::fs::read(p), std::fs::read(q),]", 2),
+            ("alloc::vec![0; std::fs::read(p).unwrap().len()]", 1),
+            ("std::vec![std::fs::read(p).is_ok(); 0]", 1),
+            ("vec![stringify!(std::fs::read(p))]", 0),
+            ("stringify!(vec![std::fs::read(p)])", 0),
+            ("other::vec![std::fs::read(p)]", 0),
+            ("vec![std::fs::read(p);]", 0),
+            ("use other::ignore as vec; vec![std::fs::read(p)]", 0),
+            ("macro_rules! vec { ($e:expr) => { 0 } } vec![std::fs::read(p)]", 0),
             ("matches!(std::fs::read(p), Ok(_))", 1),
             ("::core::matches![std::fs::read(p), Ok(_) | Err(_),]", 1),
             ("matches!((std::fs::read(p), std::fs::read(q)), (_, _))", 2),
