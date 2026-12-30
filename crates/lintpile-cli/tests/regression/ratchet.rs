@@ -216,6 +216,71 @@ fn nfc_allowance_only_suppresses_the_reviewed_group() {
 }
 
 #[test]
+fn refreshing_a_hard_link_cannot_grant_new_baseline_allowances() {
+    let dir = super::project_with(&[(
+        "lintpile.toml",
+        "[workspace]\nvcs='none'\ninclude=['hero.py']\n[policy]\nfail_on_categories=[]\n",
+    )]);
+    let root = dir.path();
+    let source = root.join("hero.py");
+    fs::write(&source, "pass\n").unwrap();
+    let approved = root.join("approved.json");
+    let current = root.join("current.json");
+    run(
+        root,
+        &["check", "--shadow", "--write-baseline", "approved.json"],
+        0,
+    );
+    let original = fs::read(&approved).unwrap();
+    fs::hard_link(&approved, &current).unwrap();
+    fs::write(&source, "breakpoint()\n").unwrap();
+    let enforce = ["check", "--baseline", "approved.json", "--format", "json"];
+    let before = run_json(root, &enforce, 1);
+    assert_eq!(
+        before["diagnostics"][0]["rule_id"],
+        "smells/python-breakpoint"
+    );
+    let refresh = ["check", "--shadow", "--write-baseline", "current.json"];
+    let output = command(root).args(refresh).output().unwrap();
+    assert_eq!(fs::read(&approved).unwrap(), original);
+    assert_eq!(fs::read(&current).unwrap(), original);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hard link"));
+    assert_eq!(
+        run_json(root, &enforce, 1)["diagnostics"],
+        before["diagnostics"]
+    );
+
+    // A separate destination supports both initial creation and refresh.
+    fs::remove_file(&current).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&approved, &current).unwrap();
+        run(root, &refresh, 2);
+        assert_eq!(fs::read(&approved).unwrap(), original);
+        fs::remove_file(&current).unwrap();
+    }
+    run(root, &refresh, 0);
+    run(root, &["check", "--baseline", "current.json"], 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&current, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::write(&source, "pass\n").unwrap();
+    run(root, &refresh, 0);
+    assert_eq!(fs::read(&current).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(current).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[test]
 fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     let dir = project();
     let root = dir.path();
@@ -265,6 +330,105 @@ fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     )
     .unwrap();
     run(root, &["baseline-diff", "next.json", "v1.json"], 0);
+}
+
+#[test]
+fn clone_cutoff_is_not_a_repair_even_when_only_the_related_file_grows() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ninclude=['*.py']\ncache_dir='.cache'\n\
+         [policy]\nfail_on_categories=[]\nmin_fail_confidence='medium'\nfail_on_severity='warning'\n\
+         [rules]\n'smells/duplicate-code-clone'='error'\n",
+    )
+    .unwrap();
+    let body = "frame = ticks / (speed if active else 1)\n".repeat(12);
+    let mut padded = format!("{body}#");
+    padded.extend(std::iter::repeat_n('x', 512 * 1024 - padded.len() - 1));
+    let related = root.join("A.py");
+    fs::write(&related, format!("{padded}\n")).unwrap();
+    fs::write(root.join("B.py"), &body).unwrap();
+    let save = |name, code| {
+        run_json(
+            root,
+            &[
+                "check",
+                "--require-source",
+                "--write-baseline",
+                name,
+                "--format",
+                "json",
+            ],
+            code,
+        )
+    };
+    let original = save("old.json", 1);
+    let hits = original["diagnostics"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["rule_id"], "smells/duplicate-code-clone");
+    assert_eq!(hits[0]["location"]["path"], "B.py");
+    let approved = fs::read(root.join("old.json")).unwrap();
+    let reduce = [
+        "baseline-diff",
+        "old.json",
+        "current.json",
+        "--complete",
+        "--write-ratchet",
+        "next.json",
+    ];
+    fs::write(&related, format!("{padded}x\n")).unwrap();
+    for hits in [1, 2] {
+        let skipped = save("current.json", 0);
+        assert_eq!(skipped["metrics"]["cache_hits"], hits);
+        assert_eq!(skipped["diagnostics"], serde_json::json!([]));
+        let preview = run(root, &reduce[..3], 0);
+        assert!(preview.contains("1 unseen"), "{preview}");
+        run(root, &reduce, 2);
+        assert!(!root.join("next.json").exists());
+        assert_eq!(fs::read(root.join("old.json")).unwrap(), approved);
+    }
+    fs::write(&related, "pass\n").unwrap();
+    save("current.json", 0);
+    run(root, &reduce, 0);
+    fs::write(&related, format!("{padded}\n")).unwrap();
+    run(root, &["check", "--baseline", "old.json"], 0);
+    run(root, &["check", "--baseline", "next.json"], 1);
+}
+
+#[test]
+fn clone_exclusions_track_which_paths_cross_the_limit_not_sizes_or_totals() {
+    for (extension, setting, expected) in [
+        ("py", "", 2),
+        ("txt", "", 0),
+        ("py", "[linters.yaml.smells]\ndetect_clones=false", 0),
+        ("py", "[rules]\n'smells/duplicate-code-clone'='off'", 0),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\nvcs='none'\ninclude=['*.{extension}']\n{setting}\n"),
+        )
+        .unwrap();
+        let save = |name, a, b| {
+            for (file, size) in [("A", a), ("B", b)] {
+                fs::write(
+                    root.join(format!("{file}.{extension}")),
+                    format!("#{}\n", "x".repeat(size)),
+                )
+                .unwrap();
+            }
+            run(root, &["check", "--shadow", "--write-baseline", name], 0);
+        };
+        let compare = ["baseline-diff", "old.json", "current.json", "--complete"];
+        let large = 512 * 1024;
+        save("old.json", large, 1);
+        save("current.json", large + 1, 2);
+        run(root, &compare, 0);
+        save("current.json", 1, large);
+        run(root, &compare, expected);
+    }
 }
 
 #[test]
