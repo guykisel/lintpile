@@ -701,3 +701,84 @@ fn scoped_checks_protect_git_config_and_its_includes_before_publication() {
         }
     }
 }
+
+#[test]
+fn git_config_roots_are_inputs_even_without_keys() {
+    let repo = TestRepo::new(&[
+        (
+            "lintpile.toml",
+            b"[workspace]\nvcs='git'\ninclude=['*.py']\n".as_slice(),
+        ),
+        ("hero.py", b"pass\n"),
+    ]);
+    repo.git(&["add", "hero.py", "lintpile.toml"]);
+    repo.commit_fixture("base");
+    repo.write_files(&[("hero.py", b"breakpoint()\n")]);
+    let root = repo.root();
+    let home = super::project();
+    let user = home.path().join(".gitconfig");
+    let xdg = home.path().join("git/config");
+    let system = home.path().join("system config");
+    let global = home.path().join("external config");
+    fs::create_dir(home.path().join("git")).unwrap();
+    let original = b"# private setting\n";
+    for file in [&global, &system, &user, &xdg] {
+        fs::write(file, original).unwrap();
+    }
+    let index = root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let invoke = |redirected, report: &std::path::Path| {
+        let mut cmd = command(root);
+        cmd.env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("GIT_CONFIG_SYSTEM", &system)
+            .env_remove("GIT_CONFIG_NOSYSTEM")
+            .env_remove("GIT_CONFIG_GLOBAL");
+        if redirected {
+            cmd.env("GIT_CONFIG_GLOBAL", &global);
+        }
+        cmd.args([
+            "check",
+            "--changed",
+            "--no-cache",
+            "--shadow",
+            "--format",
+            "json",
+            "--output",
+        ])
+        .arg(report)
+        .args(["--write-baseline", "fresh.log"])
+        .output()
+        .unwrap()
+    };
+    let alias = root.join("report.log");
+    for (file, redirected) in [
+        (&global, true),
+        (&system, true),
+        (&user, false),
+        (&xdg, false),
+    ] {
+        fs::hard_link(file, &alias).unwrap();
+        let out = invoke(redirected, &alias);
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("VCS configuration") && !error.contains("private setting"),
+            "{error}"
+        );
+        assert_eq!(fs::read(file).unwrap(), original);
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert!(!root.join("fresh.log").exists());
+        fs::remove_file(&alias).unwrap();
+    }
+    // The explicit override replaces both user paths for Git. Neither a
+    // disabled config nor a neighboring file is protected by directory.
+    for output in [user, home.path().join("neighbor")] {
+        let out = invoke(true, &output);
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+        assert_eq!(report["metrics"]["files_scanned"], 1);
+        assert_eq!(report["diagnostics"][0]["location"]["path"], "hero.py");
+        fs::remove_file(root.join("fresh.log")).unwrap();
+    }
+}
