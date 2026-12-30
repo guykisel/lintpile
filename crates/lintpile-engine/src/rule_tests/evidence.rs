@@ -88,7 +88,13 @@ pub fn run_inline_rule_dirs_detailed(
     config: &LintpileConfig,
 ) -> anyhow::Result<DetailedReport> {
     let mut fixtures = Vec::new();
-    let summary = super::run_suite(dirs, linters, config, &mut Capture::Detailed(&mut fixtures))?;
+    let summary = super::run_suite(
+        dirs,
+        linters,
+        config,
+        &lintpile_core::rule::rule_registry(linters)?,
+        &mut Capture::Detailed(&mut fixtures),
+    )?;
     Ok(DetailedReport {
         schema: "lintpile.rule-tests.v1",
         summary,

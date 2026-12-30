@@ -27,3 +27,35 @@ fn a_misclassified_block_cannot_reenter_the_same_statement() {
     assert_eq!(events.len(), 0);
     assert!(stop.is_some());
 }
+
+#[test]
+fn applying_a_path_resumes_only_on_normal_return() {
+    use lintpile_syntax::selected_path::{follow, Stop};
+    let caller = SupportLang::Python.ast_grep("open()\nhelper()\nclose()");
+    let helper = SupportLang::Python.ast_grep("save()\nexit()\nlate()");
+    for end in ["return", "failure", "unknown"] {
+        let path = follow(&caller.root(), |stmt| match stmt.text().as_ref() {
+            "open()" => Some(Step::Emit("open")),
+            "helper()" => Some(Step::Apply(follow(
+                &helper.root(),
+                |operation| match operation.text().as_ref() {
+                    "save()" => Some(Step::Emit("save")),
+                    "exit()" if end == "return" => Some(Step::Return),
+                    "exit()" if end == "failure" => Some(Step::Fail),
+                    "exit()" => None,
+                    _ => Some(Step::Emit("late")),
+                },
+            ))),
+            _ => Some(Step::Emit("close")),
+        });
+        if end == "return" {
+            assert_eq!(path.events, ["open", "save", "close"]);
+            assert_eq!(path.stop, None);
+        } else {
+            assert_eq!(path.events, ["open", "save"]);
+            let stop = path.stop.unwrap();
+            assert_eq!(matches!(stop, Stop::Failed(_)), end == "failure");
+            assert_eq!(stop.site().start, 7);
+        }
+    }
+}

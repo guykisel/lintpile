@@ -173,3 +173,73 @@ fn schema_descriptions_are_not_live_settings() {
     .unwrap();
     assert_eq!(paths(root, file, 1)[0].1, "error");
 }
+
+#[test]
+fn syntax_is_lazy_across_suppressions_examples_and_rules() {
+    let dir = project();
+    let root = dir.path();
+    let scan = |name: &str, parses: usize| {
+        let traces = tempdir().unwrap();
+        let trace = traces.path().join("parse.json");
+        let result = command(root)
+            .env("LINTPILE_LOG", "info")
+            .arg("--trace-perf")
+            .arg(&trace)
+            .args(["check", "--format", "json", "--shadow", name])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let events: Vec<Value> = serde_json::from_slice(&fs::read(trace).unwrap()).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["ph"] == "B" && e["name"] == "lintpile::ast_parse")
+                .count(),
+            parses,
+            "{name}"
+        );
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let player = "player.py";
+    let source = concat!(
+        "# α /home/player/example\r\n",
+        "sdk = \"/home/live/sdk\"\r\n",
+        "breakpoint() # lintpile-ignore[smells/python-breakpoint]\r\n",
+        "breakpoint()\r\n",
+    );
+    fs::write(root.join(player), source).unwrap();
+    let cold = scan(player, 1);
+    let warm = scan(player, 0);
+    assert_eq!(cold["diagnostics"], warm["diagnostics"]);
+    assert_eq!(warm["metrics"]["cache_hits"], 1);
+    assert_eq!(cold["metrics"]["diagnostics_suppressed"], 1);
+    let hits: Vec<_> = cold["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|d| d["rule_id"] != "files/line-endings")
+        .map(|d| {
+            (
+                d["rule_id"].as_str().expect("rule"),
+                d["severity"].as_str().expect("severity"),
+                d["location"]["line_col"]["line"].as_u64().expect("line"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            ("files/no-absolute-paths", "hint", 1),
+            ("files/no-absolute-paths", "error", 2),
+            ("smells/python-breakpoint", "error", 4)
+        ]
+    );
+    fs::write(
+        root.join(player),
+        source.replace("lintpile-ignore", "lintpile-IGNORE"),
+    )
+    .unwrap();
+    assert_eq!(scan(player, 1)["metrics"]["diagnostics_suppressed"], 0);
+    fs::write(root.join("info.txt"), "plain text\n").unwrap();
+    scan("info.txt", 0);
+}
