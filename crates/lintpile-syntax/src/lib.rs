@@ -9,6 +9,8 @@ pub mod cpp_targets;
 pub mod csharp_api;
 pub mod csharp_reads;
 pub mod csharp_slots;
+mod file;
+pub use file::FileGrammar;
 pub mod output;
 pub mod python_bindings;
 pub mod python_output;

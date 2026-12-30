@@ -39,6 +39,7 @@ pub struct FileContext {
     pub is_binary: bool,
     pub text: Option<String>,
     pub line_index: Option<LineIndex>,
+    pub(crate) syntax: crate::syntax::Slot,
 }
 
 impl FileContext {
@@ -82,6 +83,7 @@ impl FileContext {
             is_binary,
             text,
             line_index,
+            syntax: crate::syntax::Slot::default(),
         }
     }
 
@@ -141,10 +143,20 @@ impl WorkspaceContext {
         file: &WorkspaceFileSummary,
         config: &LintpileConfig,
     ) -> anyhow::Result<Vec<u8>> {
+        self.read_bounded_bytes(file, config.workspace.max_text_read_bytes)
+    }
+
+    /// Read the exact size of a regular input under a caller-specified byte cap.
+    /// Like `read_source_bytes`, this cannot detect same-size substitutions.
+    pub fn read_bounded_bytes(
+        &self,
+        file: &WorkspaceFileSummary,
+        max_bytes: u64,
+    ) -> anyhow::Result<Vec<u8>> {
         use anyhow::{ensure, Context};
         ensure!(
             !file.metadata.is_symlink
-                && file.metadata.size <= config.workspace.max_text_read_bytes
+                && file.metadata.size <= max_bytes
                 && file.metadata.size == file.size as u64,
             "unavailable graph input: {}",
             file.rel_path
@@ -335,6 +347,18 @@ pub trait Linter: Send + Sync {
     /// Use paths relative to the project being loaded, not a temporary snapshot
     /// prefix. Absolute paths designate external policy. Omit embedded rules.
     fn policy_files(&self) -> &[std::path::PathBuf] {
+        &[]
+    }
+
+    /// Active rule IDs that deliberately skip this selected path under a
+    /// pack-local limit. Baseline reductions require the same exclusions on
+    /// both sides. Use stable order and only the supplied summary (also on
+    /// cache hits). Missing required inputs still need partial coverage.
+    fn baseline_exclusions(
+        &self,
+        _file: &WorkspaceFileSummary,
+        _config: &LintpileConfig,
+    ) -> &'static [&'static str] {
         &[]
     }
 

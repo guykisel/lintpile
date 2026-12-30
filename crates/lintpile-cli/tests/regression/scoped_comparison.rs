@@ -10,6 +10,7 @@ struct Pair {
     token: &'static str,
     rule: &'static str,
     incomplete: Option<&'static str>,
+    clone_input: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +58,7 @@ fn verify_full(full: &Value, pair: &Pair, edit: Edit) {
     assert_eq!(
         coverage["partial_inventories"],
         usize::from(unavailable && pair.incomplete.is_some())
+            + usize::from(unreadable && pair.clone_input)
     );
     let mut expected = vec![("smells/python-breakpoint", "other.py")];
     match edit {
@@ -100,7 +102,7 @@ fn verify_full(full: &Value, pair: &Pair, edit: Edit) {
 #[derive(Clone, Copy, Debug)]
 enum Scope {
     Provider,
-    Reader,
+    Reader { omitted_unreadable_clone: bool },
     ProviderAndOther,
 }
 
@@ -112,15 +114,23 @@ fn records<'a>(hits: impl Iterator<Item = &'a Value>) -> Vec<String> {
 }
 
 fn compare(full: &Value, scoped: &Value, scope: Scope) {
-    assert_eq!(
-        scoped["metrics"]["source_coverage"],
-        full["metrics"]["source_coverage"]
-    );
+    let mut expected_coverage = full["metrics"]["source_coverage"].clone();
+    // State keys expand the reader to its writer; clones use selected files
+    // only. The writer still counts as invalid UTF-8 in both scopes.
+    if matches!(
+        scope,
+        Scope::Reader {
+            omitted_unreadable_clone: true
+        }
+    ) {
+        expected_coverage["partial_inventories"] = 0.into();
+    }
+    assert_eq!(scoped["metrics"]["source_coverage"], expected_coverage);
     // Exclude only the known out-of-scope file checks. Retain complete records,
     // including related locations, and never filter the actual scoped output.
     let expected = records(rows(full).iter().filter(|d| match d["rule_id"].as_str() {
         Some("smells/python-breakpoint") => matches!(scope, Scope::ProviderAndOther),
-        Some("files/utf8-encoding") => !matches!(scope, Scope::Reader),
+        Some("files/utf8-encoding") => !matches!(scope, Scope::Reader { .. }),
         _ => true,
     }));
     assert_eq!(records(rows(scoped).iter()), expected, "{scope:?}");
@@ -263,7 +273,13 @@ fn exercise(pair: &Pair) {
         if removed {
             assert_eq!(reader["metrics"]["cache_hits"], 1);
         }
-        compare(&full, &reader, Scope::Reader);
+        compare(
+            &full,
+            &reader,
+            Scope::Reader {
+                omitted_unreadable_clone: matches!(edit, Edit::Unreadable) && pair.clone_input,
+            },
+        );
 
         match edit {
             Edit::Introduce => original = rows(&reader).to_vec(),
@@ -295,6 +311,7 @@ fn quest_writer_edits() {
         token: "jump_heavy",
         rule: "state-keys/possible-typo",
         incomplete: None,
+        clone_input: true,
     });
 }
 
@@ -308,5 +325,6 @@ fn action_catalog_edits() {
         token: r#""jump_heavy""#,
         rule: "identifiers/unknown",
         incomplete: Some("identifiers/incomplete"),
+        clone_input: false,
     });
 }
