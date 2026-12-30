@@ -45,8 +45,8 @@ pub use fs::{
 };
 pub use input_gaps::InputGaps;
 pub use rule::{
-    FileContext, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, WorkspaceAnalysis,
-    WorkspaceContext, WorkspaceFileSummary, WorkspacePass,
+    FileContext, FileGap, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, SnapshotFiles,
+    WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary, WorkspacePass,
 };
 pub use source::SourceSlice;
 pub use suppression::SuppressionIndex;

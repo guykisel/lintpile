@@ -17,9 +17,43 @@ struct Snapshot {
     revision: String,
     plan: Plan,
     roots: Vec<String>,
+    #[serde(deserialize_with = "observations")]
     features: BTreeMap<String, String>,
     // Missing means unobserved. Only an explicit null means unmapped.
+    #[serde(deserialize_with = "observations")]
     routes: BTreeMap<String, Option<String>>,
+}
+
+// Reject repeated decoded names before the last observation can hide a mismatch.
+fn observations<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, V>, D::Error> {
+    struct Observations<V>(std::marker::PhantomData<V>);
+
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Observations<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with unique feature names or cue tags")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut observations = BTreeMap::new();
+            while let Some((name, value)) = map.next_entry()? {
+                if observations.insert(name, value).is_some() {
+                    return Err(serde::de::Error::custom(
+                        "duplicate feature name or cue tag",
+                    ));
+                }
+            }
+            Ok(observations)
+        }
+    }
+
+    deserializer.deserialize_map(Observations(std::marker::PhantomData))
 }
 
 #[derive(Deserialize)]
@@ -169,7 +203,7 @@ mod tests {
         "plan":{"revision":"a","complete":true,"mode":"Arena","required":[{"tag":"GameplayCue.Fire","notify":"/Pack/Extra/Fire.Fire_C","feature":"Pack"}]},
         "features":{"Pack":"Registered"},"roots":["/Pack/GameplayCues","/Pack/Extras"],"routes":{"GameplayCue.Fire":null}})
     }
-    fn run(d: &Value) -> Vec<String> {
+    fn run(d: &impl std::fmt::Display) -> Vec<String> {
         let name = "Arena.unreal-cues.json";
         let ctx = FileContext::from_bytes(name.into(), name.into(), d.to_string().into_bytes());
         UnrealLinter
@@ -178,6 +212,37 @@ mod tests {
             .map(|h| format!("{}: {}", h.rule_id, h.message))
             .collect()
     }
+
+    #[test]
+    fn reject_repeated_routes_and_features_in_either_order() {
+        // Keep the repeated members in the input bytes, not a JSON value.
+        let snapshot = sample().to_string();
+        let route = r#""GameplayCue.Fire":null"#;
+        let feature = r#""Pack":"Registered""#;
+        for (original, other) in [
+            (route, r#""GameplayCue.Fire":"/Pack/Extra/Fire.Fire_C""#),
+            (route, r#""\u0047ameplayCue.Fire":null"#),
+            (feature, r#""Pack":"Installed""#),
+            (feature, r#""\u0050ack":"Registered""#),
+        ] {
+            for pair in [format!("{original},{other}"), format!("{other},{original}")] {
+                let hits = run(&snapshot.replace(original, &pair));
+                assert_eq!(hits.len(), 1, "{pair}");
+                assert!(
+                    hits[0].starts_with("unreal/cue-snapshot-invalid:"),
+                    "{pair}"
+                );
+            }
+        }
+        let distinct = snapshot
+            .replace(
+                route,
+                r#""GameplayCue.Ice":null,"\u0047ameplayCue.Fire":null"#,
+            )
+            .replace(feature, r#""Other":"Installed","\u0050ack":"Registered""#);
+        assert_eq!(run(&distinct), run(&snapshot));
+    }
+
     #[test]
     fn only_registered_required_providers_with_known_routes() {
         let mut d = sample();
