@@ -171,6 +171,14 @@ that can still see an untracked copy. Query `ctx.fs.exists(&file.rel_path)`
 from a workspace check instead. The matcher recognizes field names, not
 Rust types, and does not follow aliases or paths built with `join`.
 
+Use relative keys even when the disk backend accepts absolute paths.
+[project/absolute-rule-path](../crates/lintpile-cli/rules/project/absolute-rule-path.yaml)
+flags `ctx.fs.exists(&file.abs_path)` and `Location::file(file.abs_path.clone())`
+in the same packs. An in-memory snapshot keyed by `rel_path` can miss the
+file, and a change-scoped workspace check compares primary and related
+locations against relative paths. The rule checks direct arguments, not
+variables assigned earlier or paths derived with `strip_prefix`.
+
 ### Does formatting change what a native rule sees?
 
 `project/physical-line-syntax` is repository policy, not a bundled rule.
