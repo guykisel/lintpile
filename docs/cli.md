@@ -102,6 +102,8 @@ See the [workspace configuration](../lintpile.toml) and [generated schema](../sc
 
 `fix --dry-run --format agent` returns `lintpile.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 
+On Windows, replacing a file would discard its named data streams. After checkout, Lintpile refuses the write if it finds an attached stream (even an empty one) or cannot verify that only the default data stream exists. This requires directory listing and stream inspection support. Previews and unchanged files do not need that inspection. Preserve attached data separately before editing; Git restore does not recover it. The inspection and final source check are not a lock against concurrent changes.
+
 ## Where did the findings go?
 
 Run `lintpile check --format json` and inspect `metrics.rule_occurrences`. Each rule

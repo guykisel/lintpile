@@ -60,6 +60,16 @@ pub(super) fn capture(
     for file in outputs {
         let path = file.summary.rel_path.as_str().as_bytes();
         inventory.update(path).update(&[0]);
+        // An empty path is impossible. Use it to frame rule exclusions at
+        // this path without changing the digest of unaffected inventories.
+        for pack in engine.linters() {
+            for rule in pack.baseline_exclusions(&file.summary, config) {
+                inventory
+                    .update(&[0])
+                    .update(&serde_json::to_vec(rule)?)
+                    .update(&[0]);
+            }
+        }
         if !file.suppressed_by_rule.is_empty() {
             // A suppression can move to a different finding without changing totals.
             filters
