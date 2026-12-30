@@ -29,6 +29,7 @@ pub(super) struct WorkspaceEvidence {
     sources: BTreeMap<Utf8PathBuf, Option<Companion>>,
     ignore_candidates: BTreeSet<Utf8PathBuf>,
     partial_inventories: usize,
+    input_gaps: lintpile_core::InputGaps,
 }
 
 struct Companion {
@@ -85,7 +86,9 @@ impl WorkspaceEvidence {
         validate(SelectedInputs::Working(&mut paths))
     }
 
-    pub(super) fn record(self, coverage: &mut lintpile_telemetry::SourceCoverage) {
+    pub(super) fn record(self, metrics: &mut lintpile_telemetry::RunMetrics) {
+        metrics.input_gaps = self.input_gaps;
+        let coverage = &mut metrics.source_coverage;
         for source in self.sources.into_values().flatten().filter(|s| s.missing) {
             source.observed.record(coverage);
         }
@@ -185,6 +188,7 @@ impl<'a> Checks<'a> {
             } else {
                 analyze(&ws_ctx)
             };
+            evidence.input_gaps.merge(analysis.input_gaps);
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
             if let Ok(mut guard) = linter_timings.lock() {
                 *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();
