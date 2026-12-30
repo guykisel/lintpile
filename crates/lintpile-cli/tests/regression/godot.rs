@@ -392,3 +392,80 @@ fn staged_output_guard_includes_unchanged_scene_even_without_a_finding() {
         assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
     }
 }
+
+#[test]
+fn nested_project_is_not_a_repaired_handler() {
+    let dir = godot_project();
+    let root = dir.path();
+    let outside = super::tempdir().unwrap();
+    let baseline = outside.path().join("saved.json");
+    let save = [
+        "check",
+        "--shadow",
+        "--format",
+        "json",
+        "--write-baseline",
+        baseline.to_str().unwrap(),
+    ];
+    let original = run_json(root, &save, 0);
+    assert_eq!(original["diagnostics"][0]["rule_id"], RULE);
+    let saved = fs::read(&baseline).unwrap();
+
+    fs::create_dir(root.join("Demo")).unwrap();
+    let marker = root.join("Demo/project.godot");
+    fs::write(&marker, "config_version=5\n").unwrap();
+    for scope in [&[][..], &["receiver.gd"], &["Demo/project.godot"]] {
+        let args = ["check", "--require-source", "--format", "json"];
+        let report = run_json(root, &[&args[..], scope].concat(), 1);
+        assert_eq!(
+            report["metrics"]["source_coverage"]["partial_inventories"],
+            1
+        );
+        assert_eq!(report["diagnostics"], serde_json::json!([]));
+    }
+    super::run(root, &save, 2);
+    assert_eq!(fs::read(&baseline).unwrap(), saved);
+
+    fs::rename(marker, root.join("Demo/game.godot")).unwrap();
+    let restored = run_json(root, &save, 0);
+    assert_eq!(restored["diagnostics"], original["diagnostics"]);
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    let repaired = run_json(root, &save, 0);
+    assert_eq!(repaired["diagnostics"], serde_json::json!([]));
+    let snapshot: Value = serde_json::from_slice(&fs::read(baseline).unwrap()).unwrap();
+    assert_eq!(snapshot["fingerprints"], serde_json::json!({}));
+}
+
+#[test]
+fn staged_receiver_regression_uses_the_staged_project_boundary() {
+    let dir = godot_project();
+    let root = dir.path();
+    let git = init_git(root);
+    let receiver = root.join("receiver.gd");
+    fs::write(&receiver, format!("{SCRIPT}{HANDLER}")).unwrap();
+    git(&[
+        "add",
+        "lintpile.toml",
+        "project.godot",
+        "menu.tscn",
+        "receiver.gd",
+    ]);
+    commit_fixture(&git, "working signal");
+    fs::write(&receiver, SCRIPT).unwrap();
+    fs::create_dir(root.join("Demo")).unwrap();
+    let marker = root.join("Demo/project.godot");
+    fs::write(&marker, "config_version=5\n").unwrap();
+    git(&["add", "receiver.gd", "Demo/project.godot"]);
+    fs::remove_file(marker).unwrap();
+    assert_eq!(findings(root, &[]).len(), 1);
+    let report = run_json(
+        root,
+        &["check", "--staged", "--require-source", "--format", "json"],
+        1,
+    );
+    assert_eq!(
+        report["metrics"]["source_coverage"]["partial_inventories"],
+        1
+    );
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+}
