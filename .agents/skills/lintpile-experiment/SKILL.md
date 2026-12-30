@@ -7,6 +7,6 @@ State the question, one prediction and what outcome would challenge it. Pick the
 
 Record the checkout revision and dirty state, tool versions, fixture bytes or generator, relevant configuration, command, exit status and observable result. For correctness compare actual findings and bytes against an independently specified expectation. For performance first show equivalent output and follow [the corpus protocol](../../../docs/benchmarking.md) for warmups, cache states, repetitions and reporting.
 
-Investigate unexpected results. Reduce failures to a small regression case and record unresolved issues. Distinguish a reproduced result from a hypothesis and name the largest remaining uncertainty. Keep the evidence that would let another developer repeat the test. Avoid automatic commits or overwriting existing baselines.
+Investigate unexpected results. Reduce failures to a small regression case and record unresolved issues. Distinguish a reproduced result from a hypothesis and name the largest remaining uncertainty. Keep the evidence that would let another developer repeat the test. If proposing adoption, [separate support for the analysis from rule defaults](../../../docs/research-workflow.md#from-experiment-to-supported-analysis). Avoid automatic commits or overwriting existing baselines.
 
 Examples include [cache invalidation](../../../docs/incremental-analysis.md) and [Git index versus working files](../../../docs/vcs-inputs.md).

@@ -16,6 +16,8 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 | Less work to declare and run the rule | [Improve native authoring](#make-the-next-rule-easier-to-write) under [the platform goal](https://github.com/guykisel/lintpile/issues/1049). |
 | Evidence that the rule actually works | [Improve verification](#make-the-next-rule-easier-to-verify), such as comparing results across scopes. |
 
+Within the requested outcome, favor [faster feedback](principles.md#prioritize-gaps-in-coverage) where validation is slow, costly or hard to run. Consider both the person making the edit and the author building the next independent check.
+
 Keep one lead through adoption and verification. Follow explicit research requests on their own terms. Don't make urgent fixes wait for platform work.
 
 For example, a report that [overwrites a baseline](https://github.com/guykisel/lintpile/pull/1124) warrants a fix even if few people choose that path. Another spelling of a grouped script call might instead belong in the [shared call tests](architecture.md#compose-and-test-a-local-fact). Does it expose a new failure in both identifier and state checks? Test both callers before deciding whether to change the shared parser, one rule or neither. A fixture establishes behavior, not frequency.
