@@ -165,6 +165,15 @@ pub(super) fn check_outputs(
         })?;
         compare(kind, &working, &input)
     };
+    if project.options.change_scope.is_some() {
+        for path in project
+            .vcs
+            .index_paths()
+            .context("cannot resolve VCS index")?
+        {
+            counterpart("VCS index", project.vcs.root(), path.as_std_path())?;
+        }
+    }
     // Staged config identities are repository-relative, even for nested
     // projects. Disk config identities are already absolute.
     for source in &project.cfg.config_files {
