@@ -26,7 +26,7 @@ pub struct Bindings<'a> {
     scopes: HashMap<usize, HashMap<String, Binding<'a>>>,
 }
 
-fn name<'a>(id: &'a Py<'_>) -> Cow<'a, str> {
+pub(crate) fn name<'a>(id: &'a Py<'_>) -> Cow<'a, str> {
     let text = id.text();
     if text.is_ascii() {
         text
