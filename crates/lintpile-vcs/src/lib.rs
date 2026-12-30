@@ -553,6 +553,9 @@ mod tests {
         let p4 = PerforceProvider::new(root.to_owned());
         let lore = LoreProvider::new(root.to_owned());
         let fs = FsProvider::new(root.to_owned());
+        for provider in [&p4 as &dyn VcsProvider, &lore, &fs] {
+            assert_eq!(provider.index_paths().unwrap(), Vec::<Utf8PathBuf>::new());
+        }
         for provider in [&p4 as &dyn VcsProvider, &lore] {
             assert_eq!(provider.staged_source(), StagedSource::LocalPaths);
             assert!(provider.submission().is_err());
