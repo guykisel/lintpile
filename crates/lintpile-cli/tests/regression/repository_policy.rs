@@ -69,9 +69,16 @@ fn project_rules_reach_their_intended_paths() {
     let snapshot = "fn scan(file: FileContext, ctx: WorkspaceContext) {
     let _ = file.abs_path.is_file();
     let _ = ctx.fs.exists(&file.rel_path);
+    let _ = ctx.fs.exists(&file.abs_path);
+    let _ = Location::file(file.abs_path.clone());
+    let _ = Location::file(file.rel_path.clone());
 }
 ";
-    let probe = [("project/snapshot-path", 2)];
+    let probe = [
+        ("project/snapshot-path", 2),
+        ("project/absolute-rule-path", 4),
+        ("project/absolute-rule-path", 5),
+    ];
     let snapshot_paths: &[RouteCase<'_>] = &[
         ("crates/lintpile-arch/src/lib.rs", &probe),
         ("crates/lintpile-smells/src/nested/scan.rs", &probe),
