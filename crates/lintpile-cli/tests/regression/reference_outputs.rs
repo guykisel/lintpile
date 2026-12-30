@@ -320,3 +320,61 @@ fn linked_since_fix_preserves_local_head_and_private_reflogs() {
     super::run(&root, &["fix", "--since", "HEAD@{1}", "--unsafe-fixes"], 0);
     assert_eq!(fs::read(source).unwrap(), b"# edit\n");
 }
+
+#[test]
+fn since_preserves_another_linked_worktrees_head_and_history() {
+    let repo = base();
+    let tmp = super::project();
+    let peer = tmp.path().join("peer");
+    repo.git(&["worktree", "add", "--detach", peer.to_str().unwrap()]);
+    let previous = repo.git(&["rev-parse", "HEAD"]);
+    repo.write_files(&[("hero.py", b"breakpoint()\n")]);
+    repo.git(&["add", "hero.py"]);
+    repo.commit_fixture("edit");
+    git(&peer, &["checkout", "--detach", "main"]);
+    let caller = tmp.path().join("caller");
+    repo.git(&["worktree", "add", "--detach", caller.to_str().unwrap()]);
+    let expr = "worktrees/peer/HEAD@{1}";
+    let check = ["check", "--since", expr, "--shadow", "--format", "json"];
+    for root in [repo.root(), caller.as_path()] {
+        let resolve = || git(root, &["rev-parse", "--verify", expr]);
+        assert_eq!(resolve(), previous);
+        let events = root.join("events.log");
+        let report = root.join("prior.log");
+        fs::write(&report, "previous").unwrap();
+        for name in ["logs/HEAD", "HEAD"] {
+            let file = peer.join(git(&peer, &["rev-parse", "--git-path", name]).trim_end());
+            let bytes = fs::read(&file).unwrap();
+            let alias = root.join("alias.log");
+            fs::hard_link(&file, &alias).unwrap();
+            for (output, baseline) in [
+                ("alias.log", "new.log"),
+                ("prior.log", file.to_str().unwrap()),
+            ] {
+                let out = command(root)
+                    .args(check)
+                    .args(["--output", output, "--write-baseline", baseline])
+                    .output()
+                    .unwrap();
+                let error = String::from_utf8(out.stderr).unwrap();
+                assert_eq!(out.status.code(), Some(2), "{name}: {error}");
+                assert!(
+                    error.contains("reference") && error.contains("separate"),
+                    "{error}"
+                );
+                assert_eq!(fs::read(&file).unwrap(), bytes);
+                assert_eq!(resolve(), previous);
+                assert_eq!(fs::read(&report).unwrap(), b"previous");
+                assert!(!events.exists() && !root.join("new.log").exists());
+            }
+            fs::remove_file(alias).unwrap();
+        }
+        let result = run_json(root, &check, 0);
+        assert_eq!(result["metrics"]["files_scanned"], 1);
+        assert_eq!(
+            result["diagnostics"][0]["rule_id"],
+            "smells/python-breakpoint"
+        );
+        assert_eq!(resolve(), previous);
+    }
+}
