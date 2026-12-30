@@ -217,6 +217,7 @@ pub fn prepare(
     } else {
         load()
     }?;
+    lintpile_core::rule::rule_registry(&linters)?;
     let baseline_root = if options.baseline.is_some() {
         &root
     } else {
