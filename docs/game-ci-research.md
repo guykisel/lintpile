@@ -51,7 +51,9 @@ Both exit-1 cases reported `unreal/buildgraph-undefined-ref`. The table records 
 
 The [condition reader](../crates/lintpile-unreal/src/buildgraph/condition.rs) handles ASCII Boolean literals, quoted strings, identifiers, `!`, `==`, `!=`, `And`, `Or` and Boolean groups (up to 16 levels of grouping and negation). [Property substitution](../crates/lintpile-unreal/src/buildgraph/activation.rs) uses earlier definite root-level `Property` values with simple names. It expands text **before** parsing: if `Flag` holds `true Or true`, `!$(Flag)` means `!true Or true`, not `!(true Or true)`. A bare `Flag` is a literal, not a lookup. Expansion is limited to 4096 bytes per value and 1 MiB of substituted bytes per document.
 
-Unknown conditions still participate in the raw graph. Possible writes invalidate known values. The reader does not load includes, run functions, infer option overrides, expand macros or select a single switch arm. A clean result cannot establish coverage for a specific invocation.
+Each `Switch` considers its direct arms in order. A false `Case` is skipped. A true `Case` or `Default` rules out later arms. For example, with an unknown first guard followed by `true`, either case can run but the default cannot. A write in the first arm cannot influence the second guard because reaching it means the first arm did not run.
+
+Unknown conditions still participate in the raw graph. Possible writes invalidate known values. The reader does not separate all mutually exclusive paths, load includes, run functions, infer option overrides or expand macros. A clean result cannot establish coverage for a specific invocation.
 
 ### Resolve the graph for one invocation
 
