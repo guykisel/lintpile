@@ -66,6 +66,22 @@ For one dependency and many possible sources, use `graph.paths_to(&dependency, &
 
 The [two project rules](../crates/lintpile-core/examples/conditional_paths.rs) share a graph. The module rule searches from `Game`; the asset rule searches back from `World`. Run `mise exec -- cargo run -p lintpile-core --example conditional_paths`. Only `studio/menu-load` reports: the hard references reach `World` through `Icon`, the direct soft reference does not count and the editor link is inactive. The [controls](../crates/lintpile-core/tests/conditional_paths.rs) use synthetic evaluated records, not Unity, Cargo or Unreal extraction.
 
+### Compare Unreal package imports (experiment)
+
+Which imports became reachable from a map? Which unchanged maps might refer to an edited asset? Run the [package impact example](../crates/lintpile-unreal/examples/package_impact.rs) on two trusted, stationary copies of the same project's loose `Content` directory. Use complete checkouts with binary files, not Git LFS pointers. Record the two revisions alongside the JSON. For example, in PowerShell:
+
+```powershell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_impact -- ../base/Content ../head/Content /Game/Maps/Menu /Game/UI/Icon
+```
+
+The first package is the forward root (required in both trees). The second is a change you supply, not a change inferred from file contents. It must exist in at least one tree. A texture edit can leave every import unchanged and still have referencers.
+
+- `added_imports` and `removed_imports` compare direct `[source, target]` pairs across the whole project. `newly_reachable` and `no_longer_reachable` compare destinations from the root, excluding itself. Losing one of two routes need not lose the destination.
+- In `head` or `base`, follow `dependency_parent` from a destination back to the root and reverse the steps for one shortest observed path. From any `referring_maps` entry follow `referencer_next` toward the changed package. Its keys include intermediate assets. Neither tree repeats its starting point through a cycle.
+- Check `package_count` and `unresolved` in both snapshots. An exact `/Game/` name without a matching file remains a terminal candidate, not a confirmed missing asset. A partial checkout or case change can alter paths. The example refuses ambiguous package names, read or parse errors and import tables the reader marks incomplete within its default 512 KiB prefix.
+
+This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` header import pairs count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
+
 ### Generated manifests in a cycle
 
 Keep imported assembly definitions in discovery even if a generator owns them. For example, generated A references generated B, B references editable C, and C references A. To check C locally without running file rules or fixes on A and B, select C:

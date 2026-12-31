@@ -160,6 +160,13 @@ fn cycle_and_diamond_ties_do_not_depend_on_discovery_order() {
             assert_eq!(incoming.witness(&source), forward.witness(&"A"));
         }
         let paths = graph.paths_from(&"A", &Build::Shipping, |_| true);
+        assert_eq!(
+            paths
+                .tree_edges()
+                .map(|edge| (edge.from, edge.to))
+                .collect::<Vec<_>>(),
+            [("D", "A"), ("A", "B"), ("A", "C"), ("B", "D")]
+        );
         let Coverage::Covered(Witness { first, rest }) = paths.witness(&"A") else {
             panic!("missing cycle");
         };

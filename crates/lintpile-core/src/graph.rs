@@ -200,6 +200,14 @@ impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
         self.inventory
     }
 
+    /// One edge per node in `reached` order, retaining original orientation:
+    /// the last step to a destination or the first step from a reverse source.
+    /// Includes the root only for a nonempty cycle. As with `witness`, check
+    /// `inventory` before inferring absence. Avoids expanding every shared prefix.
+    pub fn tree_edges(&self) -> impl Iterator<Item = &'a Edge<N, K, T>> + '_ {
+        self.previous.values().copied()
+    }
+
     /// Nonempty paths only. Query the root itself for a shortest cycle through it.
     pub fn witness(&self, node: &N) -> Coverage<Witness<'a, N, K, T>> {
         let Some(&last) = self.previous.get(node) else {
