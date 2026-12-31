@@ -759,7 +759,7 @@ mod tests {
         let xml = "\u{feff}<?xml version=\"1.0\"?>\r\n<tileset name=\"Desert\"/>";
         assert!(detect_ast_lang(path, xml, &cfg).is_none());
         for jsx in ["<tileset />", "const name = '<?xml version=\"1.0\"?>';"] {
-            assert!(detect_ast_lang(path, jsx, &cfg).is_some());
+            assert_eq!(detect_ast_lang(path, jsx, &cfg), Some(SupportLang::Tsx));
         }
     }
 

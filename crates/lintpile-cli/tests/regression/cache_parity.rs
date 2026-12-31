@@ -382,3 +382,119 @@ fn only_cache_eligible_checks_prefetch_the_executable() {
     fs::write(root.join("lintpile.toml"), "[workspace]\ncache=false\n").unwrap();
     check(&["check", "main.py"], 0);
 }
+
+struct Route<'a> {
+    blocked: bool,
+    text: &'a str,
+    labels: &'a [(&'a str, &'a str)],
+}
+
+// Use the same two paths and cache across a same-size edit and restoration.
+// Both files get identical bytes. The labels, not the uncached run alone,
+// establish which checks should actually fire at each path.
+fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, second: &Route<'_>) {
+    assert_eq!(first.text.len(), second.text.len());
+    let config = format!(
+        "[workspace]\nvcs='git'\ncache_dir='.cache'\ninclude=['{}','{}']\n\
+         [policy]\nfail_on_categories=[]\nfail_on_severity='error'\n\
+         [linters.yaml.smells]\ndetect_clones=true\n",
+        paths[0], paths[1]
+    );
+    let repo = super::TestRepo::new(probes);
+    repo.write_files(&[("lintpile.toml", config.as_bytes())]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("routing policy");
+    for (current, opposite) in [(first, second), (second, first), (first, second)] {
+        let write = |text: &str| repo.write_files(&paths.map(|path| (path, text.as_bytes())));
+        write(current.text);
+        repo.git(&["add", "--", paths[0], paths[1]]);
+        for path in paths {
+            assert_eq!(
+                repo.git_bytes(&["cat-file", "blob", &format!(":{path}")]),
+                current.text.as_bytes()
+            );
+        }
+        let check = |args: &[&str], hits| {
+            let args = [&["check", "--require-source", "--format", "json"][..], args].concat();
+            let data = super::run_json(repo.root(), &args, i32::from(current.blocked));
+            let m = &data["metrics"];
+            assert_eq!(m["files_scanned"], 2);
+            assert_eq!(m["cache_hits"], hits);
+            assert_eq!(
+                m["enforcement"],
+                if current.blocked { "block" } else { "pass" }
+            );
+            (data["diagnostics"].clone(), m["source_coverage"].clone())
+        };
+        let reference = check(&["--no-cache"], 0);
+        check_labels(&reference.0, current.labels, paths[0]);
+        for key in [
+            "over_limit",
+            "binary",
+            "invalid_utf8",
+            "symlink",
+            "partial_inventories",
+        ] {
+            assert_eq!(reference.1[key], 0, "{key}");
+        }
+        assert_eq!(check(&[], 0), reference);
+        assert_eq!(check(&[], 2), reference);
+        write(opposite.text);
+        assert_eq!(check(&["--staged"], 0), reference);
+    }
+}
+
+#[test]
+fn tsx_routes_follow_the_snapshot_not_the_extension() {
+    use std::fmt::Write;
+    // Keep enough control flow for the clone pass independently of the parser.
+    let mut body = String::from("report(1);\n");
+    for i in 0..10 {
+        writeln!(body, "if (active{i}) tick({i}); else reset({i});").unwrap();
+    }
+    let xml = format!("<?xml version=\"1.0\"?>  \n<tileset><!--\n{body}--></tileset>\n");
+    let jsx = format!("<tileset />;\n{body}");
+    let jsx = format!("{jsx: <width$}\n", width = xml.len() - 1);
+    check_routes(
+        ["A.tsx", "B.tsx"],
+        &[("rules/tsx.yaml", b"id: test/tsx\nlanguage: Tsx\nseverity: error\nmessage: report call\nrule: {pattern: 'report($A)'}\n")],
+        &Route {
+            blocked: false,
+            text: &xml,
+            labels: &[
+                ("A.tsx", "files/no-trailing-whitespace"),
+                ("B.tsx", "files/no-trailing-whitespace"),
+            ],
+        },
+        &Route {
+            blocked: true,
+            text: &jsx,
+            labels: &[
+                ("A.tsx", "test/tsx"),
+                ("A.tsx", "files/no-trailing-whitespace"),
+                ("B.tsx", "smells/duplicate-code-clone"),
+                ("B.tsx", "test/tsx"),
+                ("B.tsx", "files/no-trailing-whitespace"),
+            ],
+        },
+    );
+}
+
+#[test]
+fn only_the_extensionless_sibling_depends_on_the_versioned_shebang() {
+    const ID: &str = "smells/python-breakpoint";
+    check_routes(
+        ["export", "export.py"],
+        &[],
+        &Route {
+            blocked: true,
+            text: "#!/usr/bin/env -S python3.12 -u\nbreakpoint()\n",
+            labels: &[("export", ID), ("export.py", ID)],
+        },
+        &Route {
+            blocked: true,
+            text: "#!/usr/bin/env -S python3.xx -u\nbreakpoint()\n",
+            labels: &[("export.py", ID)],
+        },
+    );
+}
