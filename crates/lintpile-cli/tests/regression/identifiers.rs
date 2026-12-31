@@ -197,6 +197,10 @@ fn identifiers_reject_unsafe_paths_and_undeclared_consumer_shapes() {
         ARRAY_CFG.replace("bindings.json", "bindings.toml"),
         ARRAY_CFG.replace("root =", "extra = true, root ="),
         ARRAY_CFG.replace("array", "unknown"),
+        UNIT_CFG.replace("list", "automatic"),
+        UNIT_CFG.replace("bonuses", "skill"),
+        UNIT_CFG.replace("catalog = {", "catalog = { optional = true,"),
+        UNIT_CFG.replace("catalog = {", "catalog = { shape = \"list\","),
     ] {
         fs::write(dir.path().join("lintpile.toml"), bad).unwrap();
         run(dir.path(), &["rules"], 2);
@@ -310,4 +314,113 @@ fn identifiers_root_arrays_require_complete_rows_and_one_strict_document() {
     assert_eq!(ds[0]["rule_id"], "identifiers/unknown");
     fs::write(root.join("bindings.json"), "[]").unwrap();
     assert_eq!(hits(root, &[]), Vec::<Value>::new());
+}
+
+const UNIT_CFG: &str = r#"[linters.identifiers.skills]
+catalog = { path = "skills.json", records = { root = "array" }, field = "name" }
+references = [
+  { path = "units.json", records = { root = "array" }, field = "skill", optional = true },
+  { path = "units.json", records = { root = "array" }, field = "bonuses", shape = "list", optional = true },
+]
+"#;
+
+#[test]
+fn identifiers_optional_lists_recheck_each_element_after_staged_removal() {
+    let catalog = r#"[{"name":"dash"},{"name":"fly"}]"#;
+    let units =
+        r#"[{}, {"label":"é", "bonuses":["dash","fl\u0079","fly"]}, {"skill":"fly","bonuses":[]}]"#;
+    let dir = project_with(&[
+        ("lintpile.toml", UNIT_CFG),
+        ("skills.json", catalog),
+        ("units.json", units),
+    ]);
+    let root = dir.path();
+    let git = init_git(root);
+    git(&["add", "."]);
+    commit_fixture(&git, "base");
+    let path = root.join("skills.json");
+    fs::write(&path, r#"[{"name":"dash"}]"#).unwrap();
+    let ds = hits(root, &[]);
+    assert_eq!(ds.len(), 3, "{ds:?}");
+    let mut offsets = units.match_indices(r#""fl"#);
+    for (d, token) in ds.iter().zip([r#""fl\u0079""#, r#""fly""#, r#""fly""#]) {
+        let (start, _) = offsets.next().unwrap();
+        assert_eq!(d["rule_id"], "identifiers/unknown");
+        assert_eq!(d["location"]["path"], "units.json");
+        assert_eq!(d["location"]["span"]["start"], start);
+        assert_eq!(d["location"]["span"]["end"], start + token.len());
+        assert!(d["message"].as_str().unwrap().contains("fly"));
+    }
+    assert_eq!(hits(root, &["skills.json"]), ds);
+    git(&["add", "skills.json"]);
+    fs::write(path, catalog).unwrap();
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
+    assert_eq!(hits(root, &["--staged"]), ds);
+}
+
+#[test]
+fn identifiers_bad_optional_values_discard_only_the_failed_selector() {
+    let dir = project_with(&[("lintpile.toml", UNIT_CFG), ("skills.json", "[]")]);
+    let root = dir.path();
+    for row in [
+        r#"{"bonuses":null}"#,
+        r#"{"bonuses":"fly"}"#,
+        r#"{"bonuses":["fly",42]}"#,
+        r#"{"bonuses":[["fly"]]}"#,
+        r#"{"skill":null}"#,
+        r#"{"skill":["dash"]}"#,
+    ] {
+        let input = format!(r#"[{{"skill":"dash","bonuses":["fly"]}},{row}]"#);
+        fs::write(root.join("units.json"), input).unwrap();
+        let ds = hits(root, &[]);
+        assert_eq!(ds.len(), 2, "{row}: {ds:?}");
+        assert_eq!(ds[0]["rule_id"], "identifiers/incomplete");
+        assert_eq!(ds[1]["rule_id"], "identifiers/unknown");
+        let surviving = if row.contains("skill") { "fly" } else { "dash" };
+        assert!(ds[1]["message"].as_str().unwrap().contains(surviving));
+    }
+    for bad in [r#"[{"skill":"dash","sk\u0069ll":"fly"}]"#, "[null]"] {
+        fs::write(root.join("units.json"), bad).unwrap();
+        let ds = hits(root, &[]);
+        assert!(
+            !ds.is_empty() && ds.iter().all(|d| d["rule_id"] == "identifiers/incomplete"),
+            "{ds:?}"
+        );
+    }
+}
+
+#[test]
+fn identifiers_toml_list_requires_each_field_unless_optional() {
+    let cfg = r#"[linters.identifiers.skills]
+catalog = { path="skills.json", records={root="array"}, field="name" }
+references = [{path="units.toml", records="units", field="bonuses", shape="list"}]
+"#;
+    let dir = project_with(&[("lintpile.toml", cfg), ("skills.json", "[]")]);
+    let root = dir.path();
+    let path = root.join("units.toml");
+    let data = "[[units]]\nbonuses=['fly']\n[[units]]\n";
+    for bad in [
+        data,
+        "[[units]]\nbonuses=['fly', false]",
+        "[[units]]\nbonuses='fly'",
+    ] {
+        fs::write(&path, bad).unwrap();
+        let ds = hits(root, &[]);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        assert_eq!(ds[0]["rule_id"], "identifiers/incomplete");
+    }
+    fs::write(
+        root.join("lintpile.toml"),
+        cfg.replace("shape=", "optional=true, shape="),
+    )
+    .unwrap();
+    fs::write(&path, data).unwrap();
+    let ds = hits(root, &[]);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0]["rule_id"], "identifiers/unknown");
+    let start = data.find("'fly'").unwrap();
+    assert_eq!(ds[0]["location"]["span"]["start"], start);
+    assert_eq!(ds[0]["location"]["span"]["end"], start + 5);
+    fs::write(&path, "other=[]").unwrap();
+    assert_eq!(hits(root, &[])[0]["rule_id"], "identifiers/incomplete");
 }
