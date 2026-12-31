@@ -6,6 +6,9 @@
 //! - Undefined `Requires` targets (`Node`, `Aggregate`, or `#Tag` produced by no node)
 //! - Dependency cycles via Tarjan's Strongly Connected Components algorithm
 
+mod activation;
+mod condition;
+
 use std::collections::{HashMap, HashSet};
 
 use lintpile_core::{
@@ -91,31 +94,6 @@ fn validate_buildgraph_doc(ctx: &FileContext, doc: &Document<'_>) -> Vec<Diagnos
     diagnostics
 }
 
-// Descendants are in document order. Skip the entire byte range of a disabled
-// element without climbing the ancestor chain for every task. Preserve the
-// existing treatment of nonliteral conditions until we have invocation inputs.
-fn graph_elements<'a, 'input: 'a>(
-    root: Node<'a, 'input>,
-) -> impl Iterator<Item = Node<'a, 'input>> {
-    let mut skip_until = 0;
-    root.descendants()
-        .filter(Node::is_element)
-        .filter(move |elem| {
-            let range = elem.range();
-            if range.start < skip_until {
-                return false;
-            }
-            if elem
-                .attribute("If")
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case("false"))
-            {
-                skip_until = range.end;
-                return false;
-            }
-            true
-        })
-}
-
 // rule-source: unreal/buildgraph-duplicate-node unique
 fn collect_graph_entities(
     ctx: &FileContext,
@@ -126,7 +104,8 @@ fn collect_graph_entities(
     external_tags: &mut HashSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for elem in graph_elements(root) {
+    let activation = activation::Activation::read(root);
+    for elem in activation.elements(root) {
         let tag = elem.tag_name().name();
         if tag == "Tag" || tag == "Expand" {
             if let Some(name) = elem.attribute("Name") {
@@ -189,7 +168,7 @@ fn collect_graph_entities(
                 .or_default()
                 .push(idx);
         }
-        collect_inner_tag_outputs(elem, idx, tag_producers);
+        collect_inner_tag_outputs(&activation, elem, idx, tag_producers);
 
         node_by_name.insert(key, idx);
         nodes.push(GraphNodeInfo {
@@ -201,11 +180,12 @@ fn collect_graph_entities(
 }
 
 fn collect_inner_tag_outputs(
+    activation: &activation::Activation,
     node_elem: Node<'_, '_>,
     node_idx: usize,
     tag_producers: &mut HashMap<String, Vec<usize>>,
 ) {
-    for child in graph_elements(node_elem) {
+    for child in activation.elements(node_elem) {
         if let Some(tag_attr) = child.attribute("Tag") {
             for t in split_semicolon_list(tag_attr) {
                 tag_producers
@@ -408,6 +388,7 @@ fn xml_error_span(text: &str, pos: roxmltree::TextPos) -> Span {
 
 #[cfg(test)]
 mod tests {
+    mod conditions;
     mod model;
 
     use camino::Utf8PathBuf;
