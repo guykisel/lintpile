@@ -293,7 +293,7 @@ impl WorkspaceContext {
         file: &WorkspaceFileSummary,
         config: &LintpileConfig,
     ) -> Option<String> {
-        if file.is_binary {
+        if file.is_binary || self.fs.graph_text_unavailable(&file.rel_path) {
             return None;
         }
         let bytes = self.read_source_bytes(file, config).ok()?;
