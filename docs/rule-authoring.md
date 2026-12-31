@@ -191,10 +191,16 @@ bytes already supplied by the snapshot. Pass `None` for unavailable bytes,
 empty file. A sample can be shorter than the object. Never infer the total
 from the read budget or substitute checkout metadata for a staged blob.
 
-Reuse one observation. `signature()` and `range()` identify the evidence;
-`extent()` can disprove a minimum length, not confirm integrity. For instance,
-a damaged WAV tail can meet its declared size. A Git LFS version line does
-not validate the pointer or tell you what the hydrated bytes contain.
+`range()` covers the signature, not the whole sample. With a known total and
+PNG signature plus IHDR marker, `extent()` follows complete chunk headers in
+the prefix, skipping payloads and CRCs by their declared lengths until IEND
+or an incomplete header. For example, an IDAT declaring 2,130 data bytes at
+offset 33 needs at least 2,175 bytes through its CRC. A 64-byte file is too
+short; the same prefix of a 2,187-byte file does not prove truncation.
+
+`MeetsMinimum` does not establish chunk order, CRC correctness, a present
+trailer or decodability. A Git LFS version line does not validate the pointer
+or tell you what the hydrated bytes contain.
 
 - The [staged Git rule](../crates/lintpile-files/src/git_text.rs) still needs
   the PNG signature **and** the first chunk marker, or their LF-normalized form.
