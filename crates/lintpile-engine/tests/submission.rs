@@ -386,3 +386,45 @@ fn shared_discovery_keeps_graph_inputs_independent() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn staged_companions_reach_graphs_even_when_an_ignore_comment_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    let provider = FsProvider::new(root.clone());
+    let engine = Engine::new(vec![
+        Box::new(TaskReferences),
+        Box::new(Catalog(FileInput::Text)),
+    ]);
+    let mut cfg = LintpileConfig::default();
+    cfg.targets.insert("catalog".into(), "1".into());
+    let proposed = Manifest::from([
+        (".ignore".into(), b"*.xml\n# new\n".to_vec()),
+        ("Build.xml".into(), b"<Build/>".to_vec()),
+        ("invalid.xml".into(), vec![0xff]),
+    ]);
+    // The deletions activate both graphs. Neither companion is a file target.
+    for change_comment in [false, true] {
+        let mut base = proposed.clone();
+        base.insert("Task.cs".into(), b"class Build {}".to_vec());
+        base.insert("old.xml".into(), b"<Old/>".to_vec());
+        if change_comment {
+            base.insert(".ignore".into(), b"*.xml\n# old\n".to_vec());
+        }
+        let input = Submission::from_manifests(&root, base, proposed.clone())?;
+        let options = RunOptions {
+            change_scope: Some(ChangeScope::Staged),
+            submission: Some(Arc::new(input)),
+            ..RunOptions::default()
+        };
+        let result = engine.run(&root, &cfg, &provider, &options)?;
+        let snapshot = result.snapshot.unwrap();
+        assert!(snapshot.root.join("Build.xml").is_file());
+        assert_eq!(result.metrics.files_scanned, usize::from(change_comment));
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].rule_id, "tasks/missing");
+        assert_eq!(result.diagnostics[0].location.path, "Build.xml");
+        assert_eq!(result.metrics.source_coverage.invalid_utf8, 1);
+    }
+    Ok(())
+}
