@@ -1,10 +1,10 @@
 mod baseline;
 mod baseline_diff;
-mod check;
 pub mod corpus;
 mod destination;
 mod gate;
 mod rule_overrides;
+mod scope;
 #[cfg(test)]
 mod site_commands;
 mod suggestion;
@@ -23,8 +23,11 @@ use lintpile_core::rule::rule_registry;
 use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::Engine;
-use lintpile_runner::{context, Invocation, Options, Selection};
-use lintpile_vcs::{detect_provider, ChangeScope};
+use lintpile_output::render_report;
+use lintpile_runner::{context, Checked, Options};
+use lintpile_telemetry::Enforcement;
+use lintpile_vcs::detect_provider;
+use scope::SharedScopeArgs;
 
 /// Metadata describing an umbrella or standalone lintpile CLI binary.
 #[derive(Debug, Clone, Copy)]
@@ -220,29 +223,6 @@ impl From<CliVcs> for VcsSetting {
             CliVcs::None => Self::None,
         }
     }
-}
-
-#[derive(Debug, Args)]
-struct SharedScopeArgs {
-    /// Files or directories relative to the current directory, or absolute paths.
-    /// With no paths or VCS scope, analyze the workspace root.
-    paths: Vec<Utf8PathBuf>,
-
-    /// Only check working-tree modified/untracked files via VCS.
-    #[arg(long, conflicts_with_all = ["staged", "since"])]
-    changed: bool,
-
-    /// Only check staged / pending-submit files via VCS.
-    #[arg(long, conflicts_with_all = ["changed", "since"])]
-    staged: bool,
-
-    /// Only check files changed since the given VCS ref / changelist.
-    #[arg(long, value_name = "REF", conflicts_with_all = ["changed", "staged"])]
-    since: Option<String>,
-
-    /// Override VCS detection (`auto`, `git`, `perforce`, `lore`, `none`).
-    #[arg(long)]
-    vcs: Option<CliVcs>,
 }
 
 #[derive(Debug, Args)]
@@ -481,7 +461,7 @@ where
             Ok(ExitCode::from(u8::from(report.failed())))
         }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
-        Commands::Check(args) => check::run(&cwd, cfg_arg, args, trace, build_linters),
+        Commands::Check(args) => run_check(&cwd, cfg_arg, args, trace, build_linters),
         Commands::Fix(args) => {
             let agent = matches!(args.format, FixFormat::Agent);
             let dry_run = args.dry_run || args.diff;
@@ -750,6 +730,82 @@ where
     Ok(ExitCode::SUCCESS)
 }
 
+fn run_check<F>(
+    cwd: &Utf8Path,
+    options: &RuleOptions,
+    args: CheckArgs,
+    trace: Option<&Utf8Path>,
+    build_linters: &F,
+) -> Result<ExitCode>
+where
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+{
+    let Checked {
+        project,
+        result,
+        advisories,
+    } = lintpile_runner::check_with_preflight(
+        args.scope.invocation(cwd, options, args.changelist)?,
+        Options {
+            allow_cache: !args.no_cache,
+            baseline: args.baseline,
+            record_provenance: args.write_baseline.is_some(),
+        },
+        args.gate.into(),
+        |cfg| {
+            options.apply(cwd, cfg)?;
+            if args.no_telemetry {
+                cfg.telemetry.enabled = false;
+            }
+            Ok(())
+        },
+        build_linters,
+        |project, inputs| {
+            destination::check_outputs(
+                args.output.as_deref(),
+                args.write_baseline.as_deref(),
+                trace,
+                project,
+                inputs,
+            )
+        },
+    )?;
+    let cfg = &project.cfg;
+    result.metrics.flush_if_enabled(&cfg.telemetry)?;
+
+    if let Some(write_path) = args.write_baseline {
+        let base = baseline::Snapshot::try_from(&result)?;
+        base.save(&write_path)?;
+        eprintln!(
+            "Wrote baseline with {} fingerprint(s) to `{write_path}`",
+            base.fingerprint_count()
+        );
+    }
+
+    let format = args.format.map_or(cfg.output.format, Into::into);
+    let rules = project.engine.all_rules();
+    let mut writer = destination::open_report(args.output.as_deref())?;
+    render_report(
+        &mut writer,
+        format,
+        result
+            .snapshot
+            .as_ref()
+            .map_or(project.root.as_path(), |view| view.root.as_path()),
+        &rules,
+        &result.diagnostics,
+        &result.metrics,
+        args.stats,
+    )?;
+
+    if format == OutputFormat::Human {
+        gate::write_advisories(&advisories, &mut writer)?;
+    }
+    Ok(ExitCode::from(u8::from(
+        result.metrics.enforcement == Enforcement::Block,
+    )))
+}
+
 fn run_fix<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
@@ -888,42 +944,4 @@ fn load_base_config(
     let (mut cfg, root) = lintpile_runner::load_base_config(cwd, options.config.as_deref())?;
     options.apply(cwd, &mut cfg)?;
     Ok((cfg, root))
-}
-
-impl SharedScopeArgs {
-    fn invocation<'a>(
-        self,
-        cwd: &'a Utf8Path,
-        options: &'a RuleOptions,
-        changelist: Option<String>,
-    ) -> Result<Invocation<'a>> {
-        let selection = match self.change_scope(changelist) {
-            Some(scope) => {
-                if !self.paths.is_empty() {
-                    bail!("use either explicit paths or a VCS scope");
-                }
-                Selection::Changes(scope)
-            }
-            None if self.paths.is_empty() => Selection::Workspace,
-            None => Selection::Paths(self.paths),
-        };
-        Ok(Invocation {
-            cwd,
-            config: options.config.as_deref(),
-            vcs: self.vcs.map(Into::into),
-            selection,
-        })
-    }
-
-    fn change_scope(&self, changelist: Option<String>) -> Option<ChangeScope> {
-        if let Some(cl) = changelist {
-            Some(ChangeScope::PendingChangelist(cl))
-        } else if self.changed {
-            Some(ChangeScope::WorkingTree)
-        } else if self.staged {
-            Some(ChangeScope::Staged)
-        } else {
-            self.since.clone().map(ChangeScope::SinceRef)
-        }
-    }
 }
