@@ -21,6 +21,7 @@ use crate::{cache::TextState, discover_targets, SelectedInputs, SourceInput};
 pub(super) enum GraphScope<'a> {
     Paths,
     Changes(&'a [Utf8PathBuf]),
+    Snapshot(&'a lintpile_vcs::Snapshot),
 }
 
 #[derive(Default)]
@@ -235,15 +236,19 @@ impl<'a> Checks<'a> {
 }
 
 impl<'a> GraphScope<'a> {
-    fn selected(self, ctx: &'a WorkspaceContext) -> impl Iterator<Item = &'a Utf8Path> {
-        let deleted = match self {
-            Self::Paths => &[][..],
+    fn deleted(self) -> &'a [Utf8PathBuf] {
+        match self {
+            Self::Paths => &[],
             Self::Changes(paths) => paths,
-        };
+            Self::Snapshot(view) => &view.deleted,
+        }
+    }
+
+    fn selected(self, ctx: &'a WorkspaceContext) -> impl Iterator<Item = &'a Utf8Path> {
         ctx.files
             .iter()
             .map(|file| file.rel_path.as_path())
-            .chain(deleted.iter().map(Utf8PathBuf::as_path))
+            .chain(self.deleted().iter().map(Utf8PathBuf::as_path))
     }
 
     fn discover(
@@ -276,16 +281,25 @@ impl<'a> GraphScope<'a> {
             .iter()
             .map(|file| file.rel_path.as_path())
             .collect();
-        let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-        let paths = discover_targets(&ctx.root, &[], &filter, evidence, |path| {
-            active
-                .iter()
-                .any(|linter| linter.needs_workspace_manifest(path, config))
-                && !selected.contains(path)
-        })?;
-        if let Self::Changes(paths) = self {
-            selected.extend(paths.iter().map(Utf8PathBuf::as_path));
-        }
+        let paths = match self {
+            // Extraction already applied workspace filters and graph selection.
+            // Walking the temporary copy would apply unrelated ignore files.
+            Self::Snapshot(view) => view
+                .companion_paths()
+                .map(|path| (view.root.join(path), path.to_owned()))
+                .collect(),
+            Self::Paths | Self::Changes(_) => {
+                let filter =
+                    PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
+                discover_targets(&ctx.root, &[], &filter, evidence, |path| {
+                    active
+                        .iter()
+                        .any(|linter| linter.needs_workspace_manifest(path, config))
+                        && !selected.contains(path)
+                })?
+            }
+        };
+        selected.extend(self.deleted().iter().map(Utf8PathBuf::as_path));
         Ok(Some(Companions {
             selected,
             paths,
@@ -353,8 +367,10 @@ fn scoped_graph_checks(
         files,
         fs: fs.finish(),
     };
-    if matches!(companions.scope, GraphScope::Changes(_))
-        && let Some(results) = linter.analyze_workspace_changes(&graph, config, selected)
+    if matches!(
+        companions.scope,
+        GraphScope::Changes(_) | GraphScope::Snapshot(_)
+    ) && let Some(results) = linter.analyze_workspace_changes(&graph, config, selected)
     {
         return Ok(results);
     }
