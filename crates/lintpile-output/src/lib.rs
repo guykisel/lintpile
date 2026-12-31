@@ -140,7 +140,7 @@ fn render_human_diagnostic<W: Write>(
             rel.message
         )?;
     }
-    if let Some(fix) = &diag.fix {
+    if let Some(fix) = diag.offered_fix() {
         let safety = match fix.safety {
             FixSafety::Safe => "safe autofix".green().to_string(),
             FixSafety::Unsafe => "unsafe autofix (--unsafe-fixes)".yellow().to_string(),
@@ -289,7 +289,10 @@ fn render_human_summary<W: Write>(
         .iter()
         .filter(|d| d.severity == Severity::Warning)
         .count();
-    let fixable = diagnostics.iter().filter(|d| d.fix.is_some()).count();
+    let fixable = diagnostics
+        .iter()
+        .filter(|d| d.offered_fix().is_some())
+        .count();
     writeln!(
         w,
         "Found {} diagnostic(s) ({errors} error(s), {warnings} warning(s), {fixable} fixable) across {} file(s) in {}ms.",
@@ -357,13 +360,12 @@ fn render_agent<W: Write>(
         .count();
     let fixable_safe = diagnostics
         .iter()
-        .filter(|d| d.fix.as_ref().is_some_and(|f| f.safety == FixSafety::Safe))
+        .filter(|d| d.offered_fix().is_some_and(|f| f.safety == FixSafety::Safe))
         .count();
     let fixable_unsafe = diagnostics
         .iter()
         .filter(|d| {
-            d.fix
-                .as_ref()
+            d.offered_fix()
                 .is_some_and(|f| f.safety == FixSafety::Unsafe)
         })
         .count();
@@ -394,7 +396,7 @@ fn render_agent<W: Write>(
                 "span": d.location.span,
                 "snippet": snippet,
                 "message": d.message,
-                "fix": d.fix.as_ref().map(|f| json!({
+                "fix": d.offered_fix().map(|f| json!({
                     "safety": f.safety,
                     "message": f.message,
                     "edit_count": f.edits.len(),
@@ -449,7 +451,8 @@ fn render_json<W: Write>(
 }
 
 /// Builds an OASIS SARIF 2.1.0 log validated against `serde_sarif::sarif::Sarif`.
-/// Includes every diagnostic but only replacements classified as safe for that match.
+/// Pass engine diagnostics for source-checked offers. This renderer honors
+/// withheld actions and safety labels but cannot validate raw rules against source.
 pub fn build_sarif(
     rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
@@ -565,8 +568,7 @@ fn diagnostic_to_sarif_result(d: &Diagnostic) -> Value {
 
     // SARIF consumers may offer every replacement without reading custom properties.
     if let Some(fix) = d
-        .fix
-        .as_ref()
+        .offered_fix()
         .filter(|fix| fix.safety == FixSafety::Safe && !TextEdit::group_overlaps(&fix.edits))
     {
         let replacements: Vec<Value> = fix

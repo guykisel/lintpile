@@ -303,6 +303,7 @@ impl Engine {
         let (mut all_diagnostics, ws_ctx, fix_candidates) =
             aggregate_file_outputs(root, file_outputs, options.apply_fixes, &mut metrics);
 
+        let file_diagnostics = all_diagnostics.len();
         all_diagnostics.extend(staged_diagnostics);
         workspace.finish(
             &ws_ctx,
@@ -318,6 +319,13 @@ impl Engine {
             &mut all_diagnostics,
         )?;
 
+        // No file-local edit context for submission and workspace diagnostics.
+        autofix::assess_proposals(
+            None,
+            config,
+            &self.linters,
+            &mut all_diagnostics[file_diagnostics..],
+        );
         drop(ws_ctx);
 
         // Only workspace analysis knows which companions were actually included.
@@ -414,10 +422,13 @@ impl Engine {
         };
         let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
-        let (kept, suppressed_by_rule) =
+        let (mut kept, suppressed_by_rule) =
             filter_diagnostics(raw_diags, config, suppressions.as_ref());
 
         let has_applicable_fix = kept.iter().any(|d| d.fix.is_some());
+        // Batch planning uses original proposals, not individual report eligibility.
+        let source = (!metadata.is_symlink && !skipped_large).then_some(&ctx);
+        autofix::assess_proposals(source, config, &self.linters, &mut kept);
         let summary = WorkspaceFileSummary {
             abs_path: ctx.abs_path,
             rel_path: ctx.rel_path,

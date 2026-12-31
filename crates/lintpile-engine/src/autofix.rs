@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Baseline, FileContext, FileMetadata, FixSafety, Linter, LintpileConfig, TextEdit,
+    Baseline, Diagnostic, FileContext, FileMetadata, FixSafety, FixWithheld, Linter,
+    LintpileConfig, TextEdit,
 };
 use serde::Serialize;
 use tracing::{debug, info_span};
@@ -192,13 +193,7 @@ pub(crate) fn converge_with_baseline(
             result.converged = true;
             break;
         }
-        if ctx.text().is_some()
-            && !std::str::from_utf8(&next).is_ok_and(|after| {
-                linters
-                    .iter()
-                    .all(|l| l.accepts_rewrite(&ctx, after, config))
-            })
-        {
+        if !accepts_rewrite(&ctx, &next, linters, config) {
             plan.refuse(
                 FixReason::SyntaxRegression,
                 "Rewrite introduces a syntax error",
@@ -390,6 +385,76 @@ pub(crate) fn group_changes_bytes(
     Ok(!preserves_bytes(&ctx.bytes, group))
 }
 
+fn accepts_rewrite(
+    ctx: &FileContext,
+    next: &[u8],
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+) -> bool {
+    ctx.text().is_none()
+        || std::str::from_utf8(next).is_ok_and(|after| {
+            linters
+                .iter()
+                .all(|l| l.accepts_rewrite(ctx, after, config))
+        })
+}
+
+// Charge attempted validations, including rejected ones. Large files can
+// exhaust the byte budget before the per-file parse limit.
+struct ValidationBudget {
+    attempts: usize,
+    bytes: usize,
+}
+
+impl ValidationBudget {
+    fn reserve(&mut self, source_len: usize, group: &[TextEdit]) -> bool {
+        let cost = group
+            .iter()
+            .fold(source_len, |n, e| n.saturating_add(e.replacement.len()));
+        if self.attempts == 0 || cost > self.bytes {
+            return false;
+        }
+        self.attempts -= 1;
+        self.bytes -= cost;
+        true
+    }
+}
+
+/// Assess independently selectable results on the exact bytes the rule saw.
+/// Preserve raw proposals (including edit order) for authors and batch planning.
+pub(super) fn assess_proposals(
+    source: Option<&FileContext>,
+    config: &LintpileConfig,
+    linters: &[Box<dyn Linter>],
+    diagnostics: &mut [Diagnostic],
+) {
+    let mut budget = ValidationBudget {
+        attempts: 8,
+        bytes: 16 * 1024 * 1024,
+    };
+    for diag in diagnostics {
+        let Some(fix) = &diag.fix else { continue };
+        let Some(ctx) = source.filter(|file| file.rel_path == diag.location.path) else {
+            diag.fix_withheld = Some(FixWithheld::MissingSource);
+            continue;
+        };
+        let mut group = fix.edits.clone();
+        diag.fix_withheld = match group_changes_bytes(ctx, &mut group) {
+            Err(_) => Some(FixWithheld::InvalidGroup),
+            Ok(false) => Some(FixWithheld::Unchanged),
+            Ok(true) if fix.safety == FixSafety::Unsafe || ctx.text().is_none() => None,
+            Ok(true) if !budget.reserve(ctx.bytes.len(), &group) => {
+                Some(FixWithheld::ValidationLimit)
+            }
+            Ok(true) => {
+                let (next, _) = apply_edits_to_bytes(&ctx.bytes, &group);
+                (!accepts_rewrite(ctx, &next, linters, config))
+                    .then_some(FixWithheld::SyntaxRegression)
+            }
+        };
+    }
+}
+
 /// Reject malformed groups. Defer a whole competing fix to the next pass.
 fn select_groups(
     ctx: &FileContext,
@@ -490,6 +555,64 @@ mod proptests {
         let mixed = vec![edit(0, 1, "a"), edit(3, 4, "Y")];
         assert_eq!(select_groups(&ctx, [mixed.clone(), real]).unwrap(), mixed);
         assert!(select_groups(&ctx, [vec![edit(0, 2, "ab"), edit(1, 2, "b")]]).is_none());
+    }
+
+    #[test]
+    fn validation_charges_source_and_all_inserted_bytes() {
+        let group = [0, 1].map(|i| TextEdit {
+            span: Span::new(i, i),
+            replacement: "é".into(),
+        });
+        let mut budget = ValidationBudget {
+            attempts: 3,
+            bytes: 12,
+        };
+        assert!(!budget.reserve(9, &group));
+        assert!(budget.reserve(2, &group));
+        assert!(budget.reserve(2, &group));
+        assert!(!budget.reserve(1, &group));
+    }
+
+    #[test]
+    fn report_eligibility_preserves_raw_groups_and_limits_validation() {
+        use lintpile_core::{Fix, Location, Severity};
+
+        let ctx = FileContext::from_bytes("x".into(), "x".into(), b"abcd".to_vec());
+        let edit = |a, b, text: &str| TextEdit {
+            span: Span::new(a, b),
+            replacement: text.into(),
+        };
+        let proposal = |edits| {
+            Diagnostic::new(
+                "test/edit",
+                "test",
+                Severity::Warning,
+                "edit",
+                Location::file("x"),
+            )
+            .with_fix(Fix {
+                message: "edit".into(),
+                safety: FixSafety::Safe,
+                edits,
+            })
+        };
+        let net_zero = proposal(vec![edit(1, 1, "a"), edit(0, 1, "")]);
+        let mixed = proposal(vec![edit(3, 4, "Y"), edit(0, 1, "a")]);
+        let invalid = proposal(vec![edit(0, 2, "ab"), edit(1, 2, "b")]);
+        let mut hits = vec![net_zero.clone(), invalid];
+        hits.extend(vec![mixed.clone(); 9]);
+        let config = LintpileConfig::default();
+        assess_proposals(Some(&ctx), &config, &[], &mut hits);
+        assert_eq!(hits[0].fix, net_zero.fix);
+        assert_eq!(hits[0].fix_withheld, Some(FixWithheld::Unchanged));
+        assert_eq!(hits[1].fix_withheld, Some(FixWithheld::InvalidGroup));
+        assert_eq!(hits[9].offered_fix(), mixed.fix.as_ref());
+        assert_eq!(hits[10].fix_withheld, Some(FixWithheld::ValidationLimit));
+        assert_eq!(hits.iter().filter(|d| d.offered_fix().is_some()).count(), 8);
+        assess_proposals(None, &config, &[], &mut hits);
+        assert!(hits
+            .iter()
+            .all(|d| d.fix_withheld == Some(FixWithheld::MissingSource)));
     }
 
     #[test]
