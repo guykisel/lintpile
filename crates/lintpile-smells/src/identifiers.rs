@@ -5,9 +5,10 @@ use crate::literal_ids::{candidates, literal_extension, script_language, valid_n
 use anyhow::{ensure, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    config::IdentifierConfig, Confidence, Diagnostic, FileContext, Inventory, LineCol, Linter,
-    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, WorkspaceAnalysis,
-    WorkspaceContext, WorkspaceFileSummary,
+    config::{IdentifierConfig, IdentifierRecords},
+    Confidence, Diagnostic, FileContext, Inventory, LineCol, Linter, LintpileConfig, Location,
+    RuleCategory, RuleMetadata, Severity, WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceFileSummary,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,10 +35,15 @@ impl IdentifierLinter {
                 "linters.identifiers.{name}: duplicate consumer"
             );
             for source in std::iter::once(&spec.catalog).chain(&spec.references) {
+                let extension = literal_extension(&source.path);
+                let valid_records = match &source.records {
+                    None => true,
+                    Some(IdentifierRecords::Named(key)) => !key.is_empty(),
+                    Some(IdentifierRecords::Root { .. }) => extension == Some("json"),
+                };
                 ensure!(
-                    !source.field.is_empty() && source.records.as_ref().is_none_or(|key| !key.is_empty())
-                        && matches!(literal_extension(&source.path), Some("toml" | "json")),
-                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field"
+                    !source.field.is_empty() && valid_records && matches!(extension, Some("toml" | "json")),
+                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root arrays require JSON)"
                 );
                 sources.insert(Utf8PathBuf::from(&source.path));
             }

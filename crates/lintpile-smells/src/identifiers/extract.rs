@@ -1,7 +1,10 @@
 //! Select only the declared fields. Keep token ranges even for escaped strings.
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::Utf8Path;
-use lintpile_core::{config::IdentifierField, Span};
+use lintpile_core::{
+    config::{IdentifierField, IdentifierRecords, IdentifierRoot},
+    Span,
+};
 
 use crate::{literal_ids::script_language, node_has_error, schema_paths::object};
 use lintpile_syntax::script::{top_level_calls, StringArgument};
@@ -25,8 +28,13 @@ fn json(text: &str, source: &IdentifierField) -> Option<Values> {
         return None;
     }
     let top = root.child(0)?;
-    let rows = if let Some(key) = &source.records {
-        let array = object(&top)?.remove(key)?;
+    let rows = if let Some(records) = &source.records {
+        let array = match records {
+            IdentifierRecords::Named(key) => object(&top)?.remove(key)?,
+            IdentifierRecords::Root {
+                root: IdentifierRoot::Array,
+            } => top,
+        };
         if array.kind() != "array" {
             return None;
         }
@@ -59,15 +67,16 @@ fn toml(text: &str, source: &IdentifierField) -> Option<Values> {
             Span::new(range.start, range.end),
         ))
     };
-    if let Some(key) = &source.records {
-        doc.as_table()
+    match &source.records {
+        Some(IdentifierRecords::Named(key)) => doc
+            .as_table()
             .get(key)?
             .as_array_of_tables()?
             .iter()
             .map(field)
-            .collect()
-    } else {
-        Some(vec![field(doc.as_table())?])
+            .collect(),
+        Some(IdentifierRecords::Root { .. }) => None,
+        None => Some(vec![field(doc.as_table())?]),
     }
 }
 
