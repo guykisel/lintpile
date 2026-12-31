@@ -68,6 +68,7 @@ impl Linter for Pack {
             fixable: false,
             tags: vec!["game".into()],
             requires: [("ember".into(), "=2".into())].into(),
+            maturity: Default::default(),
             docs_url: None,
         }]
     }
