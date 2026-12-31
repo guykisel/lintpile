@@ -65,10 +65,8 @@ fn preserves_data(
         && (rendered.contains('[') || source.text().contains('['));
     // Even a constant template can be reindented at the match site.
     // Verbatim rendering skips the indentation check, not the slot check.
-    let fix = &compiled.definition["fix"];
-    let template = if fix.is_sequence() { &fix[index] } else { fix };
     let check_strings = rendered.contains('\n')
-        && template.as_str().or_else(|| template["template"].as_str()) != Some(rendered);
+        && super::template_inputs::fix_template(&compiled.definition, index) != Some(rendered);
     if !check_strings && !check_slots {
         return true;
     }
@@ -90,6 +88,10 @@ pub(super) fn build_yaml_fix(
     if rule.fixer.is_empty() {
         return None;
     }
+    let mut safety = compiled.ext.safety.unwrap_or(FixSafety::Unsafe);
+    if safety == FixSafety::Safe && compiled.templates.fix.gap(matched).is_some() {
+        safety = FixSafety::Unsafe;
+    }
     let edits: Vec<TextEdit> = rule
         .fixer
         .iter()
@@ -109,7 +111,6 @@ pub(super) fn build_yaml_fix(
             })
         })
         .collect::<Option<_>>()?;
-    let mut safety = compiled.ext.safety.unwrap_or(FixSafety::Unsafe);
     if safety == FixSafety::Safe {
         // Use actual edit ranges, which can extend beyond the match. Even
         // copying a comment into a new context may move a directive.

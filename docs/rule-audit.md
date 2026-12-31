@@ -34,6 +34,15 @@ Positive counts require an observed match on the annotated line. Negative counts
 
 A passing `.fixed` companion counts for a rule only when an annotated positive proposes a safe, valid edit group that changes the input bytes. For example, if one rule removes a log call and another normalizes `warn(7)` to `warn(0)`, starting with `warn(0)` earns transformation credit only for the log removal. Use `warn(7)` to test both. The audit compares each proposal with the original bytes. It cannot tell which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
 
+### Check template inputs on each match
+
+If `show($FIELD)` and `legacy($OTHER)` share the fix `read($FIELD)`, only the first alternative supplies the operand. A passing golden for `show(hp)` cannot protect `legacy(hp)` from becoming `read()`. Bind the same input in each alternative or split the rule. A single capture and a variadic capture with the same name are different inputs. A bound empty argument list is valid.
+
+- `rule-audit/missing-capture` identifies the fixture, half-open byte range, template role and missing binding, not the captured text. The audit follows transform sources even when a later transform produces nonempty text.
+- `rule-audit/unverified-capture` means the binding evidence is unavailable. For example, a nested `rewrite` does not expose its individual child matches. Review those edits even if the output looks right.
+
+Either gap in a fix makes the whole group review-only. Default writes and SARIF fixes exclude it. A gap confined to a message does not veto an independent fix.
+
 ### Inspect a fixture execution
 
 Run `lintpile test-rules tests --format json` for `lintpile.rule-tests.v1`. The default stays human-readable. Exit 0 means the fixtures passed, 1 means a fixture failed, and 2 means the run failed (do not interpret missing JSON as a clean suite).

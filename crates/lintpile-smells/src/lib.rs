@@ -6,6 +6,7 @@ mod fix;
 mod godot;
 mod identifiers;
 mod language;
+mod template_inputs;
 use language::{detect_ast_lang, detect_with_target, is_xml_tsx, path_language};
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
@@ -91,6 +92,7 @@ struct RuleExtEnvelope {
 }
 
 struct CompiledYamlRule {
+    templates: template_inputs::Templates,
     definition: serde_yaml::Value,
     origins: Vec<String>,
     changed_override: bool,
@@ -397,6 +399,7 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
             AhoCorasick::new(&ext.triggers).ok()
         };
         out.push(CompiledYamlRule {
+            templates: template_inputs::Templates::compile(&cfg, &definition),
             definition,
             origins: Vec::new(),
             changed_override: false,

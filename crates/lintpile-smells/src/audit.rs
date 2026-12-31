@@ -25,6 +25,9 @@ pub(super) fn inspect(
             })
         {
             info.eligible.insert(ctx.rel_path.clone());
+            if rule.templates.has_inputs() {
+                inspect_templates(rule, ctx, &mut info);
+            }
         }
     }
     let doc = &rule.definition;
@@ -58,6 +61,39 @@ pub(super) fn inspect(
         }
     }
     info
+}
+
+fn inspect_templates(rule: &CompiledYamlRule, ctx: &FileContext, info: &mut RuleAudit) {
+    use super::template_inputs::Gap;
+    let Some(grep) = ctx.parse(super::FileGrammar(rule.config.language)) else {
+        return;
+    };
+    super::scan::visit_matches(&grep.root(), rule, |matched| {
+        for (kind, inputs) in [
+            ("message", &rule.templates.message),
+            ("fix", &rule.templates.fix),
+        ] {
+            let (code, reason) = match inputs.gap(matched) {
+                None => continue,
+                Some(Gap::Missing(binding, name)) => (
+                    "missing-capture",
+                    format!("requires a {binding} binding for {name} on this match"),
+                ),
+                Some(Gap::Unavailable) => (
+                    "unverified-capture",
+                    "cannot verify all input bindings on this match".to_owned(),
+                ),
+            };
+            let range = matched.range();
+            info.warnings.push((
+                code,
+                format!(
+                    "{} bytes {}..{}: {kind} {reason}.",
+                    ctx.rel_path, range.start, range.end
+                ),
+            ));
+        }
+    });
 }
 
 fn inspect_variant(
