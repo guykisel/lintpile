@@ -209,6 +209,23 @@ just the version advertised in rule metadata. The inventory is working-tree
 policy, not staged input. Its contents participate in the pack cache key;
 file checks read only the supplied context.
 
+#### Check reachable dialogue choices
+
+From `examples/studio/`, run the downstream binary built above (use `studio-check.exe` on Windows):
+
+```sh
+../../target/debug/studio-check check --shadow --format json tests/gate.dialogue.toml
+```
+
+In the [gate conversation](../examples/studio/tests/gate.dialogue.toml), one route gives the player a badge and another gives a coin. The ordered checks at the café cover every arrival between them. Expect `ember/unreachable-choice` on the fallback, links to both earlier branches and one path into the café. Set `guest = true` in a copy of [ember.toml](../examples/studio/ember.toml) beside the copied project configuration to admit a third route with neither item. Or change `first` to `menu`: the fallback is independently selectable. Neither control should warn. Rerun all conversations after inventory changes; changing a cache key does not select files.
+
+The [native rule](../examples/studio/host/src/dialogue.rs) reads each `*.dialogue.toml` as a self-contained Ember 2 conversation. Unlike a local YAML match, it combines a build feature from `ember.toml` with [reachable states](rule-authoring.md#grounded-derivations) and checks [branch selection](rule-authoring.md#finite-conditions) across those states. This is a project convention, not a general dialogue parser.
+
+- Supply `entry`, all Boolean `initial` flags and `complete = true` only for a closed model. Do not assert completeness for external events, old saves, unknown scripts or unmodeled state.
+- A node has `mode = "menu"` (independent) or `"first"` (first match wins), and `choices` in source order. Use `choices = []` to stop. Each choice has a destination `to`. All `when` flags must match before applying the `set` assignments. Omitted tables are empty. An optional `feature` must be declared in `[ember.features]`; false disables the choice without blocking later ones.
+- Only enabled choices in visited nodes are checked. A diagnostic distinguishes a false guard from an earlier selection. Related arrival evidence is one example, capped at 16 steps, not proof by itself. There are no automatic edits.
+- Use UTF-8 without BOM, at most 64 KiB, 6 flags, 64 nodes and 128 choices. Node, feature and flag names must be nonempty, at most 64 bytes and free of control characters. Invalid, incomplete or over-budget text yields `ember/invalid-dialogue` instead of a reachability verdict. Check source coverage separately for files skipped before parsing.
+
 To rehearse promotion, the test loads Python rules locally with built-ins
 off, removes that copy and enables the same embedded rules. It compares
 full diagnostics with the private cook rule still active. Only the Python
