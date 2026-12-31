@@ -36,6 +36,22 @@ The check includes in-scope unchanged assets when staging or deleting an ancesto
 
 The rule targets `text` and implicit text from `eol` when `text` and the legacy `crlf` attribute are unspecified. It does not predict local Git settings, `text=auto`, custom filters or working-tree encodings, validate entire images, or fetch LFS payloads. A pointer or a text example with a `.png` suffix is not a PNG signature. Other VCS providers and offline manifests do not supply Git conversion evidence.
 
+### Git LFS pointer agreement
+
+Enable the experimental `files/git-lfs-pointer` review on `check --staged` in the **staged** `lintpile.toml`:
+
+```toml
+[rules]
+"files/git-lfs-pointer" = "info"
+```
+
+For each changed in-scope regular file, compare the raw index blob with the versioned `filter` attribute. Also review unchanged files when an ancestor `.gitattributes` edit adds or removes `filter=lfs` for that path. A different setting for `text` alone does not retrigger an existing mismatch. Git evaluates the same isolated attributes as for PNG conversion. Neither a checkout edit nor `.git/info/attributes` changes this policy.
+
+- A nonempty blob under `filter=lfs` that is not a **basic** Git LFS v1 pointer may be a full asset staged without its clean filter. Check exclusions, extended pointers and intentional exceptions before re-staging. Empty files are expected to remain empty.
+- A complete basic pointer without `filter=lfs` may leave consumers with pointer text. Check for an intentional fixture, another filter or a separate materialization step before changing attributes. Use workspace exclusions for out-of-scope paths.
+
+The [basic pointer reader](../crates/lintpile-formats/src/delivery.rs) accepts only the canonical three-line representation with a positive size. A blob of 1,024 bytes or more cannot match. For unchanged objects needed only for this comparison, Git can report size without streaming large payloads. Attribute warnings and missing required Git objects fail the check. No Git LFS installation, filter execution, downloads or automatic edits are involved. Use Git LFS tooling for broader pointer validation. Neither agreement nor disagreement establishes actual export behavior, object availability or digest integrity. The files pack keeps this advisory and off by default because intentional exceptions and frequency vary by project.
+
 ### Staged object reads
 
 **Git request streams.** The [request writer](../crates/lintpile-vcs/src/submission/input.rs) sends newline-separated object IDs to `cat-file --batch` and NUL-separated paths to `check-attr --stdin`. It writes concurrently while Lintpile reads the response so neither stream needs to fit in a pipe buffer. These requests need no temporary input files. Snapshot extraction and isolated attribute evaluation still need writable temporary directories. A failed request or response stops the check.
