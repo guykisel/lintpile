@@ -25,29 +25,60 @@ fn multiline_literals<'a>(
         .filter(|text| text.contains('\n'))
 }
 
-fn preserves_dialogue(
+// The matcher compares named nodes, but commas can encode missing
+// slots. A comma starts a hole only at the start or after another comma.
+fn array_holes(root: &SyntaxNode<'_>) -> Vec<(usize, usize)> {
+    let mut holes = Vec::new();
+    let arrays = root
+        .dfs()
+        .filter(|node| matches!(node.kind().as_ref(), "array" | "array_pattern"));
+    for (ordinal, array) in arrays.enumerate() {
+        let mut occupied = false;
+        let mut slot = 0;
+        for child in array.children() {
+            match child.kind().as_ref() {
+                "[" | "]" | "comment" => {}
+                "," => {
+                    if !occupied {
+                        holes.push((ordinal, slot));
+                    }
+                    slot += 1;
+                    occupied = false;
+                }
+                _ => occupied = true,
+            }
+        }
+    }
+    holes
+}
+
+fn preserves_data(
     compiled: &CompiledYamlRule,
     source: &SyntaxNode<'_>,
     index: usize,
     rendered: &str,
 ) -> bool {
-    if !rendered.contains('\n')
-        || !matches!(source.lang(), SupportLang::Python | SupportLang::JavaScript)
-    {
+    if !matches!(source.lang(), SupportLang::Python | SupportLang::JavaScript) {
         return true;
     }
+    let check_slots = matches!(source.lang(), SupportLang::JavaScript)
+        && (rendered.contains('[') || source.text().contains('['));
     // Even a constant template can be reindented at the match site.
-    // When emitted verbatim it needs no indentation check.
+    // Verbatim rendering skips the indentation check, not the slot check.
     let fix = &compiled.definition["fix"];
     let template = if fix.is_sequence() { &fix[index] } else { fix };
-    if template.as_str().or_else(|| template["template"].as_str()) == Some(rendered) {
+    let check_strings = rendered.contains('\n')
+        && template.as_str().or_else(|| template["template"].as_str()) != Some(rendered);
+    if !check_strings && !check_slots {
         return true;
     }
     // Parse just the proposed fragment using the same grammar. Reuse
     // the original match tree; no second parse of the file per match.
     let replacement = source.lang().ast_grep(rendered);
     let root = replacement.root();
-    !node_has_error(&root) && multiline_literals(source).eq(multiline_literals(&root))
+    !node_has_error(&root)
+        && (!check_strings || multiline_literals(source).eq(multiline_literals(&root)))
+        && (!check_slots || array_holes(source) == array_holes(&root))
 }
 
 pub(super) fn build_yaml_fix(
@@ -85,7 +116,7 @@ pub(super) fn build_yaml_fix(
         let spans = comments.get_or_init(|| collect_syntax_spans(matched.root().root(), false));
         if edits.iter().enumerate().any(|(index, edit)| {
             overlaps_comment(edit.span, spans)
-                || !preserves_dialogue(compiled, matched.get_node(), index, &edit.replacement)
+                || !preserves_data(compiled, matched.get_node(), index, &edit.replacement)
         }) {
             safety = FixSafety::Unsafe;
         }
@@ -102,6 +133,16 @@ mod tests {
     use super::*;
     use crate::SmellsLinter;
     use lintpile_core::{FileContext, Linter, LintpileConfig};
+
+    #[test]
+    fn count_slots_per_array_not_commas_in_nested_expressions() {
+        let tree = SupportLang::JavaScript
+            .ast_grep("const [,x] = [, fn(1, 2),, [1,], [,,], /* empty */ ,];");
+        assert_eq!(
+            array_holes(&tree.root()),
+            [(0, 0), (1, 0), (1, 2), (1, 5), (3, 0), (3, 1)]
+        );
+    }
 
     #[test]
     fn literal_templates_and_multiline_call_layout_have_different_risks() {
