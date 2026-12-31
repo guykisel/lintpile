@@ -19,10 +19,7 @@ pub(super) fn inspect(
     for (ctx, cfg) in fixtures {
         if cfg.linters.yaml.enabled
             && !ctx.is_binary
-            && ctx.text().is_some_and(|text| {
-                detect_ast_lang(&ctx.rel_path, text, cfg)
-                    .is_some_and(|lang| rule.eligible(lang, &ctx.rel_path, cfg))
-            })
+            && detect_ast_lang(ctx, cfg).is_some_and(|lang| rule.eligible(lang, &ctx.rel_path, cfg))
         {
             info.eligible.insert(ctx.rel_path.clone());
             if rule.templates.has_inputs() {
