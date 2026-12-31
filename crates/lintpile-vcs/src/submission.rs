@@ -1,6 +1,7 @@
 //! Immutable proposed inputs. A local path listing alone cannot construct this type.
 mod attributes;
 mod batch;
+mod input;
 mod paths;
 
 use paths::{PathMap, SubmissionPath};

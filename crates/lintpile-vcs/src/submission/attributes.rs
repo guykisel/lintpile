@@ -1,7 +1,7 @@
 //! Resolve versioned attributes only. Neither --cached nor --source alone
 //! excludes local info/attributes, global attributes or the operator's index.
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Seek, Write};
+use std::io::Read;
 use std::process::Command;
 
 use anyhow::{ensure, Context, Result};
@@ -233,21 +233,21 @@ fn resolve(
 }
 
 fn query(work: &Utf8Path, paths: &[(&Utf8Path, &str)]) -> Result<Vec<Option<bool>>> {
-    let mut input = tempfile::tempfile().context("create git check-attr input")?;
-    for (path, _) in paths {
-        write!(input, "{path}\0").context("write git check-attr input")?;
-    }
-    input.rewind().context("rewind git check-attr input")?;
-    let out = isolated(work)
-        .args(["check-attr", "-z", "--stdin"])
-        .args(ATTRS)
-        .stdin(input)
-        .output()
-        .context("run git check-attr")?;
-    ensure!(
-        out.status.success() && out.stderr.is_empty(),
-        "incomplete versioned Git attribute evaluation"
-    );
+    let names = paths.iter().map(|(path, _)| path.as_str());
+    let out = super::input::exchange(names, 0, |input| {
+        let out = isolated(work)
+            .args(["check-attr", "-z", "--stdin"])
+            .args(ATTRS)
+            .stdin(input)
+            .output()
+            .context("run git check-attr")?;
+        ensure!(
+            out.status.success() && out.stderr.is_empty(),
+            "incomplete versioned Git attribute evaluation"
+        );
+        Ok(out)
+    })
+    .context("git check-attr")?;
     let mut fields = out.stdout.split(|b| *b == 0);
     let mut policies = Vec::new();
     for (path, _) in paths {

@@ -1,5 +1,5 @@
 //! Stream raw Git blobs in request order. Paths stay out of the line protocol.
-use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::process::Stdio;
 
 use anyhow::{ensure, Context, Result};
@@ -13,20 +13,29 @@ pub(super) fn read<T>(
     if requests.is_empty() {
         return Ok(());
     }
-    // Spool IDs only: writing requests into a pipe before draining stdout
-    // can deadlock when both pipe buffers fill.
-    let mut input = io::BufWriter::new(tempfile::tempfile().context("create Git batch input")?);
+    let mut ids = Vec::with_capacity(requests.len());
     for (oid, _) in &requests {
         ensure!(
             matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid Git object ID"
         );
-        writeln!(input, "{oid}").context("write Git batch input")?;
+        ids.push(*oid);
     }
-    input.rewind().context("flush and rewind Git batch input")?;
+    super::input::exchange(ids.into_iter(), b'\n', |input| {
+        stream(root, input, requests, consume)
+    })
+    .context("git cat-file batch")
+}
+
+fn stream<T>(
+    root: &Utf8Path,
+    input: io::PipeReader,
+    requests: Vec<(&str, T)>,
+    consume: impl FnMut(T, &mut dyn Read) -> Result<()>,
+) -> Result<()> {
     let mut child = super::staged_git(root)
         .args(["cat-file", "--batch", "--buffer"])
-        .stdin(input.into_inner()?)
+        .stdin(input)
         .stdout(Stdio::piped())
         .spawn()
         .context("start git cat-file batch")?;
@@ -86,7 +95,7 @@ pub(super) fn copy(
         );
     }
     // No process to amortize for one file. Redirect directly rather than
-    // spooling a request and piping the entire response through Lintpile.
+    // starting a request writer and piping the response through Lintpile.
     if let [(oid, (path, mode))] = requests.as_slice() {
         return write_file(&work.join(path), mode, |output| {
             let status = super::staged_git(root)
@@ -125,6 +134,7 @@ fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn prefixes_do_not_desynchronize_binary_empty_or_repeated_objects() -> Result<()> {

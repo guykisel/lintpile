@@ -38,6 +38,8 @@ The rule targets `text` and implicit text from `eol` when `text` and the legacy 
 
 ### Staged object reads
 
+**Git request streams.** The [request writer](../crates/lintpile-vcs/src/submission/input.rs) sends newline-separated object IDs to `cat-file --batch` and NUL-separated paths to `check-attr --stdin`. It writes concurrently while Lintpile reads the response so neither stream needs to fit in a pipe buffer. These requests need no temporary input files. Snapshot extraction and isolated attribute evaluation still need writable temporary directories. A failed request or response stops the check.
+
 **Object identity.** The [batch reader](https://git-scm.com/docs/git-cat-file) sends only full object IDs, not paths. It checks the returned ID, type, size and record boundary before accepting the snapshot. Two paths with the same blob still get separate files and modes. Snapshot extraction asks Git not to fetch missing blobs lazily. Missing objects and incomplete responses fail the check rather than falling back to working files. A staged cache could reuse file diagnostics by object format and ID, mode, path, effective configuration, rules and tool identity. Keep workspace dependencies separate. Retain byte fingerprints for working files, including partially staged paths. Cache hits may still need bytes for snippets or workspace checks.
 
 ## Perforce
