@@ -4,7 +4,10 @@ import importlib
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 from typing import Any
+
+load = run_path(str(Path(__file__).resolve().with_name("unreal_json.py")))["load"]
 
 
 def destination(value: str | None) -> dict | None:
@@ -88,7 +91,7 @@ def snapshot(ue: Any, plan: dict, revision: str) -> dict:
 
 
 def main() -> None:
-    plan = json.loads(Path(os.environ["LINTPILE_REDIRECT_PLAN"]).read_text(encoding="utf-8"))
+    plan = load(Path(os.environ["LINTPILE_REDIRECT_PLAN"]))
     dest = Path(os.environ["LINTPILE_REDIRECT_OUTPUT"])
     if not dest.name.endswith(".unreal-redirectors.json"):
         raise ValueError("Use a new *.unreal-redirectors.json file")

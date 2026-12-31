@@ -366,6 +366,8 @@ pub enum FileInput {
 pub struct WorkspaceAnalysis {
     pub diagnostics: Vec<Diagnostic>,
     pub inventory: Inventory,
+    /// Bounded examples for consumers that declare a required observation.
+    pub input_gaps: crate::InputGaps,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -526,7 +528,7 @@ pub trait Linter: Send + Sync {
         self.check_workspace_changes(ctx, config, selected)
             .map(|diagnostics| WorkspaceAnalysis {
                 diagnostics,
-                inventory: Inventory::Complete,
+                ..WorkspaceAnalysis::default()
             })
     }
 
@@ -548,7 +550,7 @@ pub trait Linter: Send + Sync {
     ) -> WorkspaceAnalysis {
         WorkspaceAnalysis {
             diagnostics: self.check_workspace(ctx, config),
-            inventory: Inventory::Complete,
+            ..WorkspaceAnalysis::default()
         }
     }
 

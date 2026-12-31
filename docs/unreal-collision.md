@@ -25,6 +25,8 @@ Use one dedicated project-relative UTF-8 header per plan. Only unconditional dir
 
 ## Capture with UE 5.9 and check offline
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter. Use each JSON field name only once per object in the plan.
+
 Use a trusted disposable project, a new private scratch directory and absolute paths. In PowerShell from the checkout root, set `$editor` to UnrealEditor-Cmd.exe, `$project` to the .uproject, `$scratch` to the directory and `$revision` independently from the build.
 
 ```powershell

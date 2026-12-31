@@ -4,6 +4,7 @@ pub mod corpus;
 mod destination;
 mod gate;
 mod rule_overrides;
+mod scope;
 #[cfg(test)]
 mod site_commands;
 mod suggestion;
@@ -23,9 +24,10 @@ use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::Engine;
 use lintpile_output::render_report;
-use lintpile_runner::{context, Checked, Invocation, Options, Selection};
+use lintpile_runner::{context, Checked, Options};
 use lintpile_telemetry::Enforcement;
-use lintpile_vcs::{detect_provider, ChangeScope};
+use lintpile_vcs::detect_provider;
+use scope::SharedScopeArgs;
 
 /// Metadata describing an umbrella or standalone lintpile CLI binary.
 #[derive(Debug, Clone, Copy)]
@@ -224,29 +226,6 @@ impl From<CliVcs> for VcsSetting {
 }
 
 #[derive(Debug, Args)]
-struct SharedScopeArgs {
-    /// Files or directories relative to the current directory, or absolute paths.
-    /// With no paths or VCS scope, analyze the workspace root.
-    paths: Vec<Utf8PathBuf>,
-
-    /// Only check working-tree modified/untracked files via VCS.
-    #[arg(long, conflicts_with_all = ["staged", "since"])]
-    changed: bool,
-
-    /// Only check staged / pending-submit files via VCS.
-    #[arg(long, conflicts_with_all = ["changed", "since"])]
-    staged: bool,
-
-    /// Only check files changed since the given VCS ref / changelist.
-    #[arg(long, value_name = "REF", conflicts_with_all = ["changed", "staged"])]
-    since: Option<String>,
-
-    /// Override VCS detection (`auto`, `git`, `perforce`, `lore`, `none`).
-    #[arg(long)]
-    vcs: Option<CliVcs>,
-}
-
-#[derive(Debug, Args)]
 struct CheckArgs {
     #[command(flatten)]
     scope: SharedScopeArgs,
@@ -277,6 +256,10 @@ struct CheckArgs {
     /// Disable the incremental disk cache for this run.
     #[arg(long)]
     no_cache: bool,
+
+    /// Do not append to the configured telemetry file. Does not disable --stats or caching.
+    #[arg(long)]
+    no_telemetry: bool,
 
     /// Print run telemetry and per-linter timing statistics.
     #[arg(long)]
@@ -769,7 +752,13 @@ where
             record_provenance: args.write_baseline.is_some(),
         },
         args.gate.into(),
-        |cfg| options.apply(cwd, cfg),
+        |cfg| {
+            options.apply(cwd, cfg)?;
+            if args.no_telemetry {
+                cfg.telemetry.enabled = false;
+            }
+            Ok(())
+        },
         build_linters,
         |project, inputs| {
             destination::check_outputs(
@@ -955,42 +944,4 @@ fn load_base_config(
     let (mut cfg, root) = lintpile_runner::load_base_config(cwd, options.config.as_deref())?;
     options.apply(cwd, &mut cfg)?;
     Ok((cfg, root))
-}
-
-impl SharedScopeArgs {
-    fn invocation<'a>(
-        self,
-        cwd: &'a Utf8Path,
-        options: &'a RuleOptions,
-        changelist: Option<String>,
-    ) -> Result<Invocation<'a>> {
-        let selection = match self.change_scope(changelist) {
-            Some(scope) => {
-                if !self.paths.is_empty() {
-                    bail!("use either explicit paths or a VCS scope");
-                }
-                Selection::Changes(scope)
-            }
-            None if self.paths.is_empty() => Selection::Workspace,
-            None => Selection::Paths(self.paths),
-        };
-        Ok(Invocation {
-            cwd,
-            config: options.config.as_deref(),
-            vcs: self.vcs.map(Into::into),
-            selection,
-        })
-    }
-
-    fn change_scope(&self, changelist: Option<String>) -> Option<ChangeScope> {
-        if let Some(cl) = changelist {
-            Some(ChangeScope::PendingChangelist(cl))
-        } else if self.changed {
-            Some(ChangeScope::WorkingTree)
-        } else if self.staged {
-            Some(ChangeScope::Staged)
-        } else {
-            self.since.clone().map(ChangeScope::SinceRef)
-        }
-    }
 }

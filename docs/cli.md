@@ -49,7 +49,7 @@ From a checkout run `mise exec -- cargo run --locked -q -p lintpile-cli -- check
 ```powershell
 lintpile rules --format json
 lintpile explain smells/rust-dbg-macro --format json
-lintpile check --changed
+lintpile check --changed --no-cache --no-telemetry
 lintpile check --staged
 lintpile check --since main
 lintpile check --no-cache --format sarif --output results.sarif
@@ -73,6 +73,8 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. For example, `--fail-on error` changes only the severity threshold: the default policy still excludes the `smell` category, so `smells/python-breakpoint` alone exits 0. The human report counts advisory errors by reason (shadow mode first, then excluded category, then confidence below the threshold). Other findings can still block outside shadow mode.
 
 Use a fresh file for each `--trace-perf` capture, preferably outside scanned roots. Tracing starts before command dispatch and refuses existing files, including links to inputs. Use a separate path from other outputs. A later command error can still leave a trace.
+
+For reviews, combine `--no-cache` (no incremental disk cache) with `--no-telemetry` (no append to the configured JSONL file). Neither changes enforcement or suppresses `--stats`. Omit explicit output, trace and baseline writers. This is not filesystem isolation: Git may refresh index metadata and staged checks can use temporary files.
 
 Keep `--output`, the active or new baseline (`--baseline`, `workspace.baseline` or `--write-baseline`) and enabled `telemetry.jsonl_path` separate. `check` refuses detected collisions before writing any of the three. These writers must also avoid the loaded TOML configuration, its `extends` files and every loaded YAML rule file, including overridden layers outside the selected sources. When target detection is enabled, keep these writers separate from the Unity, Godot and Unreal files consulted for engine versions, even if detection was inconclusive. For staged policy this includes the working copies. A non-preview `fix` checks telemetry against the active baseline and configuration before applying edits. `fix --dry-run` and `fix --diff` do not append telemetry.
 
@@ -153,6 +155,8 @@ The gate also checks required bytes and workspace inventories:
 
 - The files pack requires text for JavaScript and TypeScript modules including `.mjs`, `.cjs`, `.mts` and `.cts`, even without YAML rules. For Unreal localization archives and manifests, active encoding checks need bytes to decide whether an exemption applies. A readable UTF-16LE envelope can satisfy that requirement; skipping an oversized file cannot. Metadata-only assets do not count as missed source.
 - `partial_inventories` counts workspace analyses missing required facts, **not files**. It can overlap with file gaps and is absent in older reports. For example, duplicate dependency fields can prevent the architecture pack from interpreting a manifest. It keeps proven edges from other manifests but cannot certify the inventory. Check manifest syntax, duplicate fields and ambiguous module names before retrying.
+- `input_gaps` samples up to eight distinct relative paths and reason codes, ordered by path then code. Look at the JSON report root, agent `summary` or SARIF run `properties`. Treat reports as project data. This sample is omitted when empty and excluded from JSONL telemetry. Not all checks supply examples; gate on coverage, not the sample.
+- `unreal/import-table/v1` means a required package import table was unavailable. Verify the file, package version and `linters.unreal.uasset_max_header_read_bytes`. A larger prefix can help for a supported layout, not for missing bytes or an unknown row width. Zero imports or a complete table followed by unread data need no larger prefix. `unreal/package-header/v1` means the required header could not be read. `smells/clone-source/v1` means a selected clone candidate could not be read as text.
 
 This flag cannot verify every dependency, unsupported syntax or the completeness of a partial checkout. See [product requirements](requirements-review.md).
 

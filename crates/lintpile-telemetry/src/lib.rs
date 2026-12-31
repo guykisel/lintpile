@@ -75,6 +75,9 @@ pub struct RuleOccurrences {
 pub struct RunMetrics {
     #[serde(default)]
     pub source_coverage: SourceCoverage,
+    /// Local report detail only. Do not persist input paths to JSONL telemetry.
+    #[serde(skip)]
+    pub input_gaps: lintpile_core::InputGaps,
     #[serde(default)]
     pub enforcement: Enforcement,
     pub timestamp_unix_secs: u64,
