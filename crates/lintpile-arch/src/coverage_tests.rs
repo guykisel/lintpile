@@ -686,3 +686,28 @@ fn disabling_directory_checks_preserves_independent_graph_demand() {
     )]);
     assert_eq!(ArchLinter.check_workspace(&ws, &cfg), Vec::new());
 }
+
+#[test]
+fn deep_module_chain_only_reports_the_final_component() {
+    let modules: Vec<_> = (0..32_768)
+        .map(|i| (format!("M{i}"), Utf8PathBuf::from(format!("M{i}.asmdef"))))
+        .collect();
+    let mut graph = ModuleGraph::new();
+    let nodes: Vec<_> = modules
+        .iter()
+        .map(|(name, path)| graph.add_node((name, path)))
+        .collect();
+    for [from, to] in nodes.array_windows() {
+        graph.add_edge(*from, *to, None);
+    }
+    let mut hits = Vec::new();
+    check_dependency_cycles(&graph, &mut hits);
+    assert_eq!(hits, [] as [Diagnostic; 0]);
+    graph.add_edge(nodes[0], nodes[0], None);
+    graph.add_edge(nodes[32767], nodes[32766], None);
+    check_dependency_cycles(&graph, &mut hits);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].location.path, "M32766.asmdef");
+    assert_eq!(hits[0].related.len(), 1);
+    assert_eq!(hits[0].related[0].location.path, "M32767.asmdef");
+}

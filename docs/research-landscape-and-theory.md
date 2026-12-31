@@ -53,7 +53,7 @@ Representing crates, C++ headers (`#include`), Unreal `.Build.cs` / `.uasset` re
 
 | Algorithm / Metric | Formula / Complexity | What It Catches |
 |---|---|---|
-| **Tarjan's SCC** | $O(\|V\| + \|E\|)$ | Circular dependencies across crates, `.Build.cs`, `.asmdef`, GDScript `class_name`, and `.uasset` hard references. |
+| **Kosaraju's SCC** | $O(\|V\| + \|E\|)$ | Circular dependencies across crates, `.Build.cs`, `.asmdef`, GDScript `class_name`, and `.uasset` hard references. |
 | **Lakos $CCD$ & $NCCD$** *(Large-Scale C++)* | $CD(v) = \|Reach(v)\|$, $CCD = \sum CD(v)$, $NCCD = \frac{CCD}{CCD_{\text{balanced tree}}}$ | Physical coupling & **C++/Unreal build-time explosions**. $NCCD > 1.0$ flags cascading header/module bloat before compile times double. |
 | **Robert C. Martin Package Metrics** | $I = \frac{C_e}{C_a + C_e}$, $D = \|A + I - 1\|$ | **Stable Dependencies Principle violations** — flags stable foundation modules ($I \approx 0$) depending on volatile leaf modules ($I \approx 1$). |
 | **Betweenness Centrality / Hub Score** | Brandes' algorithm | Identifies architectural **"God Modules"** and choke points whose edits force workspace-wide rebuilds or recooks. |
@@ -137,7 +137,7 @@ Beyond the 9 rules already implemented in `lintpile-files`, high-leverage cross-
 
 ## 6. Architecture Problems (Under-Covered in OSS)
 
-`lintpile-arch` already enforces Cargo crate layer boundaries, Tarjan SCC cycle detection, and scoped forbidden API imports. High-leverage next capabilities:
+`lintpile-arch` already enforces Cargo crate layer boundaries, Kosaraju SCC cycle detection, and scoped forbidden API imports. High-leverage next capabilities:
 1. **Polyglot import-graph extractors**: Extend `lintpile-arch` beyond `Cargo.toml` to extract dependency graphs from:
    - **C/C++ & Unreal**: `#include "..."` headers + `.Build.cs` (`PublicDependencyModuleNames` / `PrivateDependencyModuleNames`) + `.uplugin` (`Plugins`)
    - **Unity C#**: `.asmdef` JSON assembly reference graphs

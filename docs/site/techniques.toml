@@ -15,9 +15,14 @@ text = "Literal mode looks for configured text on lines that are not comment lin
 name = "Dependency boundaries"
 text = "Read direct dependencies from manifests and compare each edge with the project's allowed boundaries. A declared edge does not prove that code runs."
 
+# Keep the legacy key for --source checkouts with earlier rule anchors.
 [tarjan]
 name = "Tarjan’s strongly connected components (SCC)"
 text = "A depth-first search groups nodes that can all reach one another. In a dependency graph, a group with multiple members contains a cycle. The group alone does not give the order of the edges."
+
+[kosaraju]
+name = "Kosaraju’s strongly connected components (SCC)"
+text = "Two iterative depth-first passes, one with edges reversed, group nodes that can all reach one another. In a dependency graph, a group with multiple members contains a cycle. The group alone does not give the order of the edges."
 
 [walk]
 name = "Chain traversal"

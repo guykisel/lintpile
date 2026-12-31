@@ -492,3 +492,38 @@ fn header_cycle_follows_imports_not_sorted_members() {
     files[1].1 = build_synthetic_ue5_uasset("/Game/B", &["/Game/A"], &[]);
     assert_eq!(check(files), [] as [Diagnostic; 0]);
 }
+
+#[test]
+fn deep_header_import_chain_only_reports_the_final_component() {
+    let names: Vec<_> = (0..32_768).map(|i| format!("/Game/M{i:05}")).collect();
+    let mut packages = BTreeMap::new();
+    for (i, name) in names.iter().enumerate() {
+        packages.insert(
+            name.clone(),
+            Package {
+                path: Utf8Path::new(name),
+                imports: names.get(i + 1).cloned().into_iter().collect(),
+            },
+        );
+    }
+    let mut hits = Vec::new();
+    detect_uasset_cycles(&packages, &mut hits);
+    assert_eq!(hits, [] as [Diagnostic; 0]);
+    packages
+        .get_mut(&names[0])
+        .unwrap()
+        .imports
+        .insert(names[0].clone());
+    packages
+        .get_mut(&names[32767])
+        .unwrap()
+        .imports
+        .insert(names[32766].clone());
+    detect_uasset_cycles(&packages, &mut hits);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].location.path, "/Game/M32766");
+    assert_eq!(
+        hits[0].message,
+        "Package header import cycle: /Game/M32766 -> /Game/M32767 -> /Game/M32766"
+    );
+}

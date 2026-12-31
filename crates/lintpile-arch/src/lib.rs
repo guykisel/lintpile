@@ -19,7 +19,7 @@ use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, ImportMode, Linter, LintpileConfig, Location,
     RuleCategory, RuleMetadata, Severity, SourceSlice, Span, WorkspaceAnalysis, WorkspaceContext,
 };
-use petgraph::algo::tarjan_scc;
+use petgraph::algo::kosaraju_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use serde::Deserialize;
@@ -41,7 +41,7 @@ pub const RULE_UNSTABLE_DEPENDENCY: &str = "arch/unstable-dependency";
 ///
 /// Enforces:
 /// - Layer/module dependency boundaries (`arch/forbidden-dependency`)
-/// - Acyclic dependency graphs via Tarjan's SCC (`arch/no-circular-dependencies`)
+/// - Acyclic dependency graphs via Kosaraju's SCC (`arch/no-circular-dependencies`)
 /// - John Lakos Normalized Cumulative Component Dependency (`arch/high-coupling-nccd`)
 /// - Robert C. Martin Stable Dependencies Principle (`arch/unstable-dependency`)
 /// - Scoped forbidden API/import invariants (`arch/forbidden-import`)
@@ -125,7 +125,7 @@ impl Linter for ArchLinter {
             arch_meta(
                 RULE_NO_CIRCULAR_DEPENDENCIES,
                 "Forbid circular module/crate dependencies",
-                "Detects dependency cycles across workspace crates/modules/assemblies using Tarjan's SCC algorithm.",
+                "Detects dependency cycles across workspace crates/modules/assemblies using Kosaraju's SCC algorithm.",
                 Severity::Error,
                 Confidence::High,
                 &["architecture", "dependencies", "graph"],
@@ -412,9 +412,9 @@ fn resolve_dependencies<'a>(
     }
 }
 
-// rule-source: arch/no-circular-dependencies tarjan
+// rule-source: arch/no-circular-dependencies kosaraju
 fn check_dependency_cycles(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>) {
-    for scc in tarjan_scc(graph).into_iter().filter(|c| c.len() > 1) {
+    for scc in kosaraju_scc(graph).into_iter().filter(|c| c.len() > 1) {
         let group: BTreeSet<_> = scc.iter().map(|&idx| graph[idx].1).collect();
         let owners: BTreeSet<_> = scc
             .iter()

@@ -4,7 +4,7 @@
 //! - XML syntax errors with exact spans
 //! - Duplicate `<Node>` / `<Aggregate>` names
 //! - Undefined `Requires` targets (`Node`, `Aggregate`, or `#Tag` produced by no node)
-//! - Dependency cycles via Tarjan's Strongly Connected Components algorithm
+//! - Dependency cycles via Kosaraju's Strongly Connected Components algorithm
 
 mod activation;
 mod condition;
@@ -14,8 +14,9 @@ use std::collections::{HashMap, HashSet};
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, RuleCategory, Severity, Span, UnrealLinterConfig,
 };
-use petgraph::algo::tarjan_scc;
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::algo::kosaraju_scc;
+use petgraph::graph::DiGraph;
+use petgraph::visit::DfsPostOrder;
 use roxmltree::{Document, Node};
 
 use crate::{
@@ -81,7 +82,7 @@ fn validate_buildgraph_doc(ctx: &FileContext, doc: &Document<'_>) -> Vec<Diagnos
         &mut diagnostics,
     );
 
-    let (graph, idx_map) = build_dependency_graph(
+    let graph = build_dependency_graph(
         ctx,
         &nodes,
         &node_by_name,
@@ -90,7 +91,7 @@ fn validate_buildgraph_doc(ctx: &FileContext, doc: &Document<'_>) -> Vec<Diagnos
         &mut diagnostics,
     );
 
-    detect_graph_cycles(ctx, &graph, &nodes, &idx_map, &mut diagnostics);
+    detect_graph_cycles(ctx, &graph, &nodes, &mut diagnostics);
     diagnostics
 }
 
@@ -204,45 +205,43 @@ fn build_dependency_graph(
     tag_producers: &HashMap<String, Vec<usize>>,
     external_tags: &HashSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> (DiGraph<usize, ()>, HashMap<usize, NodeIndex>) {
-    let mut graph = DiGraph::<usize, ()>::new();
-    let mut idx_map = HashMap::new();
-    for idx in 0..nodes.len() {
-        idx_map.insert(idx, graph.add_node(idx));
-    }
-
-    for (src_idx, info) in nodes.iter().enumerate() {
+) -> DiGraph<usize, ()> {
+    let mut graph = DiGraph::new();
+    let indices: Vec<_> = (0..nodes.len()).map(|i| graph.add_node(i)).collect();
+    let mut targets = Vec::new();
+    for (src, info) in nodes.iter().enumerate() {
         for req in &info.requires {
-            add_requirement_edges(
+            resolve_requirement(
                 ctx,
-                src_idx,
                 info,
                 req,
                 node_by_name,
                 tag_producers,
                 external_tags,
-                &idx_map,
-                &mut graph,
+                &mut targets,
                 diagnostics,
             );
         }
+        // DiGraph exposes newest edges first. DfsPostOrder pushes those
+        // neighbors onto a stack, so insert in reverse to keep the original
+        // last-requirement-first search without reversing error reporting.
+        for dst in targets.drain(..).rev() {
+            graph.add_edge(indices[src], indices[dst], ());
+        }
     }
-
-    (graph, idx_map)
+    graph
 }
 
 #[allow(clippy::too_many_arguments)]
 // rule-source: unreal/buildgraph-undefined-ref lookup
-fn add_requirement_edges(
+fn resolve_requirement(
     ctx: &FileContext,
-    src_idx: usize,
     info: &GraphNodeInfo,
     req: &str,
     node_by_name: &HashMap<String, usize>,
     tag_producers: &HashMap<String, Vec<usize>>,
     external_tags: &HashSet<String>,
-    idx_map: &HashMap<usize, NodeIndex>,
-    graph: &mut DiGraph<usize, ()>,
+    targets: &mut Vec<usize>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // Skip BuildGraph property expressions like `$(DynamicDep)` which resolve at runtime.
@@ -252,9 +251,7 @@ fn add_requirement_edges(
     if req.starts_with('#') {
         let norm = normalize_tag(req);
         if let Some(producers) = tag_producers.get(&norm) {
-            for &prod_idx in producers {
-                graph.add_edge(idx_map[&src_idx], idx_map[&prod_idx], ());
-            }
+            targets.extend_from_slice(producers);
         } else if !external_tags.contains(&norm) {
             emit_undefined_ref(ctx, info, req, "tag", diagnostics);
         }
@@ -263,7 +260,7 @@ fn add_requirement_edges(
 
     let key = req.to_ascii_lowercase();
     if let Some(&target_idx) = node_by_name.get(&key) {
-        graph.add_edge(idx_map[&src_idx], idx_map[&target_idx], ());
+        targets.push(target_idx);
     } else {
         emit_undefined_ref(ctx, info, req, "node or aggregate", diagnostics);
     }
@@ -300,35 +297,45 @@ fn emit_undefined_ref(
     );
 }
 
-// rule-source: unreal/buildgraph-cycle tarjan
+// The former SCC traversal highlighted the first member to finish DFS.
+// Component order is not a source location contract. Recover that rank
+// iteratively across the whole graph, including edges entering a cycle.
+fn finish_order(graph: &DiGraph<usize, ()>) -> Vec<usize> {
+    let mut dfs = DfsPostOrder::empty(graph);
+    let mut order = vec![0; graph.node_count()];
+    let mut rank = 0;
+    for root in graph.node_indices() {
+        dfs.move_to(root);
+        while let Some(node) = dfs.next(graph) {
+            order[node.index()] = rank;
+            rank += 1;
+        }
+    }
+    order
+}
+
+// rule-source: unreal/buildgraph-cycle kosaraju
 fn detect_graph_cycles(
     ctx: &FileContext,
     graph: &DiGraph<usize, ()>,
     nodes: &[GraphNodeInfo],
-    idx_map: &HashMap<usize, NodeIndex>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for scc in tarjan_scc(graph) {
-        let is_cycle = match scc.as_slice() {
-            [] => false,
-            [node] => graph.contains_edge(*node, *node),
-            [_, _, ..] => true,
+    let order = std::cell::LazyCell::new(|| finish_order(graph));
+    for scc in kosaraju_scc(graph) {
+        let anchor = match scc.as_slice() {
+            [node] if graph.contains_edge(*node, *node) => *node,
+            [_, _, ..] => {
+                let Some(&first) = scc.iter().min_by_key(|n| order[n.index()]) else {
+                    continue;
+                };
+                first
+            }
+            _ => continue,
         };
-        if !is_cycle {
-            continue;
-        }
-        let mut names: Vec<&str> = scc
-            .iter()
-            .filter_map(|&n_idx| graph.node_weight(n_idx).map(|&i| nodes[i].name.as_str()))
-            .collect();
+        let mut names: Vec<_> = scc.iter().map(|&n| nodes[graph[n]].name.as_str()).collect();
         names.sort_unstable();
-
-        let Some(&first_weight) = scc.first().and_then(|n| graph.node_weight(*n)) else {
-            continue;
-        };
-        let first = &nodes[first_weight];
-        let loc = ctx.location(first.span);
-        let _ = idx_map;
+        let loc = ctx.location(nodes[graph[anchor]].span);
 
         diagnostics.push(
             Diagnostic::new(
