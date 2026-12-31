@@ -38,8 +38,8 @@ pub use config::{
     UnrealLinterConfig, VcsSetting, WorkspaceConfig, YamlLinterConfig,
 };
 pub use diagnostic::{
-    Confidence, Diagnostic, Fix, FixSafety, Hint, LineCol, LineIndex, Location, RelatedLocation,
-    RuleCategory, Severity, Span, TextEdit,
+    Confidence, Diagnostic, Fix, FixSafety, FixWithheld, Hint, LineCol, LineIndex, Location,
+    RelatedLocation, RuleCategory, Severity, Span, TextEdit,
 };
 pub use fs::{
     collect_files_recursive, FileMetadata, MemoryReadOnlyFs, OsReadOnlyFs, PathFilter, ReadOnlyFs,

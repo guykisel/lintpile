@@ -276,6 +276,18 @@ impl Hint {
     }
 }
 
+/// Why an individual proposal is not offered as a report action.
+/// This is not a verdict on a batch of edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixWithheld {
+    MissingSource,
+    Unchanged,
+    InvalidGroup,
+    SyntaxRegression,
+    ValidationLimit,
+}
+
 /// Standard diagnostic emitted by every lintpile linter and YAML rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
@@ -291,7 +303,10 @@ pub struct Diagnostic {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<RelatedLocation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Original rule proposal. Use `offered_fix` for individual report actions.
     pub fix: Option<Fix>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_withheld: Option<FixWithheld>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<Hint>,
     pub fingerprint: String,
@@ -319,6 +334,7 @@ impl Diagnostic {
             location,
             related: Vec::new(),
             fix: None,
+            fix_withheld: None,
             hint: None,
             fingerprint,
         }
@@ -339,7 +355,14 @@ impl Diagnostic {
     #[must_use]
     pub fn with_fix(mut self, fix: Fix) -> Self {
         self.fix = Some(fix);
+        self.fix_withheld = None;
         self
+    }
+
+    /// A proposal not withheld by the engine. Check its safety label separately.
+    /// Raw rule output has not been validated against the file.
+    pub fn offered_fix(&self) -> Option<&Fix> {
+        self.fix.as_ref().filter(|_| self.fix_withheld.is_none())
     }
 
     #[must_use]

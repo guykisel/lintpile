@@ -136,8 +136,20 @@ rewrite that would remove a comment can be withheld even when the same rule offe
 an edit elsewhere. If edits within one fix overlap or share a starting byte,
 SARIF omits that entire fix and keeps the finding. Separate findings can still
 offer competing edits. These are suggestions, not a conflict-checked edit plan.
-Use `check --format json` to inspect both safety levels and `fix --diff --unsafe-fixes`
-to review opt-in edits without writing files.
+Each safe text proposal must pass the same syntax guard as `fix` **on its own**,
+using the checked bytes (including index bytes for `--staged`). For example, two
+edits that only balance parentheses together can pass a batch preview but be
+absent from SARIF. Conversely, one bad edit need not hide a valid sibling.
+This is not a compiler or a guarantee of unchanged behavior.
+
+Human and agent reports also omit withheld actions from fix counts, including
+byte-identical proposals of either safety level. JSON keeps the raw `fix` and
+adds `fix_withheld` when applicable: `unchanged`, `invalid_group`, `missing_source`,
+`syntax_regression` or `validation_limit`. Rust consumers can use
+`Diagnostic::offered_fix()` and inspect its safety. For each file the engine
+checks at most eight changing safe text proposals within 16 MiB total (source plus
+replacement bytes per attempt), before baseline filtering. The limit does not
+restrict batch fixes. Use `fix --diff --unsafe-fixes` to review opt-in edits.
 
 ## Source coverage and CI
 

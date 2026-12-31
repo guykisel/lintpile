@@ -587,6 +587,9 @@ fn rule_edits_and_deletions_invalidate_cache() {
 #[path = "regression/autofix.rs"]
 mod autofix;
 
+#[path = "regression/report_edits.rs"]
+mod report_edits;
+
 #[path = "regression/behavior.rs"]
 mod behavior;
 
