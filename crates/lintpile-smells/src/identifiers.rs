@@ -65,6 +65,10 @@ impl Linter for IdentifierLinter {
         NAME
     }
 
+    fn workspace_only(&self, _: &str) -> bool {
+        true
+    }
+
     fn rules(&self) -> Vec<RuleMetadata> {
         [
             (

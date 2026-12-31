@@ -61,14 +61,7 @@ fn verify_case(root: &Utf8Path, linters: &[Box<dyn Linter>], case: &Case) {
             valid.clone()
         };
         fs::write(&path, &input).unwrap();
-        let tests = run_inline_rule_tests(root, linters, &config).unwrap();
-        let audit = audit_rules(root, linters, &config).unwrap();
-        assert_eq!(
-            (tests.files_tested, tests.assertions_checked, audit.fixtures),
-            (2, 3, 2),
-            "{}",
-            case.path
-        );
+        let (tests, audit) = check_pair(root, linters, &config, case.path);
         assert_eq!(
             tests.passed(),
             !wrong,
@@ -76,7 +69,6 @@ fn verify_case(root: &Utf8Path, linters: &[Box<dyn Linter>], case: &Case) {
             case.path,
             tests.failures
         );
-        assert_eq!(audit.failed(), wrong, "{}", case.path);
         let coverage = &audit.rules[RULE];
         assert_eq!(
             (coverage.positive, coverage.negative),
@@ -93,12 +85,6 @@ fn verify_case(root: &Utf8Path, linters: &[Box<dyn Linter>], case: &Case) {
             assert!(
                 matches!(&failure.mismatch, Some(Mismatch::UnexpectedHit { rule_id }) if rule_id == RULE)
             );
-            assert!(audit
-                .findings
-                .iter()
-                .any(|f| f.fixture.as_deref() == Some(case.path)
-                    && f.line == Some(case.example)
-                    && f.message.contains(RULE)));
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), input);
     }
@@ -184,4 +170,129 @@ fn prefilter_masks_only_the_accepted_target_not_the_same_bytes_in_source() {
             )
             .as_bytes()
     );
+}
+
+/// Both commands must see the changed assertion alongside two stable controls.
+fn check_pair(
+    root: &Utf8Path,
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+    path: &str,
+) -> (RuleTestReport, AuditReport) {
+    let tests = run_inline_rule_tests(root, linters, config).unwrap();
+    let audit = audit_rules(root, linters, config).unwrap();
+    assert_eq!(
+        (tests.files_tested, tests.assertions_checked, audit.fixtures),
+        (2, 3, 2),
+        "{path}"
+    );
+    assert_eq!(tests.passed(), !audit.failed(), "{path}");
+    for failure in &tests.failures {
+        assert_eq!(failure.fixture, path);
+        assert!(
+            audit
+                .findings
+                .iter()
+                .any(|f| f.fixture.as_deref() == Some(path)
+                    && f.line == failure.line
+                    && f.message == failure.message),
+            "{path}: {}",
+            failure.message
+        );
+    }
+    (tests, audit)
+}
+
+#[test]
+fn workspace_controls_cannot_earn_a_pass_beside_file_controls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(tmp.path()).unwrap();
+    let config = LintpileConfig::default();
+    let yaml = lintpile_smells::SmellsLinter::from_yaml_str(
+        "id: test/show\nlanguage: Python\nseverity: warning\nmessage: test\nrule:\n  pattern: show($X)\n"
+    ).unwrap();
+    let linters: Vec<Box<dyn Linter>> = vec![
+        Box::new(yaml),
+        Box::new(lintpile_smells::IdentifierLinter::new(&config).unwrap()),
+        Box::new(lintpile_smells::StateKeysLinter::new(&config).unwrap()),
+        Box::new(lintpile_smells::GodotLinter::new(&config)),
+    ];
+    fs::write(
+        root.join("neighbor.py"),
+        "# ruleid: test/show\nshow(score)\n# ok: test/show\nhide(score)\n",
+    )
+    .unwrap();
+    let path = "dialogue.py";
+    for (id, reason) in [
+        ("identifiers/unknown", "workspace-only"),
+        ("identifiers/incomplete", "workspace-only"),
+        ("state-keys/possible-typo", "workspace-only"),
+        ("godot/missing-signal-handler", "workspace-only"),
+        ("smells/duplicate-code-clone", "workspace-only"),
+        ("identifiers/not-registered", "unknown rule"),
+    ] {
+        for rule in [RULE, id, RULE] {
+            let source = format!("# ok: {rule}\nhas_flag('harbour_repaired')\n");
+            fs::write(root.join(path), &source).unwrap();
+            let (tests, audit) = check_pair(root, &linters, &config, path);
+            let valid = rule == RULE;
+            assert_eq!(tests.passed(), valid, "{rule}");
+            assert_eq!(audit.rules[RULE].negative, if valid { 2 } else { 1 });
+            if !valid {
+                let [failure] = tests.failures.as_slice() else {
+                    panic!("expected one unsupported control")
+                };
+                assert_eq!(failure.line, Some(1));
+                assert!(
+                    failure.message.contains(id) && failure.message.contains(reason),
+                    "{}",
+                    failure.message
+                );
+            }
+            assert_eq!(fs::read_to_string(root.join(path)).unwrap(), source);
+        }
+    }
+}
+
+#[test]
+fn audit_eligibility_cannot_grant_file_credit_to_a_workspace_rule() {
+    use lintpile_core::{Diagnostic, RuleAudit, RuleMetadata};
+
+    struct Mixed(lintpile_smells::SmellsLinter);
+    impl Linter for Mixed {
+        fn name(&self) -> &'static str {
+            "mixed"
+        }
+
+        fn rules(&self) -> Vec<RuleMetadata> {
+            self.0.rules()
+        }
+
+        fn workspace_only(&self, id: &str) -> bool {
+            id == RULE
+        }
+
+        fn check_file(&self, _: &FileContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+            vec![]
+        }
+
+        fn audit_rules(&self, fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
+            self.0.audit_rules(fixtures)
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(tmp.path()).unwrap();
+    let rules = lintpile_smells::SmellsLinter::from_yaml_str(
+        "id: test/show\nlanguage: Python\nseverity: warning\nmessage: test\nrule:\n  pattern: show($X)\n---\nid: test/file\nlanguage: Python\nseverity: warning\nmessage: test\nrule:\n  pattern: read($X)\n"
+    ).unwrap();
+    fs::write(
+        root.join("example.py"),
+        "# ok: test/show, test/file\npass\n",
+    )
+    .unwrap();
+    let audit = audit_rules(root, &[Box::new(Mixed(rules))], &LintpileConfig::default()).unwrap();
+    assert!(audit.failed());
+    assert_eq!(audit.rules[RULE].negative, 0);
+    assert_eq!(audit.rules["test/file"].negative, 1);
 }

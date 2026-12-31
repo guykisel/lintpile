@@ -555,6 +555,10 @@ impl Linter for SmellsLinter {
             || node_has_error(&lang.ast_grep(original).root())
     }
 
+    fn workspace_only(&self, rule_id: &str) -> bool {
+        rule_id == clones::RULE_DUPLICATE_CODE_CLONE
+    }
+
     fn rules(&self) -> Vec<RuleMetadata> {
         let mut out: Vec<RuleMetadata> = self
             .rules

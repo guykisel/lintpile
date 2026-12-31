@@ -126,7 +126,7 @@ fn audit(
     config: &LintpileConfig,
     probe_exclusions: bool,
 ) -> Result<AuditReport> {
-    let registry = match lintpile_core::rule::rule_registry(linters) {
+    let registry = match lintpile_core::rule::rule_registrations(linters) {
         Ok(registry) => registry,
         Err(error) => return Ok(AuditReport::duplicate(&error)),
     };
@@ -212,7 +212,7 @@ fn audit(
                 "Add an eligible ok example differing by one fact",
             );
         }
-        if registry.get(&id).is_some_and(|m| m.fixable) && !report.rules[&id].golden {
+        if registry.get(&id).is_some_and(|m| m.metadata.fixable) && !report.rules[&id].golden {
             report.warn(
                 &id,
                 "untested-fix",
@@ -271,6 +271,11 @@ fn check_controls(
     for (positive, controls) in [(true, &expected.ruleid), (false, &expected.ok)] {
         for (&line, ids) in controls {
             for (id, origin) in ids {
+                // The suite already reported the unsupported directive. Even
+                // a pack with audit metadata cannot earn file coverage for it.
+                if registry.get(id).is_some_and(|rule| rule.workspace_only) {
+                    continue;
+                }
                 if let Some(problem) = control_problem(
                     id,
                     registry.contains_key(id),
