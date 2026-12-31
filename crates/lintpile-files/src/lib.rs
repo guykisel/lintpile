@@ -73,6 +73,7 @@ fn rule_meta(
         fixable,
         tags: tags.iter().map(|t| (*t).to_string()).collect(),
         requires: BTreeMap::new(),
+        maturity: Default::default(),
         docs_url: None,
     }
 }

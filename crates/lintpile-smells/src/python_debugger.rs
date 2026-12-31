@@ -26,7 +26,8 @@ pub(super) fn metadata() -> RuleMetadata {
         fixable: false,
         tags: vec!["lang:Python".into(), "debugger".into()],
         requires: std::collections::BTreeMap::new(),
-        docs_url: None,
+        maturity: lintpile_core::RuleMaturity::Preview,
+        docs_url: Some("https://github.com/guykisel/lintpile/blob/main/docs/linter-corpus.md#2-compare-an-annotated-behavior".into()),
     }
 }
 

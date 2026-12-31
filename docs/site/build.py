@@ -51,6 +51,8 @@ def rule_card(rule, sources, methods):
     technique = esc(methods[method]["name"])
     severity = esc(rule["default_severity"])
     labels = [rule["category"], rule["confidence"] + " confidence", *rule["tags"]]
+    # The site can also document a release predating this catalog field.
+    labels.append(rule.get("maturity", "unassessed") + " maturity")
     if rule["fixable"]:
         labels.append("fix available")
     return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}">

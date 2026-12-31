@@ -72,6 +72,7 @@ impl Linter for StateKeysLinter {
             fixable: false,
             tags: vec!["state".into(), "cross-file".into()],
             requires: BTreeMap::new(),
+            maturity: Default::default(),
             docs_url: None,
         }]
     }

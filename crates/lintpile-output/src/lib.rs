@@ -786,6 +786,7 @@ mod tests {
             fixable: true,
             tags: vec!["files".into()],
             requires: std::collections::BTreeMap::new(),
+            maturity: Default::default(),
             docs_url: None,
         };
         let diag = Diagnostic::new(

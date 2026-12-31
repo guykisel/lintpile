@@ -545,10 +545,11 @@ where
                     };
                     writeln!(
                         out,
-                        "{:<34} [{:<7}] ({:<11}) {}",
+                        "{:<34} [{:<7}] ({:<11}) {:<12} {}",
                         rule.id,
                         rule.default_severity.as_str(),
                         fixable,
+                        rule.maturity.as_str(),
                         rule.description
                     )?;
                 }
@@ -605,6 +606,7 @@ where
                 writeln!(out, "Name:        {}", rule.name)?;
                 writeln!(out, "Linter:      {}", rule.linter)?;
                 writeln!(out, "Category:    {}", rule.category.as_str())?;
+                writeln!(out, "Maturity:    {}", rule.maturity.as_str())?;
                 writeln!(out, "Confidence:  {}", rule.confidence.as_str())?;
                 writeln!(out, "Severity:    {}", rule.default_severity.as_str())?;
                 writeln!(out, "Fixable:     {}", rule.fixable)?;

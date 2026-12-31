@@ -9,6 +9,28 @@ use crate::{
     MemoryReadOnlyFs, ReadOnlyFs, RuleCategory, Severity, SourceSlice, Span,
 };
 
+/// Author-declared validation within the documented scope, not a policy level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleMaturity {
+    #[default]
+    Unassessed,
+    Experimental,
+    Preview,
+    Stable,
+}
+
+impl RuleMaturity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unassessed => "unassessed",
+            Self::Experimental => "experimental",
+            Self::Preview => "preview",
+            Self::Stable => "stable",
+        }
+    }
+}
+
 /// Static metadata describing a rule exposed by any linter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuleMetadata {
@@ -21,6 +43,8 @@ pub struct RuleMetadata {
     pub category: RuleCategory,
     #[serde(default)]
     pub confidence: Confidence,
+    #[serde(default)]
+    pub maturity: RuleMaturity,
     pub fixable: bool,
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -610,6 +634,18 @@ pub trait Linter: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_maturity_is_not_evidence_of_stability() {
+        let rule = RuleMetadata::new("test", "test/demo", "Demo", "Example", Severity::Warning);
+        let mut json = serde_json::to_value(rule).unwrap();
+        assert_eq!(json["maturity"], "unassessed");
+        json.as_object_mut().unwrap().remove("maturity");
+        let legacy: RuleMetadata = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(legacy.maturity, RuleMaturity::Unassessed);
+        json["maturity"] = "previeww".into();
+        assert!(serde_json::from_value::<RuleMetadata>(json).is_err());
+    }
 
     #[test]
     fn location_uses_relative_path_and_start_column_in_characters() {

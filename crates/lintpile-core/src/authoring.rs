@@ -50,6 +50,7 @@ impl RuleMetadata {
             fixable: false,
             tags: Vec::new(),
             requires: std::collections::BTreeMap::new(),
+            maturity: Default::default(),
             docs_url: None,
         }
     }

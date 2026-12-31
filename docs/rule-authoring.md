@@ -22,6 +22,21 @@ Run `mise run test-rule-quality` for the [seeded mutations and comparison probes
 
 Before moving a rule to Rust, ask whether two different policies could use the same evidence. Compare a local matcher and a shared utility first. If neither handles the counterexamples clearly, expose the smallest read-only fact both policies need. Keep a native check when the decision itself needs control flow. Follow the [declarative rule contract](decisions.md#2026-12-30--declarative-rule-contract): describe the match, not an execution sequence.
 
+## Rule maturity
+
+For each new first-party rule, declare how far you have validated its documented claim. Link the scope and limitations using the YAML top-level `url` or native `docs_url`. See [the Rust macro check](../crates/lintpile-smells/src/patterns/rust-smells.yaml) (`lintpile.maturity: preview`) and [the native Python check](../crates/lintpile-smells/src/python_debugger.rs) (`maturity: lintpile_core::RuleMaturity::Preview`).
+
+- **experimental**: testing a hypothesis. Keep adoption advisory. Even an exact high-confidence match may be of uncertain value.
+- **preview**: positive and quiet controls plus representative examples support trying the rule, with gaps still under review.
+- **stable**: reviewed for routine use within the stated scope. This can include a medium-confidence heuristic with understood exceptions.
+- **unassessed**: no assessment supplied. Never infer stability from age, pack or severity.
+
+The Rust check recognizes a bare `dbg!` macro invocation by spelling, not its definition. A local macro can shadow it and qualified invocations are outside the check. [Replay](upstream-replay.md) supports preview, not a claim about usefulness across projects. The [Python replay](linter-corpus.md#2-compare-an-annotated-behavior) likewise has known misses. Neither decision changes policy.
+
+Before changing maturity, [review unique value and overlap](rule-portfolio.md#review-a-deployed-rule) ([#175](https://github.com/guykisel/lintpile/issues/175)). Compare labeled catches and misses with enabled alternatives. Have two reviewers independently judge correctness and usefulness, record disagreements and limits ([#78](https://github.com/guykisel/lintpile/issues/78)) and retain the evidence in the review, not a catalog score. Revisit the decision when scope or evidence changes.
+
+`rules` and `explain` show the winning declaration, including in JSON. Maturity never selects rules, gates findings or certifies edits. Existing YAML, older serialized metadata and `RuleMetadata::new` default to `unassessed`. Use exact lowercase spellings; null and unknown values fail. Older YAML loaders reject the new key. Rust struct literals for `RuleMetadata` and `LintpileRuleExt` need `maturity: Default::default()` for legacy entries. Strict JSON consumers must allow the new field. Catalog changes can change baseline provenance without changing finding fingerprints.
+
 ## Filter Python calls by declaration
 
 A build script may import `sleep` but also accept a callback named `sleep`. To review only calls to an imported name, put a positive guard under `lintpile`, outside the structural selector:

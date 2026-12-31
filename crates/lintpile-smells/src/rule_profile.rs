@@ -49,6 +49,7 @@ reviewed_fields!(LintpileRuleExt {
     safety,
     category,
     confidence,
+    maturity,
     tags,
     requires,
     triggers,

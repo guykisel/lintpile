@@ -199,6 +199,7 @@ fn rule_meta(
         fixable: false,
         tags: tags.iter().map(|s| (*s).to_string()).collect(),
         requires: BTreeMap::new(),
+        maturity: Default::default(),
         docs_url: None,
     }
 }
