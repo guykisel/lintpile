@@ -75,35 +75,45 @@ impl<N: Ord + Clone, K: Ord, T: Ord> ConditionalGraph<N, K, T> {
         target: &'a T,
         include: impl Fn(&K) -> bool,
     ) -> Paths<'a, N, K, T> {
-        let mut paths = Paths {
+        Paths::search(
             root,
             target,
-            previous: BTreeMap::new(),
-            inventory: self.inventory,
-        };
-        let mut queue = VecDeque::from([root]);
-        while let Some(node) = queue.pop_front() {
-            let Some(edges) = self.outgoing.get(node) else {
-                continue;
-            };
-            for edge in edges {
-                if !include(&edge.kind) {
-                    continue;
-                }
-                if !edge.guard.active(target, &mut paths.inventory) {
-                    continue;
-                }
-                if let Entry::Vacant(slot) = paths.previous.entry(&edge.to) {
-                    slot.insert(edge);
-                    // A return to the root proves a cycle but never expands it twice.
-                    if &edge.to != root {
-                        queue.push_back(&edge.to);
-                    }
-                }
-            }
-        }
-        paths
+            self.inventory,
+            Direction::Forward,
+            include,
+            |node| self.outgoing.get(node).into_iter().flatten(),
+        )
     }
+
+    /// Find all dependents of one destination in this snapshot. Query a source
+    /// with `witness` to recover its path in the original dependency direction.
+    /// Builds a temporary index of borrowed occurrences once per search.
+    pub fn paths_to<'a>(
+        &'a self,
+        destination: &'a N,
+        target: &'a T,
+        include: impl Fn(&K) -> bool,
+    ) -> Paths<'a, N, K, T> {
+        // Iterating ordered sources and sorted occurrences already breaks ties
+        // by source, kind, site and guard within each destination.
+        let mut incoming = BTreeMap::<&N, Vec<_>>::new();
+        for edge in self.outgoing.values().flatten() {
+            incoming.entry(&edge.to).or_default().push(edge);
+        }
+        Paths::search(
+            destination,
+            target,
+            self.inventory,
+            Direction::Reverse,
+            include,
+            |node| incoming.get(node).into_iter().flatten().copied(),
+        )
+    }
+}
+
+enum Direction {
+    Forward,
+    Reverse,
 }
 
 fn site_key(site: &Location) -> impl Ord + '_ {
@@ -117,6 +127,7 @@ fn site_key(site: &Location) -> impl Ord + '_ {
 /// A breadth-first predecessor tree of confirmed occurrences, not all paths.
 pub struct Paths<'a, N, K, T> {
     root: &'a N,
+    direction: Direction,
     target: &'a T,
     previous: BTreeMap<&'a N, &'a Edge<N, K, T>>,
     inventory: Inventory,
@@ -131,6 +142,55 @@ pub struct Witness<'a, N, K, T> {
 }
 
 impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
+    fn search<I: Iterator<Item = &'a Edge<N, K, T>>>(
+        root: &'a N,
+        target: &'a T,
+        inventory: Inventory,
+        direction: Direction,
+        include: impl Fn(&K) -> bool,
+        adjacent: impl Fn(&N) -> I,
+    ) -> Self
+    where
+        T: Ord,
+    {
+        let mut paths = Self {
+            direction,
+            root,
+            target,
+            previous: BTreeMap::new(),
+            inventory,
+        };
+        let mut queue = VecDeque::from([root]);
+        while let Some(node) = queue.pop_front() {
+            for edge in adjacent(node) {
+                if !include(&edge.kind) {
+                    continue;
+                }
+                if !edge.guard.active(target, &mut paths.inventory) {
+                    continue;
+                }
+                let next = match paths.direction {
+                    Direction::Forward => &edge.to,
+                    Direction::Reverse => &edge.from,
+                };
+                if let Entry::Vacant(slot) = paths.previous.entry(next) {
+                    slot.insert(edge);
+                    // A return to the root proves a cycle but never expands it twice.
+                    if next != root {
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        paths
+    }
+
+    /// Confirmed destinations (forward) or sources (reverse), in node order.
+    /// Includes the search root only when a nonempty cycle reaches it.
+    pub fn reached(&self) -> impl Iterator<Item = &'a N> + '_ {
+        self.previous.keys().copied()
+    }
+
     pub fn target(&self) -> &T {
         self.target
     }
@@ -141,13 +201,23 @@ impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
     }
 
     /// Nonempty paths only. Query the root itself for a shortest cycle through it.
-    pub fn witness(&self, destination: &N) -> Coverage<Witness<'a, N, K, T>> {
-        let Some(&last) = self.previous.get(destination) else {
+    pub fn witness(&self, node: &N) -> Coverage<Witness<'a, N, K, T>> {
+        let Some(&last) = self.previous.get(node) else {
             return match self.inventory {
                 Inventory::Complete => Coverage::Missing(()),
                 Inventory::Partial => Coverage::Unknown,
             };
         };
+        if let Direction::Reverse = self.direction {
+            let mut rest = Vec::new();
+            let mut next = &last.to;
+            while next != self.root {
+                let edge = self.previous[next];
+                rest.push(edge);
+                next = &edge.to;
+            }
+            return Coverage::Covered(Witness { first: last, rest });
+        }
         let mut edge = last;
         let mut rest = Vec::new();
         while &edge.from != self.root {
