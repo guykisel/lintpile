@@ -20,21 +20,52 @@ impl Activation {
             if elem.range().start < skip_until {
                 continue;
             }
-            let active = elem.attribute("If").map_or(Some(true), |text| {
-                if text.contains("$(") {
-                    condition::evaluate(&properties.expand(text)?)
-                } else {
-                    condition::evaluate(text)
+            // Direct arms were already evaluated at entry to their switch.
+            if matches!(elem.tag_name().name(), "Case" | "Default")
+                && elem
+                    .parent_element()
+                    .is_some_and(|p| p.has_tag_name("Switch"))
+            {
+                if result.disabled.contains(&elem.id()) {
+                    skip_until = elem.range().end;
                 }
-            });
+                continue;
+            }
+            let active = properties.guard(elem);
             if active == Some(false) {
                 result.disabled.insert(elem.id());
                 skip_until = elem.range().end;
+            } else if elem.has_tag_name("Switch") {
+                result.select_arms(elem, &mut properties);
             } else {
                 properties.observe(elem, active == Some(true) && elem.parent() == Some(root));
             }
         }
         result
+    }
+
+    // A later guard is reached only when earlier bodies did not run. Read
+    // all reachable guards before a possible write can invalidate a binding.
+    fn select_arms(&mut self, switch: Node<'_, '_>, properties: &mut Properties) {
+        let mut matched = false;
+        for arm in switch.children().filter(Node::is_element) {
+            if !matches!(arm.tag_name().name(), "Case" | "Default") {
+                continue;
+            }
+            if matched {
+                self.disabled.insert(arm.id());
+            } else if arm.has_tag_name("Default") {
+                matched = true;
+            } else {
+                match properties.guard(arm) {
+                    Some(false) => {
+                        self.disabled.insert(arm.id());
+                    }
+                    Some(true) => matched = true,
+                    None => {} // Either this arm or a later arm could run.
+                }
+            }
+        }
     }
 
     pub(super) fn elements<'a, 'input: 'a>(
@@ -68,6 +99,16 @@ struct Properties {
 }
 
 impl Properties {
+    fn guard(&mut self, elem: Node<'_, '_>) -> Option<bool> {
+        elem.attribute("If").map_or(Some(true), |text| {
+            if text.contains("$(") {
+                condition::evaluate(&self.expand(text)?)
+            } else {
+                condition::evaluate(text)
+            }
+        })
+    }
+
     fn observe(&mut self, elem: Node<'_, '_>, definite_root: bool) {
         match elem.tag_name().name() {
             "Property" => {

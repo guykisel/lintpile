@@ -246,17 +246,24 @@ impl Engine {
         let root = snapshot.as_ref().map_or(root, |view| view.root.as_path());
         let mut evidence = workspace::WorkspaceEvidence::default();
         let working;
-        let (mut files, deleted) = if let Some(view) = &snapshot {
+        let (mut files, graph_scope) = if let Some(view) = &snapshot {
             let files = view
                 .paths
                 .iter()
                 .map(|path| (root.join(path), path.clone()))
                 .collect();
-            (files, &view.deleted)
+            (files, Some(workspace::GraphScope::Snapshot(view)))
         } else {
             let _disc = info_span!("lintpile::discover").entered();
             working = discover_files(root, config, vcs, options, &mut evidence)?;
-            (working.files, &working.deleted)
+            let scope = if options.change_scope.is_some() {
+                Some(workspace::GraphScope::Changes(&working.deleted))
+            } else if !options.paths.is_empty() {
+                Some(workspace::GraphScope::Paths)
+            } else {
+                None
+            };
+            (working.files, scope)
         };
 
         let linter_timings: Mutex<BTreeMap<String, Duration>> = Mutex::new(BTreeMap::new());
@@ -264,11 +271,10 @@ impl Engine {
             cache::DiskCache::cache_file_path(root, config.workspace.cache_dir.as_deref());
         files.retain(|(path, _)| path != &cache_path);
         debug!(count = files.len(), "discovered files to analyze");
-        let scoped = !options.paths.is_empty() || options.change_scope.is_some();
         let cache =
             if !staged && config.workspace.cache && !options.no_cache && !options.apply_fixes {
                 cache::analysis_key(config, &self.linters)
-                    .map(|key| cache::AnalysisCache::open(&cache_path, key, scoped))
+                    .map(|key| cache::AnalysisCache::open(&cache_path, key, graph_scope.is_some()))
             } else {
                 None
             };
@@ -308,13 +314,7 @@ impl Engine {
         workspace.finish(
             &ws_ctx,
             &mut evidence,
-            scoped.then(|| {
-                if options.change_scope.is_some() {
-                    workspace::GraphScope::Changes(deleted)
-                } else {
-                    workspace::GraphScope::Paths
-                }
-            }),
+            graph_scope,
             &linter_timings,
             &mut all_diagnostics,
         )?;

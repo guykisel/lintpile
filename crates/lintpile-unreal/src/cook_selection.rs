@@ -12,6 +12,8 @@ pub(super) const EXTRA: &str = "unreal/cook-selection-expansion";
 const FORMAT_VERSION: u32 = 1;
 const MAX_STEPS: usize = 12;
 
+pub(super) mod preview;
+
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Scope {
@@ -132,8 +134,12 @@ fn validate(report: &Report, actual: &Index<'_>) -> Result<(), &'static str> {
             return Err("Observed package outside the reported mounts");
         }
     }
+    Ok(())
+}
+
+fn validate_edges(edges: &[Instigator], actual: &Index<'_>) -> Result<(), &'static str> {
     let mut seen = BTreeSet::new();
-    for edge in &report.instigators {
+    for edge in edges {
         if !seen.insert(edge)
             || !label(&edge.reason)
             || !actual.selected.contains(edge.from.as_str())
@@ -163,17 +169,25 @@ fn route<'a>(mut path: &'a str, parents: &BTreeMap<&str, (&'a str, &str)>) -> St
 
 // rule-source: unreal/cook-selection-expansion walk
 fn compare(ctx: &FileContext, report: &Report) -> Result<Vec<String>, &'static str> {
-    let allowed = report.allowed.index()?;
     let actual = report.actual.index()?;
     validate(report, &actual)?;
+    differences(ctx, &report.allowed.index()?, &actual, &report.instigators)
+}
+
+fn differences(
+    ctx: &FileContext,
+    allowed: &Index<'_>,
+    actual: &Index<'_>,
+    edges: &[Instigator],
+) -> Result<Vec<String>, &'static str> {
+    validate_edges(edges, actual)?;
     // The empty synthetic source cannot collide with a long package name.
     let roots = actual
         .roots
         .iter()
         .filter(|r| actual.selected.contains(r.package.as_str()))
         .map(|r| ("", r.package.as_str(), r.source.as_str()));
-    let links = report
-        .instigators
+    let links = edges
         .iter()
         .map(|e| (e.from.as_str(), e.to.as_str(), e.reason.as_str()));
     let graph = ConditionalGraph::new(
@@ -211,23 +225,30 @@ fn compare(ctx: &FileContext, report: &Report) -> Result<Vec<String>, &'static s
 }
 
 pub(super) fn check(ctx: &FileContext, text: &str) -> Vec<Diagnostic> {
+    let result = serde_json::from_str(text)
+        .map_err(|err| err.to_string())
+        .and_then(|report| compare(ctx, &report).map_err(str::to_owned));
+    diagnostics(ctx, result, "")
+}
+
+fn diagnostics(
+    ctx: &FileContext,
+    result: Result<Vec<String>, String>,
+    prefix: &str,
+) -> Vec<Diagnostic> {
     let error = |rule, message| {
         Diagnostic::new(
             rule,
             super::LINTER_NAME,
             Severity::Error,
-            message,
+            format!("{prefix}{message}"),
             Location::file(ctx.rel_path.clone()),
         )
         .with_category(RuleCategory::Correctness)
         .with_confidence(Confidence::High)
     };
-    let report: Report = match serde_json::from_str(text) {
-        Ok(report) => report,
-        Err(err) => return vec![error(INVALID, err.to_string())],
-    };
-    match compare(ctx, &report) {
-        Err(reason) => vec![error(INVALID, reason.to_owned())],
+    match result {
+        Err(reason) => vec![error(INVALID, reason)],
         Ok(messages) => messages.into_iter().map(|m| error(EXTRA, m)).collect(),
     }
 }

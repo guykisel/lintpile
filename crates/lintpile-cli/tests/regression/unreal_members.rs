@@ -291,3 +291,64 @@ fn cook_selection_compares_identities_and_preserves_both_budget_witnesses() {
     }
     assert_eq!(scan(sample, 1)["diagnostics"], first["diagnostics"]);
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn native_cook_preview_is_distinct_from_complete_selection() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ncache_dir='.cache'\n",
+    )
+    .unwrap();
+    let path = "run.unreal-cook-preview.json";
+    let sample = include_str!("../../../../docs/unreal-cook-preview.md")
+        .split_once("```json")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let scan = |body: &str, code| {
+        fs::write(root.join(path), body).unwrap();
+        check(root, path, code)
+    };
+    let result = scan(sample, 1);
+    assert_eq!(ids(&result), ["unreal/cook-selection-expansion"]);
+    assert_eq!(result["diagnostics"][0]["message"], "CookList preview: Selected package /Tools/Grid exceeds cook budget: CommandLinePackage → /Game/Arena → HardDependency → /Tools/Grid");
+    assert_eq!(scan(sample, 1)["diagnostics"], result["diagnostics"]);
+    let mut report: Value = serde_json::from_str(sample).unwrap();
+    report["allowed"]["selected"] = serde_json::json!(["/Game/Arena", "/Tools/Grid"]);
+    assert_eq!(ids(&scan(&format!("{report}\n"), 0)), Vec::<&str>::new());
+    // UE can print this same kind with or without a package parent.
+    report["rows"][1]["instigator"] = Value::from("/Game/Arena -> StartupSoftObjectPath");
+    assert_eq!(ids(&scan(&format!("{report}\n"), 0)), Vec::<&str>::new());
+    report["rows"][1]["instigator"] = Value::from("StartupSoftObjectPath");
+    let extra_root = scan(&format!("{report}\n"), 1);
+    assert_eq!(ids(&extra_root), ["unreal/cook-selection-expansion"]);
+    assert_eq!(
+        extra_root["diagnostics"][0]["message"],
+        "CookList preview: Unexpected cook root /Tools/Grid from StartupSoftObjectPath"
+    );
+    for reason in [
+        "Unknown",
+        "/Missing/X -> HardDependency",
+        "/Tools/Grid -> SoftDependency",
+        "CommandLinePackage",
+    ] {
+        assert_eq!(
+            ids(&scan(
+                &sample.replace("/Game/Arena -> HardDependency", reason),
+                1
+            )),
+            ["unreal/cook-selection-invalid"]
+        );
+    }
+    let full = "run.unreal-cook-selection.json";
+    fs::write(root.join(full), sample).unwrap();
+    assert_eq!(
+        ids(&check(root, full, 1)),
+        ["unreal/cook-selection-invalid"]
+    );
+}
