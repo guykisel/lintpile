@@ -211,3 +211,34 @@ fn demand_follows_language_path_policy_and_other_requirements() {
         check(root, "entry", 0);
     }
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn validation_coverage_needs_complete_unambiguous_evidence() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("lintpile.toml"), "[workspace]\nvcs='none'\n").unwrap();
+    let path = "batch.unreal-validation.json";
+    let sample = include_str!("../../../../docs/unreal-validation.md")
+        .split_once("```json")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let scan = |body: &str, code| {
+        fs::write(root.join(path), body).unwrap();
+        check(root, path, code)
+    };
+    let report = scan(sample, 1);
+    assert_eq!(ids(&report), ["unreal/validation-omission"]);
+    assert_eq!(scan(sample, 1)["diagnostics"], report["diagnostics"]);
+    let duplicate = sample.replacen("\"version\": 1,", "\"version\": 1, \"version\": 1,", 1);
+    for text in [duplicate.as_str(), "{\n"] {
+        assert_eq!(ids(&scan(text, 1)), ["unreal/validation-evidence-invalid"]);
+    }
+    assert_eq!(
+        ids(&scan(&sample.replace("enumerated", "passed"), 0)),
+        Vec::<&str>::new()
+    );
+}
