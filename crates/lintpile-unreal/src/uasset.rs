@@ -40,6 +40,9 @@ use layout::{Legacy, PackageLayout, Ue4, Ue5};
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
 const MAX_NAME_COUNT: usize = 250_000;
 const MAX_IMPORT_COUNT: usize = 100_000;
+// Distinct numbers can expand one long name-map stem into thousands
+// of owned paths. Bound cumulative numbered package bytes per table.
+const MAX_NUMBERED_IMPORT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FSTRING_BYTES: usize = 65_536;
 
 /// Parsed summary of an Unreal `.uasset` / `.umap` package header.
@@ -58,7 +61,8 @@ pub struct UAssetHeader {
     pub import_count: usize,
     pub import_offset: usize,
     pub names: Vec<String>,
-    /// False if the layout is unknown or the prefix does not cover both tables.
+    /// False for unknown layouts, short tables, negative import name
+    /// numbers or numbered package expansion beyond the reader budget.
     pub import_table_complete: bool,
     pub imported_packages: BTreeSet<String>,
     pub has_object_redirector: bool,
@@ -262,18 +266,20 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         && header.names.len() == name_count
         && let Some(rows) = import_rows(&header, bytes, layout)
     {
+        let mut imports = Imports::default();
+        let mut remaining = MAX_NUMBERED_IMPORT_BYTES;
         for row in rows {
             // Only the shared prefix contains the fields inspected here.
             let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
-            record_import_entry(
-                &header.names,
-                entry.class_package.index,
-                entry.class_name.index,
-                entry.object_name.index,
-                &mut header.imported_packages,
-                &mut header.has_object_redirector,
-            );
+            if entry
+                .record(&header.names, &mut imports, &mut remaining)
+                .is_none()
+            {
+                return Ok(header);
+            }
         }
+        header.imported_packages = imports.imported_packages;
+        header.has_object_redirector = imports.has_object_redirector;
         header.import_table_complete = true;
     }
     Ok(header)
@@ -363,7 +369,7 @@ fn import_rows<'a>(
 #[derive(BinRead)]
 struct NameRef {
     index: i32,
-    _number: i32,
+    number: i32,
 }
 
 #[derive(BinRead)]
@@ -374,29 +380,39 @@ struct ObjectImport {
     object_name: NameRef,
 }
 
-fn record_import_entry(
-    names: &[String],
-    class_pkg_idx: i32,
-    class_name_idx: i32,
-    obj_name_idx: i32,
-    imported_packages: &mut BTreeSet<String>,
-    has_redirector: &mut bool,
-) {
-    if lookup_name(names, class_name_idx) == Some("ObjectRedirector") {
-        *has_redirector = true;
-    }
-    for idx in [class_pkg_idx, obj_name_idx] {
-        if let Some(name) = lookup_name(names, idx)
-            && name.starts_with('/')
-        {
-            imported_packages.insert(name.to_string());
-        }
+impl NameRef {
+    fn stem(self, names: &[String]) -> Option<&str> {
+        names
+            .get(usize::try_from(self.index).ok()?)
+            .map(String::as_str)
     }
 }
 
-fn lookup_name(names: &[String], idx: i32) -> Option<&str> {
-    let u = usize::try_from(idx).ok()?;
-    names.get(u).map(String::as_str)
+impl ObjectImport {
+    fn record(self, names: &[String], imports: &mut Imports, remaining: &mut usize) -> Option<()> {
+        if self.class_name.number < 0 {
+            return None;
+        }
+        if self.class_name.number == 0 && self.class_name.stem(names) == Some("ObjectRedirector") {
+            imports.has_object_redirector = true;
+        }
+        for reference in [self.class_package, self.object_name] {
+            let number = u32::try_from(reference.number).ok()?;
+            let Some(stem) = reference.stem(names).filter(|name| name.starts_with('/')) else {
+                continue;
+            };
+            // FName stores zero for no suffix, otherwise external number + 1.
+            let package = if let Some(suffix) = number.checked_sub(1) {
+                let name = format!("{stem}_{suffix}");
+                *remaining = remaining.checked_sub(name.len())?;
+                name
+            } else {
+                stem.to_owned()
+            };
+            imports.imported_packages.insert(package);
+        }
+        Some(())
+    }
 }
 
 pub fn is_uasset_path(rel_path: &Utf8Path) -> bool {
@@ -435,6 +451,7 @@ fn is_editor_content_path(rel_path: &Utf8Path) -> bool {
 }
 
 // Keep only what asset checks and the dependency graph consume, not the name map.
+#[derive(Default)]
 struct Imports {
     imported_packages: BTreeSet<String>,
     has_object_redirector: bool,

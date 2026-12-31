@@ -80,6 +80,8 @@ The first package is the forward root (required in both trees). The second is a 
 - In `head` or `base`, follow `dependency_parent` from a destination back to the root and reverse the steps for one shortest observed path. From any `referring_maps` entry follow `referencer_next` toward the changed package. Its keys include intermediate assets. Neither tree repeats its starting point through a cycle.
 - Check `package_count` and `unresolved` in both snapshots. An exact `/Game/` name without a matching file remains a terminal candidate, not a confirmed missing asset. A partial checkout or case change can alter paths. The example refuses ambiguous package names, read or parse errors and import tables the reader marks incomplete within its default 512 KiB prefix.
 
+Import names include the serialized Unreal name number. Zero leaves the name unchanged. For example, numbers 1 and 8 on `/Game/Ramp` identify `/Game/Ramp_0` and `/Game/Ramp_7`, even if an unrelated `Ramp.uasset` also exists. The reader withholds the entire import table on a negative number in a consumed name or more than 8 MiB of numbered package text per table (including repeats). This bounds expansion when many rows share one long stem.
+
 This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` header import pairs count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
 
 ### Generated manifests in a cycle
