@@ -333,7 +333,14 @@ impl SmellsLinter {
     }
 }
 
-fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYamlRule>> {
+struct RuleDocuments {
+    rules: Vec<SerializableRuleConfig<SupportLang>>,
+    extensions: std::collections::HashMap<String, (RuleExtEnvelope, serde_yaml::Value)>,
+}
+
+// Fixture discovery needs the same document syntax as the loader, including
+// multi-document streams and lintpile metadata, but must not compile rules.
+fn decode_rule_documents(raw: &str) -> Result<RuleDocuments> {
     let mut ext_by_id = std::collections::HashMap::new();
     let mut cleaned_docs = Vec::new();
 
@@ -368,14 +375,23 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
         cleaned_docs.push(serde_yaml::to_string(&value)?);
     }
 
-    if cleaned_docs.is_empty() {
-        return Ok(Vec::new());
-    }
+    let rules = if cleaned_docs.is_empty() {
+        Vec::new()
+    } else {
+        from_multiple(&cleaned_docs.join("\n---\n"))
+            .map_err(|e| anyhow::anyhow!("ast-grep YAML rule error: {e:?}"))?
+    };
+    Ok(RuleDocuments {
+        rules,
+        extensions: ext_by_id,
+    })
+}
 
-    let cleaned_yaml = cleaned_docs.join("\n---\n");
-    let sg_rules = from_multiple::<SerializableRuleConfig<SupportLang>>(&cleaned_yaml)
-        .map_err(|e| anyhow::anyhow!("ast-grep YAML rule error: {e:?}"))?;
-
+fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYamlRule>> {
+    let RuleDocuments {
+        rules: sg_rules,
+        extensions: mut ext_by_id,
+    } = decode_rule_documents(raw)?;
     let mut out = Vec::with_capacity(sg_rules.len());
     for rule in sg_rules {
         let cfg = globals.compile(rule)?;
@@ -459,6 +475,11 @@ impl CompiledYamlRule {
 }
 
 impl Linter for SmellsLinter {
+    fn is_rule_definition(&self, path: &Utf8Path, text: &str) -> bool {
+        lintpile_core::rule_sources::is_yaml(path.as_std_path())
+            && decode_rule_documents(text).is_ok_and(|docs| !docs.rules.is_empty())
+    }
+
     fn audit_rules(
         &self,
         fixtures: &[(FileContext, LintpileConfig)],

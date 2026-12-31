@@ -121,16 +121,11 @@ fn run_suite(
         let failures_before = report.failures.len();
         let fixtures = fixture_inventory(test_dir)?;
         for abs_path in &fixtures {
-            if let Some(input) = companion_input(abs_path) {
-                if fixtures.binary_search(&input).is_err() || companion_input(&input).is_some() {
-                    let input = input.strip_prefix(test_dir)?;
-                    report.failures.push(RuleTestFailure {
-                        mismatch: None,
-                        fixture: abs_path.strip_prefix(test_dir)?.to_owned(),
-                        line: None,
-                        message: format!("Missing input fixture `{input}` for companion"),
-                    });
-                }
+            // Paired companions are checked with their input. Inspect orphan
+            // candidates too: a rule file can itself be named *.fixed.yaml.
+            if companion_input(abs_path).is_some_and(|input| {
+                fixtures.binary_search(&input).is_ok() && companion_input(&input).is_none()
+            }) {
                 continue;
             }
             run_single_fixture(
@@ -172,6 +167,21 @@ fn run_single_fixture(
     let text = String::from_utf8(bytes.clone())
         .with_context(|| format!("fixture `{abs_path}` is not valid UTF-8"))?;
 
+    if linters
+        .iter()
+        .any(|pack| pack.is_rule_definition(&rel_path, &text))
+    {
+        return Ok(());
+    }
+    if let Some(input) = companion_input(&rel_path) {
+        report.failures.push(RuleTestFailure {
+            mismatch: None,
+            fixture: rel_path,
+            line: None,
+            message: format!("Missing input fixture `{input}` for companion"),
+        });
+        return Ok(());
+    }
     let mut expectations = parse_expectations(&text);
     let fixed = companion_path(abs_path, "fixed").filter(|p| p.is_file());
     let unchanged = companion_path(abs_path, "unchanged").filter(|p| p.is_file());
@@ -686,11 +696,7 @@ fn companion_path(fixture: &Utf8Path, kind: &str) -> Option<Utf8PathBuf> {
 // inputs from a partial listing.
 fn fixture_inventory(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
     let mut files = Vec::new();
-    collect_files_recursive(
-        dir.as_std_path(),
-        &|p| !lintpile_core::rule_sources::is_yaml(p),
-        &mut files,
-    )?;
+    collect_files_recursive(dir.as_std_path(), &|_| true, &mut files)?;
     files
         .into_iter()
         .map(|path| {
