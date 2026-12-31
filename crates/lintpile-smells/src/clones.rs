@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Confidence, Diagnostic, Hint, Inventory, LineCol, LintpileConfig, Location, RuleCategory,
-    RuleMetadata, Severity, StructuralSmellsConfig, WorkspaceAnalysis, WorkspaceContext,
-    WorkspaceFileSummary,
+    Confidence, Diagnostic, Hint, LineCol, LintpileConfig, Location, RuleCategory, RuleMetadata,
+    Severity, StructuralSmellsConfig, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
 };
 
 use crate::LINTER_NAME;
@@ -183,8 +182,11 @@ pub(super) fn analyze(ctx: &WorkspaceContext, cfg: &StructuralSmellsConfig) -> W
         if classify(file) != Candidate::Read {
             continue;
         }
-        let Some(text) = read_clone_candidate(ctx, file) else {
-            result.inventory = Inventory::Partial;
+        let Some(text) = result.require(
+            &file.rel_path,
+            "smells/clone-source/v1",
+            read_clone_candidate(ctx, file),
+        ) else {
             continue;
         };
         if super::is_xml_tsx(&file.rel_path, &text) {
@@ -510,6 +512,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use lintpile_core::Inventory;
     use lintpile_test_support::workspace;
 
     use super::*;
@@ -590,6 +593,7 @@ fn process_beta(values: &[i32]) -> i32 {
             *ctx.files.last_mut().unwrap() = unavailable;
             let partial = pack.analyze_workspace(&ctx, &cfg);
             assert_eq!(partial.inventory, Inventory::Partial);
+            assert!(!partial.input_gaps.is_empty());
             assert_eq!(partial.diagnostics, intact.diagnostics);
         }
         cfg.linters.yaml.smells.detect_clones = false;

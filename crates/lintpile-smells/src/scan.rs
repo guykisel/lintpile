@@ -8,24 +8,48 @@ use ast_grep_language::SupportLang;
 use lintpile_core::{Confidence, Diagnostic, FileContext, Hint, RuleCategory, Span};
 use lintpile_syntax::python_bindings::{Binding, Bindings};
 
-use super::{fix, map_sg_severity, CompiledYamlRule, PythonCalleeBinding, LINTER_NAME};
+use super::{
+    fix, map_sg_severity, CompiledYamlRule, LintpileRuleExt, PythonCalleeBinding, LINTER_NAME,
+};
 
 type YamlDoc = ast_grep_core::tree_sitter::StrDoc<SupportLang>;
 
-pub(super) fn validate_callee_binding(
-    rule: &ast_grep_config::RuleConfig<SupportLang>,
-) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        rule.language == SupportLang::Python
+#[derive(Clone, Copy)]
+pub(super) enum CallBinding {
+    Callee(PythonCalleeBinding),
+    Receiver(PythonCalleeBinding),
+}
+
+impl CallBinding {
+    pub(super) fn compile(
+        rule: &ast_grep_config::RuleConfig<SupportLang>,
+        ext: &LintpileRuleExt,
+    ) -> anyhow::Result<Option<Self>> {
+        let guard = match (ext.python_callee_binding, ext.python_receiver_binding) {
+            (None, None) => return Ok(None),
+            (Some(binding), None) => Self::Callee(binding),
+            (None, Some(binding)) => Self::Receiver(binding),
+            (Some(_), Some(_)) => anyhow::bail!(
+                "rule {}: choose either python_callee_binding or python_receiver_binding",
+                rule.id
+            ),
+        };
+        let calls_only = rule.language == SupportLang::Python
             && rule.matcher.potential_kinds().is_some_and(|kinds| {
                 kinds.count() == 1
                     && kinds.contains(usize::from(SupportLang::Python.kind_to_id("call")))
-            })
-            && rule.fixer.is_empty(),
-        "rule {}: python_callee_binding requires a Python call selector without a fix",
-        rule.id
-    );
-    Ok(())
+            });
+        anyhow::ensure!(
+            calls_only && rule.fixer.is_empty(),
+            "rule {}: {} requires a Python call selector without a fix",
+            rule.id,
+            match guard {
+                Self::Callee(_) => "python_callee_binding",
+                Self::Receiver(_) => "python_receiver_binding",
+            }
+        );
+        Ok(Some(guard))
+    }
 }
 
 // Never share a binding index across trees, even for identical source bytes.
@@ -39,15 +63,27 @@ impl<'a> Evidence<'a> {
         rule: &CompiledYamlRule,
         matched: &ast_grep_core::NodeMatch<'a, YamlDoc>,
     ) -> bool {
-        let Some(required) = rule.ext.python_callee_binding else {
+        let Some(guard) = rule.binding else {
             return true;
         };
-        let Some(name) = matched
-            .field("function")
-            .filter(|n| n.kind() == "identifier")
-        else {
+        let Some(function) = matched.field("function") else {
             return false;
         };
+        let (name, required) = match guard {
+            CallBinding::Callee(binding) => (function, binding),
+            CallBinding::Receiver(binding) => {
+                if function.kind() != "attribute" {
+                    return false;
+                }
+                let Some(receiver) = function.field("object") else {
+                    return false;
+                };
+                (receiver, binding)
+            }
+        };
+        if name.kind() != "identifier" {
+            return false;
+        }
         let Some(index) = self.0.get_or_init(|| Bindings::collect(root)) else {
             return false;
         };

@@ -33,7 +33,19 @@ lintpile: {python_callee_binding: import}
 
 In `[sleep(1) for sleep in (sleep(2),)]` after `from time import sleep`, only `sleep(2)` qualifies. The first iterable sees the outer import. The element calls the loop variable. Use `parameter` instead of `import` to select calls through parameters, for example to review [callbacks inside a render function](../crates/lintpile-smells/src/utility_tests.rs).
 
-The selector must target only Python `call` nodes and cannot specify a fix. The guard checks the bare callee at that use, not an attribute like `time.sleep`, a module of origin, a runtime value or whether the call blocks. Missing or conflicting declarations, unsupported scopes and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) do not match either option. Omit the guard for ordinary syntax matching.
+For `time.sleep(2)`, check the declaration of `time` instead:
+
+```yaml
+id: studio/imported-wait
+language: Python
+message: Review a possible blocking wait
+rule: {pattern: 'time.sleep($DELAY)'}
+lintpile: {python_receiver_binding: import}
+```
+
+This matches after `import time` but not in `def render(time): time.sleep(2)`. To review injected audio calls instead, pair `audio.play($CLIP)` with `python_receiver_binding: parameter`. The receiver must be a single unparenthesized identifier. Factories, subscripts and chains such as `game.audio.play(clip)` do not qualify.
+
+Choose at most one binding guard. Both require a Python `call` selector without a fix. Neither proves the module of origin, runtime type or behavior. Missing or conflicting declarations, unsupported uses and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) cannot satisfy either guard. Omit both for ordinary syntax matching.
 
 ## Rule or test?
 
@@ -254,6 +266,17 @@ Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a
 3. Read each exit's choices, node path, effective site and outcome together. Compare `value` with the input for preservation. For ownership, check the lifetime of each acquired identity. Under the [tested handoff contract](../crates/lintpile-syntax/tests/cleanup.rs), a live target delivered to the caller transfers; a live target lost on a replacement throw leaks. Returning a released target is a different failure.
 
 Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
+
+### Check a projection
+
+Can two inputs look identical to the reader but require different answers? Use [`distinctions::preserves`](../crates/lintpile-core/src/distinctions.rs) for one decision on one target. Supply a map keyed by stable case ID. For each reachable case return `Some((all_reader_inputs, required_answer))`. Compute the required answer from the original evidence, not the projection. Include side information the reader can use. Exclude proven impossible cases; return `None` for uncertain reachability, unresolved bindings or missing observations.
+
+- `Missing` gives the shared observation and two IDs with incompatible answers. Omitted **cases** (`Inventory::Partial`) do not erase this witness. Omitted **reader inputs** could invalidate it.
+- `Covered` requires a nonempty exhaustive domain without gaps. It proves the decision is possible, not that the reader implements it correctly. Otherwise, without a witness, expect `Unknown`.
+
+The [descriptor model](../crates/lintpile-runner/tests/descriptor_decision.rs) distinguishes permission to infer a unique project from a confirmed sighting. The [package example](../crates/lintpile-unreal/tests/package_decision.rs) uses the package key converter: keeping the last path preserves an explicit precedence decision but can hide a second provider. These tests supply the cases, not source recognition or runtime mount discovery.
+
+Use the fixed query for one representation (one stored case per distinct observation). Use the pair search below when choosing between alternative field sets.
 
 ### Distinguish checkpoints
 

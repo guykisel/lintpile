@@ -12,6 +12,7 @@ pub mod exits;
 pub mod first_use;
 pub mod fs;
 pub mod graph;
+mod input_gaps;
 pub mod json;
 pub mod projection;
 pub mod protocol;
@@ -42,9 +43,10 @@ pub use diagnostic::{
 pub use fs::{
     collect_files_recursive, FileMetadata, MemoryReadOnlyFs, OsReadOnlyFs, PathFilter, ReadOnlyFs,
 };
+pub use input_gaps::InputGaps;
 pub use rule::{
-    FileContext, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, WorkspaceAnalysis,
-    WorkspaceContext, WorkspaceFileSummary, WorkspacePass,
+    FileContext, FileGap, FileInput, Inventory, Linter, RuleAudit, RuleMetadata, SnapshotFiles,
+    WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary, WorkspacePass,
 };
 pub use source::SourceSlice;
 pub use suppression::SuppressionIndex;

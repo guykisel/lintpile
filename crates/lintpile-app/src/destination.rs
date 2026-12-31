@@ -118,6 +118,12 @@ fn check_vcs_inputs(
     scope: &lintpile_vcs::ChangeScope,
     counterpart: impl Fn(&str, &Utf8Path, &Path) -> Result<()>,
 ) -> Result<()> {
+    for path in vcs
+        .configuration_paths()
+        .context("cannot resolve VCS configuration")?
+    {
+        counterpart("VCS configuration", vcs.root(), path.as_std_path())?;
+    }
     for path in vcs.index_paths().context("cannot resolve VCS index")? {
         counterpart("VCS index", vcs.root(), path.as_std_path())?;
     }

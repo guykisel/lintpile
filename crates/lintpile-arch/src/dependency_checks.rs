@@ -86,6 +86,7 @@ impl<'a> DependencyChecks<'a> {
             } else {
                 Inventory::Complete
             },
+            ..WorkspaceAnalysis::default()
         }
     }
 }

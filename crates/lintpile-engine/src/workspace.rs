@@ -29,11 +29,40 @@ pub(super) struct WorkspaceEvidence {
     sources: BTreeMap<Utf8PathBuf, Option<Companion>>,
     ignore_candidates: BTreeSet<Utf8PathBuf>,
     partial_inventories: usize,
+    input_gaps: lintpile_core::InputGaps,
 }
 
 struct Companion {
     observed: SourceInput,
     missing: bool,
+}
+
+// The ignore walker can run without Git. Mirror the bounded config
+// candidates in ignore::gitignore::gitconfig_excludes_path, including
+// fallbacks if a higher-priority file does not specify an excludes file.
+fn walk_policy() -> Result<Vec<Utf8PathBuf>> {
+    use std::{env, path::PathBuf};
+
+    let home = env::home_dir();
+    let xdg = env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|dir| dir.join(".config")));
+    let system = env::var_os("GIT_CONFIG_SYSTEM")
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from);
+    [
+        ignore::gitignore::gitconfig_excludes_path(),
+        env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from),
+        home.map(|dir| dir.join(".gitconfig")),
+        xdg.map(|dir| dir.join("git/config")),
+        Some(system),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|path| path.is_file())
+    .map(|path| Ok(Utf8PathBuf::try_from(std::path::absolute(path)?)?))
+    .collect()
 }
 
 impl WorkspaceEvidence {
@@ -65,14 +94,9 @@ impl WorkspaceEvidence {
         // WalkBuilder uses this resolver, not necessarily Git's repository
         // configuration. Relative paths are opened from the host's cwd.
         let global = if self.ignore_candidates.is_empty() {
-            None
+            Vec::new()
         } else {
-            ignore::gitignore::gitconfig_excludes_path()
-                .filter(|path| path.is_file())
-                .map(std::path::absolute)
-                .transpose()?
-                .map(Utf8PathBuf::try_from)
-                .transpose()?
+            walk_policy()?
         };
         let mut paths = files
             .iter()
@@ -85,7 +109,9 @@ impl WorkspaceEvidence {
         validate(SelectedInputs::Working(&mut paths))
     }
 
-    pub(super) fn record(self, coverage: &mut lintpile_telemetry::SourceCoverage) {
+    pub(super) fn record(self, metrics: &mut lintpile_telemetry::RunMetrics) {
+        metrics.input_gaps = self.input_gaps;
+        let coverage = &mut metrics.source_coverage;
         for source in self.sources.into_values().flatten().filter(|s| s.missing) {
             source.observed.record(coverage);
         }
@@ -185,6 +211,7 @@ impl<'a> Checks<'a> {
             } else {
                 analyze(&ws_ctx)
             };
+            evidence.input_gaps.merge(analysis.input_gaps);
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
             if let Ok(mut guard) = linter_timings.lock() {
                 *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();

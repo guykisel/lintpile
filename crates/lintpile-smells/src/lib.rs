@@ -61,6 +61,9 @@ pub struct LintpileRuleExt {
     /// Positive lexical evidence for a Python call with a bare callee.
     #[serde(deserialize_with = "PythonCalleeBinding::required")]
     pub python_callee_binding: Option<PythonCalleeBinding>,
+    /// Positive lexical evidence for the bare receiver of a Python method call.
+    #[serde(deserialize_with = "PythonCalleeBinding::required")]
+    pub python_receiver_binding: Option<PythonCalleeBinding>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -93,6 +96,7 @@ struct CompiledYamlRule {
     changed_override: bool,
     config: RuleConfig<SupportLang>,
     ext: LintpileRuleExt,
+    binding: Option<scan::CallBinding>,
     path_filter: PathFilter,
     /// Optional Aho-Corasick pre-filter; if `Some`, the file must contain at least one trigger.
     prefilter: Option<AhoCorasick>,
@@ -376,9 +380,7 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
             .with_context(|| format!("missing YAML metadata for compiled rule {}", cfg.id))?;
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.lintpile.unwrap_or_default();
-        if ext.python_callee_binding.is_some() {
-            scan::validate_callee_binding(&cfg)?;
-        }
+        let binding = scan::CallBinding::compile(&cfg, &ext)?;
         for (key, requirement) in &ext.requires {
             if let Err(clause) = lintpile_core::version::validate_requirement(requirement) {
                 anyhow::bail!("rule {}: invalid requires.{key} clause {clause:?} in {requirement:?}; expected a version comparison such as >=5.4", cfg.id);
@@ -400,6 +402,7 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
             changed_override: false,
             config: cfg,
             ext,
+            binding,
             path_filter,
             prefilter,
         });

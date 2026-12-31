@@ -58,7 +58,8 @@ class ScanRepoTests(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertEqual(main(), 0)
             self.assertEqual(run.call_args.kwargs["cwd"], Path(temp))
-            self.assertIn("check", run.call_args.args[0])
+            for arg in ("check", "--no-cache", "--no-telemetry"):
+                self.assertIn(arg, run.call_args.args[0])
 
     def test_refresh_pin_and_protect(self):
         with TemporaryDirectory() as parent:
