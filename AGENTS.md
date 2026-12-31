@@ -12,6 +12,7 @@ skill loader is required to read them.
   is authorized, split independent questions or fixtures, agree on shared
   interfaces and check all intended changes together.
 - Match the [requested outcome](docs/roadmap.md#which-change-to-pick-next) before ranking issues. For shared capabilities that enable new rules, implement an analysis operation a rule can call. Use tests and audits to verify it, not as substitutes. Check claims and changes before starting.
+- When a defect or new analysis exposes a [rule opportunity](docs/rule-validation.md#when-a-change-reveals-a-rule-opportunity), implement and verify improvements that fit the authorized outcome. Track worthwhile independent work separately.
 - Before adding an abstraction or algorithm, check the [capability inventory](docs/architecture.md#capability-inventory) for reusable code and test support.
 - For substantive recommendations and design choices, follow the
   [research and evaluation workflow](docs/research-workflow.md). Check prior

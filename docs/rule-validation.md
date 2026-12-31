@@ -4,6 +4,18 @@ Follow the [rule priorities](principles.md#prioritize-gaps-in-coverage) when sel
 
 Start with an observable claim. For example, a Python debugger rule should identify calls to the builtin and leave comments, strings, methods and unrelated local bindings alone. Distinguish syntactic resemblance from resolved identity.
 
+## When a change reveals a rule opportunity
+
+What concrete failure could a developer prevent? Check whether an existing analyzer already catches it. Find an intentional lookalike that should stay quiet. Sometimes the best change is to narrow or retire a noisy check.
+
+Consider a change to the fast text filter that decides whether to run a syntax rule:
+
+- **Fix together.** If the filter requires `debugger;`, it misses a standalone `debugger` without a semicolon. If JavaScript and TypeScript share the faulty logic, correct it once and verify both. Compare filtered and unfiltered results and independently require the statement to match and `// debugger;` to stay quiet. See the [isolated examples](../crates/lintpile-smells/src/lib.rs) in `debugger_prefilters_preserve_matches_on_isolated_inputs`.
+- **Track separately.** A missed Python debugger call might require resolving an imported alias. That needs different evidence and a shadowed-name control. Check existing work and ownership before pursuing it; don't bundle it with the filter fix.
+- **Reject the ban.** Reporting every occurrence of the word would flag `const msg = 'debugger';`. A cheap filter can admit extra candidates; the diagnostic still needs evidence of a statement.
+
+Use the existing review to [weigh usefulness and overlap](https://github.com/guykisel/lintpile/issues/175) and [check independent examples](https://github.com/guykisel/lintpile/issues/78). [Proposed rule maturity](https://github.com/guykisel/lintpile/issues/1346) describes validation within a stated scope. Even a well-tested rule may express a local preference. Decide separately whether to recommend it, enable it by default, block delivery or offer an automatic edit.
+
 ## Match verification to the analysis
 
 Use the [technique registry](analysis-techniques.md) to identify the assumption most likely to fail. Write the expected result before running the rule. Separate a known negative from an input that cannot be evaluated.
