@@ -84,7 +84,9 @@ impl<K, H, M> Records<K, H, M> {
         &self.ambiguous
     }
 
-    fn complete(&self) -> bool {
+    /// All supplied identities and decisions are certain and none were omitted.
+    /// This includes a verified empty scope.
+    pub fn complete(&self) -> bool {
         self.inventory == Inventory::Complete
             && self.unknown.is_empty()
             && self.ambiguous.is_empty()
@@ -96,6 +98,17 @@ impl<K, H, M> Records<K, H, M> {
             Some(hit) => Coverage::Covered(hit),
             None if self.complete() => Coverage::Missing(()),
             None => Coverage::Unknown,
+        }
+    }
+
+    /// Is a branch active over the supplied legal cases? Unlike [`Self::any`],
+    /// an empty domain cannot certify a contradiction. A hit still stands
+    /// alongside incomplete evidence. See [`Self::matches`] for all active IDs.
+    pub fn active(&self) -> Coverage<&Witness<K, H>> {
+        if self.matches.is_empty() && self.contrary.is_empty() {
+            Coverage::Unknown
+        } else {
+            self.any()
         }
     }
 
