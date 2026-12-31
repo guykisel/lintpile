@@ -470,7 +470,7 @@ impl Linter for UnrealLinter {
             rule_meta(
                 RULE_BG_CYCLE,
                 "Acyclic BuildGraph dependency DAG",
-                "Detects circular dependency cycles in BuildGraph `<Node>`/`<Aggregate>` graphs using Tarjan's SCC.",
+                "Detects circular dependency cycles in BuildGraph `<Node>`/`<Aggregate>` graphs using Kosaraju's SCC.",
                 Severity::Error,
                 RuleCategory::Correctness,
                 Confidence::High,

@@ -10,7 +10,7 @@
 //! - Imports with an `ObjectRedirector` class
 //! - Editor-like import names for optional review (not runtime dependencies)
 //! - Excessive hard package imports (CDO / Blueprint resident-memory bloat)
-//! - Import cycles across workspace `.uasset` / `.umap` packages (Tarjan SCC)
+//! - Import cycles across workspace `.uasset` / `.umap` packages (Kosaraju SCC)
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -22,7 +22,7 @@ use lintpile_core::{
     Confidence, Diagnostic, Hint, Inventory, LintpileConfig, Location, RuleCategory, Severity,
     UnrealLinterConfig, WorkspaceAnalysis, WorkspaceContext, WorkspacePass,
 };
-use petgraph::algo::tarjan_scc;
+use petgraph::algo::kosaraju_scc;
 use petgraph::graph::DiGraph;
 
 use crate::{
@@ -709,7 +709,7 @@ struct Package<'a> {
     imports: BTreeSet<String>,
 }
 
-// rule-source: unreal/uasset-circular-reference tarjan
+// rule-source: unreal/uasset-circular-reference kosaraju
 fn detect_uasset_cycles(
     packages: &BTreeMap<String, Package<'_>>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -727,7 +727,7 @@ fn detect_uasset_cycles(
         }
     }
 
-    for scc in tarjan_scc(&graph)
+    for scc in kosaraju_scc(&graph)
         .into_iter()
         .filter(|group| group.len() > 1)
     {
