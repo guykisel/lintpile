@@ -10,6 +10,7 @@
 pub mod buildgraph;
 mod collision;
 mod cook_list;
+mod cook_selection;
 pub mod cpp;
 mod cues;
 pub mod ini;
@@ -69,6 +70,7 @@ enum SourceKind {
     Input,
     Launch,
     Validation,
+    CookSelection,
     Cues,
     Collision,
     Redirectors,
@@ -81,6 +83,7 @@ enum SourceKind {
 impl SourceKind {
     fn snapshot(path: &str) -> Option<Self> {
         [
+            (".unreal-cook-selection.json", Self::CookSelection),
             (".unreal-validation.json", Self::Validation),
             (".unreal-input.json", Self::Input),
             (".unreal-launch.json", Self::Launch),
@@ -114,6 +117,7 @@ impl SourceKind {
         match self {
             Self::Ini => cfg.check_ini,
             Self::Input
+            | Self::CookSelection
             | Self::Validation
             | Self::Launch
             | Self::Cues
@@ -208,6 +212,24 @@ impl Linter for UnrealLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            rule_meta(
+                cook_selection::INVALID,
+                "Valid Unreal cook selection evidence",
+                "Rejects incomplete, inconsistent or unsupported `*.unreal-cook-selection.json` reports.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cook", "packages"],
+            ),
+            rule_meta(
+                cook_selection::EXTRA,
+                "Unreal cook selection exceeds its budget",
+                "Identifies unexpected root requests and traces selected packages outside the declared budget to recorded instigators.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cook", "packages"],
+            ),
             rule_meta(
                 cook_list::INVALID,
                 "Required Unreal cook package list",
@@ -558,41 +580,33 @@ impl Linter for UnrealLinter {
         if !cfg.enabled {
             return Vec::new();
         }
-        if let Some(text) = SourceKind::CookList.text(ctx, cfg) {
-            return cook_list::check(ctx, text);
+        let Some(kind) = SourceKind::from_path(&ctx.rel_path).filter(|kind| kind.enabled(cfg))
+        else {
+            return Vec::new();
+        };
+        let Some(text) = ctx.text() else {
+            return Vec::new();
+        };
+        match kind {
+            SourceKind::CookList => cook_list::check(ctx, text),
+            SourceKind::CookSelection => cook_selection::check(ctx, text),
+            SourceKind::Collision => collision::check(ctx, text),
+            SourceKind::Redirectors => redirectors::check(ctx, text),
+            SourceKind::Cues => cues::check(ctx, text),
+            SourceKind::Validation => validation::check(ctx, text),
+            SourceKind::Launch => launch::check(ctx, text),
+            SourceKind::Input => input::check(ctx, text),
+            SourceKind::Tick(owner) => widget::check(ctx, text, owner),
+            SourceKind::Ini => {
+                let explicit = config
+                    .targets
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case("unreal"));
+                ini::check_ini_for_target(ctx, cfg, explicit)
+            }
+            SourceKind::Xml => buildgraph::check_buildgraph_file(ctx, cfg),
+            SourceKind::Cpp => cpp::check_cpp_file(ctx, config),
         }
-        if let Some(text) = SourceKind::Collision.text(ctx, cfg) {
-            return collision::check(ctx, text);
-        }
-        if let Some(text) = SourceKind::Redirectors.text(ctx, cfg) {
-            return redirectors::check(ctx, text);
-        }
-        if let Some(text) = SourceKind::Cues.text(ctx, cfg) {
-            return cues::check(ctx, text);
-        }
-        if let Some(text) = SourceKind::Validation.text(ctx, cfg) {
-            return validation::check(ctx, text);
-        }
-        if let Some(text) = SourceKind::Launch.text(ctx, cfg) {
-            return launch::check(ctx, text);
-        }
-        if let Some(text) = SourceKind::Input.text(ctx, cfg) {
-            return input::check(ctx, text);
-        }
-        if let Some(SourceKind::Tick(owner)) = SourceKind::from_path(&ctx.rel_path) {
-            return ctx
-                .text()
-                .map_or_else(Vec::new, |text| widget::check(ctx, text, owner));
-        }
-        let mut out = Vec::new();
-        let explicit = config
-            .targets
-            .keys()
-            .any(|key| key.eq_ignore_ascii_case("unreal"));
-        out.extend(ini::check_ini_for_target(ctx, cfg, explicit));
-        out.extend(buildgraph::check_buildgraph_file(ctx, cfg));
-        out.extend(cpp::check_cpp_file(ctx, config));
-        out
     }
 
     fn workspace_pass<'a>(
