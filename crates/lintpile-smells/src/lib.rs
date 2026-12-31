@@ -141,7 +141,7 @@ fn rust_test_item(
 
 fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) -> Option<Vec<Span>> {
     let text = ctx.text()?;
-    let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
+    let lang = detect_ast_lang(ctx, config)?;
     let tree = ctx.parse(FileGrammar(lang))?;
     if matches!(scope, SpanScope::PathExamples)
         && lang == SupportLang::Json
@@ -570,7 +570,7 @@ impl Linter for SmellsLinter {
         let Some(original) = before.text() else {
             return true;
         };
-        let Some(lang) = detect_ast_lang(&before.rel_path, original, config) else {
+        let Some(lang) = detect_ast_lang(before, config) else {
             return true;
         };
         !node_has_error(&lang.ast_grep(after).root())
@@ -682,7 +682,7 @@ impl SmellsLinter {
             &mut diagnostics,
         );
 
-        let Some(lang) = detect_ast_lang(&ctx.rel_path, text, config) else {
+        let Some(lang) = detect_ast_lang(ctx, config) else {
             if markers {
                 placeholder::fallback_comments(ctx, text, &mut diagnostics);
             }
@@ -757,16 +757,19 @@ mod tests {
         let cfg = LintpileConfig::default();
         let path = Utf8Path::new("desert.tsx");
         let xml = "\u{feff}<?xml version=\"1.0\"?>\r\n<tileset name=\"Desert\"/>";
-        assert!(detect_ast_lang(path, xml, &cfg).is_none());
+        assert!(detect_with_target(path, xml, &cfg, None).is_none());
         for jsx in ["<tileset />", "const name = '<?xml version=\"1.0\"?>';"] {
-            assert_eq!(detect_ast_lang(path, jsx, &cfg), Some(SupportLang::Tsx));
+            assert_eq!(
+                detect_with_target(path, jsx, &cfg, None),
+                Some(SupportLang::Tsx)
+            );
         }
     }
 
     #[test]
     fn versioned_python_shebang() {
         let cfg = LintpileConfig::default();
-        let detect = |text| detect_ast_lang(Utf8Path::new("run"), text, &cfg);
+        let detect = |text| detect_with_target(Utf8Path::new("run"), text, &cfg, None);
         for line in ["#!/usr/bin/python3.12", "#!/usr/bin/env -S python3.11.2 -u"] {
             assert_eq!(detect(line), Some(SupportLang::Python));
         }

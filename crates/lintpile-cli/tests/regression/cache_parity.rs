@@ -444,14 +444,19 @@ fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, s
     }
 }
 
-#[test]
-fn tsx_routes_follow_the_snapshot_not_the_extension() {
+fn clone_body() -> String {
     use std::fmt::Write;
     // Keep enough control flow for the clone pass independently of the parser.
     let mut body = String::new();
     for i in 0..10 {
         writeln!(body, "if (active{i}) tick({i}); else reset({i});").unwrap();
     }
+    body
+}
+
+#[test]
+fn tsx_routes_follow_the_snapshot_not_the_extension() {
+    let body = clone_body();
     let xml = format!("<?xml version=\"1.0\"?>  \n<tileset><!--\n{body}--></tileset>\n");
     let jsx = format!("<tileset />;\n{body}");
     let jsx = format!("{jsx: <width$}\n", width = xml.len() - 1);
@@ -501,5 +506,48 @@ fn only_the_extensionless_sibling_depends_on_the_versioned_shebang() {
             text: "#!/usr/bin/env -S python3.xx -u\nbreakpoint()\n",
             labels: &[("export.py", ID)],
         },
+    );
+}
+
+#[test]
+fn cpp_header_route_survives_whitespace_changes() {
+    let labels = [
+        ("Game.h", "smells/cpp-empty-catch"),
+        ("Game.hpp", "smells/duplicate-code-clone"),
+        ("Game.hpp", "smells/cpp-empty-catch"),
+    ];
+    let space = "class Game { void tick() { try { throw 1; } catch (...) {} } };\n".to_owned()
+        + "void update() {\n"
+        + &clone_body()
+        + "}\n";
+    check_routes(
+        ["Game.h", "Game.hpp"],
+        &[],
+        &Route {
+            text: &space,
+            labels: &labels,
+            blocked: false,
+        },
+        &Route {
+            text: &space.replace("class ", "class\t"),
+            labels: &labels,
+            blocked: false,
+        },
+    );
+}
+
+#[test]
+fn c_header_route_ignores_qualification_inside_a_comment() {
+    const ID: &str = "test/c-call";
+    let labels = [("Game.c", ID), ("Game.h", ID)];
+    let plain = "void EXPECT_EQ(int,int);\nvoid run(int x) { EXPECT_EQ(x, x); } // --\n";
+    check_routes(
+        ["Game.c", "Game.h"],
+        &[(
+            "rules/c.yaml",
+            b"id: test/c-call\nlanguage: C\nseverity: warning\nmessage: C call\nrule: {pattern: 'EXPECT_EQ($A, $B)'}\n",
+        )],
+        &Route { text: plain, labels: &labels, blocked: false },
+        &Route { text: &plain.replace("--", "::"), labels: &labels, blocked: false },
     );
 }

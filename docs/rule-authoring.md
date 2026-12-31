@@ -659,6 +659,21 @@ Use `lintpile.requires` to limit a rule to a target, for example `requires: { un
 
 Write one to three decimal components with an optional `v` prefix. Missing components count as zero. A `-prerelease` or `+build` suffix may contain dot-separated names made of ASCII letters, digits and hyphens. Comparisons ignore these suffixes. Empty or malformed clauses fail rule loading even if the project has no matching target.
 
+## Ambiguous C and C++ headers
+
+For YAML rules, a `.h` file defaults to C. A `cpp` or `unreal` entry in
+`[targets]` selects C++ for these headers, even without C++ syntax.
+Otherwise Lintpile looks for C++ syntax such as a class, qualified name,
+access specifier, catch clause or Unreal reflection macro. A marker in a
+comment or string is not enough. This is a heuristic over source, not
+a preprocessor or a compilation database. If headers contain only
+shared syntax, set a target when all ambiguous headers in that project
+should use C++ rules.
+
+Test the same input under `.h` and an explicit suffix like `.hpp` or `.c`.
+Check the actual rule IDs: text checks and clone detection can still run
+even when the parser did not select the language your rule needs.
+
 ## Defold scripts
 
 Declare `defold` in `[targets]` (for example, `defold = "1"`) to run Lua rules on
