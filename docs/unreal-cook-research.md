@@ -54,3 +54,23 @@ The [5.9 entry point](https://github.com/UnrealEngine/UnrealEngine/blob/57158df6
 Remaining runtime work includes capturing both streams and exit status on an uncooked texture, Blueprint, map, cooked package, missing dependency and truncated copy. Check repeatability, editor-only fields, schema stability and external data handling before promoting a rule. No proprietary fixtures belong in the public corpus.
 
 The [UE6 development branch review](ci-toolchains.md#buildgraph-source-review) found a different cooked result and additional batch and daemon protocols. Keep the 5.9 behavior scoped to that snapshot.
+
+## Check a required package list before cooking
+
+For a job that promises to supply **at least one explicit package**, have the producer name its input `batch.unreal-required-packages.txt`. Pass those same bytes to the cook using `-PackageListFile=` after checking them:
+
+```sh
+lintpile check --require-source batch.unreal-required-packages.txt
+```
+
+Use an explicit, included path and check both the exit code and that the file was scanned with the Unreal pack enabled. `unreal/required-cook-list` is an opt-in contract, not a check of every text file. Write UTF-8, optionally with a leading BOM. Put one long package name per line with a mount and at least one further component. In this contract components use letters, digits, underscores or hyphens. For example:
+
+```text
+# Changes for this build
+/Game/Maps/Arena # map
+/Tools/FX/Trail_2
+```
+
+Blank lines and text from `#` through the end of each line don't contribute entries. A comment-only list is an error under this contract. A disk filename, object path or malformed entry still fails beside valid rows. Use a different name for general commandlet syntax, directory selectors, exclusions like `-NeverCookListFile=` or a job where no entries is legitimate. Never infer that an empty list means it is safe to skip a required build.
+
+A valid name does not establish that the package exists, that the selector was used or that the cook is narrow. Other roots, fallback settings, plugin content and dependencies can change the selection. Compare actual package identities and instigators with the target's expected scope separately. The check does not start the engine or change cook flags.
