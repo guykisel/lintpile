@@ -12,6 +12,8 @@ Both `test-rules` and `lint-rules` accept multiple fixture directories. Each roo
 
 `test-rules` checks that primary and related byte ranges in the fixture file fall on UTF-8 boundaries and within the file. It numbers related locations from 1 in diagnostic order. A valid range can still point to the wrong text. Test the intended target separately, especially for references to other files.
 
+To test what a rule proposes, pass the diagnostics from `check_file` to [`assert_proposals`](../crates/lintpile-test-support/src/proposals.rs) in a Rust test. For one path and rule, list each expected diagnostic byte span with `Proposal::Absent` (hit without a fix), `Kind` (safety only) or `Exact` (safety and ordered edits). Repeat entries for duplicate matches. An empty list means no hit. See [same-line YAML matches](../crates/lintpile-smells/src/proposal_tests.rs) and the [native grouped edit](../crates/lintpile-files/src/lib.rs). An unchanged file alone cannot distinguish a missing proposal from one skipped by policy. Keep final-byte and convergence checks separate.
+
 Run `mise run test-rules` for fixture changes. It compares YAML diagnostics with literal triggers enabled and bypassed on a second copy with directive text masked. A rule name in a comment can otherwise make a broken trigger pass. Keep each tricky positive in its own file when another example could supply the trigger. The comparison works at file scope and both modes can still agree on an incorrect answer.
 
 Run `mise run test-rule-quality` for the [seeded mutations and comparison probes](rule-testing-strategy.md#challenge-a-new-rule). Use the [rule review checklist](rule-audit.md#review-a-proposed-rule) when choosing between YAML, native Rust and an existing analyzer.

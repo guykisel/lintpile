@@ -658,6 +658,7 @@ fn check_path_portability(ctx: &FileContext, max_path_length: usize, diags: &mut
 mod tests {
     use camino::Utf8PathBuf;
     use lintpile_core::{FileMetadata, WorkspaceFileSummary};
+    use lintpile_test_support::{assert_proposals, Proposal::Exact};
 
     use super::*;
 
@@ -686,19 +687,40 @@ mod tests {
     fn whitespace_edit_only_covers_the_suffix_after_unicode_and_crlf() {
         let ctx = ctx_from("config.txt", "λ\r\n\r\né \t\r\nend\r\n".as_bytes());
         let diags = FilesLinter::new().check_file(&ctx, &LintpileConfig::default());
-        let mut hits = diags
-            .iter()
-            .filter(|d| d.rule_id == RULE_NO_TRAILING_WHITESPACE);
-        let hit = hits.next().unwrap();
-        assert!(hits.next().is_none());
-        let span = hit.location.span.unwrap();
-        assert_eq!(span, Span::new(8, 10));
+        let span = Span::new(8, 10);
         assert_eq!(ctx.snippet(span), Some(" \t"));
-        let fix = hit.fix.as_ref().unwrap();
-        assert_eq!(fix.safety, FixSafety::Unsafe);
-        assert_eq!(fix.edits.len(), 1);
-        assert_eq!(fix.edits[0].span, span);
-        assert_eq!(fix.edits[0].replacement, "");
+        let remove = TextEdit {
+            span,
+            replacement: String::new(),
+        };
+        assert_proposals(
+            &diags,
+            "config.txt",
+            RULE_NO_TRAILING_WHITESPACE,
+            &[(span, Exact(FixSafety::Unsafe, &[remove]))],
+        );
+    }
+
+    #[test]
+    fn nul_in_raster_blocks_hygiene_but_text_has_a_grouped_proposal() {
+        let scan = |path, bytes| {
+            FilesLinter::new().check_file(&ctx_from(path, bytes), &LintpileConfig::default())
+        };
+        let raster = scan("tile.ppm", b"P6\n2 1\n255\n\0B\r\nCD");
+        for rule in [RULE_LINE_ENDINGS, RULE_FINAL_NEWLINE] {
+            assert_proposals(&raster, "tile.ppm", rule, &[]);
+        }
+        let text = scan("dialogue.txt", b"AB\r\nCD\r\n");
+        let edits = [Span::new(2, 4), Span::new(6, 8)].map(|span| TextEdit {
+            span,
+            replacement: "\n".into(),
+        });
+        assert_proposals(
+            &text,
+            "dialogue.txt",
+            RULE_LINE_ENDINGS,
+            &[(Span::new(2, 4), Exact(FixSafety::Unsafe, &edits))],
+        );
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
 mod placeholder;
+#[cfg(test)]
+mod proposal_tests;
 mod python_debugger;
 pub mod structural;
 #[cfg(test)]
