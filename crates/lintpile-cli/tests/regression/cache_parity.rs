@@ -448,7 +448,7 @@ fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, s
 fn tsx_routes_follow_the_snapshot_not_the_extension() {
     use std::fmt::Write;
     // Keep enough control flow for the clone pass independently of the parser.
-    let mut body = String::from("report(1);\n");
+    let mut body = String::new();
     for i in 0..10 {
         writeln!(body, "if (active{i}) tick({i}); else reset({i});").unwrap();
     }
@@ -457,7 +457,12 @@ fn tsx_routes_follow_the_snapshot_not_the_extension() {
     let jsx = format!("{jsx: <width$}\n", width = xml.len() - 1);
     check_routes(
         ["A.tsx", "B.tsx"],
-        &[("rules/tsx.yaml", b"id: test/tsx\nlanguage: Tsx\nseverity: error\nmessage: report call\nrule: {pattern: 'report($A)'}\n")],
+        // Match the syntax root even under error recovery. Looking for a call
+        // inside the XML comment stays quiet even if TSX parsing ran by mistake.
+        &[(
+            "rules/tsx.yaml",
+            b"id: test/tsx\nlanguage: Tsx\nseverity: error\nmessage: TSX selected\nrule: {kind: program}\n",
+        )],
         &Route {
             blocked: false,
             text: &xml,
