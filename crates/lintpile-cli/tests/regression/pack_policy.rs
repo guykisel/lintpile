@@ -87,7 +87,7 @@ fn override_policy_explains_the_winner_and_rechecks_changed_layers() {
     for name in ["base", "team"] {
         fs::create_dir(root.join(name)).unwrap();
     }
-    let base = rule("demo", "old()", "pass");
+    let base = rule("demo", "old()", "pass") + "  maturity: stable\n";
     let overlay = root.join("team/new.yaml");
     fs::write(root.join("base/base.yaml"), &base).unwrap();
     fs::write(&overlay, rule("demo", "trace()", "pass")).unwrap();
@@ -104,6 +104,7 @@ fn override_policy_explains_the_winner_and_rechecks_changed_layers() {
         serde_json::json!(["base/base.yaml", "team/new.yaml"])
     );
     assert_eq!(policy["effective_severity"], "error");
+    assert_eq!(policy["maturity"], "unassessed");
     assert!(run(root, &["explain", "test/demo"], 0).contains("team/new.yaml"));
     for (pattern, code) in [("trace()", 1), ("other()", 0)] {
         fs::write(&overlay, rule("demo", pattern, "pass")).unwrap();
@@ -615,4 +616,53 @@ fn disabling_a_native_rule_cannot_hide_a_studio_error() {
         .unwrap()
         .iter()
         .any(|d| d["rule_id"] == "studio/debug"));
+}
+
+#[test]
+fn catalog_and_explain_share_maturity_not_confidence() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let file = root.join("rules/test.yaml");
+    let first = rule("experiment", "trace()", "pass");
+    let second = rule("heuristic", "say()", "pass");
+    let definitions = format!(
+        "{first}  maturity: experimental\n---\n{second}  confidence: medium\n  maturity: stable\n"
+    );
+    fs::write(&file, definitions).unwrap();
+    let list = run_json(root, &["rules", "--format", "json"], 0);
+    let human = run(root, &["rules"], 0);
+    for (id, maturity, confidence) in [
+        ("test/experiment", "experimental", "high"),
+        ("test/heuristic", "stable", "medium"),
+        ("smells/python-debugger-call", "preview", "medium"),
+        ("smells/rust-dbg-macro", "preview", "high"),
+        ("smells/rust-todo-macro", "unassessed", "high"),
+    ] {
+        let entry = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        let explain = run_json(root, &["explain", id, "--format", "json"], 0);
+        for item in [entry, &explain] {
+            assert_eq!(item["maturity"], maturity, "{id}");
+            assert_eq!(item["confidence"], confidence, "{id}");
+        }
+        assert!(human.lines().any(
+            |line| line.starts_with(id) && line.split_whitespace().any(|word| word == maturity)
+        ));
+        assert!(run(root, &["explain", id], 0).lines().any(|line| line
+            .strip_prefix("Maturity:")
+            .is_some_and(|v| v.trim() == maturity)));
+    }
+    for bad in ["previeww", "null", "Stable"] {
+        fs::write(&file, format!("{first}  maturity: {bad}\n")).unwrap();
+        rejected(
+            root,
+            &["rules"],
+            "invalid metadata for rule test/experiment",
+        );
+    }
 }

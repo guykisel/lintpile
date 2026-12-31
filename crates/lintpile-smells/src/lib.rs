@@ -55,6 +55,7 @@ pub struct LintpileRuleExt {
     pub safety: Option<FixSafety>,
     pub category: Option<RuleCategory>,
     pub confidence: Option<Confidence>,
+    pub maturity: lintpile_core::RuleMaturity,
     pub tags: Vec<String>,
     /// Target language/engine version requirements (e.g. `{ python: ">=3.8", unreal: ">=5.4" }`).
     pub requires: BTreeMap<String, String>,
@@ -599,6 +600,7 @@ impl Linter for SmellsLinter {
                     fixable: !r.config.fixer.is_empty(),
                     tags,
                     requires: r.ext.requires.clone(),
+                    maturity: r.ext.maturity,
                     docs_url: r.config.url.clone(),
                 }
             })
@@ -615,6 +617,7 @@ impl Linter for SmellsLinter {
             fixable: false,
             tags: vec!["ai-smells".into(), "multi-language".into(), "completeness".into()],
             requires: BTreeMap::new(),
+            maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         });
 

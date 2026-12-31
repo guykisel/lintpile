@@ -167,7 +167,7 @@ The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_E
 2. Compare existing tools on both examples. Prefer integration when it gives [comparable feedback and reuse](principles.md#prioritize-gaps-in-coverage). If reimplementing, explain the [tradeoff](rule-authoring.md#decide-what-to-reuse). Which other rule needs this evidence? Try a case where both see the same fact but should report different things. Share policy only when the contracts match.
 3. Try YAML for local syntax. Document the missing fact or deployment constraint that justifies Rust. Isolate policy from expensive integrations so the decision can run on tiny fixtures.
 4. Count candidate files and matcher calls. Compare diagnostics with filtering bypassed. Measure scaling on representative data before claiming a speedup.
-5. Record ownership, likely harm and evidence of frequency. Keep speculative checks advisory. Review counterexamples, maintenance cost and overlap before promotion or retirement.
+5. Declare [maturity and scope](rule-authoring.md#rule-maturity) for each new first-party rule. Record ownership, likely harm and evidence of frequency. Keep speculative checks advisory. Review counterexamples, maintenance cost and overlap before promotion or retirement.
 
 ## Review policy
 

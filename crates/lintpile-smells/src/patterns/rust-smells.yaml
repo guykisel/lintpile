@@ -1,5 +1,6 @@
 # Starter declarative YAML rules targeting common Rust / AI-generated code smells.
 id: smells/rust-dbg-macro
+url: https://github.com/guykisel/lintpile/blob/main/docs/rule-authoring.md#rule-maturity
 language: Rust
 severity: warning
 message: Avoid leaving `dbg!()` debug macros in committed code
@@ -10,6 +11,7 @@ rule:
     kind: identifier
     regex: '^dbg$'
 lintpile:
+  maturity: preview
   triggers: ["dbg"]
   tags: [ai-smells, rust, debug]
   hint:

@@ -96,6 +96,7 @@ impl Linter for IdentifierLinter {
             fixable: false,
             tags: vec!["cross-file".into()],
             requires: BTreeMap::new(),
+            maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         })
         .collect()
