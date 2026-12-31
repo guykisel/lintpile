@@ -9,6 +9,7 @@
 
 pub mod buildgraph;
 mod collision;
+mod cook_list;
 pub mod cpp;
 mod cues;
 pub mod ini;
@@ -73,6 +74,7 @@ enum SourceKind {
     Redirectors,
     Tick(widget::Owner),
     Xml,
+    CookList,
     Cpp,
 }
 
@@ -95,6 +97,8 @@ impl SourceKind {
         let ext = path.extension()?;
         if let Some(kind) = Self::snapshot(path.as_str()) {
             Some(kind)
+        } else if path.as_str().ends_with(".unreal-required-packages.txt") {
+            Some(Self::CookList)
         } else if ext.eq_ignore_ascii_case("ini") {
             Some(Self::Ini)
         } else if ext.eq_ignore_ascii_case("xml") {
@@ -115,6 +119,7 @@ impl SourceKind {
             | Self::Cues
             | Self::Collision
             | Self::Redirectors
+            | Self::CookList
             | Self::Tick(_) => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
@@ -203,6 +208,15 @@ impl Linter for UnrealLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            rule_meta(
+                cook_list::INVALID,
+                "Required Unreal cook package list",
+                "Checks `*.unreal-required-packages.txt` for at least one entry and the declared package-only path format. Does not infer the final cook selection.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cook", "packages"],
+            ),
             rule_meta(
                 RULE_PROFILE_CYCLE,
                 "Acyclic Unreal device profile inheritance",
@@ -543,6 +557,9 @@ impl Linter for UnrealLinter {
         let cfg = &config.linters.unreal;
         if !cfg.enabled {
             return Vec::new();
+        }
+        if let Some(text) = SourceKind::CookList.text(ctx, cfg) {
+            return cook_list::check(ctx, text);
         }
         if let Some(text) = SourceKind::Collision.text(ctx, cfg) {
             return collision::check(ctx, text);
