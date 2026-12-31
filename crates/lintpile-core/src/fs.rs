@@ -61,6 +61,12 @@ impl FileMetadata {
 /// Read-only filesystem view injected into workspace-level rules so they can inspect
 /// sibling files, symlink targets, and metadata without touching `std::fs` directly.
 pub trait ReadOnlyFs: Send + Sync {
+    /// True only when this snapshot already rules out NUL-free UTF-8 for the
+    /// given path. False means unknown; byte reads remain independent.
+    fn graph_text_unavailable(&self, _rel_path: &Utf8Path) -> bool {
+        false
+    }
+
     fn exists(&self, rel_path: &Utf8Path) -> bool;
     fn metadata(&self, rel_path: &Utf8Path) -> Result<FileMetadata>;
     fn read_bytes(&self, rel_path: &Utf8Path) -> Result<Vec<u8>>;

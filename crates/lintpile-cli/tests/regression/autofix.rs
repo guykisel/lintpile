@@ -819,3 +819,177 @@ fn named_streams_survive_safe_and_opt_in_fixes() {
     assert_eq!(fs::read(note).unwrap(), secret.as_bytes());
     assert_eq!(fs::read(revision).unwrap(), [0, 255, 1]);
 }
+
+#[test]
+fn dialogue_renames_preserve_literal_bytes_per_match() {
+    use std::fmt::Write;
+    for (lang, file, start, quote, end) in [
+        ("Python", "scene.py", "def scene():", "\"\"\"", ""),
+        ("JavaScript", "scene.js", "function scene() {", "`", "}"),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        let path = root.join(file);
+        let yaml = format!(
+            "id: game/rename
+language: {lang}
+severity: warning
+message: Rename
+rule:
+  pattern: old($TEXT)
+fix: 'new_api($TEXT)'
+lintpile:
+  safety: safe
+"
+        );
+        fs::write(root.join("rename.yaml"), yaml).unwrap();
+        for nl in ["\n", "\r\n"] {
+            let mut input = format!("{start}{nl}");
+            let mut expected = input.clone();
+            let mut matches = Vec::new();
+            // At 508..512 bytes the renderer sees different line starts
+            // for the call and its argument. Include a multibyte prefix.
+            for (column, spaces, safe) in [
+                (4, 0, false),
+                (4, 2, false),
+                (4, 4, true),
+                (4, 8, true),
+                (507, 4, true),
+                (508, 4, false),
+                (511, 4, false),
+                (512, 4, true),
+            ] {
+                let prefix = if column == 4 {
+                    "    ".to_owned()
+                } else {
+                    format!("    'é';{}", " ".repeat(column - 9))
+                };
+                let call = format!("old({quote}one{nl}{}two{quote})", " ".repeat(spaces));
+                let rename = call.replace("old", "new_api");
+                let (golden, rendered) = if safe {
+                    (rename.clone(), rename)
+                } else {
+                    (call.clone(), rename.replace(nl, &format!("{nl}    ")))
+                };
+                matches.push((input.len() + prefix.len(), call.len(), safe, rendered));
+                write!(input, "{prefix}{call}{nl}").unwrap();
+                write!(expected, "{prefix}{golden}{nl}").unwrap();
+            }
+            write!(input, "{end}{nl}").unwrap();
+            write!(expected, "{end}{nl}").unwrap();
+            fs::write(&path, &input).unwrap();
+            assert_rename_proposals(root, file, matches);
+            run(root, &["--rule", "rename.yaml", "fix", "--diff", file], 0);
+            assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
+            for _ in 0..2 {
+                run(root, &["--rule", "rename.yaml", "fix", file], 0);
+                assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+            }
+        }
+    }
+}
+
+fn assert_rename_proposals(
+    root: &std::path::Path,
+    file: &str,
+    matches: Vec<(usize, usize, bool, String)>,
+) {
+    let check = |format| {
+        run_json(
+            root,
+            &[
+                "--rule",
+                "rename.yaml",
+                "check",
+                "--no-cache",
+                "--format",
+                format,
+                file,
+            ],
+            0,
+        )
+    };
+    let json = check("json");
+    let sarif = check("sarif");
+    let hits: Vec<_> = json["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|hit| hit["rule_id"] == "game/rename")
+        .collect();
+    let results: Vec<_> = sarif["runs"][0]["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .filter(|hit| hit["ruleId"] == "game/rename")
+        .collect();
+    assert_eq!(hits.len(), matches.len());
+    assert_eq!(results.len(), matches.len());
+    for ((hit, result), (start, length, safe, rendered)) in hits.iter().zip(results).zip(matches) {
+        assert_eq!(
+            result["locations"][0]["physicalLocation"]["region"]["byteOffset"],
+            start
+        );
+        let span = serde_json::json!({"start": start, "end": start + length});
+        assert_eq!(hit["location"]["span"], span);
+        assert_eq!(hit["fix"]["edits"][0]["span"], span);
+        assert_eq!(
+            hit["fix"]["safety"],
+            if safe { "safe" } else { "unsafe" },
+            "{file} at {start}"
+        );
+        assert_eq!(hit["fix"]["edits"][0]["replacement"], rendered);
+        assert_eq!(result.get("fixes").is_some(), safe);
+    }
+}
+
+#[test]
+fn repeated_variadics_must_not_move_inventory_slots() {
+    let dir = project();
+    let root = dir.path();
+    let file = "inventory.js";
+    let path = root.join(file);
+    for second in ["S", "T"] {
+        let yaml = format!(
+            "id: game/rename
+language: JavaScript
+severity: warning
+message: Rename
+rule:
+  pattern: 'pair([$$$S], [$$${second}])'
+fix: 'copy([$$$S], [$$${second}])'
+lintpile:
+  safety: safe
+"
+        );
+        fs::write(root.join("rename.yaml"), yaml).unwrap();
+        let mut input = String::from("// café\r\n");
+        let mut expected = input.clone();
+        let mut matches = Vec::new();
+        for (left, right, equivalent) in [
+            ("1,,2,3", "1,2,,3", false),
+            ("1,,2", "1,2", false),
+            ("1,2", "1,,2", false),
+            ("1,,2", "1,,2", true),
+            ("1,2,", "1,2", true),
+        ] {
+            let call = format!("pair([{left}], [{right}])");
+            let first = if second == "S" { right } else { left };
+            let rendered = format!("copy([{first}], [{right}])");
+            let safe = equivalent || second == "T";
+            matches.push((input.len(), call.len(), safe, rendered.clone()));
+            input.push_str(&call);
+            expected.push_str(if safe { &rendered } else { &call });
+            input.push_str(";\r\n");
+            expected.push_str(";\r\n");
+        }
+        fs::write(&path, &input).unwrap();
+        assert_rename_proposals(root, file, matches);
+        run(root, &["--rule", "rename.yaml", "fix", "--diff", file], 0);
+        assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
+        for _ in 0..2 {
+            run(root, &["--rule", "rename.yaml", "fix", file], 0);
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        }
+    }
+}

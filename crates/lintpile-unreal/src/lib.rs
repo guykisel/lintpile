@@ -17,6 +17,7 @@ mod input;
 mod launch;
 mod redirectors;
 pub mod uasset;
+mod validation;
 mod widget;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +68,7 @@ enum SourceKind {
     Ini,
     Input,
     Launch,
+    Validation,
     Cues,
     Collision,
     Redirectors,
@@ -78,19 +80,17 @@ enum SourceKind {
 
 impl SourceKind {
     fn snapshot(path: &str) -> Option<Self> {
-        if path.ends_with(".unreal-input.json") {
-            Some(Self::Input)
-        } else if path.ends_with(".unreal-launch.json") {
-            Some(Self::Launch)
-        } else if path.ends_with(".unreal-cues.json") {
-            Some(Self::Cues)
-        } else if path.ends_with(".unreal-collision.json") {
-            Some(Self::Collision)
-        } else if path.ends_with(".unreal-redirectors.json") {
-            Some(Self::Redirectors)
-        } else {
-            widget::Owner::from_path(path).map(Self::Tick)
-        }
+        [
+            (".unreal-validation.json", Self::Validation),
+            (".unreal-input.json", Self::Input),
+            (".unreal-launch.json", Self::Launch),
+            (".unreal-cues.json", Self::Cues),
+            (".unreal-collision.json", Self::Collision),
+            (".unreal-redirectors.json", Self::Redirectors),
+        ]
+        .into_iter()
+        .find_map(|(suffix, kind)| path.ends_with(suffix).then_some(kind))
+        .or_else(|| widget::Owner::from_path(path).map(Self::Tick))
     }
 
     fn from_path(path: &camino::Utf8Path) -> Option<Self> {
@@ -114,6 +114,7 @@ impl SourceKind {
         match self {
             Self::Ini => cfg.check_ini,
             Self::Input
+            | Self::Validation
             | Self::Launch
             | Self::Cues
             | Self::Collision
@@ -314,6 +315,24 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "cues"],
+            ),
+            rule_meta(
+                validation::INVALID,
+                "Valid Unreal validation evidence",
+                "Rejects incomplete, inconsistent or unsupported `*.unreal-validation.json` reports.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "validation"],
+            ),
+            rule_meta(
+                validation::OMITTED,
+                "Required Unreal object lacks a validation result",
+                "Identifies where a required object stopped between registry enumeration and a recorded result. This checks coverage, not asset validity.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "validation"],
             ),
             rule_meta(
                 launch::INVALID,
@@ -524,8 +543,8 @@ impl Linter for UnrealLinter {
             ),
             rule_meta(
                 RULE_UASSET_CIRCULAR_REF,
-                "Forbid circular .uasset hard references",
-                "Detects circular hard-reference cycles across `.uasset`/`.umap` packages using Tarjan's SCC.",
+                "Circular Unreal package imports",
+                "Reports cycles in `.uasset`/`.umap` header imports, not verified hard loads.",
                 Severity::Error,
                 RuleCategory::Architecture,
                 Confidence::High,
@@ -550,6 +569,9 @@ impl Linter for UnrealLinter {
         }
         if let Some(text) = SourceKind::Cues.text(ctx, cfg) {
             return cues::check(ctx, text);
+        }
+        if let Some(text) = SourceKind::Validation.text(ctx, cfg) {
+            return validation::check(ctx, text);
         }
         if let Some(text) = SourceKind::Launch.text(ctx, cfg) {
             return launch::check(ctx, text);

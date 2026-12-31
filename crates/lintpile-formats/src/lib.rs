@@ -1,5 +1,8 @@
 //! A small, filename-independent probe for bytes supplied by a snapshot.
 //! Signatures select possible readers. They never establish validity or role.
+mod delivery;
+
+pub use delivery::{basic_lfs_pointer, pe_extent, LfsPointer};
 use std::ops::Range;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -40,6 +43,7 @@ pub struct Evidence {
     signature: Signature,
     matched: usize,
     total: Option<u64>,
+    minimum: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,24 +63,23 @@ impl Evidence {
         self.signature
     }
 
-    /// Half-open byte range in the supplied snapshot, not the entire sample.
+    /// Half-open range of the signature, not the bytes inspected for extent.
     pub fn range(self) -> Range<usize> {
         0..self.matched
     }
 
     /// Compare the **whole object** length with a necessary lower bound.
     pub fn extent(self) -> Extent {
-        let minimum = match self.signature {
-            // Signature + IHDR + at least one IDAT envelope + IEND.
-            Signature::Png | Signature::PngWithIhdr => 8 + 25 + 12 + 12,
-            Signature::Wave { riff_size } => u64::from(riff_size) + 8,
-            Signature::Jpeg
-            | Signature::JpegSegment
-            | Signature::Html
-            | Signature::LfsVersion
-            | Signature::LfNormalizedPng => return Extent::Unsupported,
+        let Some(minimum) = self.minimum else {
+            return Extent::Unsupported;
         };
-        match self.total {
+        Extent::compare(self.total, minimum)
+    }
+}
+
+impl Extent {
+    fn compare(total: Option<u64>, minimum: u64) -> Self {
+        match total {
             None => Extent::UnknownLength,
             Some(actual) if actual < minimum => Extent::TooShort { minimum, actual },
             Some(_) => Extent::MeetsMinimum,
@@ -84,10 +87,26 @@ impl Evidence {
     }
 }
 
-/// Inspect a prefix beginning at byte zero. `None` is not an empty file.
-/// `total` is independent size evidence for this same object, never a read
-/// budget. Supply `None` for an unknown length. No allocations or I/O.
-pub fn probe(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Evidence, Gap> {
+// Signature + IHDR + at least one IDAT envelope + IEND.
+const PNG_MINIMUM: u64 = 8 + 25 + 12 + 12;
+
+fn png_minimum(bytes: &[u8]) -> u64 {
+    let mut end = 33_u64; // After the fixed-size IHDR, including its CRC.
+    while let Ok(start) = usize::try_from(end) {
+        let Some(header) = bytes.get(start..).and_then(<[u8]>::first_chunk::<8>) else {
+            break;
+        };
+        let [a, b, c, d, ..] = *header;
+        // The offset fits in a slice and the declared length is at most u32::MAX.
+        end += 12 + u64::from(u32::from_be_bytes([a, b, c, d]));
+        if &header[4..] == b"IEND" {
+            break;
+        }
+    }
+    end.max(PNG_MINIMUM)
+}
+
+fn sample(prefix: Option<&[u8]>, total: Option<u64>) -> Result<&[u8], Gap> {
     let bytes = prefix.ok_or(Gap::Unavailable)?;
     if total.is_some_and(|n| n < bytes.len() as u64) {
         return Err(Gap::InconsistentLength);
@@ -95,11 +114,30 @@ pub fn probe(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Evidence, Gap>
     if total == Some(0) {
         return Err(Gap::Empty);
     }
+    Ok(bytes)
+}
+
+/// Inspect a prefix beginning at byte zero. `None` is not an empty file.
+/// `total` is independent size evidence for this same object, never a read
+/// budget. Supply `None` for an unknown length. No allocations or I/O.
+pub fn probe(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Evidence, Gap> {
+    let bytes = sample(prefix, total)?;
     let hit = |signature, matched| {
+        let minimum = match signature {
+            Signature::PngWithIhdr if total.is_some() => Some(png_minimum(bytes)),
+            Signature::Png | Signature::PngWithIhdr => Some(PNG_MINIMUM),
+            Signature::Wave { riff_size } => Some(u64::from(riff_size) + 8),
+            Signature::Jpeg
+            | Signature::JpegSegment
+            | Signature::Html
+            | Signature::LfsVersion
+            | Signature::LfNormalizedPng => None,
+        };
         Ok(Evidence {
             signature,
             matched,
             total,
+            minimum,
         })
     };
     if let Some(rest) = bytes.strip_prefix(PNG) {

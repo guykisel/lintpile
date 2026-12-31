@@ -171,6 +171,8 @@ Run `mise exec -- cargo run -p lintpile-core --example control_flow` for [packet
 
 Call [`WrittenCalls::collect`](../crates/lintpile-syntax/src/rust_calls.rs) once on the Rust file root. Use `paths_from("Pack::check_file")` once per entry point, then query `witness` for each destination of interest. A missing or ambiguous root returns `None`. A covered path retains the original callee byte range at every step, including calls through `self` and `Self`. A game rule can use the same operation to trace a frame callback to a renderer flush.
 
+For the opposite question, call `paths_to("renderer::flush")` once and iterate `reached()` for all confirmed direct and transitive callers. A written target need not have a local body. If the spelling was not recorded, `paths_to` returns `None`, not proof that the call is impossible.
+
 The [repository check](../crates/lintpile-cli/examples/callback_inputs.rs) in `mise run vet` starts at the four entry modules' written `Linter` methods. Setup can call `SmellsLinter::load_from_dirs` → `load_with_builtins` → `load_configured` → `lintpile_core::rule_sources::layers`. A callback reaching that same loader needs review. Keep the separate forbidden-import check: it can catch direct references outside this graph.
 
 These are possible **written** chains, not ordered execution or Rust name resolution. Check shadowing, imports and active configuration separately. Closure bodies count even if deferred. Only top-level functions and methods on simple named types supply bodies. Macros, indirect receivers, ambiguous definitions and external calls can leave coverage partial. Keep known chains but never turn `Unknown` into proof of isolation.
@@ -191,10 +193,16 @@ bytes already supplied by the snapshot. Pass `None` for unavailable bytes,
 empty file. A sample can be shorter than the object. Never infer the total
 from the read budget or substitute checkout metadata for a staged blob.
 
-Reuse one observation. `signature()` and `range()` identify the evidence;
-`extent()` can disprove a minimum length, not confirm integrity. For instance,
-a damaged WAV tail can meet its declared size. A Git LFS version line does
-not validate the pointer or tell you what the hydrated bytes contain.
+`range()` covers the signature, not the whole sample. With a known total and
+PNG signature plus IHDR marker, `extent()` follows complete chunk headers in
+the prefix, skipping payloads and CRCs by their declared lengths until IEND
+or an incomplete header. For example, an IDAT declaring 2,130 data bytes at
+offset 33 needs at least 2,175 bytes through its CRC. A 64-byte file is too
+short; the same prefix of a 2,187-byte file does not prove truncation.
+
+`MeetsMinimum` does not establish chunk order, CRC correctness, a present
+trailer or decodability. A Git LFS version line does not validate the pointer
+or tell you what the hydrated bytes contain.
 
 - The [staged Git rule](../crates/lintpile-files/src/git_text.rs) still needs
   the PNG signature **and** the first chunk marker, or their LF-normalized form.
@@ -203,6 +211,22 @@ not validate the pointer or tell you what the hydrated bytes contain.
   separates a suffix-selected image loader from an extent check. Skip both for
   raw buffers and processed outputs. A matching prefix inside a glTF buffer
   neither establishes an image role nor authorizes a rename.
+
+The [plugin example](../crates/lintpile-formats/examples/plugin.rs) asks two
+more specific questions without changing signature detection:
+
+- `basic_lfs_pointer` needs the entire [Git LFS pointer](https://github.com/git-lfs/git-lfs/blob/v3.8.1/docs/spec.md#the-pointer),
+  not the payload. It accepts the three-line v1 form with a lowercase SHA-256
+  ID and a positive size through `i64::MAX`. The same pointer can be expected
+  in the index and block an import. A gap, including an unsupported extension,
+  proves neither hydration nor damage. Verify payload identity separately.
+- `pe_extent` assumes the caller expects a [Windows PE image](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
+  It follows the DOS offset and PE signature, then uses the declared optional
+  header size and section count (1–96) to locate the PE32 or PE32+ section
+  table. It compares nonempty raw section ends with the object length, not
+  virtual memory sizes. A missing header outside the sample is insufficient
+  evidence unless its end is already past the known file length. A fitting
+  table and sections do not prove loadability or trust.
 
 ### Check integer bounds together
 
@@ -481,6 +505,16 @@ A French mono track and an English stereo track do not provide French stereo. Us
 `Inventory::Partial` permits omitted distinct rows. A known match still proves existence, a counterexample refutes universality and two matches refute uniqueness. Otherwise expect `Unknown` when missing evidence could change the answer. If an omitted record could invalidate an existing identity, do not supply that identity as confirmed. Pass final undecided results to `RuleContext::matched` or call `out.incomplete()` when handling the outcomes explicitly.
 
 Run `mise exec -- cargo run -p lintpile-core --example scoped_records` for [track and CI step examples](../crates/lintpile-core/examples/scoped_records.rs). The caller supplies normalized records and validates inventory boundaries. This operation checks one scope at a time and retains its witnesses. For already unique cases where only the first examples matter, use `coverage::compare` below.
+
+### Grounded derivations
+
+A recipe needs both the compiler and source. A graph edge from either input to the output would let source alone prove the shader is buildable. Use [`grounded::derive`](../crates/lintpile-core/src/grounded.rs) when several facts must hold together. For ordinary paths with a single prerequisite, prefer [conditional paths](architecture-checks.md#target-specific-witnesses-for-native-rules).
+
+1. Fix one snapshot and configuration. Collect `Clause` values from independent contributors under unique, stable occurrence IDs. Include the contributor in the ID if local keys can collide. Validate IDs before inserting into a map. Empty requirements assert a fact; multiple clauses for a fact are alternatives.
+2. Derive once, inside a provider if needed. The worklist starts from asserted facts and only enables a clause after **all** its requirements hold. A cycle cannot start itself. Bound the input in the adapter. For omitted evidence or a cutoff, pass `Inventory::Partial` and only confirmed clauses. Rebuild after edits.
+3. Iterate `facts()` or ask for `proof(&goal)`. A proof lists source IDs in replay order, not every possible explanation. Preserve `inventory()` separately even on success. Without a proof, expect `Missing(())` for complete input and `Unknown` otherwise.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example grounded` for [dialogue and build examples](../crates/lintpile-core/examples/grounded.rs). A player can arrive with a key or spend it to open a gate. Neither visit proves they can show a key at the open gate. The adapter derives reachability of whole states, then checks a [finite condition](#finite-conditions) across visits. A later pickup makes the response possible only when a separate manifest confirms the pickup asset is present. The proof includes both the path and the manifest line. Keep every field affecting future choices in the state, including turn or history when relevant. Do not combine mutually exclusive facts, infer negative guards from missing observations or model consumption by deleting facts.
 
 ### Finite conditions
 
