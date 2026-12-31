@@ -121,6 +121,15 @@ impl WrittenCalls {
         &self.targets
     }
 
+    /// Find callers of a written target, including external names without a
+    /// local body. `None` means no such spelling was recorded, not proof of absence.
+    pub fn paths_to(&self, target: &str) -> Option<Paths<'_, String, (), ()>> {
+        Some(
+            self.graph
+                .paths_to(self.targets.get(target)?, &(), |()| true),
+        )
+    }
+
     /// `None` means no unique body. A covered witness gives the callee byte
     /// range at every hop. Unknown edges cannot erase a supported chain.
     pub fn paths_from(&self, root: &str) -> Option<Paths<'_, String, (), ()>> {
