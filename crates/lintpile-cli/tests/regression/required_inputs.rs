@@ -501,3 +501,34 @@ fn missing_import_row_is_not_a_redirector_repair() {
     repo.write_files(&[(path, &asset)]);
     assert_eq!(scan(root, &save, 0)["diagnostics"], serde_json::json!([]));
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn required_cook_list_distinguishes_empty_missing_bytes_and_valid_roots() {
+    let dir = project();
+    let root = dir.path();
+    let name = "demo.unreal-required-packages.txt";
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\n[linters.files]\nenabled=false\n",
+    )
+    .unwrap();
+    let probe = |bytes: &[u8], code| {
+        fs::write(root.join(name), bytes).unwrap();
+        scan(root, &[name], code)
+    };
+    for body in [b"".as_slice(), b"# no inputs\n", b"/Game/Missing.umap\n"] {
+        let report = probe(body, 1);
+        assert_eq!(
+            report["diagnostics"][0]["rule_id"],
+            "unreal/required-cook-list"
+        );
+    }
+    let unavailable = probe(&[0xff], 1);
+    assert_eq!(unavailable["metrics"]["source_coverage"]["invalid_utf8"], 1);
+    assert_eq!(unavailable["diagnostics"], serde_json::json!([]));
+    assert_eq!(
+        probe(b"/Game/Maps/One # root\n", 0)["diagnostics"],
+        serde_json::json!([])
+    );
+}
