@@ -4,14 +4,15 @@ use lintpile_core::{Diagnostic, FileContext, RuleCategory, Severity, SourceSlice
 pub(super) const INVALID: &str = "unreal/required-cook-list";
 
 // A portable producer contract, not the grammar of every commandlet argument.
-fn package(value: &str) -> bool {
+pub(super) fn component(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+pub(super) fn package(value: &str) -> bool {
     let Some((mount, rest)) = value.strip_prefix('/').and_then(|v| v.split_once('/')) else {
         return false;
-    };
-    let component = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
     };
     component(mount) && rest.split('/').all(component)
 }
