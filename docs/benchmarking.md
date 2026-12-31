@@ -110,7 +110,7 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | unreal-lyra-source | Epic Lyra, UE 5.9 | C++, module graph and INI. Asset Registry comparison requires content and an export. |
 | unreal-lyra-ue6 | [Epic Lyra, ue6-main](https://github.com/EpicGames/UnrealEngine/tree/86bc26025a81900c4492223b5ddb0d51cb4a2a79/Samples/Games/Lyra) | 6.0.0 development snapshot, 825 files. Source checks only. No UE6 package coverage. |
 | unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) | Editor version, C# and assembly definitions. GUID-only edges need a separate resolver. |
-| godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/master/2d/platformer) | Project metadata and text hygiene for scripts and scenes. No GDScript semantic pass. |
+| godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/2d/platformer) | 35 files, including ten script UID sidecars. [Replay a stale button connection](#replay-a-stale-button-connection). |
 | python-flask | [Flask tutorial](https://github.com/pallets/flask/tree/main/examples/tutorial) | Python, templates and project files |
 | cpp-catch2 | [Catch2](https://github.com/catchorg/Catch2) | C++ outside Unreal, useful for detecting accidental engine rule activation |
 | typescript-ky | [Ky](https://github.com/sindresorhus/ky) | TypeScript client source |
@@ -118,6 +118,16 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | lua-socket | [LuaSocket](https://github.com/lunarmodules/luasocket) | Lua modules |
 
 The [source manifest](../corpus/sources.toml) records full commit IDs and sparse patterns. Review both when upgrading. Keep licensed files outside this repository and retain only aggregate metrics here.
+
+### Replay a stale button connection
+
+Run the source setup above, then `mise run corpus-samples`. Check that `godot-platformer` ran: like the other source samples it is optional. Setup uses a new `godot-platformer-uids` directory so it leaves the older 25-file checkout alone. Both copies are quiet for `godot/missing-signal-handler`, but only the new one supplies the script identity needed to catch a stale connection.
+
+To reproduce [the positive control](https://github.com/guykisel/lintpile/pull/915), copy `~/.lintpile-corpus/source-v1/godot-platformer-uids/2d/platformer` to a disposable directory. From the copy, run a trusted `lintpile check --shadow --no-cache --no-telemetry --vcs none --format json` after each edit. Inspect the rule and location, not the shadow exit status. No Godot import is needed.
+
+1. In `gui/pause_menu.gd`, rename only the declaration `_on_quit_button_pressed` to `_on_quit_button_pressex`. Expect one missing handler in `gui/pause_menu.tscn` at bytes `[2194, 2217)`. Resume stays quiet.
+2. Move `gui/pause_menu.gd.uid` outside the copy. The warning disappears because the script identity is unavailable, **not** because the connection works. A replacement containing `uid://abcdef` also leaves the check quiet.
+3. Restore the original sidecar. The same warning must return. Restore the declaration to clear it.
 
 ## Editorial and VFX fixtures
 
