@@ -736,7 +736,7 @@ fn discover_files(
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
 
     if let Some(scope) = &options.change_scope {
-        return scope::discover_changes(root, vcs, scope, &filter);
+        return scope::discover_changes(root, vcs, scope, &filter, options.apply_fixes);
     }
 
     let mut results = discover_targets(root, &options.paths, &filter, evidence, |_| true)?;

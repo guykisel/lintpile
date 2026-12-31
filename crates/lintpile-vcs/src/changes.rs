@@ -9,6 +9,9 @@ use camino::Utf8PathBuf;
 pub struct ChangePaths {
     /// Ordinary candidates for file analysis, subject to working discovery.
     pub files: Vec<Utf8PathBuf>,
+    /// Read-only candidates with unresolved index stages, even if also
+    /// reported modified. These are not ordinary edit targets.
+    pub unmerged: std::collections::BTreeSet<Utf8PathBuf>,
     /// Deletions in the comparison, not evidence of current disk absence.
     pub deleted: Vec<Utf8PathBuf>,
 }
@@ -54,6 +57,10 @@ impl GitProvider {
                     .extend(raw.split_terminator('\0').map(Utf8PathBuf::from));
             }
         }
+        // U and M may name the same path in a single working diff.
+        if !paths.unmerged.is_empty() {
+            paths.files.retain(|path| !paths.unmerged.contains(path));
+        }
         paths.files.sort_unstable();
         paths.files.dedup();
         Ok(paths)
@@ -66,7 +73,7 @@ impl GitProvider {
             "--no-renames",
             "--name-status",
             "-z",
-            "--diff-filter=AMD",
+            "--diff-filter=AMDU",
         ];
         args.extend_from_slice(range);
         let raw = run_vcs_cmd("git", &self.root, &args)?;
@@ -78,6 +85,9 @@ impl GitProvider {
                 .context("missing Git diff path")?;
             match status {
                 "A" | "M" => paths.files.push(path.into()),
+                "U" => {
+                    paths.unmerged.insert(path.into());
+                }
                 "D" => paths.deleted.push(path.into()),
                 _ => bail!("unexpected Git diff status {status:?}"),
             }
