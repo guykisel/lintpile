@@ -154,7 +154,19 @@ fn cycle_and_diamond_ties_do_not_depend_on_discovery_order() {
             edges.reverse();
         }
         let graph = Graph::new(Inventory::Complete, edges);
+        let incoming = graph.paths_to(&"A", &Build::Shipping, |_| true);
+        for source in ["A", "B", "C", "D", "E"] {
+            let forward = graph.paths_from(&source, &Build::Shipping, |_| true);
+            assert_eq!(incoming.witness(&source), forward.witness(&"A"));
+        }
         let paths = graph.paths_from(&"A", &Build::Shipping, |_| true);
+        assert_eq!(
+            paths
+                .tree_edges()
+                .map(|edge| (edge.from, edge.to))
+                .collect::<Vec<_>>(),
+            [("D", "A"), ("A", "B"), ("A", "C"), ("B", "D")]
+        );
         let Coverage::Covered(Witness { first, rest }) = paths.witness(&"A") else {
             panic!("missing cycle");
         };
@@ -237,8 +249,56 @@ fn resolved_assembly_guids_keep_same_named_providers_apart() {
     assert!(
         matches!(shipping.witness(&game), Coverage::Covered(Witness { rest, .. }) if rest.is_empty())
     );
+    let reverse = graph.paths_to(&editor, &Build::Shipping, |_| true);
+    assert_eq!(reverse.inventory(), Inventory::Partial);
+    assert_eq!(reverse.witness(&game), shipping.witness(&editor));
+    assert_eq!(reverse.witness(&editor), Coverage::Unknown);
     let tools = graph.paths_from(&game, &Build::Editor, |_| true);
     assert!(
         matches!(tools.witness(&editor), Coverage::Covered(Witness { rest, .. }) if rest.is_empty())
     );
+}
+
+#[test]
+fn one_reverse_search_explains_multiple_asset_roots_in_dependency_order() {
+    for inventory in [Inventory::Complete, Inventory::Partial] {
+        let graph = Graph::new(
+            inventory,
+            [
+                link("Menu", "World", Kind::Hard, only(Build::Editor), 0),
+                link("Menu", "World", Kind::Soft, Guard::Always, 1),
+                link("Menu", "Icon", Kind::Hard, Guard::Always, 2),
+                link("Map", "Icon", Kind::Hard, Guard::Always, 3),
+                link("Icon", "World", Kind::Hard, Guard::Always, 4),
+                link(
+                    "Other",
+                    "World",
+                    Kind::Soft,
+                    Guard::ByTarget(std::collections::BTreeMap::new()),
+                    5,
+                ),
+            ],
+        );
+        let paths = graph.paths_to(&"World", &Build::Shipping, |kind| *kind == Kind::Hard);
+        assert_eq!(paths.inventory(), inventory);
+        assert_eq!(
+            paths.reached().copied().collect::<Vec<_>>(),
+            ["Icon", "Map", "Menu"]
+        );
+        for source in ["Menu", "Map"] {
+            let Coverage::Covered(path) = paths.witness(&source) else {
+                panic!()
+            };
+            assert_eq!((path.first.from, path.first.to), (source, "Icon"));
+            assert_eq!(path.rest.len(), 1);
+            assert_eq!((path.rest[0].from, path.rest[0].to), ("Icon", "World"));
+        }
+        assert_eq!(
+            paths.witness(&"Other"),
+            match inventory {
+                Inventory::Complete => Coverage::Missing(()),
+                Inventory::Partial => Coverage::Unknown,
+            }
+        );
+    }
 }

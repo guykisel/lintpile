@@ -212,3 +212,86 @@ fn game_dependencies_resolve_only_within_their_domain() {
         fs::remove_file(root.join(a)).unwrap();
     }
 }
+
+#[test]
+fn unreal_external_dependency_needs_a_directory_witness() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.arch]\ncheck_circular_dependencies=false\n",
+    )
+    .unwrap();
+    let source = r#"using System.IO;
+using UnrealBuildTool;
+class Game : ModuleRules {
+    public Game(ReadOnlyTargetRules target) : base(target) {
+        ExternalDependencies.Add(ModuleDirectory);
+        var sdk = Path.Combine(ModuleDirectory, "SDK");
+        ExternalDependencies.Add(Path.Combine(sdk, "v2.0"));
+        ExternalDependencies.Add(Path.Combine(ModuleDirectory, "LICENSE"));
+        ExternalDependencies.Add(Path.Combine(ModuleDirectory, "Generated"));
+        if (false) ExternalDependencies.Add(ModuleDirectory);
+        // ExternalDependencies.Add(ModuleDirectory);
+    }
+}
+"#;
+    fs::write(root.join("Game.Build.cs"), source).unwrap();
+    fs::write(root.join("LICENSE"), "data\n").unwrap();
+    fs::create_dir_all(root.join("SDK/v2.0")).unwrap();
+    let check = || {
+        let out = run(root, &["check", "--no-cache", "--format", "agent"], 0);
+        let json: Value = serde_json::from_str(&out).unwrap();
+        json["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == "arch/unreal-external-dependency-directory")
+            .map(|f| f["line"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(check(), [5]);
+    fs::write(root.join("SDK/v2.0/Token.h"), "// provider\n").unwrap();
+    assert_eq!(check(), [5, 7]);
+    assert_eq!(
+        fs::read_to_string(root.join("Game.Build.cs")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn staged_external_dependencies_use_index_directory_evidence() {
+    let dir = project();
+    let root = dir.path();
+    let git = super::init_git(root);
+    fs::write(root.join("lintpile.toml"), "[workspace]\nvcs='git'\n").unwrap();
+    git(&["add", "lintpile.toml"]);
+    super::commit_fixture(&git, "initial");
+    let source = r#"class Game : ModuleRules {
+    public Game(ReadOnlyTargetRules target) : base(target) {
+        ExternalDependencies.Add(Path.Combine(ModuleDirectory, "Index"));
+        ExternalDependencies.Add(Path.Combine(ModuleDirectory, "Live"));
+    }
+}
+"#;
+    fs::write(root.join("Game.Build.cs"), source).unwrap();
+    fs::create_dir(root.join("Index")).unwrap();
+    fs::write(root.join("Index/item.txt"), "data\n").unwrap();
+    git(&["add", "Game.Build.cs", "Index/item.txt"]);
+    fs::rename(root.join("Index"), root.join("Live")).unwrap();
+    for (args, line) in [
+        (vec!["check", "--staged", "--format", "agent"], 3),
+        (vec!["check", "--format", "agent"], 4),
+    ] {
+        let output = run(root, &args, 0);
+        let report: Value = serde_json::from_str(&output).unwrap();
+        let matches: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == "arch/unreal-external-dependency-directory")
+            .collect();
+        assert_eq!(matches.len(), 1, "{output}");
+        assert_eq!(matches[0]["line"], line);
+    }
+}

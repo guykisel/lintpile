@@ -22,13 +22,14 @@ pub type Graph = ConditionalGraph<&'static str, Kind, Build>;
 
 fn forbid(
     paths: &Paths<'_, &'static str, Kind, Build>,
-    destination: &'static str,
+    other: &'static str,
     out: &mut RuleContext<'_>,
 ) {
     if paths.inventory() == Inventory::Partial {
         out.incomplete();
     }
-    if let Coverage::Covered(Witness { first, rest }) = paths.witness(&destination) {
+    if let Coverage::Covered(Witness { first, rest }) = paths.witness(&other) {
+        let destination = rest.last().copied().unwrap_or(first).to;
         let mut hit = out.report(
             first.site.clone(),
             format!(
@@ -69,8 +70,8 @@ pub fn check(graph: &Graph) -> WorkspaceAnalysis {
                 Severity::Warning,
             ),
             |graph: &Graph, out| {
-                let paths = graph.paths_from(&"Menu", &Build::Shipping, |kind| *kind == Kind::Hard);
-                forbid(&paths, "World", out);
+                let paths = graph.paths_to(&"World", &Build::Shipping, |kind| *kind == Kind::Hard);
+                forbid(&paths, "Menu", out);
             },
         ),
     ];

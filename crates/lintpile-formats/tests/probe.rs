@@ -129,3 +129,66 @@ fn declared_wave_boundary_is_not_a_tail_check() {
         }
     );
 }
+
+#[test]
+fn png_chunk_end_uses_object_length_not_read_budget() {
+    let mut prefix = PNG[..64].to_vec();
+    prefix[33..37].copy_from_slice(&2130_u32.to_be_bytes());
+    let short = Extent::TooShort {
+        minimum: 2175, // 33 + length, type, 2130 bytes and CRC
+        actual: 64,
+    };
+    for budget in 16..=64 {
+        let hit = probe(Some(&prefix[..budget]), Some(64)).unwrap();
+        assert_eq!(hit.range(), 0..16);
+        assert_eq!(hit.signature(), Signature::PngWithIhdr);
+        assert_eq!(
+            extent(Role::LooseImage, hit),
+            if budget < 41 {
+                Extent::MeetsMinimum
+            } else {
+                short
+            }
+        );
+        assert_eq!(extent(Role::RawBuffer, hit), Extent::Unsupported);
+    }
+    let check = |total| probe(Some(&prefix), total).unwrap().extent();
+    assert_eq!(check(None), Extent::UnknownLength);
+    assert_eq!(check(Some(2187)), Extent::MeetsMinimum);
+    assert_eq!(check(Some(2175)), Extent::MeetsMinimum);
+    assert_eq!(
+        check(Some(2174)),
+        Extent::TooShort {
+            minimum: 2175,
+            actual: 2174
+        }
+    );
+}
+
+#[test]
+fn png_follows_chunk_boundaries_not_payload_or_trailing_bytes() {
+    let mut bytes = PNG[..33].to_vec();
+    bytes.extend_from_slice(b"\0\0\0\x08tEXt\xff\xff\xff\xffIDAT\0\0\0\0");
+    bytes.extend_from_slice(&PNG[33..]);
+    bytes.extend_from_slice(b"\xff\xff\xff\xffIDAT");
+    let full = probe(Some(&bytes), Some(bytes.len() as u64)).unwrap();
+    assert_eq!(full.extent(), Extent::MeetsMinimum);
+    // After the ancillary chunk, the real IDAT header ends at byte 61.
+    let cut = probe(Some(&bytes[..61]), Some(61)).unwrap();
+    assert_eq!(
+        cut.extent(),
+        Extent::TooShort {
+            minimum: 77,
+            actual: 61
+        }
+    );
+    bytes[33..37].copy_from_slice(&u32::MAX.to_be_bytes());
+    let huge = probe(Some(&bytes[..41]), Some(64)).unwrap();
+    assert_eq!(
+        huge.extent(),
+        Extent::TooShort {
+            minimum: 4_294_967_340,
+            actual: 64
+        }
+    );
+}
