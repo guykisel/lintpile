@@ -2,6 +2,10 @@
 //! The fixture, not the selector under test, identifies the affected diagnostics.
 use super::{project_with, run_json, Path, TestRepo, Value};
 
+#[cfg(feature = "unreal")]
+#[path = "scoped_comparison/packages.rs"]
+mod packages;
+
 struct Pair {
     policy: &'static str,
     reader: &'static str,

@@ -26,5 +26,6 @@ lintpile.workspace = true
 ast-grep-language.workspace = true
 lintpile-syntax.workspace = true
 lintpile-core.workspace = true
+lintpile-test-support.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
