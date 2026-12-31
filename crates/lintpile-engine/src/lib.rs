@@ -326,7 +326,7 @@ impl Engine {
             updated_cache.save(&cache_path);
         }
 
-        evidence.record(&mut metrics.source_coverage);
+        evidence.record(&mut metrics);
 
         apply_baseline_and_sort(
             &mut all_diagnostics,

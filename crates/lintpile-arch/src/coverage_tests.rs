@@ -533,3 +533,76 @@ fn missing_cargo_owner_keeps_proven_edges_without_guessing_aliases() {
         assert!(hit.message.contains("editor"));
     }
 }
+
+#[test]
+fn cycle_ownership_follows_the_concrete_alias_not_the_package_name() {
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.check_circular_dependencies = true;
+    cfg.linters.arch.boundaries.push(DependencyBoundary {
+        from: "game".into(),
+        forbid: vec!["codec".into()],
+        reason: None,
+        hint: None,
+    });
+    for (inherited, local, owns_cycle) in [("back", "leaf", true), ("leaf", "back", false)] {
+        let ws = workspace([
+            ("Cargo.toml", format!("[workspace.dependencies]\napi={{package='codec',path='{inherited}'}}").into_bytes()),
+            ("game/Cargo.toml", format!("[package]\nname='game'\n[build-dependencies]\napi.workspace=true\nlocal={{package='codec',path='../{local}'}}").into_bytes()),
+            ("back/Cargo.toml", b"[package]\nname='codec'\n[dependencies]\ngame={path='../game'}".to_vec()),
+            ("leaf/Cargo.toml", b"[package]\nname='codec'".to_vec()),
+        ]);
+        let result = ArchLinter.analyze_workspace(&ws, &cfg);
+        assert_eq!(result.inventory, Inventory::Partial);
+        let hits = result.diagnostics;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].rule_id, RULE_FORBIDDEN_DEPENDENCY);
+        assert_eq!(
+            hits[0]
+                .related
+                .iter()
+                .map(|r| r.location.path.as_str())
+                .collect::<Vec<_>>(),
+            ["back/Cargo.toml", "leaf/Cargo.toml", "Cargo.toml"]
+        );
+        let cycle = &hits[1];
+        assert_eq!(cycle.rule_id, RULE_NO_CIRCULAR_DEPENDENCIES);
+        assert_eq!(cycle.location.path, "back/Cargo.toml");
+        assert_eq!(cycle.related[0].location.path, "game/Cargo.toml");
+        assert_eq!(cycle.related.len(), 1 + usize::from(owns_cycle));
+        if owns_cycle {
+            assert_eq!(cycle.related[1].location.path, "Cargo.toml");
+            assert_eq!(cycle.related[1].message, "workspace dependency");
+        }
+    }
+}
+
+#[test]
+fn workspace_owner_is_listed_once_even_when_both_edges_are_inherited() {
+    let game = "[package]\nname='game'\n[dependencies]\neditor.workspace=true\n";
+    for (path, expected) in [
+        ("game", vec!["game/Cargo.toml", "Cargo.toml"]),
+        (".", vec!["Cargo.toml"]),
+    ] {
+        let mut files = vec![(
+            "editor/Cargo.toml",
+            b"[package]\nname='editor'\n[dependencies]\ngame.workspace=true".to_vec(),
+        )];
+        let mut root =
+            format!("[workspace.dependencies]\neditor={{path='editor'}}\ngame={{path='{path}'}}\n");
+        if path == "." {
+            root.push_str(game);
+        } else {
+            files.push(("game/Cargo.toml", game.as_bytes().to_vec()));
+        }
+        files.push(("Cargo.toml", root.into_bytes()));
+        let hits = ArchLinter.check_workspace(&workspace(files), &LintpileConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rule_id, RULE_NO_CIRCULAR_DEPENDENCIES);
+        let paths: Vec<_> = hits[0]
+            .related
+            .iter()
+            .map(|r| r.location.path.as_str())
+            .collect();
+        assert_eq!(paths, expected);
+    }
+}

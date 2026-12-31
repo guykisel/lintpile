@@ -2,9 +2,9 @@
 //! independent of which project files are available to this scan.
 //! Only the Windows x64 player without tests, project Assets and canonical
 //! version-2 script sidecars. Not an assembly evaluator or asset importer.
-use crate::{references::ScriptGuid, resolution::ProviderIndex, unity::Snapshot};
+use crate::{references::ScriptGuid, resolution::ProviderIndex, unity};
 use camino::Utf8PathBuf;
-use lintpile_core::{LintpileConfig, WorkspaceContext};
+use lintpile_core::{LintpileConfig, SnapshotFiles, WorkspaceContext};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -86,11 +86,11 @@ impl PlayerScripts {
         workspace: &WorkspaceContext,
         config: &LintpileConfig,
     ) -> ProviderIndex<ScriptGuid, Utf8PathBuf> {
-        let files = Snapshot::new(workspace, config);
+        let files = SnapshotFiles::new(workspace, config, Some);
         ProviderIndex::for_target(&self.active, |script| {
-            files.file(script)?;
+            files.file(script).ok()?;
             let sidecar = script.with_extension("cs.meta");
-            let (guid, location) = files.guid(sidecar, "MonoImporter:")?;
+            let (guid, location) = unity::guid(&files, sidecar, "MonoImporter:")?;
             Some(vec![(guid, location)])
         })
     }

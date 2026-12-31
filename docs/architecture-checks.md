@@ -23,6 +23,8 @@ The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# synta
 
 Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/lintpile-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 
+When a Cargo cycle uses an inherited dependency, the report lists its workspace manifest after the group members. Staging just that manifest can therefore expose the cycle. An inherited edge into or out of the group does not count. Selection works at file granularity: editing another key in the same manifest can also surface the cycle.
+
 Cargo packages, Unity assemblies, Unreal modules and Unreal plugins resolve names in separate graphs. A module dependency cannot close a cycle through a same-named plugin. Direct bans still check unresolved names. The coupling budget counts all four graphs together, without adding edges between them.
 
 Each manifest keeps its own outgoing dependencies. For example, two assemblies called `Client` can each violate a ban on `Editor`. Both declarations report, but a reference *to* `Client` cannot select one of them by name. Cycles use only resolved edges. A Cargo `path` must match a manifest with the expected package name in the snapshot, relative to the declaring manifest or the workspace root for inherited entries. This is a lexical lookup, not Cargo version or feature resolution. Duplicate names within one domain withhold coupling and stability metrics across the workspace.
