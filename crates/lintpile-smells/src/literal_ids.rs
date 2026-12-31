@@ -19,16 +19,24 @@ pub(super) fn candidates<'a, R, W>(
     writes: &'a BTreeMap<String, W>,
 ) -> BTreeMap<&'a str, BTreeSet<&'a str>> {
     let mut candidates = BTreeMap::<&str, BTreeSet<&str>>::new();
+    // Only a deletion from a writer one byte longer can add a new match.
+    // Swaps preserve both the byte length and eligibility of the edited pair.
+    let mut writer_lengths = [false; *EDIT_SOURCE_BYTES.end() + 1];
     for read in reads.keys() {
-        variants(read, |variant| {
+        if let Some(needed) = writer_lengths.get_mut(read.len() + 1) {
+            *needed = true;
+        }
+        variants(read, Edits::SwapsAndDeletions, |variant| {
             if let Some((write, _)) = writes.get_key_value(variant) {
                 candidates.entry(read).or_default().insert(write);
             }
         });
     }
-    // Probe both directions to find missing as well as extra letters.
     for write in writes.keys() {
-        variants(write, |variant| {
+        if writer_lengths.get(write.len()) != Some(&true) {
+            continue;
+        }
+        variants(write, Edits::Deletions, |variant| {
             if let Some((read, _)) = reads.get_key_value(variant) {
                 candidates.entry(read).or_default().insert(write);
             }
@@ -41,8 +49,14 @@ pub(super) fn candidates<'a, R, W>(
 // seven-byte lookup, even though we never generate edits from that key.
 const EDIT_SOURCE_BYTES: std::ops::RangeInclusive<usize> = 8..=64;
 
+#[derive(Clone, Copy)]
+enum Edits {
+    SwapsAndDeletions,
+    Deletions,
+}
+
 // Do not conflate numbered variants or word boundaries.
-fn variants(key: &str, mut visit: impl FnMut(&str)) {
+fn variants(key: &str, edits: Edits, mut visit: impl FnMut(&str)) {
     if !key.is_ascii() || !EDIT_SOURCE_BYTES.contains(&key.len()) {
         return;
     }
@@ -51,12 +65,17 @@ fn variants(key: &str, mut visit: impl FnMut(&str)) {
         if !bytes[i].is_ascii_alphabetic() || !bytes[i + 1].is_ascii_alphabetic() {
             continue;
         }
+        let delete = i > 0 && bytes[i - 1].is_ascii_alphabetic();
+        let swap = matches!(edits, Edits::SwapsAndDeletions) && bytes[i] != bytes[i + 1];
+        if !delete && !swap {
+            continue;
+        }
         let mut candidate = key.to_owned();
         let removed = candidate.remove(i);
-        if i > 0 && bytes[i - 1].is_ascii_alphabetic() {
+        if delete {
             visit(&candidate);
         }
-        if bytes[i] != bytes[i + 1] {
+        if swap {
             candidate.insert(i + 1, removed);
             visit(&candidate);
         }
@@ -112,6 +131,15 @@ mod tests {
     }
 
     #[test]
+    fn reverse_search_only_probes_deletions_inside_words() {
+        let mut probes = Vec::new();
+        variants("abc_xyzw", Edits::Deletions, |key| {
+            probes.push(key.to_owned());
+        });
+        assert_eq!(probes, ["ac_xyzw", "abc_xzw", "abc_xyw"]);
+    }
+
+    #[test]
     fn edit_budget_applies_to_the_source_in_either_direction() {
         let long = "abcdefgh".repeat(8);
         let swapped = long.replacen("bc", "cb", 1);
@@ -121,6 +149,7 @@ mod tests {
             ("abcdefgh", "acbdefgh", true),
             ("abcdefgh", "acdefgh", true),
             (&long, &swapped, true),
+            (&long, &long.replacen('b', "", 1), true),
             (&long, &extra, false),
             ("éabcdef", "ébacdef", false),
             ("level_01", "level_10", false),
