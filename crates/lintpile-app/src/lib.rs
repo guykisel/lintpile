@@ -1,5 +1,6 @@
 mod baseline;
 mod baseline_diff;
+mod check;
 pub mod corpus;
 mod destination;
 mod gate;
@@ -22,9 +23,7 @@ use lintpile_core::rule::rule_registry;
 use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
 use lintpile_engine::rule_tests::run_inline_rule_dirs;
 use lintpile_engine::Engine;
-use lintpile_output::render_report;
-use lintpile_runner::{context, Checked, Invocation, Options, Selection};
-use lintpile_telemetry::Enforcement;
+use lintpile_runner::{context, Invocation, Options, Selection};
 use lintpile_vcs::{detect_provider, ChangeScope};
 
 /// Metadata describing an umbrella or standalone lintpile CLI binary.
@@ -482,7 +481,7 @@ where
             Ok(ExitCode::from(u8::from(report.failed())))
         }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
-        Commands::Check(args) => run_check(&cwd, cfg_arg, args, trace, build_linters),
+        Commands::Check(args) => check::run(&cwd, cfg_arg, args, trace, build_linters),
         Commands::Fix(args) => {
             let agent = matches!(args.format, FixFormat::Agent);
             let dry_run = args.dry_run || args.diff;
@@ -749,82 +748,6 @@ where
         &cfg,
     )?;
     Ok(ExitCode::SUCCESS)
-}
-
-fn run_check<F>(
-    cwd: &Utf8Path,
-    options: &RuleOptions,
-    args: CheckArgs,
-    trace: Option<&Utf8Path>,
-    build_linters: &F,
-) -> Result<ExitCode>
-where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
-{
-    let Checked {
-        project,
-        result,
-        advisories,
-    } = lintpile_runner::check_with_preflight(
-        args.scope.invocation(cwd, options, args.changelist)?,
-        Options {
-            allow_cache: !args.no_cache,
-            baseline: args.baseline,
-            record_provenance: args.write_baseline.is_some(),
-        },
-        args.gate.into(),
-        |cfg| {
-            options.apply(cwd, cfg)?;
-            if args.no_telemetry {
-                cfg.telemetry.enabled = false;
-            }
-            Ok(())
-        },
-        build_linters,
-        |project, inputs| {
-            destination::check_outputs(
-                args.output.as_deref(),
-                args.write_baseline.as_deref(),
-                trace,
-                project,
-                inputs,
-            )
-        },
-    )?;
-    let cfg = &project.cfg;
-    result.metrics.flush_if_enabled(&cfg.telemetry)?;
-
-    if let Some(write_path) = args.write_baseline {
-        let base = baseline::Snapshot::try_from(&result)?;
-        base.save(&write_path)?;
-        eprintln!(
-            "Wrote baseline with {} fingerprint(s) to `{write_path}`",
-            base.fingerprint_count()
-        );
-    }
-
-    let format = args.format.map_or(cfg.output.format, Into::into);
-    let rules = project.engine.all_rules();
-    let mut writer = destination::open_report(args.output.as_deref())?;
-    render_report(
-        &mut writer,
-        format,
-        result
-            .snapshot
-            .as_ref()
-            .map_or(project.root.as_path(), |view| view.root.as_path()),
-        &rules,
-        &result.diagnostics,
-        &result.metrics,
-        args.stats,
-    )?;
-
-    if format == OutputFormat::Human {
-        gate::write_advisories(&advisories, &mut writer)?;
-    }
-    Ok(ExitCode::from(u8::from(
-        result.metrics.enforcement == Enforcement::Block,
-    )))
 }
 
 fn run_fix<F>(
