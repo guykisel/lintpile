@@ -1,3 +1,5 @@
+mod changes;
+pub use changes::ChangePaths;
 mod configuration;
 mod references;
 mod submission;
@@ -73,6 +75,14 @@ pub trait VcsProvider: Send + Sync {
 
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
+
+    /// File candidates and graph-only selection evidence for the same scope.
+    fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
+        Ok(ChangePaths {
+            files: self.changed_files(scope)?,
+            ..ChangePaths::default()
+        })
+    }
 
     /// Prepares a file for writing prior to applying autofixes.
     /// For Perforce and Lore, this checks out read-only files (`p4 edit` / `lore edit`).
@@ -306,48 +316,11 @@ impl VcsProvider for GitProvider {
     }
 
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
-        let mut files = BTreeSet::new();
-        let mut collect = |args: &[&str]| -> Result<()> {
-            let raw = if matches!(scope, ChangeScope::Staged) {
-                submission::git_output(&self.root, args)?
-            } else {
-                run_vcs_cmd("git", &self.root, args)?
-            };
-            files.extend(raw.split_terminator('\0').map(Utf8PathBuf::from));
-            Ok(())
-        };
-        match scope {
-            ChangeScope::PendingChangelist(_) => bail!("--changelist requires Perforce"),
-            ChangeScope::WorkingTree => {
-                collect(&["diff", "--name-only", "-z", "--diff-filter=ACMR"])?;
-                collect(&[
-                    "diff",
-                    "--cached",
-                    "--name-only",
-                    "-z",
-                    "--diff-filter=ACMR",
-                ])?;
-                collect(&["ls-files", "--others", "--exclude-standard", "-z"])?;
-            }
-            ChangeScope::Staged => collect(&[
-                "diff",
-                "--cached",
-                "--ignore-submodules=none",
-                "--name-only",
-                "-z",
-                "--diff-filter=ACMR",
-            ])?,
-            ChangeScope::SinceRef(base) => collect(&[
-                "diff",
-                "--name-only",
-                "-z",
-                "--diff-filter=ACMR",
-                "--end-of-options",
-                &format!("{base}...HEAD"),
-                "--",
-            ])?,
-        }
-        Ok(files.into_iter().collect())
+        Ok(self.select_changes(scope)?.files)
+    }
+
+    fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
+        self.select_changes(scope)
     }
 }
 

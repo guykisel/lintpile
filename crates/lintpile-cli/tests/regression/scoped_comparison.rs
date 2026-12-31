@@ -1,4 +1,4 @@
-//! Compare the same proposed bytes across full, explicit, warm and staged checks.
+//! Compare the same proposed bytes across full, explicit, warm, Git range, working and staged checks.
 //! The fixture, not the selector under test, identifies the affected diagnostics.
 use super::{project_with, run_json, Path, TestRepo, Value};
 
@@ -190,12 +190,37 @@ fn check_staged(
     compare(full, &staged, scope);
 }
 
-fn exercise(pair: &Pair) {
-    let config = format!(
-        "[workspace]\nvcs='git'\ncache_dir='.cache'\n[policy]\nfail_on_severity='warning'\n\
-         min_fail_confidence='medium'\nfail_on_categories=[]\n{}\n",
-        pair.policy
+fn check_range(repo: &TestRepo, pair: &Pair, edit: Edit, valid: &str, blocked: bool, full: &Value) {
+    let count = usize::from(matches!(edit, Edit::Rename));
+    let changed = check(repo.root(), &["--changed", "--no-cache"], count, blocked);
+    compare(full, &changed, Scope::Provider);
+
+    let base = repo.git(&["rev-parse", "HEAD"]);
+    repo.commit_fixture("remove provider");
+    let range = || ["--since", base.trim(), "--no-cache"];
+    compare(
+        full,
+        &check(repo.root(), &range(), count, blocked),
+        Scope::Provider,
     );
+
+    // The range still selects the old graph key. The restored file can
+    // supply evidence without becoming a scanned file or fix candidate.
+    repo.write_files(&[(pair.provider, valid.as_bytes())]);
+    let restored = check(repo.root(), &range(), count, false);
+    assert_eq!(rows(&restored), &[] as &[Value]);
+    repo.git(&["reset", "--soft", base.trim()]);
+}
+
+fn config(policy: &str) -> String {
+    format!(
+        "[workspace]\nvcs='git'\ncache_dir='.cache'\n[policy]\nfail_on_severity='warning'\n\
+         min_fail_confidence='medium'\nfail_on_categories=[]\n{policy}\n"
+    )
+}
+
+fn exercise(pair: &Pair) {
+    let config = config(pair.policy);
     let valid = format!("{}\n", pair.definition.replace("heavy", "haevy"));
     let other = b"breakpoint()\n";
     let repo = TestRepo::new(&[
@@ -206,6 +231,7 @@ fn exercise(pair: &Pair) {
     ]);
     repo.git(&["add", "."]);
     repo.commit_fixture("matching provider");
+    repo.write_files(&[(".git/info/exclude", b"/.cache/\n")]);
     let typo = format!("{}\n\n\n", pair.definition);
     let shifted = format!("\n\n{}\n", pair.definition);
     let repaired = format!("\n{valid}");
@@ -296,6 +322,9 @@ fn exercise(pair: &Pair) {
             Edit::Undo | Edit::Unrelated => assert_eq!(rows(&reader), original),
             Edit::Unreadable | Edit::Repair | Edit::Delete | Edit::Rename => {}
         }
+        if removed {
+            check_range(&repo, pair, edit, &valid, blocked, &full);
+        }
         check_staged(&repo, pair, edit, &valid, blocked, &full);
         assert_eq!(repo.git(&["write-tree"]), tree);
     }
@@ -318,7 +347,7 @@ fn quest_writer_edits() {
 #[test]
 fn action_catalog_edits() {
     exercise(&Pair {
-        policy: "[linters.identifiers.actions]\ncatalog={path='actions.json',records='actions',field='name'}\ncalls=[{path='read.py',function='input.press'}]",
+        policy: ACTIONS,
         reader: "input.press(\"jump_haevy\")\n",
         provider: "actions.json",
         definition: r#"{"actions":[{"name":"jump_heavy"}]}"#,
@@ -327,4 +356,36 @@ fn action_catalog_edits() {
         incomplete: Some("identifiers/incomplete"),
         clone_input: false,
     });
+}
+
+const ACTIONS: &str = "[linters.identifiers.actions]\ncatalog={path='actions.json',records='actions',field='name'}\ncalls=[{path='read.py',function='input.press'}]";
+
+#[test]
+fn working_deletion_is_not_an_index_edit_or_an_unscoped_scan() {
+    let config = config(ACTIONS);
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", config.as_bytes()),
+        ("read.py", b"input.press('jump_haevy')\n"),
+        ("actions.json", br#"{"actions":[{"name":"jump_haevy"}]}"#),
+        ("other.py", b"pass\n"),
+    ]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("initial");
+    let typo = b"{\"actions\":[{\"name\":\"jump_heavy\"}]}\n";
+    repo.write_files(&[("actions.json", typo)]);
+    repo.git(&["add", "actions.json"]);
+    std::fs::remove_file(repo.root().join("actions.json")).expect("working deletion");
+    let changed = |count, blocked| check(repo.root(), &["--changed", "--no-cache"], count, blocked);
+    let missing = changed(0, true);
+    assert_eq!(rows(&missing)[0]["rule_id"], "identifiers/incomplete");
+    let index = check(repo.root(), &["--staged", "--no-cache"], 1, true);
+    assert_eq!(rows(&index)[0]["rule_id"], "identifiers/unknown");
+
+    repo.git(&["add", "-u"]);
+    repo.write_files(&[("actions.json", typo)]);
+    compare(&index, &changed(1, true), Scope::Provider);
+    repo.git(&["add", "actions.json"]);
+    repo.commit_fixture("pre-existing typo");
+    std::fs::remove_file(repo.root().join("other.py")).expect("unrelated deletion");
+    assert_eq!(rows(&changed(0, false)), &[] as &[Value]);
 }

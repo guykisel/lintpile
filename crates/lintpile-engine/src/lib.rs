@@ -245,14 +245,18 @@ impl Engine {
         };
         let root = snapshot.as_ref().map_or(root, |view| view.root.as_path());
         let mut evidence = workspace::WorkspaceEvidence::default();
-        let mut files = if let Some(view) = &snapshot {
-            view.paths
+        let working;
+        let (mut files, deleted) = if let Some(view) = &snapshot {
+            let files = view
+                .paths
                 .iter()
                 .map(|path| (root.join(path), path.clone()))
-                .collect()
+                .collect();
+            (files, &view.deleted)
         } else {
             let _disc = info_span!("lintpile::discover").entered();
-            discover_files(root, config, vcs, options, &mut evidence)?
+            working = discover_files(root, config, vcs, options, &mut evidence)?;
+            (working.files, &working.deleted)
         };
 
         let linter_timings: Mutex<BTreeMap<String, Duration>> = Mutex::new(BTreeMap::new());
@@ -305,11 +309,7 @@ impl Engine {
             &mut evidence,
             scoped.then(|| {
                 if options.change_scope.is_some() {
-                    workspace::GraphScope::Changes(
-                        snapshot
-                            .as_ref()
-                            .map_or(&[][..], |view| view.deleted.as_slice()),
-                    )
+                    workspace::GraphScope::Changes(deleted)
                 } else {
                     workspace::GraphScope::Paths
                 }
@@ -721,44 +721,20 @@ fn discover_files(
     vcs: &dyn VcsProvider,
     options: &RunOptions,
     evidence: &mut workspace::WorkspaceEvidence,
-) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
+) -> Result<scope::Discovery> {
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
 
     if let Some(scope) = &options.change_scope {
-        return discover_vcs_changed(root, vcs, scope, &filter);
+        return scope::discover_changes(root, vcs, scope, &filter);
     }
 
     let mut results = discover_targets(root, &options.paths, &filter, evidence, |_| true)?;
     results.sort_by(|a, b| a.1.cmp(&b.1));
     results.dedup_by(|a, b| a.1 == b.1);
-    Ok(results)
-}
-
-fn discover_vcs_changed(
-    root: &Utf8Path,
-    vcs: &dyn VcsProvider,
-    scope: &ChangeScope,
-    filter: &PathFilter,
-) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
-    let mut results = Vec::new();
-    for rel in vcs.changed_files(scope)? {
-        let abs = if rel.is_absolute() {
-            rel.clone()
-        } else {
-            vcs.root().join(&rel)
-        };
-        if !abs.is_file() {
-            continue;
-        }
-        let Ok(path) = abs.strip_prefix(root) else {
-            continue;
-        };
-        let norm_rel = path.to_path_buf();
-        if filter.matches(&norm_rel) {
-            results.push((abs, norm_rel));
-        }
-    }
-    Ok(results)
+    Ok(scope::Discovery {
+        files: results,
+        deleted: Vec::new(),
+    })
 }
 
 fn discover_targets(

@@ -268,7 +268,14 @@ impl<'a> GraphScope<'a> {
         if active.is_empty() {
             return Ok(None);
         }
-        let selected: BTreeSet<_> = self.selected(ctx).collect();
+        // A range deletion may have been restored on disk. Keep its key
+        // selected, but let the normal companion walk supply current bytes
+        // unless the file pass already observed them.
+        let mut selected: BTreeSet<_> = ctx
+            .files
+            .iter()
+            .map(|file| file.rel_path.as_path())
+            .collect();
         let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
         let paths = discover_targets(&ctx.root, &[], &filter, evidence, |path| {
             active
@@ -276,6 +283,9 @@ impl<'a> GraphScope<'a> {
                 .any(|linter| linter.needs_workspace_manifest(path, config))
                 && !selected.contains(path)
         })?;
+        if let Self::Changes(paths) = self {
+            selected.extend(paths.iter().map(Utf8PathBuf::as_path));
+        }
         Ok(Some(Companions {
             selected,
             paths,
