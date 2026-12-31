@@ -296,14 +296,13 @@ impl Engine {
             metrics.source_coverage,
             &file_outputs,
         )?;
-        let (mut all_diagnostics, ws_summaries, fix_candidates) =
-            aggregate_file_outputs(file_outputs, options.apply_fixes, &mut metrics);
+        let (mut all_diagnostics, ws_ctx, fix_candidates) =
+            aggregate_file_outputs(root, file_outputs, options.apply_fixes, &mut metrics);
 
         all_diagnostics.extend(staged_diagnostics);
         workspace.finish(
-            root,
+            &ws_ctx,
             &mut evidence,
-            ws_summaries,
             scoped.then(|| {
                 if options.change_scope.is_some() {
                     workspace::GraphScope::Changes(
@@ -318,6 +317,8 @@ impl Engine {
             &linter_timings,
             &mut all_diagnostics,
         )?;
+
+        drop(ws_ctx);
 
         // Only workspace analysis knows which companions were actually included.
         evidence.preflight(&files, snapshot.as_ref(), preflight)?;
@@ -606,16 +607,19 @@ fn filter_diagnostics(
 type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata, String);
 
 fn aggregate_file_outputs(
+    root: &Utf8Path,
     file_outputs: Vec<FileAnalysisOutput>,
     apply_fixes: bool,
     metrics: &mut RunMetrics,
 ) -> (
     Vec<Diagnostic>,
-    Vec<WorkspaceFileSummary>,
+    lintpile_core::WorkspaceContext,
     Vec<FixCandidate>,
 ) {
     let mut all_diagnostics = Vec::new();
     let mut ws_summaries = Vec::with_capacity(file_outputs.len());
+    let mut fs =
+        workspace::GraphFs::new(Arc::new(lintpile_core::OsReadOnlyFs::new(root.to_owned())));
     let mut file_timings = Vec::with_capacity(file_outputs.len());
     let mut fix_candidates = Vec::new();
 
@@ -644,6 +648,7 @@ fn aggregate_file_outputs(
                 out.content_hash,
             ));
         }
+        fs.observe(&out.summary.rel_path, out.text_state);
         ws_summaries.push(out.summary);
         all_diagnostics.extend(out.diagnostics);
     }
@@ -651,7 +656,12 @@ fn aggregate_file_outputs(
     file_timings.sort_by(|a, b| b.duration_ms.cmp(&a.duration_ms).then(a.path.cmp(&b.path)));
     file_timings.truncate(5);
     metrics.slowest_files = file_timings;
-    (all_diagnostics, ws_summaries, fix_candidates)
+    let ctx = lintpile_core::WorkspaceContext {
+        root: root.to_owned(),
+        files: ws_summaries,
+        fs: fs.finish(),
+    };
+    (all_diagnostics, ctx, fix_candidates)
 }
 
 fn apply_baseline_and_sort(
