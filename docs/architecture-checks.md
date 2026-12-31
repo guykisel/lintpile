@@ -21,6 +21,18 @@ The following cases use uncached checks against synthetic Build.cs files. Shared
 
 The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
 
+`arch/unreal-external-dependency-directory` warns when a module constructor registers a directory as a file input. For example, with `SDK/v2.0/Api.h` in the scan beside `Game.Build.cs`:
+
+```csharp
+var sdk = Path.Combine(ModuleDirectory, "SDK");
+ExternalDependencies.Add(Path.Combine(sdk, "v2.0")); // directory
+ExternalDependencies.Add(Path.Combine(sdk, "LICENSE")); // no directory evidence
+```
+
+UnrealBuildTool may invalidate the makefile as if the directory were a deleted file. This need not trigger C++ compilation. Track the files that change the decision. If new files also matter, a manifest only helps if its producer keeps it current.
+
+The check uses direct statements in a `ModuleRules` constructor, simple local aliases and single literal components in `Path.Combine`. The module file itself witnesses `ModuleDirectory`. Other directories need a descendant in the supplied snapshot. Empty, excluded or unpopulated directories and descendants outside a scoped scan can be missed. Use a full check for wider coverage. The check does not probe the host, resolve arbitrary C# bindings, follow helpers or predict which targets run the constructor.
+
 Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/lintpile-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 
 When a Cargo cycle uses an inherited dependency, the report lists its workspace manifest after the group members. Staging just that manifest can therefore expose the cycle. An inherited edge into or out of the group does not count. Selection works at file granularity: editing another key in the same manifest can also surface the cycle.
