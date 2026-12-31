@@ -277,7 +277,7 @@ fn identifiers_root_arrays_preserve_each_token_and_recheck_staged_catalogs() {
     assert_eq!(hits(root, &["actions.json"]), ds);
     git(&["add", "actions.json"]);
     fs::write(catalog, valid).unwrap();
-    assert!(hits(root, &[]).is_empty());
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
     assert_eq!(hits(root, &["--staged"]), ds);
 }
 
@@ -309,5 +309,5 @@ fn identifiers_root_arrays_require_complete_rows_and_one_strict_document() {
     assert_eq!(ds.len(), 1);
     assert_eq!(ds[0]["rule_id"], "identifiers/unknown");
     fs::write(root.join("bindings.json"), "[]").unwrap();
-    assert!(hits(root, &[]).is_empty());
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
 }
