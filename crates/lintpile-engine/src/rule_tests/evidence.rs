@@ -92,7 +92,7 @@ pub fn run_inline_rule_dirs_detailed(
         dirs,
         linters,
         config,
-        &lintpile_core::rule::rule_registry(linters)?,
+        &lintpile_core::rule::rule_registrations(linters)?,
         &mut Capture::Detailed(&mut fixtures),
     )?;
     Ok(DetailedReport {

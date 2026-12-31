@@ -51,23 +51,55 @@ impl std::error::Error for DuplicateRule {}
 pub fn rule_registry(
     linters: &[Box<dyn Linter>],
 ) -> Result<BTreeMap<String, RuleMetadata>, DuplicateRule> {
+    collect_rules(linters, |_, rule| rule)
+}
+
+/// Execution constraints belong to the registering pack, not its display name.
+pub struct RuleRegistration {
+    pub metadata: RuleMetadata,
+    pub workspace_only: bool,
+}
+
+/// Validate the same IDs as `rule_registry`, retaining the scope declared by each owner.
+pub fn rule_registrations(
+    linters: &[Box<dyn Linter>],
+) -> Result<BTreeMap<String, RuleRegistration>, DuplicateRule> {
+    collect_rules(linters, |pack, metadata| RuleRegistration {
+        workspace_only: pack.workspace_only(&metadata.id),
+        metadata,
+    })
+}
+
+impl std::borrow::Borrow<RuleMetadata> for RuleRegistration {
+    fn borrow(&self) -> &RuleMetadata {
+        &self.metadata
+    }
+}
+
+// Build just the requested view and check conflicts before losing pack identity.
+fn collect_rules<T: std::borrow::Borrow<RuleMetadata>>(
+    linters: &[Box<dyn Linter>],
+    register: impl Fn(&dyn Linter, RuleMetadata) -> T,
+) -> Result<BTreeMap<String, T>, DuplicateRule> {
     use std::collections::btree_map::Entry;
 
-    let mut registry = BTreeMap::<String, RuleMetadata>::new();
-    for rule in linters.iter().flat_map(|pack| pack.rules()) {
-        match registry.entry(rule.id.clone()) {
-            Entry::Vacant(slot) => {
-                slot.insert(rule);
-            }
-            Entry::Occupied(slot) => {
-                let previous = slot.get();
-                return Err(DuplicateRule {
-                    id: rule.id,
-                    owners: format!(
-                        "{} ({:?}) and {} ({:?})",
-                        previous.linter, previous.name, rule.linter, rule.name
-                    ),
-                });
+    let mut registry = BTreeMap::<String, T>::new();
+    for pack in linters {
+        for rule in pack.rules() {
+            match registry.entry(rule.id.clone()) {
+                Entry::Vacant(slot) => {
+                    slot.insert(register(pack.as_ref(), rule));
+                }
+                Entry::Occupied(slot) => {
+                    let previous = slot.get().borrow();
+                    return Err(DuplicateRule {
+                        id: rule.id,
+                        owners: format!(
+                            "{} ({:?}) and {} ({:?})",
+                            previous.linter, previous.name, rule.linter, rule.name
+                        ),
+                    });
+                }
             }
         }
     }
@@ -425,6 +457,12 @@ pub trait Linter: Send + Sync {
 
     fn name(&self) -> &str;
     fn rules(&self) -> Vec<RuleMetadata>;
+
+    /// True only when this registered ID requires workspace analysis and
+    /// cannot fire in `check_file`. False does not guarantee applicability.
+    fn workspace_only(&self, _rule_id: &str) -> bool {
+        false
+    }
 
     /// Return an index (even if empty) when a parser recognizes this source language.
     fn suppressions(

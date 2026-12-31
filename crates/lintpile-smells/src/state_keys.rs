@@ -56,6 +56,10 @@ impl Linter for StateKeysLinter {
         NAME
     }
 
+    fn workspace_only(&self, _: &str) -> bool {
+        true
+    }
+
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![RuleMetadata {
             id: ID.into(),

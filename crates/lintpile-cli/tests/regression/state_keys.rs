@@ -69,6 +69,19 @@ fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
     .expect("write fixture");
     assert_eq!(hits(root, &["dialogue.js"]), Vec::<Value>::new());
     assert_eq!(hits(root, &["--staged"]), full);
+    // The snapshot directory inherits no selection policy from its host.
+    let scratch = super::tempdir().unwrap();
+    fs::write(scratch.path().join(".ignore"), "quest.py\n").unwrap();
+    let output = command(root)
+        .env("TMPDIR", scratch.path())
+        .env("TMP", scratch.path())
+        .env("TEMP", scratch.path())
+        .args(["check", "--staged", "--shadow", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["diagnostics"], Value::Array(full));
     git(&["add", "providers.py"]);
     assert_eq!(hits(root, &["--staged"]), Vec::<Value>::new());
 }
