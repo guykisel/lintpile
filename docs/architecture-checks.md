@@ -21,6 +21,18 @@ The following cases use uncached checks against synthetic Build.cs files. Shared
 
 The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
 
+`arch/unreal-external-dependency-directory` warns when a module constructor registers a directory as a file input. For example, with `SDK/v2.0/Api.h` in the scan beside `Game.Build.cs`:
+
+```csharp
+var sdk = Path.Combine(ModuleDirectory, "SDK");
+ExternalDependencies.Add(Path.Combine(sdk, "v2.0")); // directory
+ExternalDependencies.Add(Path.Combine(sdk, "LICENSE")); // no directory evidence
+```
+
+UnrealBuildTool may invalidate the makefile as if the directory were a deleted file. This need not trigger C++ compilation. Track the files that change the decision. If new files also matter, a manifest only helps if its producer keeps it current.
+
+The check uses direct statements in a `ModuleRules` constructor, simple local aliases and single literal components in `Path.Combine`. The module file itself witnesses `ModuleDirectory`. Other directories need a descendant in the supplied snapshot. Empty, excluded or unpopulated directories and descendants outside a scoped scan can be missed. Use a full check for wider coverage. The check does not probe the host, resolve arbitrary C# bindings, follow helpers or predict which targets run the constructor.
+
 Selecting a module manifest brings in unchanged manifests allowed by workspace filters. In the [scoped cycle regression](../crates/lintpile-cli/tests/regression.rs), editing B closes a cycle with unchanged A. The report names A, counts only B as scanned and omits an unrelated cycle. Git staged checks read both manifests from the index. [Execution](architecture.md#execution) describes the scope and policy inputs.
 
 When a Cargo cycle uses an inherited dependency, the report lists its workspace manifest after the group members. Staging just that manifest can therefore expose the cycle. An inherited edge into or out of the group does not count. Selection works at file granularity: editing another key in the same manifest can also surface the cycle.
@@ -50,7 +62,25 @@ Suppose `Game → Shared` is editor-only and `Shared → UnrealEd` is shipping-o
 3. Call `graph.paths_from(&root, &target, include_kind)` once per question. Query `paths.witness(&destination)` for any number of destinations. Use `Coverage::Covered(witness)` for a confirmed route, `Coverage::Missing(())` for proven absence and `Coverage::Unknown` for a gap. A witness contains the first edge and the remaining steps in order. Asking for the root finds a nonempty cycle. Equal-length paths use deterministic node, kind and location ordering.
 4. Propagate `paths.inventory()` even when a finding survives. A reachable, included edge with unknown activation makes the search partial. A known witness is then shortest only among proven paths. All unproven destinations return `Unknown`, not `Missing`. Do not report a missing required link from an unknown result.
 
-The [two project rules](../crates/lintpile-core/examples/conditional_paths.rs) share a graph but select different roots and kinds. Run `mise exec -- cargo run -p lintpile-core --example conditional_paths`. Only `studio/menu-load` reports: the hard references reach `World` through `Icon`, the direct soft reference does not count and the editor link is inactive. The [controls](../crates/lintpile-core/tests/conditional_paths.rs) use synthetic evaluated records, not Unity, Cargo or Unreal extraction.
+For one dependency and many possible sources, use `graph.paths_to(&dependency, &target, include_kind)`. It builds a temporary incoming index for this search only. Iterate `paths.reached()` for confirmed sources in node order. `paths.witness(&source)` still gives the original source → dependency steps and sites. Equal-length ties are broken from the dependency end, so the reverse search can choose a different shortest path. Only included unknowns encountered in the search direction affect a complete inventory. The supplied snapshot bounds both queries: a confirmed reference is not proof of loading or rebuilding.
+
+The [two project rules](../crates/lintpile-core/examples/conditional_paths.rs) share a graph. The module rule searches from `Game`; the asset rule searches back from `World`. Run `mise exec -- cargo run -p lintpile-core --example conditional_paths`. Only `studio/menu-load` reports: the hard references reach `World` through `Icon`, the direct soft reference does not count and the editor link is inactive. The [controls](../crates/lintpile-core/tests/conditional_paths.rs) use synthetic evaluated records, not Unity, Cargo or Unreal extraction.
+
+### Compare Unreal package imports (experiment)
+
+Which imports became reachable from a map? Which unchanged maps might refer to an edited asset? Run the [package impact example](../crates/lintpile-unreal/examples/package_impact.rs) on two trusted, stationary copies of the same project's loose `Content` directory. Use complete checkouts with binary files, not Git LFS pointers. Record the two revisions alongside the JSON. For example, in PowerShell:
+
+```powershell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_impact -- ../base/Content ../head/Content /Game/Maps/Menu /Game/UI/Icon
+```
+
+The first package is the forward root (required in both trees). The second is a change you supply, not a change inferred from file contents. It must exist in at least one tree. A texture edit can leave every import unchanged and still have referencers.
+
+- `added_imports` and `removed_imports` compare direct `[source, target]` pairs across the whole project. `newly_reachable` and `no_longer_reachable` compare destinations from the root, excluding itself. Losing one of two routes need not lose the destination.
+- In `head` or `base`, follow `dependency_parent` from a destination back to the root and reverse the steps for one shortest observed path. From any `referring_maps` entry follow `referencer_next` toward the changed package. Its keys include intermediate assets. Neither tree repeats its starting point through a cycle.
+- Check `package_count` and `unresolved` in both snapshots. An exact `/Game/` name without a matching file remains a terminal candidate, not a confirmed missing asset. A partial checkout or case change can alter paths. The example refuses ambiguous package names, read or parse errors and import tables the reader marks incomplete within its default 512 KiB prefix.
+
+This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` header import pairs count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
 
 ### Generated manifests in a cycle
 
