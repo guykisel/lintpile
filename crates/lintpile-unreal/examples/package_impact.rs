@@ -105,29 +105,26 @@ fn impact<'a>(snapshot: &Snapshot, imports: &Imports<'a>, root: &str, changed: &
         .iter()
         .filter_map(|&(_, to)| (!snapshot.contains_key(to)).then_some(to))
         .collect();
-    let search = |start: &str, direction: petgraph::Direction| -> Tree {
-        let edges = imports.iter().map(|&(source, target)| {
-            let (from, to) = match direction {
-                petgraph::Outgoing => (source, target),
-                petgraph::Incoming => (target, source),
-            };
-            Edge {
-                from,
-                to,
-                kind: (),
-                guard: Guard::Always,
-                site: Location::file(snapshot[source].path.clone()),
-            }
-        });
-        let graph = ConditionalGraph::new(Inventory::Partial, edges);
-        let paths = graph.paths_from(&start, &(), |()| true);
-        paths
-            .predecessors()
-            .filter(|edge| edge.to != start)
-            .map(|edge| (edge.to.to_owned(), edge.from.to_owned()))
-            .collect()
-    };
-    let referencer_next = search(changed, petgraph::Incoming);
+    let edges = imports.iter().map(|&(from, to)| Edge {
+        from,
+        to,
+        kind: (),
+        guard: Guard::Always,
+        site: Location::file(snapshot[from].path.clone()),
+    });
+    let graph = ConditionalGraph::new(Inventory::Partial, edges);
+    let dependency_parent = graph
+        .paths_from(&root, &(), |()| true)
+        .tree_edges()
+        .filter(|edge| edge.to != root)
+        .map(|edge| (edge.to.to_owned(), edge.from.to_owned()))
+        .collect();
+    let referencer_next: Tree = graph
+        .paths_to(&changed, &(), |()| true)
+        .tree_edges()
+        .filter(|edge| edge.from != changed)
+        .map(|edge| (edge.from.to_owned(), edge.to.to_owned()))
+        .collect();
     let referring_maps = referencer_next
         .keys()
         .filter(|name| {
@@ -141,7 +138,7 @@ fn impact<'a>(snapshot: &Snapshot, imports: &Imports<'a>, root: &str, changed: &
     Impact {
         package_count: snapshot.len(),
         unresolved,
-        dependency_parent: search(root, petgraph::Outgoing),
+        dependency_parent,
         referencer_next,
         referring_maps,
     }

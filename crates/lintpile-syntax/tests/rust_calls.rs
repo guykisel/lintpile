@@ -42,6 +42,13 @@ fn gaps_do_not_certify_absence_or_hide_witnesses() {
         fn load<T>(){ ::backend::fetch(); }
         fn save(){}";
     let calls = collect(source).unwrap();
+    let callers = calls.paths_to("backend::fetch").unwrap();
+    assert_eq!(
+        callers.reached().map(String::as_str).collect::<Vec<_>>(),
+        ["load", "update"]
+    );
+    assert_eq!(callers.witness(&"save".into()), Coverage::Unknown);
+    assert!(calls.paths_to("missing").is_none());
     let paths = calls.paths_from("update").unwrap();
     assert_eq!(paths.inventory(), Inventory::Partial);
     assert_eq!(paths.witness(&"save".into()), Coverage::Unknown);

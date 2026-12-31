@@ -1,4 +1,6 @@
 //! Literal module additions in Unreal Build.cs files. Never evaluate build scripts.
+pub(super) mod external;
+
 use std::collections::BTreeMap;
 
 use camino::Utf8Path;
@@ -8,6 +10,7 @@ use tree_sitter::{Node, Parser};
 pub(super) struct Dependencies {
     pub locations: BTreeMap<String, Location>,
     pub has_errors: bool,
+    pub registrations: Vec<external::Registration>,
 }
 
 pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<Dependencies> {
@@ -36,6 +39,7 @@ pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<Dependencies> 
     }
     Some(Dependencies {
         locations: results,
+        registrations: external::collect(tree.root_node(), text, path, &lines),
         has_errors: tree.root_node().has_error(),
     })
 }
