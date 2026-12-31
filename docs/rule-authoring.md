@@ -33,7 +33,19 @@ lintpile: {python_callee_binding: import}
 
 In `[sleep(1) for sleep in (sleep(2),)]` after `from time import sleep`, only `sleep(2)` qualifies. The first iterable sees the outer import. The element calls the loop variable. Use `parameter` instead of `import` to select calls through parameters, for example to review [callbacks inside a render function](../crates/lintpile-smells/src/utility_tests.rs).
 
-The selector must target only Python `call` nodes and cannot specify a fix. The guard checks the bare callee at that use, not an attribute like `time.sleep`, a module of origin, a runtime value or whether the call blocks. Missing or conflicting declarations, unsupported scopes and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) do not match either option. Omit the guard for ordinary syntax matching.
+For `time.sleep(2)`, check the declaration of `time` instead:
+
+```yaml
+id: studio/imported-wait
+language: Python
+message: Review a possible blocking wait
+rule: {pattern: 'time.sleep($DELAY)'}
+lintpile: {python_receiver_binding: import}
+```
+
+This matches after `import time` but not in `def render(time): time.sleep(2)`. To review injected audio calls instead, pair `audio.play($CLIP)` with `python_receiver_binding: parameter`. The receiver must be a single unparenthesized identifier. Factories, subscripts and chains such as `game.audio.play(clip)` do not qualify.
+
+Choose at most one binding guard. Both require a Python `call` selector without a fix. Neither proves the module of origin, runtime type or behavior. Missing or conflicting declarations, unsupported uses and unavailable [module evidence](../crates/lintpile-syntax/src/python_bindings.rs) cannot satisfy either guard. Omit both for ordinary syntax matching.
 
 ## Rule or test?
 
@@ -255,6 +267,17 @@ Use [`lintpile_core::exits::analyze`](../crates/lintpile-core/src/exits.rs) on a
 
 Path counts can grow exponentially. Visits to shared suffixes count again. The first gap identifies missing evidence, including cycles, exhausted budgets and the limits of 128 input slots and 128 nodes per path. Keep confirmed counterexamples from completed paths. Do not claim safety with partial inventory or when the adapter omitted alternatives.
 
+### Check a projection
+
+Can two inputs look identical to the reader but require different answers? Use [`distinctions::preserves`](../crates/lintpile-core/src/distinctions.rs) for one decision on one target. Supply a map keyed by stable case ID. For each reachable case return `Some((all_reader_inputs, required_answer))`. Compute the required answer from the original evidence, not the projection. Include side information the reader can use. Exclude proven impossible cases; return `None` for uncertain reachability, unresolved bindings or missing observations.
+
+- `Missing` gives the shared observation and two IDs with incompatible answers. Omitted **cases** (`Inventory::Partial`) do not erase this witness. Omitted **reader inputs** could invalidate it.
+- `Covered` requires a nonempty exhaustive domain without gaps. It proves the decision is possible, not that the reader implements it correctly. Otherwise, without a witness, expect `Unknown`.
+
+The [descriptor model](../crates/lintpile-runner/tests/descriptor_decision.rs) distinguishes permission to infer a unique project from a confirmed sighting. The [package example](../crates/lintpile-unreal/tests/package_decision.rs) uses the package key converter: keeping the last path preserves an explicit precedence decision but can hide a second provider. These tests supply the cases, not source recognition or runtime mount discovery.
+
+Use the fixed query for one representation (one stored case per distinct observation). Use the pair search below when choosing between alternative field sets.
+
 ### Distinguish checkpoints
 
 A save stores the phase of two switches (A XOR B). That can preserve the outcome of using a vault even though neither switch is saved. Add a command that inspects A and the same save can lose information. From 00 and 11, entering then inspecting yields different outputs. No change to the saved bytes is necessary to introduce this defect.
@@ -290,9 +313,18 @@ supplies an event type and classifies each statement in execution order:
 - `Preserve` needs evidence the operation leaves the tracked facts intact.
 - `Emit(event)` records an observation. `Enter(block)` visits only the
   selected nested body before resuming the enclosing sequence.
-- `Return` ends the whole path. `None` stops before an unknown effect or
+- `Return` ends the current invocation. `None` stops before an unknown effect or
   successor, retaining earlier events and the gap span. Never apply end
   checks to an incomplete path.
+
+For a resolved setup call, use `selected_path::follow` on the callee and
+`Step::Apply` at the call site. This appends the callee events in execution
+order. Only a normal return or fallthrough resumes the caller. Use `Step::Fail`
+for a propagated failure, not an error value the caller may handle. `follow`
+distinguishes `Stop::Failed` from `Stop::Unknown`. Both preserve the prefix.
+Bound expansion in the adapter. This operation neither binds arguments nor
+tracks storage aliases; see [ordered helper effects](#ordered-helper-effects)
+for value transfers.
 
 The adapter owns name resolution, operand effects and stable choices. An
 assignment to a local integer and a property setter need not have the same
@@ -343,11 +375,27 @@ for the human invocation or infer one from a pipe.
   a JSON `fragment` or `multiline_possible`. Inspect `stopped_at` for a site
   when available.
 
-`recognized_sites` lists supported spellings anywhere under the function body,
+`recognized_sites` lists supported spellings in the entry and expanded helper,
 including nested definitions and excluded branches. `reached` lists writes on
 the selected path before routing and framing checks. Both use original UTF-8
 byte spans. Only reached writes can trigger a finding. Neither list counts
 unrecognized writers.
+
+The example follows at most one synchronous, zero-argument setup call per
+path. `setup_call` locates the caller statement. For example, replace
+`print(json.dumps(row))` with `row = load()` followed by the same print and
+add this module function:
+
+```python
+def load():
+    print('loading')
+    return 1
+```
+
+With separate streams the warning now points to `loading` and relates the
+caller’s JSON writer, even when `load` is defined later. Assume module setup
+has completed and names have not been dynamically replaced. Ambiguous,
+decorated and generator helpers do not qualify.
 
 The [trace adapter](../crates/lintpile-syntax/src/python_output.rs) follows
 one undecorated module function, explicit Boolean parameters, simple `if`
@@ -375,8 +423,13 @@ same path operation and output policies. Supply a top-level function with
 immutable Boolean choices. Establish that the code is active, that `println!`,
 `eprintln!`, `Ok` and `serde_json` mean the standard APIs shown, and that
 drops have no output effects. This is not macro expansion or type resolution.
+Use `let row = self::load();` for a module helper returning a scalar, not a
+bare name that could refer to a local. For `self::load()?`, assume standard
+`Result` constructors and inert error conversion. An explicit `Ok(1)` resumes
+the caller. `Err(1)` stops the success check with `reason: setup_failed` and
+exit 2, not a missing-document warning. Opaque payloads stay partial.
 `to_string_pretty` and Python `indent` can span lines: don't certify MCP
-framing from them. Helpers, loops, other destinations and unknown flags
+framing from them. Further calls, loops, other destinations and unknown flags
 can stop analysis. Use UTF-8 files up to 1 MiB. Assume normal builtins,
 standard modules, plain JSON-compatible data, complete lines and successful
 writes. Literal parsing uses `serde_json` limits. Startup, children, dynamic

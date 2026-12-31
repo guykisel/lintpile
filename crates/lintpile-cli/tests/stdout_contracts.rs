@@ -384,3 +384,186 @@ fn rust_rejects_shadowed_macros_and_unstable_choices() {
         assert_eq!(result.diagnostics.len(), 0);
     }
 }
+
+fn module(path: &str, text: &str) -> FileContext {
+    FileContext::from_bytes(path.into(), path.into(), text.as_bytes().to_vec())
+}
+
+fn setup_cases(py_body: &str, rs_body: &str) -> [FileContext; 2] {
+    let py=format!("import json\ndef emit():\n    row = load()\n    print(json.dumps(row))\ndef load():\n    {}\n",py_body.replace('\n',"\n    "));
+    let rs = format!(
+        r#"fn emit() -> Result<(),u8> {{
+        let row = self::load()?;
+        println!("1");
+        Ok(())
+    }}
+    fn load() -> Result<u32,u8> {{ {rs_body} }}"#
+    );
+    [module("export.py", &py), module("export.rs", &rs)]
+}
+
+fn check_setup(file: &FileContext) -> (WorkspaceAnalysis, policy::Evidence) {
+    audit(
+        file,
+        "emit",
+        &BTreeMap::new(),
+        Contract::Json,
+        Routing::Separate,
+    )
+}
+
+#[test]
+fn caller_resumes_after_return_but_not_after_an_unknown_helper_effect() {
+    for file in setup_cases(
+        "return 1\nprint('dead')",
+        r#"return Ok(1); println!("dead");"#,
+    ) {
+        let (result, e) = check_setup(&file);
+        assert_eq!(e.gap, None, "{e:?}");
+        assert!(e.setup.is_some());
+        assert_eq!(e.reached.len(), 1);
+        assert_eq!(result.diagnostics.len(), 0);
+    }
+    for file in setup_cases(
+        "print('ready')\nunknown()\nreturn 1",
+        r#"println!("ready"); unknown(); Ok(1)"#,
+    ) {
+        let (result, e) = check_setup(&file);
+        assert!(matches!(e.gap, Some(Gap::Statement(_))), "{e:?}");
+        assert_eq!(e.reached.len(), 1);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].related.len(), 0);
+        assert!(file
+            .snippet(e.gap.unwrap().site().unwrap())
+            .unwrap()
+            .starts_with("unknown()"));
+    }
+}
+
+#[test]
+fn competing_helper_output_precedes_the_writer_even_when_declared_later() {
+    for file in setup_cases("print('ready')\nreturn 1", r#"println!("ready"); Ok(1)"#) {
+        let (result, e) = check_setup(&file);
+        assert_eq!(e.gap, None, "{e:?}");
+        assert_eq!(e.reached.len(), 2);
+        assert!(e.reached[0].start > e.reached[1].start);
+        assert!(file.snippet(e.reached[0]).unwrap().contains("ready"));
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].location.span, Some(e.reached[0]));
+        assert_eq!(
+            result.diagnostics[0].related[0].location.span,
+            Some(e.reached[1])
+        );
+    }
+}
+
+#[test]
+fn propagated_failure_is_not_success_without_a_document() {
+    let [_, file] = setup_cases("pass", "Err(2)");
+    let (result, e) = check_setup(&file);
+    assert!(matches!(e.gap, Some(Gap::FailedSetup(_))), "{e:?}");
+    assert_eq!(result.inventory, Inventory::Partial);
+    assert_eq!(e.reached.len(), 0);
+    assert_eq!(result.diagnostics.len(), 0);
+    for body in [
+        "other()",
+        "Ok(compute())",
+        "Err(compute())",
+        "if true { Ok(1) } else { Err(2) }",
+    ] {
+        let [_, file] = setup_cases("pass", body);
+        let (_, e) = check_setup(&file);
+        assert!(matches!(e.gap, Some(Gap::Statement(_))), "{body} {e:?}");
+        assert_eq!(e.reached.len(), 0);
+    }
+}
+
+#[test]
+fn do_not_cross_ambiguous_lazy_or_recursive_setup() {
+    for text in [
+        "def load(): return 1\ndef emit(load): load()",
+        "def load(): return 1\nload = other\ndef emit(): load()",
+        "def load(): return 1\ndef load(): return 2\ndef emit(): load()",
+        "@wrap\ndef load(): return 1\ndef emit(): load()",
+        "async def load(): print('no')\ndef emit(): load()",
+        "def load():\n    print('no')\n    yield 1\ndef emit(): load()",
+        "def emit(): emit()",
+        "def load(): return 1\ndef emit(): load(arg())",
+    ] {
+        let (result, e) = check_setup(&module("test.py", text));
+        assert_eq!(e.setup, None, "{text}");
+        assert_eq!(result.inventory, Inventory::Partial);
+        assert_eq!(result.diagnostics.len(), 0);
+    }
+    for text in [
+        "fn load(){} fn emit(load: fn()){load();}",
+        "async fn load(){} fn emit(){self::load();}",
+        "fn load(){} fn load(){} fn emit(){self::load();}",
+        "fn emit(){self::emit();}",
+    ] {
+        let (_, e) = check_setup(&module("test.rs", text));
+        assert_eq!(e.setup, None, "{text}");
+        assert!(e.gap.is_some());
+    }
+}
+
+#[test]
+fn framing_gaps_truncate_in_execution_order_not_source_order() {
+    for file in [
+        module(
+            "test.py",
+            "def emit():\n    load()\n    print('noise')\ndef load(): print('[')",
+        ),
+        module(
+            "test.rs",
+            r#"fn emit(){ self::load(); println!("noise"); } fn load(){println!("[");}"#,
+        ),
+    ] {
+        let (result, e) = check_setup(&file);
+        assert!(matches!(e.gap, Some(Gap::Fragment(_))));
+        assert_eq!(e.sites.len(), 2);
+        assert_eq!(e.reached.len(), 2);
+        assert_eq!(result.diagnostics.len(), 0);
+    }
+    let file = module(
+        "test.py",
+        "def load(): print('ready')\ndef emit():\n    print('[')\n    load()",
+    );
+    let (result, e) = check_setup(&file);
+    assert_eq!(e.reached.len(), 2);
+    assert_eq!(result.diagnostics.len(), 0);
+}
+
+#[test]
+fn helper_does_not_inherit_flags_or_expand_a_second_call() {
+    for file in [
+        module(
+            "test.py",
+            "def load():\n    if machine: print('noise')\ndef emit(machine): load()",
+        ),
+        module(
+            "test.rs",
+            r#"fn load(){if machine {println!("noise");}} fn emit(machine:bool){self::load();}"#,
+        ),
+        module(
+            "test.py",
+            "def load(): pass\ndef emit(machine):\n    load()\n    load()\n    print('noise')",
+        ),
+        module(
+            "test.rs",
+            r#"fn load(){} fn emit(machine:bool){self::load();self::load();println!("noise");}"#,
+        ),
+    ] {
+        let (result, e) = audit(
+            &file,
+            "emit",
+            &BTreeMap::from([("machine".into(), true)]),
+            Contract::Json,
+            Routing::Separate,
+        );
+        assert!(e.setup.is_some());
+        assert!(e.gap.is_some());
+        assert_eq!(e.reached.len(), 0);
+        assert_eq!(result.diagnostics.len(), 0);
+    }
+}

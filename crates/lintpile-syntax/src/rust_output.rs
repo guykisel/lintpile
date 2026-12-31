@@ -5,7 +5,7 @@ use crate::{
     node_has_error,
     output::{span, Line, Stream, Trace, Write},
     rust_command::plain,
-    selected_path::Step,
+    selected_path::{self, Step},
     SyntaxNode as Rs,
 };
 use ast_grep_language::SupportLang;
@@ -49,22 +49,42 @@ pub fn inspect(
     {
         return None;
     }
-    let path = Trace::collect(&entry, |stmt| classify(stmt, flags))?;
-    let sites = entry
-        .field("body")?
-        .dfs()
-        .filter(|n| n.kind() == "macro_invocation")
-        .filter_map(|n| write(&n))
-        .collect();
-    Some((path, sites))
+    Trace::collect(
+        &entry,
+        |stmt| classify(stmt, flags),
+        |stmt| {
+            let (helper, handling) = setup(root, stmt, flags)?;
+            if helper.node_id() == entry.node_id() {
+                return None;
+            }
+            let local = BTreeMap::new();
+            let body = helper.field("body")?;
+            let mut returned = false;
+            let mut path = selected_path::follow(&body, |item| {
+                if let Some(step) = outcome(item, &body, handling) {
+                    returned = true;
+                    return Some(step);
+                }
+                let step = classify(item, &local)?;
+                (!(handling == Handling::Propagate && matches!(step, Step::Return))).then_some(step)
+            });
+            if handling == Handling::Propagate && !returned && path.stop.is_none() {
+                path.stop = Some(selected_path::Stop::Unknown(span(&body)));
+            }
+            Some((body, path))
+        },
+        |n| {
+            if n.kind() == "macro_invocation" {
+                write(n)
+            } else {
+                None
+            }
+        },
+    )
 }
 
 fn classify<'a>(stmt: &Rs<'a>, flags: &BTreeMap<String, bool>) -> Option<Step<'a, Write>> {
-    let expr = if stmt.kind() == "expression_statement" {
-        stmt.named_children().find(|n| !n.is_extra())?
-    } else {
-        stmt.clone()
-    };
+    let expr = expression(stmt)?;
     match expr.kind().as_ref() {
         "macro_invocation" => write(&expr).map(Step::Emit),
         // Normal Result tail only, not an arbitrary Ok(...) payload.
@@ -73,18 +93,7 @@ fn classify<'a>(stmt: &Rs<'a>, flags: &BTreeMap<String, bool>) -> Option<Step<'a
         }
         "return_expression" if expr.named_children().all(|n| n.is_extra()) => Some(Step::Return),
         "let_declaration" => {
-            let id = expr.field("pattern")?;
-            (id.kind() == "identifier"
-                && id.text().is_ascii()
-                && !id.text().starts_with("r#")
-                && !flags.contains_key(id.text().as_ref())
-                && expr.field("type").is_none()
-                && expr.field("alternative").is_none()
-                && matches!(
-                    expr.field("value")?.kind().as_ref(),
-                    "integer_literal" | "boolean_literal"
-                ))
-            .then_some(Step::Preserve)
+            (local_target(&expr, flags) && scalar(&expr.field("value")?)).then_some(Step::Preserve)
         }
         "if_expression" => {
             let condition = expr.field("condition")?;
@@ -152,5 +161,109 @@ fn payload(arg: &Rs<'_>) -> bool {
             tokens.len() == 3 || tokens[1].kind() == "&"
         }
         _ => false,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handling {
+    Plain,
+    Propagate,
+}
+
+// A module-qualified call cannot resolve to a same-name parameter or local.
+// Restrict this to ordinary functions without generics or async dispatch.
+fn setup<'a>(
+    root: &Rs<'a>,
+    stmt: &Rs<'a>,
+    flags: &BTreeMap<String, bool>,
+) -> Option<(Rs<'a>, Handling)> {
+    let expr = match stmt.kind().as_ref() {
+        "let_declaration" if local_target(stmt, flags) => stmt.field("value")?,
+        "expression_statement" => expression(stmt)?,
+        _ => return None,
+    };
+    let (call, handling) = if expr.kind() == "try_expression" {
+        (
+            expr.named_children().find(|n| !n.is_extra())?,
+            Handling::Propagate,
+        )
+    } else {
+        (expr, Handling::Plain)
+    };
+    if call.kind() != "call_expression" || call.field("arguments")?.text() != "()" {
+        return None;
+    }
+    let target = call.field("function")?;
+    if target.kind() != "scoped_identifier" || target.field("path")?.text() != "self" {
+        return None;
+    }
+    let name = target.field("name")?;
+    let mut candidates = root.named_children().filter(|n| {
+        n.kind() == "function_item" && n.field("name").is_some_and(|id| id.text() == name.text())
+    });
+    let helper = candidates.next()?;
+    if candidates.next().is_some()
+        || helper.field("parameters")?.text() != "()"
+        || helper.field("type_parameters").is_some()
+        || helper
+            .named_children()
+            .any(|n| n.kind() == "function_modifiers")
+    {
+        return None;
+    }
+    Some((helper, handling))
+}
+
+// For `?`, accept only an explicit standard Result constructor with an
+// inert payload. Neither an arbitrary Result nor a helper name proves Ok.
+fn outcome<'a>(item: &Rs<'a>, body: &Rs<'a>, handling: Handling) -> Option<Step<'a, Write>> {
+    let expr = expression(item)?;
+    let value = if expr.kind() == "return_expression" {
+        expr.named_children().find(|n| !n.is_extra())?
+    } else if item.kind() == "expression_statement" || item.parent()?.node_id() != body.node_id() {
+        return None;
+    } else {
+        expr
+    };
+    if handling == Handling::Plain {
+        return scalar(&value).then_some(Step::Return);
+    }
+    if value.kind() != "call_expression" {
+        return None;
+    }
+    let args = value.field("arguments")?;
+    let mut payload = args.named_children().filter(|n| !n.is_extra());
+    if !scalar(&payload.next()?) || payload.next().is_some() {
+        return None;
+    }
+    match value.field("function")?.text().as_ref() {
+        "Ok" => Some(Step::Return),
+        "Err" => Some(Step::Fail),
+        _ => None,
+    }
+}
+
+fn scalar(value: &Rs<'_>) -> bool {
+    matches!(
+        value.kind().as_ref(),
+        "integer_literal" | "boolean_literal" | "unit_expression"
+    )
+}
+
+fn local_target(expr: &Rs<'_>, flags: &BTreeMap<String, bool>) -> bool {
+    expr.field("pattern").is_some_and(|id| {
+        id.kind() == "identifier"
+            && id.text().is_ascii()
+            && !id.text().starts_with("r#")
+            && !flags.contains_key(id.text().as_ref())
+    }) && expr.field("type").is_none()
+        && expr.field("alternative").is_none()
+}
+
+fn expression<'a>(stmt: &Rs<'a>) -> Option<Rs<'a>> {
+    if stmt.kind() == "expression_statement" {
+        stmt.named_children().find(|n| !n.is_extra())
+    } else {
+        Some(stmt.clone())
     }
 }

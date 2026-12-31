@@ -49,7 +49,7 @@ From a checkout run `mise exec -- cargo run --locked -q -p lintpile-cli -- check
 ```powershell
 lintpile rules --format json
 lintpile explain smells/rust-dbg-macro --format json
-lintpile check --changed
+lintpile check --changed --no-cache --no-telemetry
 lintpile check --staged
 lintpile check --since main
 lintpile check --no-cache --format sarif --output results.sarif
@@ -74,6 +74,8 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 
 Use a fresh file for each `--trace-perf` capture, preferably outside scanned roots. Tracing starts before command dispatch and refuses existing files, including links to inputs. Use a separate path from other outputs. A later command error can still leave a trace.
 
+For reviews, combine `--no-cache` (no incremental disk cache) with `--no-telemetry` (no append to the configured JSONL file). Neither changes enforcement or suppresses `--stats`. Omit explicit output, trace and baseline writers. This is not filesystem isolation: Git may refresh index metadata and staged checks can use temporary files.
+
 Keep `--output`, the active or new baseline (`--baseline`, `workspace.baseline` or `--write-baseline`) and enabled `telemetry.jsonl_path` separate. `check` refuses detected collisions before writing any of the three. These writers must also avoid the loaded TOML configuration, its `extends` files and every loaded YAML rule file, including overridden layers outside the selected sources. When target detection is enabled, keep these writers separate from the Unity, Godot and Unreal files consulted for engine versions, even if detection was inconclusive. For staged policy this includes the working copies. A non-preview `fix` checks telemetry against the active baseline and configuration before applying edits. `fix --dry-run` and `fix --diff` do not append telemetry.
 
 Keep reports, new baselines and enabled telemetry outside the selection. Even a clean file or cache hit is an input. Scoped checks and fixes also protect graph inputs outside the selection, such as an unchanged Unity assembly definition used to check another assembly. These inputs do not become fix targets. A full scan can select a previous run's output: write outside the scanned tree or exclude that directory consistently. `fix` checks the telemetry sink before editing; this does not forbid the requested source edits themselves.
@@ -81,6 +83,8 @@ Keep reports, new baselines and enabled telemetry outside the selection. Even a 
 When walking a working directory, including during graph expansion, keep these writers separate from existing `.ignore` and `.gitignore` files in visited directories and the walk root’s parents. Lintpile protects these files even if they exclude themselves or no rule matches. This does not add them to the scan. Explicit files without a directory walk, VCS-only selection and staged snapshots do not use this guard. Directory walks also protect the repository’s `info/exclude` file, including shared excludes in linked worktrees.
 
 For Git `--changed`, the untracked-file query applies exclusions independently of a directory walk. Before writing, Lintpile asks Git for the repository excludes path and lists tracked and untracked `.gitignore` paths, even in ignored directories. This can cost an extra traversal, but protects files that exclude themselves. Both directory walks and Git `--changed` also protect the existing global excludes file resolved by the respective selector. The walker uses the `ignore` library’s global settings, while Git uses effective `core.excludesFile` configuration, including repository overrides. Defaults use `$XDG_CONFIG_HOME/git/ignore` or `~/.config/git/ignore`. These checks do not change which files are selected.
+
+Keep outputs separate from configuration that selects these files, too. Directory walks reserve existing global, home, XDG and system config candidates used by the walker, even a lower-priority fallback. On Git-scoped runs with a writer, Lintpile asks Git for configuration origins without requesting values, then for include paths if needed. This covers files contributing settings and existing include targets, even comment-only files. A conditional target may be protected even when inactive. This is not a list of every file Git could open: a comment-only top-level config without a reported origin may be invisible. No Git directory traversal is needed for this check.
 
 For Git scopes (`--staged`, `--changed`, `--since`), these writers must also avoid the active Git index, any shared split index and the files that identify the current revision. Lintpile asks Git for the active directories and paths, including in linked worktrees and with `GIT_INDEX_FILE`. It protects `HEAD`, its symbolic reference chain, `packed-refs` and loose names that would shadow a packed or unborn branch. For reftable repositories it checks the local and common table files instead of assuming loose refs.
 
@@ -151,6 +155,8 @@ The gate also checks required bytes and workspace inventories:
 
 - The files pack requires text for JavaScript and TypeScript modules including `.mjs`, `.cjs`, `.mts` and `.cts`, even without YAML rules. For Unreal localization archives and manifests, active encoding checks need bytes to decide whether an exemption applies. A readable UTF-16LE envelope can satisfy that requirement; skipping an oversized file cannot. Metadata-only assets do not count as missed source.
 - `partial_inventories` counts workspace analyses missing required facts, **not files**. It can overlap with file gaps and is absent in older reports. For example, duplicate dependency fields can prevent the architecture pack from interpreting a manifest. It keeps proven edges from other manifests but cannot certify the inventory. Check manifest syntax, duplicate fields and ambiguous module names before retrying.
+- `input_gaps` samples up to eight distinct relative paths and reason codes, ordered by path then code. Look at the JSON report root, agent `summary` or SARIF run `properties`. Treat reports as project data. This sample is omitted when empty and excluded from JSONL telemetry. Not all checks supply examples; gate on coverage, not the sample.
+- `unreal/import-table/v1` means a required package import table was unavailable. Verify the file, package version and `linters.unreal.uasset_max_header_read_bytes`. A larger prefix can help for a supported layout, not for missing bytes or an unknown row width. Zero imports or a complete table followed by unread data need no larger prefix. `unreal/package-header/v1` means the required header could not be read. `smells/clone-source/v1` means a selected clone candidate could not be read as text.
 
 This flag cannot verify every dependency, unsupported syntax or the completeness of a partial checkout. See [product requirements](requirements-review.md).
 

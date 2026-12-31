@@ -173,6 +173,7 @@ impl Linter for Catalog {
             } else {
                 Inventory::Complete
             },
+            ..WorkspaceAnalysis::default()
         }
     }
     fn needs_workspace_manifest(&self, path: &Utf8Path, cfg: &LintpileConfig) -> bool {

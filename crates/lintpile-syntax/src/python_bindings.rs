@@ -19,14 +19,22 @@ pub enum Binding<'a> {
     Unknown,
 }
 
+// Preserve declaration identity for direct calls without changing the
+// conservative public Binding::Unknown result for function names.
+#[derive(Clone)]
+enum Declaration<'a> {
+    Function(Py<'a>),
+    Other(Binding<'a>),
+}
+
 /// Declaration evidence for a single Python module.
 pub struct Bindings<'a> {
     root: Py<'a>,
     redirected: HashSet<String>,
-    scopes: HashMap<usize, HashMap<String, Binding<'a>>>,
+    scopes: HashMap<usize, HashMap<String, Declaration<'a>>>,
 }
 
-fn name<'a>(id: &'a Py<'_>) -> Cow<'a, str> {
+pub(crate) fn name<'a>(id: &'a Py<'_>) -> Cow<'a, str> {
     let text = id.text();
     if text.is_ascii() {
         text
@@ -191,38 +199,59 @@ impl<'a> Bindings<'a> {
         } else {
             owner
         };
+        let declaration =
+            if parent.kind() == "function_definition" && field_is(&parent, "name", node) {
+                Declaration::Function(parent)
+            } else {
+                Declaration::Other(binding)
+            };
         self.scopes
             .entry(owner.node_id())
             .or_default()
             .entry(name(node).into_owned())
-            .and_modify(|old| *old = Binding::Unknown)
-            .or_insert(binding);
+            .and_modify(|old| *old = Declaration::Other(Binding::Unknown))
+            .or_insert(declaration);
         Some(())
     }
 
     /// Query an identifier in this tree. Foreign trees and ambiguous uses yield unknown.
     pub fn lookup(&self, id: &Py<'a>) -> Binding<'a> {
+        match self.declaration(id) {
+            Some(Declaration::Other(binding)) => binding,
+            Some(Declaration::Function(_)) | None => Binding::Unknown,
+        }
+    }
+
+    /// Unique undecorated module definition, not proof of runtime dispatch.
+    pub fn module_function(&self, id: &Py<'a>) -> Option<Py<'a>> {
+        let Declaration::Function(def) = self.declaration(id)? else {
+            return None;
+        };
+        (def.parent()?.kind() == "module").then_some(def)
+    }
+
+    fn declaration(&self, id: &Py<'a>) -> Option<Declaration<'a>> {
         if id.kind() != "identifier" || !std::ptr::eq(self.root.get_doc(), id.get_doc()) {
-            return Binding::Unknown;
+            return None;
         }
         let key = name(id);
         if self.redirected.contains(key.as_ref()) {
-            return Binding::Unknown;
+            return None;
         }
         for owner in id.ancestors().filter(scope) {
             match owner.kind().as_ref() {
-                "class_definition" | "lambda" => return Binding::Unknown,
+                "class_definition" | "lambda" => return None,
                 "function_definition"
                     if owner
                         .field("body")
                         .is_none_or(|body| !body.range().contains(&id.range().start)) =>
                 {
-                    return Binding::Unknown
+                    return None
                 }
                 _ if comprehension(&owner) => match first_iterable_contains(&owner, id) {
                     Some(true) => continue,
                     Some(false) => {}
-                    None => return Binding::Unknown,
+                    None => return None,
                 },
                 _ => {}
             }
@@ -231,10 +260,10 @@ impl<'a> Bindings<'a> {
                 .get(&owner.node_id())
                 .and_then(|names| names.get(key.as_ref()))
             {
-                return binding.clone();
+                return Some(binding.clone());
             }
         }
-        Binding::NotFound
+        Some(Declaration::Other(Binding::NotFound))
     }
 }
 
@@ -242,6 +271,24 @@ impl<'a> Bindings<'a> {
 mod tests {
     use super::*;
     use ast_grep_language::LanguageExt;
+
+    #[test]
+    fn module_calls_use_the_same_shadowing_rules_without_changing_lookup() {
+        let source = "def load(): pass\ndef export(): load()\ndef shadow(load): load()";
+        let tree = SupportLang::Python.ast_grep(source);
+        let bindings = Bindings::collect(&tree.root()).unwrap();
+        let root = tree.root();
+        let mut calls = root
+            .dfs()
+            .filter(|n| n.kind() == "call")
+            .map(|n| n.field("function").unwrap());
+        let direct = calls.next().unwrap();
+        let shadow = calls.next().unwrap();
+        assert!(matches!(bindings.lookup(&direct), Binding::Unknown));
+        assert_eq!(bindings.module_function(&direct).unwrap().range().start, 0);
+        assert!(matches!(bindings.lookup(&shadow), Binding::Parameter(_)));
+        assert!(bindings.module_function(&shadow).is_none());
+    }
 
     #[test]
     fn each_first_iterable_escapes_exactly_its_own_region() {

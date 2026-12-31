@@ -93,8 +93,8 @@ impl Linter for GodotLinter {
             .any(|p| p.file_name() == Some("project.godot") && p.as_str() != "project.godot")
         {
             return WorkspaceAnalysis {
-                diagnostics: Vec::new(),
                 inventory: Inventory::Partial,
+                ..WorkspaceAnalysis::default()
             };
         }
         let read = |f: &WorkspaceFileSummary| ctx.read_text(f, cfg);
@@ -170,7 +170,7 @@ impl Linter for GodotLinter {
         out.sort_by_key(|(order, _)| *order);
         WorkspaceAnalysis {
             diagnostics: out.into_iter().map(|(_, diagnostic)| diagnostic).collect(),
-            inventory: Inventory::Complete,
+            ..WorkspaceAnalysis::default()
         }
     }
 }
