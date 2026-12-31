@@ -212,6 +212,22 @@ or tell you what the hydrated bytes contain.
   raw buffers and processed outputs. A matching prefix inside a glTF buffer
   neither establishes an image role nor authorizes a rename.
 
+The [plugin example](../crates/lintpile-formats/examples/plugin.rs) asks two
+more specific questions without changing signature detection:
+
+- `basic_lfs_pointer` needs the entire [Git LFS pointer](https://github.com/git-lfs/git-lfs/blob/v3.8.1/docs/spec.md#the-pointer),
+  not the payload. It accepts the three-line v1 form with a lowercase SHA-256
+  ID and a positive size through `i64::MAX`. The same pointer can be expected
+  in the index and block an import. A gap, including an unsupported extension,
+  proves neither hydration nor damage. Verify payload identity separately.
+- `pe_extent` assumes the caller expects a [Windows PE image](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
+  It follows the DOS offset and PE signature, then uses the declared optional
+  header size and section count (1–96) to locate the PE32 or PE32+ section
+  table. It compares nonempty raw section ends with the object length, not
+  virtual memory sizes. A missing header outside the sample is insufficient
+  evidence unless its end is already past the known file length. A fitting
+  table and sections do not prove loadability or trust.
+
 ### Check integer bounds together
 
 Use [`constraints::solve`](../crates/lintpile-core/src/constraints.rs) when the values are not known yet. For example, can a clip start at or after frame 4, hit by frame 15 and leave at least 12 frames between those events? Any two requirements fit. Together they do not.
