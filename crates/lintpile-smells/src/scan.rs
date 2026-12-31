@@ -12,7 +12,7 @@ use super::{
     fix, map_sg_severity, CompiledYamlRule, LintpileRuleExt, PythonCalleeBinding, LINTER_NAME,
 };
 
-type YamlDoc = ast_grep_core::tree_sitter::StrDoc<SupportLang>;
+pub(super) type YamlDoc = ast_grep_core::tree_sitter::StrDoc<SupportLang>;
 
 #[derive(Clone, Copy)]
 pub(super) enum CallBinding {
@@ -149,12 +149,22 @@ pub(super) fn run_single_yaml_rule(
     comments: &OnceCell<Vec<Span>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    visit_matches(root, compiled, |matched| {
+        diagnostics.push(yaml_diagnostic(ctx, compiled, comments, matched));
+    });
+}
+
+pub(super) fn visit_matches(
+    root: &ast_grep_core::Node<'_, YamlDoc>,
+    compiled: &CompiledYamlRule,
+    mut visit: impl FnMut(&ast_grep_core::NodeMatch<'_, YamlDoc>),
+) {
     let rule = &compiled.config;
     let _rspan = tracing::debug_span!("lintpile::yaml_rule", rule = %rule.id).entered();
     let evidence = Evidence::default();
     for matched in root.find_all(&rule.matcher) {
         if evidence.accepts(root, compiled, &matched) {
-            diagnostics.push(yaml_diagnostic(ctx, compiled, comments, &matched));
+            visit(&matched);
         }
     }
 }
