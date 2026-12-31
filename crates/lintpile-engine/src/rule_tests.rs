@@ -12,6 +12,9 @@ type Registry = BTreeMap<String, lintpile_core::RuleMetadata>;
 mod audit;
 mod evidence;
 mod exact;
+#[cfg(test)]
+mod target_tests;
+mod targets;
 pub use audit::{audit_rule_dirs, audit_rules, audit_with_exclusions, AuditReport};
 pub use evidence::{run_inline_rule_dirs_detailed, DetailedReport};
 use evidence::{Capture, Evidence, Lines, Observed};
@@ -196,7 +199,7 @@ fn run_single_fixture(
         _ => None,
     };
 
-    let effective_cfg = apply_fixture_targets(config, &text);
+    let effective_cfg = expectations.targets.apply(config);
     let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes);
     let observed = observe(
         &ctx,
@@ -207,7 +210,14 @@ fn run_single_fixture(
         capture,
     );
     let verified_exact = std::mem::take(&mut expectations.exact).verify(&rel_path, report);
-    verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
+    verify_prefilters(
+        &ctx,
+        &text,
+        &expectations.targets,
+        linters,
+        &effective_cfg,
+        report,
+    );
 
     verify_ruleid_assertions(
         &rel_path,
@@ -251,24 +261,17 @@ fn directive_line(index: usize, line: &str) -> &str {
     }
 }
 
-/// Compare identical inputs in both modes. Mask annotation text so a rule ID
-/// cannot supply its own literal trigger. Keep byte offsets and line endings.
-fn verify_prefilters(
-    ctx: &FileContext,
-    text: &str,
-    linters: &[Box<dyn Linter>],
-    config: &LintpileConfig,
-    report: &mut RuleTestReport,
-) {
+fn mask_annotations(text: &str, targets: &targets::Header) -> Vec<u8> {
     let mut masked = Vec::with_capacity(text.len());
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let trimmed = directive_line(index, line).trim_start();
         let annotation = ["//", "#", "--", "/*"].iter().find_map(|prefix| {
             let body = trimmed.strip_prefix(prefix)?.trim_start();
-            ["ruleid:", "ok:", "lintpile-target:", exact::MARKER]
-                .iter()
-                .any(|marker| body.contains(marker))
-                .then_some(body)
+            (targets.is_target(index)
+                || ["ruleid:", "ok:", exact::MARKER]
+                    .iter()
+                    .any(|marker| body.contains(marker)))
+            .then_some(body)
         });
         let mut bytes = line.as_bytes().to_vec();
         if let Some(body) = annotation {
@@ -278,6 +281,20 @@ fn verify_prefilters(
         }
         masked.extend(bytes);
     }
+    masked
+}
+
+/// Compare identical inputs in both modes. Mask annotation text so a rule ID
+/// cannot supply its own literal trigger. Keep byte offsets and line endings.
+fn verify_prefilters(
+    ctx: &FileContext,
+    text: &str,
+    targets: &targets::Header,
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+    report: &mut RuleTestReport,
+) {
+    let masked = mask_annotations(text, targets);
     let input = FileContext::from_bytes(ctx.abs_path.clone(), ctx.rel_path.clone(), masked);
     for linter in linters {
         let Some(reference) = linter.check_file_unfiltered(&input, config) else {
@@ -301,34 +318,6 @@ fn verify_prefilters(
             });
         }
     }
-}
-
-/// Applies optional `lintpile-target: key=version` directives declared inside a fixture file
-/// so engine- or version-gated rule fixtures can test cleanly regardless of workspace `[targets]`.
-fn apply_fixture_targets(base: &LintpileConfig, text: &str) -> LintpileConfig {
-    let mut overrides = Vec::new();
-    for line in text.lines().take(20) {
-        if let Some(pos) = line.find("lintpile-target:") {
-            let rest = &line[pos + "lintpile-target:".len()..];
-            for entry in rest.split(',') {
-                if let Some((k, v)) = entry.split_once('=') {
-                    let key = k.trim();
-                    let val = v.trim();
-                    if !key.is_empty() && !val.is_empty() {
-                        overrides.push((key.to_string(), val.to_string()));
-                    }
-                }
-            }
-        }
-    }
-    if overrides.is_empty() {
-        return base.clone();
-    }
-    let mut cfg = base.clone();
-    for (k, v) in overrides {
-        cfg.targets.insert(k, v);
-    }
-    cfg
 }
 
 fn invalid_text_span(
@@ -567,6 +556,8 @@ fn serialize_controls<S: serde::Serializer>(
 #[derive(Default, Serialize)]
 struct FixtureExpectations {
     #[serde(skip)]
+    targets: targets::Header,
+    #[serde(skip)]
     exact: exact::Exact,
     #[serde(serialize_with = "serialize_controls")]
     ruleid: Controls,
@@ -595,7 +586,10 @@ impl FixtureExpectations {
 
 fn parse_expectations(text: &str) -> FixtureExpectations {
     let lines: Vec<&str> = text.lines().collect();
-    let mut out = FixtureExpectations::default();
+    let mut out = FixtureExpectations {
+        targets: targets::Header::parse(&lines),
+        ..Default::default()
+    };
     let offsets: Vec<_> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(i, _)| i + 1))
         .collect();
@@ -605,7 +599,8 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
                                        // Advance past stacked directive comments so multiple annotations can precede one line
         while target_line <= lines.len() {
             let candidate = lines[target_line - 1].trim();
-            if extract_rule_list(candidate, "ruleid:").is_some()
+            if out.targets.is_target(target_line - 1)
+                || extract_rule_list(candidate, "ruleid:").is_some()
                 || extract_rule_list(candidate, "ok:").is_some()
                 || exact::directive(candidate).is_some()
             {

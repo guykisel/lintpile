@@ -714,7 +714,9 @@ lintpile:
     message: Remove the log or route it through the project logger.
 ```
 
-Place the YAML under a configured rule directory. Put a fixture under its tests directory with the directive immediately before the target. Both `test-rules` and `lint-rules` reject an `ok:` assertion if the line after the directive stack is blank or missing. Use a target directive in the first 20 lines for engine-gated examples.
+Place the YAML under a configured rule directory. Put a fixture under its tests directory with the directive immediately before the target. Both `test-rules` and `lint-rules` reject an `ok:` assertion if the line after the directive stack is blank or missing. For engine-gated examples, put a standalone directive such as `// lintpile-target: unreal=5.5, unity=2022.3` at the top of the fixture. Target names ignore ASCII case. The last assignment wins, including its spelling. Other project targets stay in effect. This override affects both fixture commands, not ordinary checks.
+
+**Moving older target directives:** keep them in the first 20 lines, before code, prose comments or other content. The leading block may contain blank lines and standalone `ruleid:`, `ok:`, `lintpile-exact:` or `lintpile-target:` comments. Start each directive immediately after `//`, `#`, `--` or a single-line `/* ... */` opener and optional whitespace. A target in an assertion stack is not the example. Do not leave a blank line before the example. Marker text in strings or later comments no longer changes the target.
 
 ```ts
 // ruleid: team/debug-log
