@@ -149,6 +149,10 @@ Each UE5 minor below has a matching `.uproject` EngineAssociation and at least o
 
 For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and no editor-import hints by default. The UE 5.2 and Bomber maps import the `ObjectRedirector` class, not an instance of that class. Both should stay quiet.
 
+`unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. The CLI uses the existing `/Game/` mapping, not resolved plugin mounts.
+
+For a separate check with supplied registry facts, build a [`PackageGraph`](../crates/lintpile-unreal/src/uasset/cycles.rs) for **one** revision, target and view. `EditorHard` includes game and editor-only hard package links. `EditorHardGame` excludes editor-only links. `CookedHard` requires independent evidence from the selected cook. Neither soft nor header edges complete a hard cycle. Pass `Inventory::Partial` when sources, properties or the export are missing. `cycle_through` then retains known paths but returns `Unknown` instead of proving absence. The CLI does not read registry exports.
+
 To review editor-like names in package headers, opt in in `lintpile.toml`:
 
 ```toml

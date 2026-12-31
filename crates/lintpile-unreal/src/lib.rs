@@ -510,8 +510,8 @@ impl Linter for UnrealLinter {
             ),
             rule_meta(
                 RULE_UASSET_CIRCULAR_REF,
-                "Forbid circular .uasset hard references",
-                "Detects circular hard-reference cycles across `.uasset`/`.umap` packages using Tarjan's SCC.",
+                "Circular Unreal package imports",
+                "Reports cycles in `.uasset`/`.umap` header imports, not verified hard loads.",
                 Severity::Error,
                 RuleCategory::Architecture,
                 Confidence::High,
