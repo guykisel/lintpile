@@ -1,5 +1,8 @@
 //! A small, filename-independent probe for bytes supplied by a snapshot.
 //! Signatures select possible readers. They never establish validity or role.
+mod delivery;
+
+pub use delivery::{basic_lfs_pointer, pe_extent, LfsPointer};
 use std::ops::Range;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -70,7 +73,13 @@ impl Evidence {
         let Some(minimum) = self.minimum else {
             return Extent::Unsupported;
         };
-        match self.total {
+        Extent::compare(self.total, minimum)
+    }
+}
+
+impl Extent {
+    fn compare(total: Option<u64>, minimum: u64) -> Self {
+        match total {
             None => Extent::UnknownLength,
             Some(actual) if actual < minimum => Extent::TooShort { minimum, actual },
             Some(_) => Extent::MeetsMinimum,
@@ -97,10 +106,7 @@ fn png_minimum(bytes: &[u8]) -> u64 {
     end.max(PNG_MINIMUM)
 }
 
-/// Inspect a prefix beginning at byte zero. `None` is not an empty file.
-/// `total` is independent size evidence for this same object, never a read
-/// budget. Supply `None` for an unknown length. No allocations or I/O.
-pub fn probe(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Evidence, Gap> {
+fn sample(prefix: Option<&[u8]>, total: Option<u64>) -> Result<&[u8], Gap> {
     let bytes = prefix.ok_or(Gap::Unavailable)?;
     if total.is_some_and(|n| n < bytes.len() as u64) {
         return Err(Gap::InconsistentLength);
@@ -108,6 +114,14 @@ pub fn probe(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Evidence, Gap>
     if total == Some(0) {
         return Err(Gap::Empty);
     }
+    Ok(bytes)
+}
+
+/// Inspect a prefix beginning at byte zero. `None` is not an empty file.
+/// `total` is independent size evidence for this same object, never a read
+/// budget. Supply `None` for an unknown length. No allocations or I/O.
+pub fn probe(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Evidence, Gap> {
+    let bytes = sample(prefix, total)?;
     let hit = |signature, matched| {
         let minimum = match signature {
             Signature::PngWithIhdr if total.is_some() => Some(png_minimum(bytes)),
