@@ -718,7 +718,7 @@ fn discover_files(
         return discover_vcs_changed(root, vcs, scope, &filter);
     }
 
-    let mut results = discover_targets(root, &options.paths, &filter, evidence)?;
+    let mut results = discover_targets(root, &options.paths, &filter, evidence, |_| true)?;
     results.sort_by(|a, b| a.1.cmp(&b.1));
     results.dedup_by(|a, b| a.1 == b.1);
     Ok(results)
@@ -756,11 +756,12 @@ fn discover_targets(
     paths: &[Utf8PathBuf],
     filter: &PathFilter,
     evidence: &mut workspace::WorkspaceEvidence,
+    keep: impl Fn(&Utf8Path) -> bool,
 ) -> Result<Vec<(Utf8PathBuf, Utf8PathBuf)>> {
     let mut results = Vec::new();
     let mut select = |path: Utf8PathBuf| {
         let rel = path.strip_prefix(root).unwrap_or(&path);
-        if filter.matches(rel) {
+        if filter.matches(rel) && keep(rel) {
             let rel = rel.to_owned();
             results.push((path, rel));
         }
