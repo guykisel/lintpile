@@ -213,8 +213,12 @@ fn check_range(repo: &TestRepo, pair: &Pair, edit: Edit, valid: &str, blocked: b
 }
 
 fn config(policy: &str) -> String {
+    config_with_threshold(policy, "warning")
+}
+
+fn config_with_threshold(policy: &str, threshold: &str) -> String {
     format!(
-        "[workspace]\nvcs='git'\ncache_dir='.cache'\n[policy]\nfail_on_severity='warning'\n\
+        "[workspace]\nvcs='git'\ncache_dir='.cache'\n[policy]\nfail_on_severity='{threshold}'\n\
          min_fail_confidence='medium'\nfail_on_categories=[]\n{policy}\n"
     )
 }
@@ -330,32 +334,46 @@ fn exercise(pair: &Pair) {
     }
 }
 
+const QUEST: Pair = Pair {
+    policy: "[linters.state_keys.quest]\nsources=['read.py','write.py']\nreaders=['flags.get']\nwriters=['flags.set']",
+    reader: "flags.get(\"jump_haevy\")\n",
+    provider: "write.py",
+    definition: r#"flags.set("jump_heavy")"#,
+    token: "jump_heavy",
+    rule: "state-keys/possible-typo",
+    incomplete: None,
+    clone_input: true,
+};
+
 #[test]
 fn quest_writer_edits() {
-    exercise(&Pair {
-        policy: "[linters.state_keys.quest]\nsources=['read.py','write.py']\nreaders=['flags.get']\nwriters=['flags.set']",
-        reader: "flags.get(\"jump_haevy\")\n",
-        provider: "write.py",
-        definition: r#"flags.set("jump_heavy")"#,
-        token: "jump_heavy",
-        rule: "state-keys/possible-typo",
-        incomplete: None,
-        clone_input: true,
-    });
+    exercise(&QUEST);
 }
 
 #[test]
+fn quest_writer_policy() {
+    exercise_policy(&QUEST);
+}
+
+const CATALOG: Pair = Pair {
+    policy: ACTIONS,
+    reader: "input.press(\"jump_haevy\")\n",
+    provider: "actions.json",
+    definition: r#"{"actions":[{"name":"jump_heavy"}]}"#,
+    token: r#""jump_heavy""#,
+    rule: "identifiers/unknown",
+    incomplete: Some("identifiers/incomplete"),
+    clone_input: false,
+};
+
+#[test]
 fn action_catalog_edits() {
-    exercise(&Pair {
-        policy: ACTIONS,
-        reader: "input.press(\"jump_haevy\")\n",
-        provider: "actions.json",
-        definition: r#"{"actions":[{"name":"jump_heavy"}]}"#,
-        token: r#""jump_heavy""#,
-        rule: "identifiers/unknown",
-        incomplete: Some("identifiers/incomplete"),
-        clone_input: false,
-    });
+    exercise(&CATALOG);
+}
+
+#[test]
+fn action_catalog_policy() {
+    exercise_policy(&CATALOG);
 }
 
 const ACTIONS: &str = "[linters.identifiers.actions]\ncatalog={path='actions.json',records='actions',field='name'}\ncalls=[{path='read.py',function='input.press'}]";
@@ -388,4 +406,83 @@ fn working_deletion_is_not_an_index_edit_or_an_unscoped_scan() {
     repo.commit_fixture("pre-existing typo");
     std::fs::remove_file(repo.root().join("other.py")).expect("unrelated deletion");
     assert_eq!(rows(&changed(0, false)), &[] as &[Value]);
+}
+
+// Hold both providers fixed. An exact definition masks the near miss if the
+// graph uses both, so the blocking case also challenges over-broad discovery.
+fn exercise_policy(pair: &Pair) {
+    let exact_path = format!("exact-{}", pair.provider);
+    let exact = format!("{}\n", pair.definition.replace("heavy", "haevy"));
+    let near = format!("{}\n", pair.definition);
+    let fixed: [(&str, &[u8]); 3] = [
+        (&exact_path, exact.as_bytes()),
+        (pair.provider, near.as_bytes()),
+        ("other.py", b"breakpoint()\n"),
+    ];
+    let exact_policy = pair.policy.replace(pair.provider, &exact_path);
+    let matching = config(&exact_policy);
+    let warning = config(pair.policy);
+    let advisory = config_with_threshold(pair.policy, "error");
+    // Keep the staged path set identical even on undo.
+    let initial = format!("# committed\n{matching}");
+    let repo = TestRepo::new(&fixed);
+    repo.write_files(&[
+        ("read.py", pair.reader.as_bytes()),
+        ("lintpile.toml", initial.as_bytes()),
+    ]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("both providers, exact selected");
+    repo.write_files(&[(".git/info/exclude", b"/.cache/\n")]);
+
+    // Staging policy alone does not select an unchanged reader or provider.
+    repo.write_files(&[("lintpile.toml", warning.as_bytes())]);
+    repo.git(&["add", "lintpile.toml"]);
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-only"]),
+        "lintpile.toml\n"
+    );
+    repo.write_files(&[("lintpile.toml", matching.as_bytes())]);
+    let policy_only = check(repo.root(), &["--staged"], 1, false);
+    assert_eq!(rows(&policy_only), &[] as &[Value]);
+
+    // Stage the reader once. Only TOML varies across the following snapshots.
+    let reader = format!("{}# selected\n", pair.reader);
+    repo.write_files(&[("read.py", reader.as_bytes())]);
+    repo.git(&["add", "read.py"]);
+    let scope = Scope::Reader {
+        omitted_unreadable_clone: false,
+    };
+    let [initial_rows, blocking_rows, advisory_rows, restored_rows] = [
+        (&matching, &warning, Edit::Repair, false),
+        (&warning, &matching, Edit::Introduce, true),
+        (&advisory, &warning, Edit::Introduce, false),
+        (&matching, &advisory, Edit::Repair, false),
+    ]
+    .map(|(policy, opposite, edit, blocked)| {
+        repo.write_files(&[("lintpile.toml", policy.as_bytes())]);
+        repo.git(&["add", "lintpile.toml"]);
+        let tree = repo.git(&["write-tree"]);
+        let mut files = fixed.to_vec();
+        files.extend([
+            ("read.py", reader.as_bytes()),
+            ("lintpile.toml", policy.as_bytes()),
+        ]);
+        let full = full_scan(&repo, &files);
+        verify_full(&full, pair, edit);
+        let selected = || check(repo.root(), &["read.py"], 1, blocked);
+        compare(&full, &selected(), scope);
+        let warm = selected();
+        assert_eq!(warm["metrics"]["cache_hits"], 1);
+        compare(&full, &warm, scope);
+        repo.write_files(&[("lintpile.toml", opposite.as_bytes())]);
+        let staged = check(repo.root(), &["--staged"], 2, blocked);
+        compare(&full, &staged, scope);
+        assert_eq!(repo.git(&["write-tree"]), tree);
+        records(rows(&staged).iter())
+    });
+    // Same file count and exit: a stale provider choice must still be observable.
+    assert_ne!(initial_rows, advisory_rows);
+    // Only the threshold changed, not the finding or its evidence.
+    assert_eq!(blocking_rows, advisory_rows);
+    assert_eq!(initial_rows, restored_rows);
 }
