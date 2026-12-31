@@ -50,7 +50,7 @@ impl Linter for GodotLinter {
             fixable: false,
             tags: vec!["godot".into(), "gdscript".into(), "signals".into()],
             requires: BTreeMap::from([("godot".into(), ">=4, <5".into())]),
-            maturity: Default::default(),
+            maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         }]
     }

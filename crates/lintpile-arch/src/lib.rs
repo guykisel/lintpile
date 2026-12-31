@@ -73,7 +73,7 @@ fn arch_meta(
         fixable: false,
         tags: tags.iter().map(|t| (*t).to_string()).collect(),
         requires: BTreeMap::new(),
-        maturity: Default::default(),
+        maturity: lintpile_core::RuleMaturity::Unassessed,
         docs_url: None,
     }
 }

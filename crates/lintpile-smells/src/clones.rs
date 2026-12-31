@@ -96,7 +96,7 @@ pub fn clone_rule_metadata() -> RuleMetadata {
             "multi-language".into(),
         ],
         requires: BTreeMap::new(),
-        maturity: Default::default(),
+        maturity: lintpile_core::RuleMaturity::Unassessed,
         docs_url: None,
     }
 }
