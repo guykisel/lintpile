@@ -140,6 +140,13 @@ impl<'a, N: Ord, K, T> Paths<'a, N, K, T> {
         self.inventory
     }
 
+    /// One shortest-path predecessor per observed destination, in destination order.
+    /// Includes the root only for a nonempty cycle. As with `witness`, check
+    /// `inventory` before inferring absence. Avoids expanding every shared prefix.
+    pub fn predecessors(&self) -> impl Iterator<Item = &'a Edge<N, K, T>> + '_ {
+        self.previous.values().copied()
+    }
+
     /// Nonempty paths only. Query the root itself for a shortest cycle through it.
     pub fn witness(&self, destination: &N) -> Coverage<Witness<'a, N, K, T>> {
         let Some(&last) = self.previous.get(destination) else {
