@@ -482,6 +482,16 @@ A French mono track and an English stereo track do not provide French stereo. Us
 
 Run `mise exec -- cargo run -p lintpile-core --example scoped_records` for [track and CI step examples](../crates/lintpile-core/examples/scoped_records.rs). The caller supplies normalized records and validates inventory boundaries. This operation checks one scope at a time and retains its witnesses. For already unique cases where only the first examples matter, use `coverage::compare` below.
 
+### Finite conditions
+
+Use `records::inspect` with one stable ID per legal row. Compose [conditions](#compose-native-conditions) on that row before asking which rows matched. For example, if the only supported flag pairs are `00` and `11`, both flags can be true, but neither row satisfies `A && !B`. Combining the flags from different rows would invent `10`.
+
+- `matches()` retains all satisfying IDs and evidence in key order. `active()` returns the first witness even if other rows are uncertain. Preserve incomplete coverage separately (`!complete()`), including when reporting a known hit.
+- `Missing(())` from `active()` means every legal row was ruled out. Inspect `contrary()` for the blockers. Unlike `any()`, `active()` returns `Unknown` for an empty domain, even a completely enumerated one. An empty menu history cannot prove a guard contradictory.
+- Return `Unknown` for unresolved row decisions. An omitted partition or traversal cutoff needs `Inventory::Partial`. Keep distinct paths separate, including different writes on the way to the same menu.
+
+Run `mise exec -- cargo run --locked -p lintpile-core --example finite_conditions`. The [two consumers](../crates/lintpile-core/examples/finite_conditions.rs) take effective flags after file-local overrides and reachable visits after transitions. An earlier selected arm blocks a later `#elif`; another available response does not block a menu choice. Neither adapter parses source, constructs reachable states or decides whether dormant code is a defect.
+
 ### Coverage across legal cases
 
 A package can read the right cached value without recording the input that should invalidate it. Another package initialized the cache. Changing worker placement can hide the problem even when clean outputs agree.
