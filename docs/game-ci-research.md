@@ -47,7 +47,11 @@ Keep line 3 blank when removing Compile. The [element reference](https://dev.epi
 | false | true | Yes | Exit 0 |
 | Removed | false | No | Exit 1 at 4:1 |
 
-Both exit-1 cases reported `unreal/buildgraph-undefined-ref`. The table records the original behavior. The validator now skips subtrees with a literal false `If` (case-insensitive, ignoring surrounding whitespace), including nested tag producers. The third case now reports the missing dependency and the fourth stays quiet. Other expressions still participate in the raw graph. A clean result cannot establish coverage for a specific invocation.
+Both exit-1 cases reported `unreal/buildgraph-undefined-ref`. The table records the original behavior. The validator excludes subtrees whose `If` is provably false, including nested tag producers. The third case now reports the missing dependency and the fourth stays quiet.
+
+The [condition reader](../crates/lintpile-unreal/src/buildgraph/condition.rs) handles ASCII Boolean literals, quoted strings, identifiers, `!`, `==`, `!=`, `And`, `Or` and Boolean groups (up to 16 levels of grouping and negation). [Property substitution](../crates/lintpile-unreal/src/buildgraph/activation.rs) uses earlier definite root-level `Property` values with simple names. It expands text **before** parsing: if `Flag` holds `true Or true`, `!$(Flag)` means `!true Or true`, not `!(true Or true)`. A bare `Flag` is a literal, not a lookup. Expansion is limited to 4096 bytes per value and 1 MiB of substituted bytes per document.
+
+Unknown conditions still participate in the raw graph. Possible writes invalidate known values. The reader does not load includes, run functions, infer option overrides, expand macros or select a single switch arm. A clean result cannot establish coverage for a specific invocation.
 
 ### Resolve the graph for one invocation
 
