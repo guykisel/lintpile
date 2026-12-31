@@ -1,14 +1,21 @@
 const filters = document.querySelector("#filters");
 const query = document.querySelector("#query");
 const pack = document.querySelector("#pack");
-const rules = [...document.querySelectorAll(".rule")];
+const category = document.querySelector("#category");
+const tag = document.querySelector("#tag");
+const rules = [...document.querySelectorAll(".rule")].map(rule => ({
+  rule,
+  tags: JSON.parse(rule.dataset.tags),
+  text: (rule.dataset.pack + " " + rule.textContent).toLowerCase(),
+}));
 
 function filterRules() {
   const words = query.value.toLowerCase().trim().split(/\s+/);
   let visible = 0;
-  for (const rule of rules) {
-    const text = (rule.dataset.pack + " " + rule.textContent).toLowerCase();
+  for (const {rule, tags, text} of rules) {
     rule.hidden = (pack.value && pack.value !== rule.dataset.pack) ||
+      (category.value && category.value !== rule.dataset.category) ||
+      (tag.value && !tags.includes(tag.value)) ||
       !words.every(word => text.includes(word));
     if (!rule.hidden) visible++;
   }
@@ -30,8 +37,8 @@ filters.hidden = false;
 filters.addEventListener("input", filterRules);
 filters.addEventListener("submit", event => event.preventDefault());
 filters.addEventListener("reset", () => {
-  query.value = "";
-  pack.value = "";
+  // The reset event fires before the browser restores the defaults.
+  for (const control of [query, pack, category, tag]) control.value = "";
   filterRules();
 });
 window.addEventListener("hashchange", revealTarget);

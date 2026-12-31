@@ -47,6 +47,8 @@ error[arch/forbidden-dependency]: module `Game.Runtime` must not depend on `Game
 
 Change `"references":["Game.Editor"]` to `"references":[]` and run `lintpile check` again. It exits **0** with no findings.
 
+To see what else the `arch` pack checks, open the [rule catalog](https://guykisel.github.io/lintpile/#rules), select `arch` and choose the `dependencies` tag. Expand [arch/forbidden-dependency](https://guykisel.github.io/lintpile/#rule-arch/forbidden-dependency) to see how the check works. For the rule in your local build, run `lintpile explain arch/forbidden-dependency`.
+
 ### Build from source
 
 The [v0.1.0 release](https://github.com/guykisel/lintpile/releases) predates the rename to Lintpile. For the current CLI, install Git, [mise](https://mise.jdx.dev/) and a native compiler toolchain (MSVC C++ build tools on Windows).

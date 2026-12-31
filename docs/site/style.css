@@ -51,10 +51,11 @@ pre { padding: 1.5rem; margin: 0; overflow: auto; line-height: 1.8 }
 pre span { color: #acc7c8 }
 .heading,footer,summary { justify-content: space-between }
 .heading { flex-wrap: wrap }
-form { margin-top: 1.6rem; gap: .65rem }
+form { flex-wrap: wrap; margin-top: 1.6rem; gap: .65rem }
 input,select,button,.list { background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; color: inherit }
 input,select,button { padding: .8rem 1rem; font: inherit }
-input { flex: 1; min-width: 0 }
+input { flex: 1 1 16rem; min-width: 0 }
+select { max-width: 100% }
 select,button,summary { cursor: pointer }
 button:hover,summary:hover,details[open] summary { background: var(--wash) }
 .list { overflow: hidden }
@@ -78,7 +79,6 @@ dd { margin: .2rem 0 1rem; color: var(--dim) }
 footer { padding: 2rem 0 }
 @media (max-width: 760px) {
   .intro { grid-template-columns: 1fr; gap: 2rem; padding: 2.5rem 0 }
-  form { flex-wrap: wrap }
   input { flex-basis: 100% }
   select { flex: 1 }
   nav { font-size: .8rem }

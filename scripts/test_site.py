@@ -1,5 +1,7 @@
 """Rule cards should explain their evidence without interpreting arbitrary markup."""
 
+import html
+import json
 import os
 import re
 import runpy
@@ -62,7 +64,7 @@ class RuleCardTests(unittest.TestCase):
         rule = dict(
             id="demo/test",
             linter="demo",
-            tags=["graph"],
+            tags=["graph", 'a & "b"'],
             category="style",
             default_severity="warning",
             confidence="high",
@@ -74,6 +76,9 @@ class RuleCardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing rule source"):
             rule_card(rule, {}, methods)
         card = rule_card(rule, {"demo/test": ("source.rs#L12", "walk")}, methods)
+        self.assertIn('data-category="style"', card)
+        tags = re.search(r'data-tags="([^"]+)"', card)[1]
+        self.assertEqual(json.loads(html.unescape(tags)), rule["tags"])
         self.assertIn('href="source.rs#L12"', card)
         self.assertIn('href="#tech-walk">Parent chain traversal</a>', card)
         self.assertIn("Test <code>input</code>", card)
