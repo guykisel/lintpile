@@ -3,7 +3,8 @@ use super::{workspace, RunOptions};
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
-use lintpile_vcs::{ChangeScope, Snapshot};
+use lintpile_core::PathFilter;
+use lintpile_vcs::{ChangeScope, Snapshot, VcsProvider};
 
 /// Borrowed after workspace analysis, before cache publication or edits.
 /// Working paths are absolute for an absolute root. They include cache hits
@@ -99,6 +100,40 @@ impl RunOptions {
         );
         Ok(())
     }
+}
+
+pub(super) struct Discovery {
+    pub files: Vec<(Utf8PathBuf, Utf8PathBuf)>,
+    pub deleted: Vec<Utf8PathBuf>,
+}
+
+pub(super) fn discover_changes(
+    root: &Utf8Path,
+    vcs: &dyn VcsProvider,
+    scope: &ChangeScope,
+    filter: &PathFilter,
+) -> Result<Discovery> {
+    let changes = vcs.change_paths(scope)?;
+    let select = |path: Utf8PathBuf| {
+        let abs = vcs.root().join(path);
+        let rel = abs.strip_prefix(root).ok()?;
+        let rel = filter.matches(rel).then(|| rel.to_owned())?;
+        Some((abs, rel))
+    };
+    Ok(Discovery {
+        files: changes
+            .files
+            .into_iter()
+            .filter_map(select)
+            .filter(|(abs, _)| abs.is_file())
+            .collect(),
+        deleted: changes
+            .deleted
+            .into_iter()
+            .filter_map(select)
+            .map(|(_, rel)| rel)
+            .collect(),
+    })
 }
 
 #[cfg(test)]
