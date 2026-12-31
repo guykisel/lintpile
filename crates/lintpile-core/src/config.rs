@@ -184,13 +184,29 @@ pub struct IdentifierConfig {
     pub external_ids: Vec<String>,
 }
 
-/// One string field at the root, or in each record of a named array.
+/// A literal array key, or an explicit JSON root selection.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum IdentifierRecords {
+    Named(String),
+    Root { root: IdentifierRoot },
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum IdentifierRoot {
+    Array,
+}
+
+/// One string field at the root, or in each selected record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdentifierField {
     /// Project-relative JSON or TOML file, without globs.
     pub path: String,
-    pub records: Option<String>,
+    pub records: Option<IdentifierRecords>,
     pub field: String,
 }
 
