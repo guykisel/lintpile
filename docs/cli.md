@@ -49,7 +49,7 @@ From a checkout run `mise exec -- cargo run --locked -q -p lintpile-cli -- check
 ```powershell
 lintpile rules --format json
 lintpile explain smells/rust-dbg-macro --format json
-lintpile check --changed
+lintpile check --changed --no-cache --no-telemetry
 lintpile check --staged
 lintpile check --since main
 lintpile check --no-cache --format sarif --output results.sarif
@@ -73,6 +73,8 @@ Commands that load a rule catalog warn on stderr when a `[rules]` override has n
 `check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. An advisory finding can have error severity. For example, `--fail-on error` changes only the severity threshold: the default policy still excludes the `smell` category, so `smells/python-breakpoint` alone exits 0. The human report counts advisory errors by reason (shadow mode first, then excluded category, then confidence below the threshold). Other findings can still block outside shadow mode.
 
 Use a fresh file for each `--trace-perf` capture, preferably outside scanned roots. Tracing starts before command dispatch and refuses existing files, including links to inputs. Use a separate path from other outputs. A later command error can still leave a trace.
+
+For reviews, combine `--no-cache` (no incremental disk cache) with `--no-telemetry` (no append to the configured JSONL file). Neither changes enforcement or suppresses `--stats`. Omit explicit output, trace and baseline writers. This is not filesystem isolation: Git may refresh index metadata and staged checks can use temporary files.
 
 Keep `--output`, the active or new baseline (`--baseline`, `workspace.baseline` or `--write-baseline`) and enabled `telemetry.jsonl_path` separate. `check` refuses detected collisions before writing any of the three. These writers must also avoid the loaded TOML configuration, its `extends` files and every loaded YAML rule file, including overridden layers outside the selected sources. When target detection is enabled, keep these writers separate from the Unity, Godot and Unreal files consulted for engine versions, even if detection was inconclusive. For staged policy this includes the working copies. A non-preview `fix` checks telemetry against the active baseline and configuration before applying edits. `fix --dry-run` and `fix --diff` do not append telemetry.
 
