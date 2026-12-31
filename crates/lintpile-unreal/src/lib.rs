@@ -71,6 +71,7 @@ enum SourceKind {
     Launch,
     Validation,
     CookSelection,
+    CookPreview,
     Cues,
     Collision,
     Redirectors,
@@ -83,6 +84,7 @@ enum SourceKind {
 impl SourceKind {
     fn snapshot(path: &str) -> Option<Self> {
         [
+            (".unreal-cook-preview.json", Self::CookPreview),
             (".unreal-cook-selection.json", Self::CookSelection),
             (".unreal-validation.json", Self::Validation),
             (".unreal-input.json", Self::Input),
@@ -117,6 +119,7 @@ impl SourceKind {
         match self {
             Self::Ini => cfg.check_ini,
             Self::Input
+            | Self::CookPreview
             | Self::CookSelection
             | Self::Validation
             | Self::Launch
@@ -215,7 +218,7 @@ impl Linter for UnrealLinter {
             rule_meta(
                 cook_selection::INVALID,
                 "Valid Unreal cook selection evidence",
-                "Rejects incomplete, inconsistent or unsupported `*.unreal-cook-selection.json` reports.",
+                "Rejects incomplete, inconsistent or unsupported Unreal cook selection or CookList preview reports.",
                 Severity::Error,
                 RuleCategory::Correctness,
                 Confidence::High,
@@ -589,6 +592,7 @@ impl Linter for UnrealLinter {
         };
         match kind {
             SourceKind::CookList => cook_list::check(ctx, text),
+            SourceKind::CookPreview => cook_selection::preview::check(ctx, text),
             SourceKind::CookSelection => cook_selection::check(ctx, text),
             SourceKind::Collision => collision::check(ctx, text),
             SourceKind::Redirectors => redirectors::check(ctx, text),

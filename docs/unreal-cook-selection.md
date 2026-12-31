@@ -29,6 +29,8 @@ Run `lintpile check --require-source run.unreal-cook-selection.json` on an inclu
 
 `unreal/cook-selection-expansion` reports the second request for Arena and the path to Grid. The totals match, but Grid is not Sky. These are upper bounds: an unused allowance is not an omission. Review the specific source or dependency before approving a wider budget. A runtime string load might justify it.
 
+For an earlier check using only native `-CookList` output, use the [CookList preview](unreal-cook-preview.md). Do not treat its single printed instigator as a complete root inventory.
+
 ## Producer contract (version 1)
 
 - Freeze `planned` and `allowed` independently before the run. Bind `invocation` to the exact selectors, list format and contents, flags and fallback policy using a stable ID. Obtain `observed` from the actual run. Do not put secrets or raw commands in labels. Use separate budgets for intentionally broad jobs.
