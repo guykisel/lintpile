@@ -14,12 +14,13 @@ pub(super) struct Activation {
 impl Activation {
     pub(super) fn read(root: Node<'_, '_>) -> Self {
         let mut result = Self::default();
-        let mut properties = Properties::default();
+        let mut properties = Properties::new(root.range().end);
         let mut skip_until = 0;
         for elem in root.descendants().filter(Node::is_element) {
             if elem.range().start < skip_until {
                 continue;
             }
+            properties.advance(elem.range().start);
             // Direct arms were already evaluated at entry to their switch.
             if matches!(elem.tag_name().name(), "Case" | "Default")
                 && elem
@@ -35,10 +36,15 @@ impl Activation {
             if active == Some(false) {
                 result.disabled.insert(elem.id());
                 skip_until = elem.range().end;
-            } else if elem.has_tag_name("Switch") {
+                continue;
+            }
+            if active.is_none() {
+                properties.defer(elem);
+            }
+            if elem.has_tag_name("Switch") {
                 result.select_arms(elem, &mut properties);
-            } else {
-                properties.observe(elem, active == Some(true) && elem.parent() == Some(root));
+            } else if elem != root {
+                properties.observe(elem);
             }
         }
         result
@@ -62,7 +68,8 @@ impl Activation {
                         self.disabled.insert(arm.id());
                     }
                     Some(true) => matched = true,
-                    None => {} // Either this arm or a later arm could run.
+                    // Neither this body nor a later one is a definite write.
+                    None => properties.defer(switch),
                 }
             }
         }
@@ -92,13 +99,47 @@ impl Activation {
 const MAX_VALUE: usize = 4096;
 const MAX_EXPANDED: usize = 1024 * 1024;
 
-#[derive(Default)]
+struct Scope {
+    end: usize,
+    // An unknown value can still have a known owner on a later assignment.
+    values: HashMap<String, Option<String>>,
+}
+
+impl Scope {
+    fn new(end: usize) -> Self {
+        Self {
+            end,
+            values: HashMap::new(),
+        }
+    }
+}
+
 struct Properties {
-    known: HashMap<String, String>,
+    scopes: Vec<Scope>,
+    uncertain_until: usize,
     expanded: usize,
 }
 
 impl Properties {
+    fn new(end: usize) -> Self {
+        Self {
+            scopes: vec![Scope::new(end)],
+            uncertain_until: 0,
+            expanded: 0,
+        }
+    }
+
+    // Leave local scopes before evaluating the next sibling's own guard.
+    fn advance(&mut self, start: usize) {
+        while self.scopes.last().is_some_and(|scope| start >= scope.end) {
+            self.scopes.pop();
+        }
+    }
+
+    fn defer(&mut self, elem: Node<'_, '_>) {
+        self.uncertain_until = self.uncertain_until.max(elem.range().end);
+    }
+
     fn guard(&mut self, elem: Node<'_, '_>) -> Option<bool> {
         elem.attribute("If").map_or(Some(true), |text| {
             if text.contains("$(") {
@@ -109,29 +150,63 @@ impl Properties {
         })
     }
 
-    fn observe(&mut self, elem: Node<'_, '_>, definite_root: bool) {
+    fn observe(&mut self, elem: Node<'_, '_>) {
         match elem.tag_name().name() {
-            "Property" => {
-                let Some(key) = elem.attribute("Name").and_then(property_key) else {
-                    self.known.clear();
+            "Property" => self.assign(elem),
+            "Agent" if self.scopes.len() == 1 => self.scopes.push(Scope::new(elem.range().end)),
+            "Node" if self.scopes.len() == 2 => self.scopes.push(Scope::new(elem.range().end)),
+            "Do" => {} // A block shares the enclosing scope.
+            "Include" | "Expand" | "Macro" | "Extend" | "ForEach" | "Option" | "EnvVar"
+            | "Regex" | "StringOp" => {
+                self.invalidate();
+                self.defer(elem);
+            }
+            _ => self.defer(elem),
+        }
+    }
+
+    fn invalidate(&mut self) {
+        for scope in &mut self.scopes {
+            scope.values = HashMap::new();
+        }
+    }
+
+    fn assign(&mut self, elem: Node<'_, '_>) {
+        let Some(key) = elem.attribute("Name").and_then(property_key) else {
+            self.invalidate();
+            return;
+        };
+        let owner = self
+            .scopes
+            .iter()
+            .position(|scope| scope.values.contains_key(&key));
+        let parent = elem
+            .attribute("CreateInParentScope")
+            .map_or(Some(false), |flag| {
+                condition::boolean(self.expand(flag)?.trim())
+            });
+        // Writes update the existing owner. Only definite introductions can
+        // create a binding. Don't infer a value for conflicting parent requests.
+        let target = match (owner, parent) {
+            (Some(index), Some(false)) => index,
+            (Some(index), _) => {
+                self.scopes[index].values.insert(key, None);
+                return;
+            }
+            (None, Some(in_parent)) if elem.range().start >= self.uncertain_until => {
+                let Some(index) = self.scopes.len().checked_sub(1 + usize::from(in_parent)) else {
                     return;
                 };
-                if definite_root
-                    && !elem.has_children()
-                    && !elem.has_attribute("CreateInParentScope")
-                    && let Some(value) = elem.attribute("Value").and_then(|v| self.expand(v))
-                {
-                    self.known.insert(key, value);
-                    return;
-                }
-                // Unknown activation, inner scopes and computed values may
-                // overwrite an existing binding. Never reuse a stale value.
-                self.known.remove(&key);
+                index
             }
-            "Include" | "Expand" | "Macro" | "Extend" | "ForEach" | "Option" | "EnvVar"
-            | "Regex" | "StringOp" => self.known.clear(),
-            _ => {}
-        }
+            _ => return,
+        };
+        let value = if elem.range().start >= self.uncertain_until && !elem.has_children() {
+            elem.attribute("Value").and_then(|v| self.expand(v))
+        } else {
+            None
+        };
+        self.scopes[target].values.insert(key, value);
     }
 
     fn expand(&mut self, mut text: &str) -> Option<String> {
@@ -141,7 +216,12 @@ impl Properties {
         let mut output = String::new();
         while let Some((prefix, reference)) = text.split_once("$(") {
             let (name, tail) = reference.split_once(')')?;
-            let value = self.known.get(&property_key(name)?)?;
+            let key = property_key(name)?;
+            let value = self
+                .scopes
+                .iter()
+                .find_map(|scope| scope.values.get(&key))?
+                .as_ref()?;
             self.expanded += value.len();
             if self.expanded > MAX_EXPANDED || output.len() + prefix.len() + value.len() > MAX_VALUE
             {
@@ -167,8 +247,10 @@ mod tests {
 
     #[test]
     fn substitutions_stop_at_both_limits_and_decline_unresolved_names() {
-        let mut properties = Properties::default();
-        properties.known.insert("x".into(), "a".repeat(MAX_VALUE));
+        let mut properties = Properties::new(1);
+        properties.scopes[0]
+            .values
+            .insert("x".into(), Some("a".repeat(MAX_VALUE)));
         assert_eq!(properties.expand("$(X)").unwrap().len(), MAX_VALUE);
         for input in ["$(X)x", "x$(X)", "$(X)$(X)", "$(X", "$(Y)", "$(X$(X))"] {
             assert_eq!(properties.expand(input), None);

@@ -13,7 +13,7 @@ pub(super) fn evaluate(text: &str) -> Option<bool> {
     input.trim().is_empty().then_some(value)
 }
 
-fn boolean(value: &str) -> Option<bool> {
+pub(super) fn boolean(value: &str) -> Option<bool> {
     if value.eq_ignore_ascii_case("true") {
         Some(true)
     } else if value.eq_ignore_ascii_case("false") {
