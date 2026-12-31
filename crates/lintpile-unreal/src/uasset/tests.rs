@@ -459,3 +459,36 @@ fn import_evidence_depends_on_the_table_and_its_consumers() {
     cfg.linters.unreal.report_editor_imports = true;
     assert_eq!(check(a, &cfg), Inventory::Partial);
 }
+
+#[test]
+fn header_cycle_follows_imports_not_sorted_members() {
+    let asset = |from, to| build_synthetic_ue5_uasset(from, &[from, to], &[(-1, 1)]);
+    let mut files = [
+        ("Content/A.uasset", asset("/Game/A", "/Game/C")),
+        ("Content/B.umap", asset("/Game/B", "/Game/A")),
+        ("Content/C.uasset", asset("/Game/C", "/Game/B")),
+    ];
+    let check = |files| check_uasset_workspace(&workspace(files), &UnrealLinterConfig::default());
+    let hits = check(files.clone());
+    let [hit] = hits.as_slice() else {
+        panic!("expected one import cycle")
+    };
+    assert_eq!(hit.rule_id, RULE_UASSET_CIRCULAR_REF);
+    assert_eq!(hit.location.path, "Content/A.uasset");
+    assert_eq!(hit.confidence, Confidence::High);
+    assert_eq!(hit.severity, Severity::Error);
+    assert_eq!(
+        hit.message,
+        "Package header import cycle: /Game/A -> /Game/C -> /Game/B -> /Game/A"
+    );
+    files.reverse();
+    assert_eq!(check(files.clone()), hits);
+    // Two cycles share A. Keep the full group but don't turn it into a tour.
+    files[2].1 =
+        build_synthetic_ue5_uasset("/Game/A", &["/Game/B", "/Game/C"], &[(-1, 0), (-1, 1)]);
+    let shorter = check(files.clone());
+    assert_eq!(shorter[0].fingerprint, hit.fingerprint);
+    assert_eq!(shorter[0].message, "Package header import cycle: /Game/A -> /Game/B -> /Game/A; group members: /Game/A, /Game/B, /Game/C");
+    files[1].1 = build_synthetic_ue5_uasset("/Game/B", &["/Game/A"], &[]);
+    assert_eq!(check(files), [] as [Diagnostic; 0]);
+}

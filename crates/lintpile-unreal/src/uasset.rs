@@ -10,18 +10,20 @@
 //! - Imports with an `ObjectRedirector` class
 //! - Editor-like import names for optional review (not runtime dependencies)
 //! - Excessive hard package imports (CDO / Blueprint resident-memory bloat)
-//! - Circular hard-reference cycles across workspace `.uasset` / `.umap` packages (Tarjan SCC)
+//! - Import cycles across workspace `.uasset` / `.umap` packages (Tarjan SCC)
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use binrw::{io::Cursor, BinRead, Endian};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    Confidence, Diagnostic, Hint, LintpileConfig, Location, RuleCategory, Severity,
+    coverage::Coverage,
+    graph::{Edge, Guard},
+    Confidence, Diagnostic, Hint, Inventory, LintpileConfig, Location, RuleCategory, Severity,
     UnrealLinterConfig, WorkspaceAnalysis, WorkspaceContext, WorkspacePass,
 };
 use petgraph::algo::tarjan_scc;
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::graph::DiGraph;
 
 use crate::{
     LINTER_NAME, RULE_UASSET_CIRCULAR_REF, RULE_UASSET_EDITOR_ONLY_REF,
@@ -31,6 +33,7 @@ use crate::{
 pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
 pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
+pub mod cycles;
 mod layout;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
 
@@ -520,8 +523,7 @@ fn analyze(
         cfg.forbid_object_redirectors && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning);
     let cycles = enabled(RULE_UASSET_CIRCULAR_REF, Severity::Error);
     let editor = cfg.report_editor_imports && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint);
-    let mut pkg_to_rel: HashMap<String, String> = HashMap::new();
-    let mut pkg_imports: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut packages = BTreeMap::new();
 
     for file in &ctx.files {
         if !is_uasset_path(&file.rel_path) {
@@ -569,14 +571,19 @@ fn analyze(
         );
 
         if let Some(game_pkg) = game_package {
-            let mut hard_deps = header.imported_packages;
-            hard_deps.retain(|dep| dep.starts_with("/Game/") && dep != &game_pkg);
-            pkg_to_rel.insert(game_pkg.clone(), file.rel_path.to_string());
-            pkg_imports.insert(game_pkg, hard_deps);
+            let mut imports = header.imported_packages;
+            imports.retain(|dep| dep.starts_with("/Game/") && dep != &game_pkg);
+            packages.insert(
+                game_pkg,
+                Package {
+                    path: &file.rel_path,
+                    imports,
+                },
+            );
         }
     }
 
-    detect_uasset_cycles(&pkg_to_rel, &pkg_imports, &mut result.diagnostics);
+    detect_uasset_cycles(&packages, &mut result.diagnostics);
     result
 }
 
@@ -680,62 +687,89 @@ fn inspect_single_asset(
     }
 }
 
+struct Package<'a> {
+    path: &'a Utf8Path,
+    imports: BTreeSet<String>,
+}
+
 // rule-source: unreal/uasset-circular-reference tarjan
 fn detect_uasset_cycles(
-    pkg_to_rel: &HashMap<String, String>,
-    pkg_imports: &HashMap<String, BTreeSet<String>>,
+    packages: &BTreeMap<String, Package<'_>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let mut graph = DiGraph::<String, ()>::new();
-    let mut idx_map: HashMap<String, NodeIndex> = HashMap::new();
-
-    let mut sorted_pkgs: Vec<&String> = pkg_to_rel.keys().collect();
-    sorted_pkgs.sort();
-    for pkg in sorted_pkgs {
-        idx_map.insert(pkg.clone(), graph.add_node(pkg.clone()));
-    }
-
-    for (src, deps) in pkg_imports {
-        let Some(&src_idx) = idx_map.get(src) else {
-            continue;
-        };
-        for dep in deps {
-            if let Some(&dst_idx) = idx_map.get(dep) {
-                graph.add_edge(src_idx, dst_idx, ());
+    let mut graph = DiGraph::new();
+    let nodes: HashMap<_, _> = packages
+        .keys()
+        .map(|pkg| (pkg, graph.add_node(pkg.as_str())))
+        .collect();
+    for (src, package) in packages {
+        for dep in &package.imports {
+            if let Some(&dst) = nodes.get(dep) {
+                graph.add_edge(nodes[src], dst, ());
             }
         }
     }
 
-    for scc in tarjan_scc(&graph) {
-        if scc.len() <= 1 {
+    for scc in tarjan_scc(&graph)
+        .into_iter()
+        .filter(|group| group.len() > 1)
+    {
+        let members: BTreeSet<_> = scc.iter().map(|&node| graph[node]).collect();
+        let Some(&first) = members.first() else {
             continue;
+        };
+        // Search only within this component. A witness need not visit every member.
+        let imports = members.iter().flat_map(|&from| {
+            packages[from]
+                .imports
+                .iter()
+                .map(String::as_str)
+                .filter(|to| members.contains(to))
+                .map(move |to| Edge {
+                    from,
+                    to,
+                    kind: cycles::Dependency::HeaderImport,
+                    guard: Guard::Always,
+                    site: Location::file(packages[from].path),
+                })
+        });
+        let evidence =
+            cycles::PackageGraph::new(cycles::View::HeaderImports, Inventory::Complete, imports);
+        let sorted: Vec<_> = members.iter().copied().collect();
+        // The old message identified the whole component. Keep its baseline key
+        // even when the shortest witness changes, never display it as a path.
+        let identity = format!(
+            "Circular hard-reference cycle between Unreal assets: {}",
+            sorted.join(" -> ")
+        );
+        let mut message = String::from("Package header import cycle");
+        let mut show_group = true;
+        if let Coverage::Covered(path) = evidence.cycle_through(&first) {
+            show_group = path.rest.len() + 1 < sorted.len();
+            message.push_str(": ");
+            message.push_str(first);
+            for edge in std::iter::once(path.first).chain(path.rest) {
+                message.push_str(" -> ");
+                message.push_str(edge.to);
+            }
         }
-        let mut cycle_pkgs: Vec<String> = scc
-            .iter()
-            .filter_map(|&n| graph.node_weight(n).cloned())
-            .collect();
-        cycle_pkgs.sort();
-        let Some(first_pkg) = cycle_pkgs.first() else {
-            continue;
-        };
-        let Some(first_rel) = pkg_to_rel.get(first_pkg) else {
-            continue;
-        };
+        if show_group {
+            message.push_str("; group members: ");
+            message.push_str(&sorted.join(", "));
+        }
         diagnostics.push(
             Diagnostic::new(
                 RULE_UASSET_CIRCULAR_REF,
                 LINTER_NAME,
                 Severity::Error,
-                format!(
-                    "Circular hard-reference cycle between Unreal assets: {}",
-                    cycle_pkgs.join(" -> ")
-                ),
-                Location::file(first_rel.clone()),
+                message,
+                Location::file(packages[first].path),
             )
+            .with_context_fingerprint(&identity)
             .with_category(RuleCategory::Architecture)
             .with_confidence(Confidence::High)
             .with_hint(Hint::new(
-                "Break circular `.uasset` hard references using Blueprint Interfaces, Gameplay Tags, or Soft Object References to prevent cook stalls and CDO load cycles.",
+                "Check the dependency types in the Asset Registry for the intended target. Header imports alone do not establish a hard load cycle or a cook failure.",
             )),
         );
     }
