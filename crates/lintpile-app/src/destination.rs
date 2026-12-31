@@ -116,13 +116,16 @@ impl Artifacts<'_> {
 fn check_vcs_inputs(
     vcs: &dyn lintpile_vcs::VcsProvider,
     scope: &lintpile_vcs::ChangeScope,
+    overwrites: bool,
     counterpart: impl Fn(&str, &Utf8Path, &Path) -> Result<()>,
 ) -> Result<()> {
-    for path in vcs
-        .configuration_paths()
-        .context("cannot resolve VCS configuration")?
-    {
-        counterpart("VCS configuration", vcs.root(), path.as_std_path())?;
+    if overwrites {
+        for path in vcs
+            .configuration_paths()
+            .context("cannot resolve VCS configuration")?
+        {
+            counterpart("VCS configuration", vcs.root(), path.as_std_path())?;
+        }
     }
     for path in vcs.index_paths().context("cannot resolve VCS index")? {
         counterpart("VCS index", vcs.root(), path.as_std_path())?;
@@ -196,8 +199,13 @@ pub(super) fn check_outputs(
         })?;
         compare(kind, &working, &input)
     };
+    // A fresh destination cannot alias existing files. Still check the
+    // index, refs and staged entries, which can reserve absent names.
+    let overwrites = outputs
+        .iter()
+        .any(|(_, _, id)| matches!(id, Identity::Existing(_)));
     if let Some(scope) = &project.options.change_scope {
-        check_vcs_inputs(project.vcs.as_ref(), scope, counterpart)?;
+        check_vcs_inputs(project.vcs.as_ref(), scope, overwrites, counterpart)?;
     }
     // Staged config identities are repository-relative, even for nested
     // projects. Disk config identities are already absolute.
@@ -219,11 +227,7 @@ pub(super) fn check_outputs(
             }
         }
         SelectedInputs::Working(paths) => {
-            // Existing selected files cannot alias a still-absent output.
-            if outputs
-                .iter()
-                .any(|(_, _, id)| matches!(id, Identity::Existing(_)))
-            {
+            if overwrites {
                 for path in paths {
                     if let Some(input) = selected_file(path)
                         .with_context(|| format!("cannot inspect selected input `{path}`"))?
