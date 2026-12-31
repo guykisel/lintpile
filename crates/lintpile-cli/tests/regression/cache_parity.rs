@@ -449,7 +449,7 @@ fn clone_body() -> String {
     // Keep enough control flow for the clone pass independently of the parser.
     let mut body = String::new();
     for i in 0..10 {
-        writeln!(body, "if (active{i}) tick({i}); else reset({i});").unwrap();
+        writeln!(body, "if (active{i}) tick({i}); else reset({i});").expect("format clone fixture");
     }
     body
 }
