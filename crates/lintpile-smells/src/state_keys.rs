@@ -228,13 +228,20 @@ impl Facts {
     }
 
     // rule-source: state-keys/possible-typo edits
-    fn report(self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
-        let candidates = candidates(&self.reads, &self.writes);
-        for (read, matches) in candidates {
-            if matches.len() != 1
-                || self.writes.contains_key(read)
-                || spec.external_keys.iter().any(|key| key == read)
-            {
+    fn report(mut self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
+        if self.writes.is_empty() {
+            return;
+        }
+        // An exact writer may still explain another, unresolved read.
+        self.reads.retain(|key, _| !self.writes.contains_key(key));
+        for key in &spec.external_keys {
+            self.reads.remove(key);
+        }
+        if self.reads.is_empty() {
+            return;
+        }
+        for (read, matches) in candidates(&self.reads, &self.writes) {
+            if matches.len() != 1 {
                 continue;
             }
             let Some(write) = matches.first() else {
@@ -281,6 +288,26 @@ mod tests {
         assert!(eligible_key("aZ0_:-. "));
         assert!(!eligible_key("éabcdef"));
         assert!(!eligible_key("item/123"));
+    }
+
+    #[test]
+    fn resolved_reads_do_not_remove_writers_needed_by_other_reads() {
+        let spec = StateKeysConfig {
+            sources: vec!["quest.py".into()],
+            readers: vec!["read".into()],
+            writers: vec!["write".into()],
+            external_keys: vec!["harbour_flag".into()],
+        };
+        let mut facts = Facts::default();
+        let script = "write('harbor_flag')\nread('harbor_flag')\nread('harbour_flag')\nread('harobr_flag')\n";
+        assert!(facts.collect(&spec, Utf8Path::new("quest.py"), script));
+        let mut hits = Vec::new();
+        facts.report("quest", &spec, &mut hits);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].message,
+            "No declared writer for `harobr_flag` in `quest`. Did you mean `harbor_flag`?"
+        );
     }
 
     #[test]
