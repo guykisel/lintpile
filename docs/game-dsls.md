@@ -1,6 +1,6 @@
 # FASTBuild and GameMaker preflight
 
-These are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
+Except for the two GameMaker manifest checks below, these are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
 
 ## FASTBuild
 
@@ -17,6 +17,15 @@ Treat BFF as a language. The [syntax guide](https://fastbuild.org/docs/syntaxgui
 The [FASTBuild command reference](https://fastbuild.org/docs/options.html) makes an artifact adapter a practical first step. Import `-dotfull` for known file dependencies because ordinary DOT output prunes leaf files. Compare representative paths with `-showdeps`, use `-compdb` for compilation commands and correlate with a JSON build report. Record tool version, target, revision and whether dependency discovery ran. A cold graph can be incomplete. Test one input edit, one unrelated edit and one missing output against clean and incremental builds. Reuse the same analysis for private build DSLs through [shared CI contracts](ci-toolchains.md).
 
 ## GameMaker
+
+The `files` pack checks `.yyp` files with `resourceType: GMProject` and `resourceVersion: "2.0"`. Two preview warnings use only the project manifest, so a sparse checkout is sufficient:
+
+- `files/gamemaker-resource-collision` reports each registration after the first with the same `resources[].id.path`, ignoring ASCII case. Resolve duplicates or rename resources that would collide on a case-insensitive export.
+- `files/gamemaker-room-order` reports a `RoomOrderNodes[].roomId` whose name and path do not match **one** resource exactly. After a rename or merge, restore the registration or correct the order entry. Rooms need not appear in the order list.
+
+Messages use zero-based array indices. The reader accepts JSON with trailing commas and an optional UTF-8 BOM. Unsupported versions, malformed JSON or unreadable required fields skip both checks; silence does not establish project validity. Neither check loads `.yy` files, verifies room types or runs GML.
+
+### Proposed extensions
 
 Start at the project boundary. Join project resource entries in .yyp to .yy descriptors, event scripts, sprite frames and actual files with exact case. Check for missing resources and path collisions on a clean export. Diagnose mismatches between event declarations and available event code only for understood versions. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
 

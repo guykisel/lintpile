@@ -3,6 +3,7 @@ use absolute_paths::check_absolute_paths;
 #[cfg(test)]
 mod coverage_tests;
 mod file_kind;
+mod gamemaker;
 mod git_text;
 mod native;
 mod nfc;
@@ -98,10 +99,11 @@ impl Linter for FilesLinter {
 
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         config.linters.files.enabled
-            && matches!(
-                path.extension().and_then(FileKind::from_extension),
-                Some(FileKind::Text | FileKind::Script | FileKind::Shader)
-            )
+            && (gamemaker::is_project(path)
+                || matches!(
+                    path.extension().and_then(FileKind::from_extension),
+                    Some(FileKind::Text | FileKind::Script | FileKind::Shader)
+                ))
     }
 
     fn file_input(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> FileInput {
@@ -118,6 +120,7 @@ impl Linter for FilesLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         let mut rules = vec![git_text::metadata(), symlinks::metadata()];
+        rules.extend(gamemaker::metadata());
         rules.extend(native::encoding_rules());
         rules.extend([
             rule_meta(
@@ -276,6 +279,8 @@ impl FilesLinter {
         if ctx.is_binary || ctx.text().is_none() {
             return diags;
         }
+
+        gamemaker::check(ctx, &mut diags);
 
         if cfg.forbid_bidi_trojan_source {
             check_bidi_and_tag_chars(ctx, &mut diags);
