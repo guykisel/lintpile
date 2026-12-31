@@ -61,7 +61,7 @@ fn verify_case(root: &Utf8Path, linters: &[Box<dyn Linter>], case: &Case) {
             valid.clone()
         };
         fs::write(&path, &input).unwrap();
-        let (tests, audit) = check_pair(root, linters, &config, case.path);
+        let (tests, audit) = check_pair(root, linters, &config, case.path, 3);
         assert_eq!(
             tests.passed(),
             !wrong,
@@ -178,12 +178,13 @@ fn check_pair(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
     path: &str,
+    assertions: usize,
 ) -> (RuleTestReport, AuditReport) {
     let tests = run_inline_rule_tests(root, linters, config).unwrap();
     let audit = audit_rules(root, linters, config).unwrap();
     assert_eq!(
         (tests.files_tested, tests.assertions_checked, audit.fixtures),
-        (2, 3, 2),
+        (2, assertions, 2),
         "{path}"
     );
     assert_eq!(tests.passed(), !audit.failed(), "{path}");
@@ -234,7 +235,7 @@ fn workspace_controls_cannot_earn_a_pass_beside_file_controls() {
         for rule in [RULE, id, RULE] {
             let source = format!("# ok: {rule}\nhas_flag('harbour_repaired')\n");
             fs::write(root.join(path), &source).unwrap();
-            let (tests, audit) = check_pair(root, &linters, &config, path);
+            let (tests, audit) = check_pair(root, &linters, &config, path, 3);
             let valid = rule == RULE;
             assert_eq!(tests.passed(), valid, "{rule}");
             assert_eq!(audit.rules[RULE].negative, if valid { 2 } else { 1 });
@@ -295,4 +296,71 @@ fn audit_eligibility_cannot_grant_file_credit_to_a_workspace_rule() {
     assert!(audit.failed());
     assert_eq!(audit.rules[RULE].negative, 0);
     assert_eq!(audit.rules["test/file"].negative, 1);
+}
+
+#[test]
+fn yaml_source_reaches_both_commands_but_rule_documents_do_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(tmp.path()).unwrap();
+    let config = LintpileConfig::default();
+    let definitions = r"# ruleid: not/a-fixture
+id: test/debug
+language: Yaml
+rule:
+  kind: block_mapping_pair
+  regex: '^debug: true$'
+lintpile:
+  category: correctness
+---
+id: test/show
+language: Python
+rule:
+  pattern:
+    context: |
+      # ok: not/a-fixture
+      show($X)
+    selector: call
+";
+    fs::write(root.join("rules.yaml"), definitions).unwrap();
+    fs::write(root.join("other.fixed.yml"), definitions).unwrap();
+    let pack = lintpile_smells::SmellsLinter::from_yaml_str(definitions).unwrap();
+    let linters: Vec<Box<dyn Linter>> = vec![Box::new(pack)];
+    fs::write(
+        root.join("neighbor.py"),
+        "# ruleid: test/show\nshow(1)\n# ok: test/show\nhide(1)\n",
+    )
+    .unwrap();
+    for path in ["game.yaml", "game.yml"] {
+        let file = root.join(path);
+        for (directive, value) in [
+            ("ruleid", true),
+            ("ok", true),
+            ("ruleid", false),
+            ("ruleid", true),
+        ] {
+            let source = format!("# {directive}: test/debug\ndebug: {value}\n# ok: test/debug\ntrace: false\nid: level\nlanguage: Python\nrule: hard\n");
+            fs::write(&file, &source).unwrap();
+            let ctx = FileContext::from_bytes(file.clone(), path.into(), source.into_bytes());
+            let direct = linters[0].check_file(&ctx, &config);
+            assert_eq!(direct.len(), usize::from(value));
+            if value {
+                assert_eq!(direct[0].rule_id, "test/debug");
+                assert_eq!(direct[0].location.line_col.unwrap().line, 2);
+            }
+            let (tests, audit) = check_pair(root, &linters, &config, path, 4);
+            let valid = directive == "ruleid" && value;
+            assert_eq!(tests.passed(), valid, "{:?}", tests.failures);
+            if valid {
+                let coverage = &audit.rules["test/debug"];
+                assert_eq!((coverage.positive, coverage.negative), (1, 1));
+            } else {
+                let [failure] = tests.failures.as_slice() else {
+                    panic!("{:?}", tests.failures)
+                };
+                assert_eq!(failure.line, Some(2));
+                assert!(failure.message.contains("test/debug"));
+            }
+        }
+        fs::remove_file(file).unwrap();
+    }
 }

@@ -419,6 +419,12 @@ pub trait WorkspacePass: Sync {
 
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
+    /// Whether an inline fixture candidate is actually a rule definition.
+    /// Inspect the supplied bytes only; do not load or execute the rule.
+    fn is_rule_definition(&self, _path: &camino::Utf8Path, _text: &str) -> bool {
+        false
+    }
+
     fn audit_rules(&self, _fixtures: &[(FileContext, LintpileConfig)]) -> Vec<RuleAudit> {
         Vec::new()
     }
