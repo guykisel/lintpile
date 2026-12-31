@@ -1,7 +1,8 @@
 use std::cell::OnceCell;
 
-use ast_grep_language::SupportLang;
+use ast_grep_language::{LanguageExt, SupportLang};
 use lintpile_core::{Fix, FixSafety, Span, TextEdit};
+use lintpile_syntax::{node_has_error, SyntaxNode};
 use tracing::warn;
 
 use super::{collect_syntax_spans, CompiledYamlRule};
@@ -11,6 +12,42 @@ fn overlaps_comment(edit: Span, comments: &[Span]) -> bool {
     comments
         .get(first)
         .is_some_and(|span| span.start < edit.end)
+}
+
+// Compare whole tokens in order, including repeated strings, delimiters
+// and interpolation. Whitespace between arguments is not literal data.
+fn multiline_literals<'a>(
+    root: &SyntaxNode<'a>,
+) -> impl Iterator<Item = std::borrow::Cow<'a, str>> {
+    root.dfs()
+        .filter(|node| matches!(node.kind().as_ref(), "string" | "template_string"))
+        .map(|node| node.text())
+        .filter(|text| text.contains('\n'))
+}
+
+fn preserves_dialogue(
+    compiled: &CompiledYamlRule,
+    source: &SyntaxNode<'_>,
+    index: usize,
+    rendered: &str,
+) -> bool {
+    if !rendered.contains('\n')
+        || !matches!(source.lang(), SupportLang::Python | SupportLang::JavaScript)
+    {
+        return true;
+    }
+    // Even a constant template can be reindented at the match site.
+    // When emitted verbatim it needs no indentation check.
+    let fix = &compiled.definition["fix"];
+    let template = if fix.is_sequence() { &fix[index] } else { fix };
+    if template.as_str().or_else(|| template["template"].as_str()) == Some(rendered) {
+        return true;
+    }
+    // Parse just the proposed fragment using the same grammar. Reuse
+    // the original match tree; no second parse of the file per match.
+    let replacement = source.lang().ast_grep(rendered);
+    let root = replacement.root();
+    !node_has_error(&root) && multiline_literals(source).eq(multiline_literals(&root))
 }
 
 pub(super) fn build_yaml_fix(
@@ -46,7 +83,10 @@ pub(super) fn build_yaml_fix(
         // Use actual edit ranges, which can extend beyond the match. Even
         // copying a comment into a new context may move a directive.
         let spans = comments.get_or_init(|| collect_syntax_spans(matched.root().root(), false));
-        if edits.iter().any(|edit| overlaps_comment(edit.span, spans)) {
+        if edits.iter().enumerate().any(|(index, edit)| {
+            overlaps_comment(edit.span, spans)
+                || !preserves_dialogue(compiled, matched.get_node(), index, &edit.replacement)
+        }) {
             safety = FixSafety::Unsafe;
         }
     }
@@ -62,6 +102,44 @@ mod tests {
     use super::*;
     use crate::SmellsLinter;
     use lintpile_core::{FileContext, Linter, LintpileConfig};
+
+    #[test]
+    fn literal_templates_and_multiline_call_layout_have_different_risks() {
+        for (lang, path, suite, quote, end) in [
+            ("Python", "scene.py", "def f():", "\"\"\"", ""),
+            ("JavaScript", "scene.js", "function f() {", "`", "}"),
+        ] {
+            let call = r#"old("one\ntwo")"#;
+            let text = format!("{call}\n{suite}\n    {call}\n{end}");
+            let ctx = FileContext::from_bytes(path.into(), path.into(), text.into_bytes());
+            let literal = format!("new_api({quote}one\ntwo{quote})");
+            let layout = "new_api(\n  \"one\\ntwo\"\n)";
+            for (fix, nested) in [
+                (serde_json::json!(literal), FixSafety::Unsafe),
+                (serde_json::json!({"template":literal}), FixSafety::Unsafe),
+                (
+                    serde_json::json!([{"title":"rename", "template":literal}]),
+                    FixSafety::Unsafe,
+                ),
+                (serde_json::json!(layout), FixSafety::Safe),
+            ] {
+                let yaml = format!(
+                    "id: test/rename\nlanguage: {lang}\nseverity: warning\nmessage: rename\nrule:\n  pattern: '{call}'\nfix: {fix}\nlintpile:\n  safety: safe\n"
+                );
+                let linter = SmellsLinter::from_yaml_str(&yaml).unwrap();
+                let hits = linter.check_file(&ctx, &LintpileConfig::default());
+                assert_eq!(hits.len(), 2, "{yaml}");
+                let outer = hits[0].fix.as_ref().unwrap();
+                let inner = hits[1].fix.as_ref().unwrap();
+                assert_eq!(outer.safety, FixSafety::Safe);
+                assert_eq!(inner.safety, nested, "{yaml}");
+                assert_eq!(
+                    inner.edits[0].replacement,
+                    outer.edits[0].replacement.replace('\n', "\n    ")
+                );
+            }
+        }
+    }
 
     #[test]
     fn expanded_edit_checks_neighbors_outside_the_match() {
