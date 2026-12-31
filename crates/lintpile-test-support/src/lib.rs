@@ -1,5 +1,7 @@
 //! In-memory fixtures for native rule tests. Use only as a dev-dependency.
 
+mod proposals;
+pub use proposals::{assert_proposals, Proposal};
 use std::sync::Arc;
 
 use lintpile_core::{

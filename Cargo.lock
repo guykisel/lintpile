@@ -791,6 +791,7 @@ dependencies = [
  "lintpile-app",
  "lintpile-core",
  "lintpile-formats",
+ "lintpile-test-support",
  "serde_json",
  "typed-path",
  "unicode-normalization",
