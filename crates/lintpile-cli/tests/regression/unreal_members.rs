@@ -242,3 +242,52 @@ fn validation_coverage_needs_complete_unambiguous_evidence() {
         Vec::<&str>::new()
     );
 }
+
+#[cfg(feature = "unreal")]
+#[test]
+fn cook_selection_compares_identities_and_preserves_both_budget_witnesses() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ncache_dir='.cache'\n",
+    )
+    .unwrap();
+    let path = "run.unreal-cook-selection.json";
+    let sample = include_str!("../../../../docs/unreal-cook-selection.md")
+        .split_once("```json")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let scan = |body: &str, code| {
+        fs::write(root.join(path), body).unwrap();
+        check(root, path, code)
+    };
+    let first = scan(sample, 1);
+    assert_eq!(ids(&first), ["unreal/cook-selection-expansion"; 2]);
+    let messages = first["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["message"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(messages
+        .iter()
+        .any(|m| m.contains("root /Game/Arena from DirectoriesToAlwaysCook:Tools/Maps")));
+    assert!(messages
+        .iter()
+        .any(|m| m.contains("/Game/Arena → SoftDependency → /Tools/Grid")));
+    assert_eq!(scan(sample, 1)["diagnostics"], first["diagnostics"]);
+    let mut report: Value = serde_json::from_str(sample).unwrap();
+    report["allowed"] = report["actual"].clone();
+    assert_eq!(ids(&scan(&format!("{report}\n"), 0)), Vec::<&str>::new());
+    for invalid in [
+        "{\n".to_owned(),
+        sample.replacen("\"version\": 1,", "\"version\": 1, \"version\": 1,", 1),
+    ] {
+        assert_eq!(ids(&scan(&invalid, 1)), ["unreal/cook-selection-invalid"]);
+    }
+    assert_eq!(scan(sample, 1)["diagnostics"], first["diagnostics"]);
+}
