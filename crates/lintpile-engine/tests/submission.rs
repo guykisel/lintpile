@@ -317,3 +317,72 @@ fn snapshot_only_copies_companions_of_selected_graphs() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn shared_discovery_keeps_graph_inputs_independent() -> Result<()> {
+    // All three instances have the same pack name. A shared companion must
+    // neither activate the middle graph nor leak other paths between graphs.
+    struct Graph(&'static [&'static str]);
+    impl Linter for Graph {
+        fn name(&self) -> &'static str {
+            "graph"
+        }
+        fn rules(&self) -> Vec<RuleMetadata> {
+            vec![]
+        }
+        fn check_file(&self, _: &FileContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+            vec![]
+        }
+        fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
+            self.0.contains(&path.as_str())
+        }
+        fn check_workspace(&self, ctx: &WorkspaceContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+            let paths: Vec<_> = ctx.files.iter().map(|f| f.rel_path.as_str()).collect();
+            vec![Diagnostic::new(
+                "graph/inputs",
+                self.name(),
+                Severity::Warning,
+                paths.join(","),
+                Location::file("selected"),
+            )]
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    for name in [
+        "selected", "left", "right", "shared", "inactive", "ignored", "excluded",
+    ] {
+        std::fs::write(root.join(name), "content")?;
+    }
+    std::fs::write(root.join(".ignore"), "ignored\n")?;
+    let mut cfg = LintpileConfig::default();
+    cfg.workspace.exclude = vec!["excluded".into()];
+    let provider = FsProvider::new(root.clone());
+    let engine = Engine::new(vec![
+        Box::new(Graph(&["selected", "left", "shared", "ignored"])),
+        Box::new(Graph(&["shared", "inactive"])),
+        Box::new(Graph(&["selected", "right", "shared", "excluded"])),
+    ]);
+    let result = engine.run(
+        &root,
+        &cfg,
+        &provider,
+        &RunOptions {
+            paths: vec!["selected".into()],
+            no_cache: true,
+            ..RunOptions::default()
+        },
+    )?;
+    assert_eq!(result.metrics.files_scanned, 1);
+    let mut inputs: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    inputs.sort_unstable();
+    assert_eq!(
+        inputs,
+        ["left,selected,shared", "right,selected,shared", "selected"]
+    );
+    Ok(())
+}

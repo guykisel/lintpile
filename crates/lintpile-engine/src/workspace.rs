@@ -122,6 +122,7 @@ impl WorkspaceEvidence {
 struct Check<'a> {
     linter: &'a dyn Linter,
     pass: Option<Box<dyn WorkspacePass + 'a>>,
+    expand: bool,
 }
 
 pub(super) struct Checks<'a> {
@@ -141,6 +142,7 @@ impl<'a> Checks<'a> {
             .map(|linter| Check {
                 linter: linter.as_ref(),
                 pass: linter.workspace_pass(config),
+                expand: false,
             })
             .collect();
         let targets = unresolved
@@ -199,17 +201,28 @@ impl<'a> Checks<'a> {
             files: ws_summaries,
             fs: Arc::new(OsReadOnlyFs::new(root.to_path_buf())),
         };
-        for Check { linter, pass } in self.packs {
+        let mut packs = self.packs;
+        let companions = match scope {
+            Some(scope) => scope.discover(&ws_ctx, config, &mut packs, evidence)?,
+            None => None,
+        };
+        for Check {
+            linter,
+            pass,
+            expand,
+        } in packs
+        {
             let analyze = |ctx: &WorkspaceContext| match pass {
                 Some(pass) => pass.finish(ctx),
                 None => linter.analyze_workspace(ctx, config),
             };
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
-            let analysis = if let Some(scope) = &scope {
-                scoped_graph_checks(&ws_ctx, config, linter, analyze, scope, evidence)?
-            } else {
-                analyze(&ws_ctx)
+            let analysis = match &companions {
+                Some(shared) if expand => {
+                    scoped_graph_checks(&ws_ctx, config, linter, analyze, shared, evidence)?
+                }
+                _ => analyze(&ws_ctx),
             };
             evidence.input_gaps.merge(analysis.input_gaps);
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
@@ -227,48 +240,82 @@ impl<'a> Checks<'a> {
     }
 }
 
+impl<'a> GraphScope<'a> {
+    fn selected(self, ctx: &'a WorkspaceContext) -> impl Iterator<Item = &'a Utf8Path> {
+        let deleted = match self {
+            Self::Paths => &[][..],
+            Self::Changes(paths) => paths,
+        };
+        ctx.files
+            .iter()
+            .map(|file| file.rel_path.as_path())
+            .chain(deleted.iter().map(Utf8PathBuf::as_path))
+    }
+
+    fn discover(
+        self,
+        ctx: &'a WorkspaceContext,
+        config: &LintpileConfig,
+        packs: &mut [Check<'_>],
+        evidence: &mut WorkspaceEvidence,
+    ) -> Result<Option<Companions<'a>>> {
+        // Only selected or deleted paths can activate a graph, never another
+        // graph's companions. Decide once before visiting the workspace.
+        let mut active = Vec::new();
+        for pack in packs {
+            if self
+                .selected(ctx)
+                .any(|path| pack.linter.needs_workspace_manifest(path, config))
+            {
+                pack.expand = true;
+                active.push(pack.linter);
+            }
+        }
+        if active.is_empty() {
+            return Ok(None);
+        }
+        let selected: BTreeSet<_> = self.selected(ctx).collect();
+        let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
+        let paths = discover_targets(&ctx.root, &[], &filter, evidence, |path| {
+            active
+                .iter()
+                .any(|linter| linter.needs_workspace_manifest(path, config))
+                && !selected.contains(path)
+        })?;
+        Ok(Some(Companions {
+            selected,
+            paths,
+            scope: self,
+        }))
+    }
+}
+
+/// Only candidate paths are shared. Each pack still controls its own inputs.
+struct Companions<'a> {
+    selected: BTreeSet<&'a Utf8Path>,
+    paths: Vec<(Utf8PathBuf, Utf8PathBuf)>,
+    scope: GraphScope<'a>,
+}
+
 /// Keep graph inputs separate from files counted, cached or offered to the fixer.
 fn scoped_graph_checks(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     linter: &dyn Linter,
     analyze: impl FnOnce(&WorkspaceContext) -> WorkspaceAnalysis,
-    scope: &GraphScope<'_>,
+    companions: &Companions<'_>,
     evidence: &mut WorkspaceEvidence,
 ) -> Result<WorkspaceAnalysis> {
-    let deleted = match scope {
-        GraphScope::Paths => &[][..],
-        GraphScope::Changes(paths) => *paths,
-    };
-    if !ctx
-        .files
-        .iter()
-        .any(|file| linter.needs_workspace_manifest(&file.rel_path, config))
-        && !deleted
-            .iter()
-            .any(|path| linter.needs_workspace_manifest(path, config))
-    {
-        return Ok(analyze(ctx));
-    }
-    let selected: BTreeSet<_> = ctx
-        .files
-        .iter()
-        .map(|file| file.rel_path.as_path())
-        .chain(deleted.iter().map(Utf8PathBuf::as_path))
-        .collect();
-    let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-    let paths = discover_targets(&ctx.root, &[], &filter, evidence)?;
+    let selected = &companions.selected;
     let mut files = ctx.files.clone();
-    for (abs_path, rel_path) in paths {
-        if !linter.needs_workspace_manifest(&rel_path, config)
-            || selected.contains(rel_path.as_path())
-        {
+    for (abs_path, rel_path) in &companions.paths {
+        if !linter.needs_workspace_manifest(rel_path, config) {
             continue;
         }
-        let metadata = FileMetadata::from_path(&abs_path)?;
+        let metadata = FileMetadata::from_path(abs_path)?;
         let mut file = WorkspaceFileSummary {
-            abs_path,
-            rel_path,
+            abs_path: abs_path.clone(),
+            rel_path: rel_path.clone(),
             size: usize::try_from(metadata.size)?,
             metadata,
             is_binary: false,
@@ -298,8 +345,8 @@ fn scoped_graph_checks(
         files,
         fs: Arc::clone(&ctx.fs),
     };
-    if matches!(scope, GraphScope::Changes(_))
-        && let Some(results) = linter.analyze_workspace_changes(&graph, config, &selected)
+    if matches!(companions.scope, GraphScope::Changes(_))
+        && let Some(results) = linter.analyze_workspace_changes(&graph, config, selected)
     {
         return Ok(results);
     }
