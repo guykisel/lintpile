@@ -4,6 +4,7 @@ mod cargo;
 #[cfg(test)]
 mod coverage_tests;
 mod dependency_checks;
+use build_cs::external;
 use dependency_checks::DependencyChecks;
 use lintpile_resolution::unity_assemblies::UnityAsmdef;
 pub use lintpile_resolution::{references, resolution};
@@ -89,6 +90,14 @@ impl Linter for ArchLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            arch_meta(
+                external::RULE,
+                "Directory registered as an Unreal build dependency file",
+                "Checks ModuleRules external dependencies against directories witnessed by files in the scan.",
+                Severity::Warning,
+                Confidence::Medium,
+                &["unreal", "build", "dependencies"],
+            ),
             arch_meta(
                 build_trial::INVALID,
                 "Valid build reuse trial",
@@ -182,7 +191,7 @@ impl Linter for ArchLinter {
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         self.is_workspace_manifest(path)
             && !ignored_assembly(path, config)
-            && DependencyChecks::active(config).is_some()
+            && DependencyChecks::active(config).is_some_and(|checks| checks.accepts(path))
     }
 
     fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
@@ -206,7 +215,7 @@ impl Linter for ArchLinter {
         let Some(checks) = DependencyChecks::active(config) else {
             return WorkspaceAnalysis::default();
         };
-        checks.run(load_workspace_module_deps(ctx, config))
+        checks.run(ctx)
     }
 }
 
@@ -683,37 +692,9 @@ impl DomainModules {
 
 #[derive(Default)]
 struct ModuleInventory {
+    registrations: Vec<external::Registration>,
     domains: BTreeMap<Domain, DomainModules>,
     partial: bool,
-}
-
-/// Polyglot workspace module extractor supporting Rust `Cargo.toml`, Unity `*.asmdef`,
-/// and Unreal `*.Build.cs` & `*.uplugin`.
-fn load_workspace_module_deps(ctx: &WorkspaceContext, config: &LintpileConfig) -> ModuleInventory {
-    let mut inventory = ModuleInventory::default();
-    cargo::collect(ctx, config, &mut inventory);
-    for file in &ctx.files {
-        let path = &file.rel_path;
-        if path.file_name() == Some("Cargo.toml")
-            || !ArchLinter.is_workspace_manifest(path)
-            || ignored_assembly(path, config)
-        {
-            continue;
-        }
-        let parsed = ctx
-            .read_text(file, config)
-            .and_then(|text| inventory.parse_module_manifest(path, &text));
-        if let Some((domain, name, info)) = parsed {
-            inventory
-                .domains
-                .entry(domain)
-                .or_default()
-                .insert(name, path, info);
-        } else {
-            inventory.partial = true;
-        }
-    }
-    inventory
 }
 
 fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
@@ -744,6 +725,7 @@ impl ModuleInventory {
         let (domain, name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
             let parsed = build_cs::dependencies(text, rel_path)?;
             self.partial |= parsed.has_errors;
+            self.registrations.extend(parsed.registrations);
             locations = parsed.locations;
             (
                 Domain::Module,

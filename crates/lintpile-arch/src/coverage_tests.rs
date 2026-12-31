@@ -212,7 +212,7 @@ fn skipped_inner_workspace_cannot_resolve_an_outer_alias() {
         ]);
         let mut cfg = LintpileConfig::default();
         cfg.workspace.max_text_read_bytes = 64;
-        let inventory = load_workspace_module_deps(&ws, &cfg);
+        let inventory = DependencyChecks::active(&cfg).unwrap().load(&ws);
         inventory.domains[&Domain::Cargo].by_name["client"]
             [camino::Utf8Path::new("game/client/Cargo.toml")]
         .deps
@@ -421,7 +421,9 @@ fn every_graph_reader_requires_the_complete_manifest() {
         let ws = workspace([(path, text.as_bytes().to_vec())]);
         cfg.workspace.max_text_read_bytes = text.len() as u64;
         assert!(
-            load_workspace_module_deps(&ws, &cfg)
+            DependencyChecks::active(&cfg)
+                .unwrap()
+                .load(&ws)
                 .domains
                 .values()
                 .any(|group| group.by_name.contains_key("A")),
@@ -439,7 +441,11 @@ fn every_graph_reader_requires_the_complete_manifest() {
             "{path}"
         );
         assert!(
-            load_workspace_module_deps(&ws, &cfg).domains.is_empty(),
+            DependencyChecks::active(&cfg)
+                .unwrap()
+                .load(&ws)
+                .domains
+                .is_empty(),
             "{path}"
         );
     }
@@ -605,4 +611,78 @@ fn workspace_owner_is_listed_once_even_when_both_edges_are_inherited() {
             .collect();
         assert_eq!(paths, expected);
     }
+}
+
+#[test]
+fn external_inputs_need_an_intact_module_and_an_unambiguous_path() {
+    let call = "ExternalDependencies.Add(ModuleDirectory);";
+    let cfg = LintpileConfig::default();
+    let check = |members: &str, body: &str| {
+        let source = format!("class Game : ModuleRules {{ {members} public Game(ReadOnlyTargetRules t): base(t) {{\n{body}\n}} }}\nclass Helper {{ void Other(string ModuleDirectory) {{ }} }}");
+        let ws = workspace([("Source/Game.Build.cs", source.as_bytes().to_vec())]);
+        let hits = ArchLinter.check_workspace(&ws, &cfg);
+        hits.into_iter()
+            .map(|hit| {
+                assert_eq!(hit.rule_id, external::RULE);
+                let span = hit.location.span.unwrap();
+                source[span.start..span.end].to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        check("", call),
+        ["ExternalDependencies.Add(ModuleDirectory)"]
+    );
+    for member in [
+        "string ModuleDirectory;",
+        "List<string> ExternalDependencies;",
+        "string ModuleDirectory { get; set; }",
+    ] {
+        assert!(check(member, call).is_empty(), "{member}");
+    }
+    for prefix in [
+        "var ExternalDependencies = new List<string>();",
+        "var ModuleDirectory = filename;",
+        "other.",
+        "if (false)",
+        "return;",
+    ] {
+        assert!(
+            check("", &format!("{prefix} {call}")).is_empty(),
+            "{prefix}"
+        );
+    }
+    for body in [
+        "#if false\nExternalDependencies.Add(ModuleDirectory);\n#endif",
+        "var p = ModuleDirectory; p = filename; ExternalDependencies.Add(p);",
+        "ExternalDependencies.Add(Resolve());",
+        "ExternalDependencies.Add(Path.Combine(ModuleDirectory, name));",
+        "ExternalDependencies.Add(ModuleDirectory;",
+        "ExternalDependencies.Add(Path.Combine(ModuleDirectory, \"..\"));",
+    ] {
+        assert!(check("", body).is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn disabling_directory_checks_preserves_independent_graph_demand() {
+    let mut cfg = LintpileConfig::default();
+    cfg.linters.arch.check_circular_dependencies = false;
+    cfg.linters.arch.max_nccd = None;
+    let path = camino::Utf8Path::new("Game.Build.cs");
+    assert!(ArchLinter.expects_source(path, &cfg));
+    assert!(!ArchLinter.expects_source(camino::Utf8Path::new("A.asmdef"), &cfg));
+    cfg.rules.insert(
+        external::RULE.into(),
+        lintpile_core::RuleSeverityOverride::Off,
+    );
+    assert!(!ArchLinter.expects_source(path, &cfg));
+    cfg.linters.arch.check_circular_dependencies = true;
+    assert!(ArchLinter.expects_source(path, &cfg));
+    let ws = workspace([(
+        "Game.Build.cs",
+        b"class Game : ModuleRules { Game() { ExternalDependencies.Add(ModuleDirectory); } }"
+            .to_vec(),
+    )]);
+    assert_eq!(ArchLinter.check_workspace(&ws, &cfg), Vec::new());
 }
