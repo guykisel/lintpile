@@ -454,7 +454,7 @@
       "additionalProperties": false
     },
     "IdentifierField": {
-      "description": "One string field at the root, or in each record of a named array.",
+      "description": "One string field at the root, or in each selected record.",
       "type": "object",
       "required": [
         "field",
@@ -469,13 +469,43 @@
           "type": "string"
         },
         "records": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IdentifierRecords"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
       "additionalProperties": false
+    },
+    "IdentifierRecords": {
+      "description": "A literal array key, or an explicit JSON root selection.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "required": [
+            "root"
+          ],
+          "properties": {
+            "root": {
+              "$ref": "#/definitions/IdentifierRoot"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "IdentifierRoot": {
+      "type": "string",
+      "enum": [
+        "array"
+      ]
     },
     "ImportMode": {
       "oneOf": [

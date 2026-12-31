@@ -194,6 +194,9 @@ fn identifiers_reject_unsafe_paths_and_undeclared_consumer_shapes() {
         CFG.replace("player.py", "../player.js"),
         CFG.replace("player.py", "*.js"),
         CFG.replace("field =", "fields ="),
+        ARRAY_CFG.replace("bindings.json", "bindings.toml"),
+        ARRAY_CFG.replace("root =", "extra = true, root ="),
+        ARRAY_CFG.replace("array", "unknown"),
     ] {
         fs::write(dir.path().join("lintpile.toml"), bad).unwrap();
         run(dir.path(), &["rules"], 2);
@@ -234,4 +237,77 @@ fn identifiers_report_bad_selectors_and_keep_other_consumers() {
     )
     .unwrap();
     run(root, &["rules"], 2);
+}
+
+const ARRAY_CFG: &str = r#"[linters.identifiers.actions]
+catalog = { path = "actions.json", records = { root = "array" }, field = "name" }
+references = [{ path = "bindings.json", records = { root = "array" }, field = "action" }]
+"#;
+
+#[test]
+fn identifiers_root_arrays_preserve_each_token_and_recheck_staged_catalogs() {
+    let valid = r#"[{"name":"jump_haevy"}]"#;
+    let changed = r#"[{"label":"é","n\u0061me":"jump_he\u0061vy"}]"#;
+    let refs = r#"[{"nested":{"action":"ignore"},"action":"jump_h\u0061evy"},{"action":"jump_h\u0061evy"}]"#;
+    let dir = project_with(&[
+        ("lintpile.toml", ARRAY_CFG),
+        ("actions.json", valid),
+        ("bindings.json", refs),
+    ]);
+    let root = dir.path();
+    let git = init_git(root);
+    git(&["add", "."]);
+    commit_fixture(&git, "base");
+    let catalog = root.join("actions.json");
+    fs::write(&catalog, changed).unwrap();
+    let ds = hits(root, &[]);
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    let tokens: Vec<_> = refs.match_indices(r#""jump_h\u0061evy""#).collect();
+    assert_eq!(tokens.len(), ds.len());
+    for (d, (start, token)) in ds.iter().zip(tokens) {
+        assert_eq!(d["rule_id"], "identifiers/unknown");
+        assert_eq!(d["location"]["path"], "bindings.json");
+        assert_eq!(d["location"]["span"]["start"], start);
+        assert_eq!(d["location"]["span"]["end"], start + token.len());
+        let related = &d["related"][0]["location"];
+        assert_eq!(related["path"], "actions.json");
+        assert_eq!(related["span"]["start"], changed.find(r#""jump_"#).unwrap());
+        assert_eq!(related["span"]["end"], changed.len() - 2);
+    }
+    assert_eq!(hits(root, &["actions.json"]), ds);
+    git(&["add", "actions.json"]);
+    fs::write(catalog, valid).unwrap();
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
+    assert_eq!(hits(root, &["--staged"]), ds);
+}
+
+#[test]
+fn identifiers_root_arrays_require_complete_rows_and_one_strict_document() {
+    let dir = project_with(&[
+        ("lintpile.toml", ARRAY_CFG),
+        ("bindings.json", r#"[{"action":"dash"}]"#),
+    ]);
+    let root = dir.path();
+    let catalog = root.join("actions.json");
+    for bad in [
+        r#"{"name":"dash"}"#,
+        r#"[{"name":"dash"},{}]"#,
+        r#"[{"name":"dash","n\u0061me":"dash"}]"#,
+        r#"[{"name":null}]"#,
+        "[[]]",
+        "[] []",
+        "[/* comment */]",
+        r#"[{"name":"dash"},]"#,
+    ] {
+        fs::write(&catalog, bad).unwrap();
+        let ds = hits(root, &[]);
+        assert_eq!(ds.len(), 1, "{bad}: {ds:?}");
+        assert_eq!(ds[0]["rule_id"], "identifiers/incomplete", "{bad}");
+    }
+    fs::write(&catalog, "[]").unwrap();
+    let ds = hits(root, &[]);
+    assert_eq!(ds.len(), 1);
+    assert_eq!(ds[0]["rule_id"], "identifiers/unknown");
+    fs::write(root.join("bindings.json"), "[]").unwrap();
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
 }

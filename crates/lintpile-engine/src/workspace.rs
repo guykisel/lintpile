@@ -10,7 +10,7 @@ use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     Diagnostic, FileContext, FileInput, FileMetadata, Inventory, Linter, LintpileConfig,
-    OsReadOnlyFs, PathFilter, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
+    PathFilter, ReadOnlyFs, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
     WorkspacePass,
 };
 use tracing::info_span;
@@ -187,23 +187,17 @@ impl<'a> Checks<'a> {
 
     pub(super) fn finish(
         self,
-        root: &Utf8Path,
+        ws_ctx: &WorkspaceContext,
         evidence: &mut WorkspaceEvidence,
-        ws_summaries: Vec<WorkspaceFileSummary>,
         scope: Option<GraphScope<'_>>,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<()> {
         let config = self.config;
         let _ws_span = info_span!("lintpile::workspace").entered();
-        let ws_ctx = WorkspaceContext {
-            root: root.to_path_buf(),
-            files: ws_summaries,
-            fs: Arc::new(OsReadOnlyFs::new(root.to_path_buf())),
-        };
         let mut packs = self.packs;
         let companions = match scope {
-            Some(scope) => scope.discover(&ws_ctx, config, &mut packs, evidence)?,
+            Some(scope) => scope.discover(ws_ctx, config, &mut packs, evidence)?,
             None => None,
         };
         for Check {
@@ -220,9 +214,9 @@ impl<'a> Checks<'a> {
             let t0 = Instant::now();
             let analysis = match &companions {
                 Some(shared) if expand => {
-                    scoped_graph_checks(&ws_ctx, config, linter, analyze, shared, evidence)?
+                    scoped_graph_checks(ws_ctx, config, linter, analyze, shared, evidence)?
                 }
-                _ => analyze(&ws_ctx),
+                _ => analyze(ws_ctx),
             };
             evidence.input_gaps.merge(analysis.input_gaps);
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
@@ -308,6 +302,7 @@ fn scoped_graph_checks(
 ) -> Result<WorkspaceAnalysis> {
     let selected = &companions.selected;
     let mut files = ctx.files.clone();
+    let mut fs = GraphFs::new(Arc::clone(&ctx.fs));
     for (abs_path, rel_path) in &companions.paths {
         if !linter.needs_workspace_manifest(rel_path, config) {
             continue;
@@ -331,6 +326,9 @@ fn scoped_graph_checks(
                     missing: false,
                 }),
             };
+            if let SourceInput::Bytes(state) = source.observed {
+                fs.observe(rel_path, state);
+            }
             source.missing |= source.observed.missing(required, || true);
             file.is_binary = matches!(
                 source.observed,
@@ -343,7 +341,7 @@ fn scoped_graph_checks(
     let graph = WorkspaceContext {
         root: ctx.root.clone(),
         files,
-        fs: Arc::clone(&ctx.fs),
+        fs: fs.finish(),
     };
     if matches!(companions.scope, GraphScope::Changes(_))
         && let Some(results) = linter.analyze_workspace_changes(&graph, config, selected)
@@ -384,3 +382,57 @@ fn companion_state(
         },
     ))
 }
+
+// Sparse, immutable overlay on this run's reader. A scoped graph inherits the
+// selected files' evidence and adds only its own classified companions.
+pub(super) struct GraphFs {
+    inner: Arc<dyn ReadOnlyFs>,
+    unavailable: BTreeSet<Utf8PathBuf>,
+}
+
+impl GraphFs {
+    pub(super) fn new(inner: Arc<dyn ReadOnlyFs>) -> Self {
+        Self {
+            inner,
+            unavailable: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn observe(&mut self, path: &Utf8Path, state: TextState) {
+        if matches!(state, TextState::InvalidUtf8 | TextState::Utf8WithNul) {
+            self.unavailable.insert(path.to_owned());
+        }
+    }
+
+    pub(super) fn finish(self) -> Arc<dyn ReadOnlyFs> {
+        if self.unavailable.is_empty() {
+            self.inner
+        } else {
+            Arc::new(self)
+        }
+    }
+}
+
+impl ReadOnlyFs for GraphFs {
+    fn graph_text_unavailable(&self, path: &Utf8Path) -> bool {
+        self.unavailable.contains(path) || self.inner.graph_text_unavailable(path)
+    }
+    fn exists(&self, path: &Utf8Path) -> bool {
+        self.inner.exists(path)
+    }
+    fn metadata(&self, path: &Utf8Path) -> Result<FileMetadata> {
+        self.inner.metadata(path)
+    }
+    fn read_bytes(&self, path: &Utf8Path) -> Result<Vec<u8>> {
+        self.inner.read_bytes(path)
+    }
+    fn read_prefix(&self, path: &Utf8Path, limit: usize) -> Result<Vec<u8>> {
+        self.inner.read_prefix(path, limit)
+    }
+    fn read_dir(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+        self.inner.read_dir(path)
+    }
+}
+
+#[cfg(test)]
+mod text_tests;
