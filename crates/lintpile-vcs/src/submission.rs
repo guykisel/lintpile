@@ -426,6 +426,12 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Project-relative graph inputs already selected and copied from the proposal.
+    /// Excludes file-check targets and deleted paths.
+    pub fn companion_paths(&self) -> impl Iterator<Item = &Utf8Path> {
+        self.companions.iter().map(Utf8PathBuf::as_path)
+    }
+
     /// Project-relative names affected by staged analysis, including unchanged
     /// graph inputs and selected deletions. Not a file-check selection.
     pub fn staged_paths(&self) -> impl Iterator<Item = &Utf8Path> {

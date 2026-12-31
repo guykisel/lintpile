@@ -7,7 +7,7 @@ use lintpile_core::{collect_files_recursive, FileContext, FileMetadata, Linter, 
 
 use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
-type Registry = BTreeMap<String, lintpile_core::RuleMetadata>;
+type Registry = BTreeMap<String, lintpile_core::rule::RuleRegistration>;
 
 mod audit;
 mod evidence;
@@ -81,7 +81,7 @@ pub fn run_inline_rule_tests(
         &[test_dir],
         linters,
         config,
-        &lintpile_core::rule::rule_registry(linters)?,
+        &lintpile_core::rule::rule_registrations(linters)?,
         &mut Capture::Summary,
     )
 }
@@ -96,7 +96,7 @@ pub fn run_inline_rule_dirs(
         dirs,
         linters,
         config,
-        &lintpile_core::rule::rule_registry(linters)?,
+        &lintpile_core::rule::rule_registrations(linters)?,
         &mut Capture::Summary,
     )
 }
@@ -380,9 +380,6 @@ fn verify_ruleid_assertions(
             let matched = actual_by_line
                 .get(line)
                 .is_some_and(|set| set.contains_key(rule_id));
-            if matched {
-                continue;
-            }
             if let Some(message) = expected.control_error(*line, "ruleid", rule_id, registered) {
                 report.failures.push(RuleTestFailure {
                     mismatch: None,
@@ -390,7 +387,7 @@ fn verify_ruleid_assertions(
                     line: Some(origin.line),
                     message,
                 });
-            } else {
+            } else if !matched {
                 let found: Vec<String> = actual_by_line
                     .get(line)
                     .map_or_default(|s| s.keys().cloned().collect());
@@ -574,8 +571,11 @@ impl FixtureExpectations {
         id: &str,
         registered: &Registry,
     ) -> Option<String> {
-        if !registered.contains_key(id) {
-            Some(format!("unknown rule in `{marker}: {id}`"))
+        let Some(rule) = registered.get(id) else {
+            return Some(format!("unknown rule in `{marker}: {id}`"));
+        };
+        if rule.workspace_only {
+            Some(format!("workspace-only rule in `{marker}: {id}`: use a workspace test or run `lintpile check` on the project"))
         } else if self.dangling.contains(&line) {
             Some(format!("missing target line after `{marker}: {id}`: put a nonblank example immediately below"))
         } else {
