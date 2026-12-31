@@ -6,6 +6,8 @@ Use Unreal's Asset Audit to investigate registration and Data Validation for pro
 
 ## Export from a trusted UE 5.9 editor project
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter. Use each JSON field name only once per object in the plan.
+
 Prepare a JSON plan outside the scan directory. This example expects the Windows editor, a native experience base class and menu assets with `MapID` and `ExperienceID` primary ID properties:
 
 ```json

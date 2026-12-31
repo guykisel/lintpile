@@ -20,6 +20,7 @@ use lintpile_core::{
 };
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::visit::EdgeRef;
 use serde::Deserialize;
 
 pub const LINTER_NAME: &str = "arch";
@@ -289,82 +290,131 @@ fn import_diagnostic(
     diag
 }
 
-// rule-source: arch/forbidden-dependency edges
-fn check_dependency_boundaries(
-    modules: &DomainModules,
-    boundaries: &[lintpile_core::DependencyBoundary],
-    diags: &mut Vec<Diagnostic>,
-) {
-    for boundary in boundaries {
-        let from_matcher = Glob::new(&boundary.from).ok().map(|g| g.compile_matcher());
-        let forbid_set = build_set(&boundary.forbid);
-        let (Some(from_m), Some(forbid_m)) = (from_matcher, forbid_set) else {
-            continue;
-        };
+// Keep the display name and manifest together even when the name is not unique.
+// An inherited edge can be changed by a manifest outside the group.
+type ModuleGraph<'a> = DiGraph<(&'a str, &'a Utf8PathBuf), Option<&'a Utf8PathBuf>>;
 
-        for (mod_name, path, info) in modules
-            .declarations()
-            .filter(|(name, ..)| from_m.is_match(name))
-        {
-            for dep in info.deps.iter().filter(|dep| forbid_m.is_match(dep)) {
-                let reason = boundary
-                    .reason
-                    .as_deref()
-                    .unwrap_or("violates configured architectural layer boundary");
-                let hint_text = boundary.hint.clone().unwrap_or_else(|| {
-                    format!(
-                        "Remove `{dep}` from `{path}` or extract shared types into a lower-layer module."
-                    )
-                });
-                let mut diag = Diagnostic::new(
-                    RULE_FORBIDDEN_DEPENDENCY,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
-                    info.locations
-                        .get(dep)
-                        .cloned()
-                        .unwrap_or_else(|| Location::file(path.clone())),
-                )
-                .with_category(RuleCategory::Architecture)
-                .with_confidence(Confidence::High)
-                .with_hint(Hint::new(hint_text));
-                for target in modules.targets(info, dep) {
-                    diag = diag.with_related(Location::file(target.clone()), "dependency target");
-                }
-                // A root-only edit can change the edge without touching either package.
-                if let Some(root) = info.inherited.get(dep) {
-                    diag = diag.with_related(Location::file(root.clone()), "workspace dependency");
-                }
-                diags.push(diag);
-            }
+struct BoundaryCheck<'a> {
+    policy: &'a lintpile_core::DependencyBoundary,
+    from: globset::GlobMatcher,
+    forbid: GlobSet,
+    findings: Vec<Diagnostic>,
+}
+
+impl<'a> BoundaryCheck<'a> {
+    fn compile(policy: &'a lintpile_core::DependencyBoundary) -> Option<Self> {
+        Some(Self {
+            policy,
+            from: Glob::new(&policy.from).ok()?.compile_matcher(),
+            forbid: build_set(&policy.forbid)?,
+            findings: Vec::new(),
+        })
+    }
+
+    // rule-source: arch/forbidden-dependency edges
+    fn report(
+        &mut self,
+        mod_name: &str,
+        path: &Utf8PathBuf,
+        info: &ModuleDepInfo,
+        dep: &str,
+        targets: &[&Utf8PathBuf],
+    ) {
+        let boundary = self.policy;
+        let reason = boundary
+            .reason
+            .as_deref()
+            .unwrap_or("violates configured architectural layer boundary");
+        let hint_text = boundary.hint.clone().unwrap_or_else(|| {
+            format!(
+                "Remove `{dep}` from `{path}` or extract shared types into a lower-layer module."
+            )
+        });
+        let mut diag = Diagnostic::new(
+            RULE_FORBIDDEN_DEPENDENCY,
+            LINTER_NAME,
+            Severity::Error,
+            format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
+            info.locations
+                .get(dep)
+                .cloned()
+                .unwrap_or_else(|| Location::file(path.clone())),
+        )
+        .with_category(RuleCategory::Architecture)
+        .with_confidence(Confidence::High)
+        .with_hint(Hint::new(hint_text));
+        for &target in targets {
+            diag = diag.with_related(Location::file(target.clone()), "dependency target");
         }
+        // Direct bans cover the declaration even without a resolved target.
+        if let Some(root) = info.inherited.get(dep) {
+            diag = diag.with_related(Location::file(root.clone()), "workspace dependency");
+        }
+        self.findings.push(diag);
     }
 }
 
-// Keep the display name and manifest together even when the name is not unique.
-type ModuleGraph<'a> = DiGraph<(&'a str, &'a Utf8PathBuf), ()>;
-
-fn build_module_graph(modules: &DomainModules) -> ModuleGraph<'_> {
-    let mut graph = ModuleGraph::new();
+/// Resolve each requested declaration once. Direct bans also apply to missing
+/// targets, while only resolved edges enter the optional graph.
+fn resolve_dependencies<'a>(
+    modules: &'a DomainModules,
+    checks: &mut [BoundaryCheck<'_>],
+    mut graph: Option<&mut ModuleGraph<'a>>,
+) {
     let mut nodes = BTreeMap::new();
-    for (name, path, _) in modules.declarations() {
-        nodes.insert(path, graph.add_node((name, path)));
+    if let Some(graph) = &mut graph {
+        nodes.extend(
+            modules
+                .declarations()
+                .map(|(name, path, _)| (path, graph.add_node((name, path)))),
+        );
     }
-    for (_, path, info) in modules.declarations() {
-        let from = nodes[path];
+    for (mod_name, path, info) in modules.declarations() {
+        let mut applicable: Vec<_> = checks
+            .iter_mut()
+            .filter(|check| check.from.is_match(mod_name))
+            .collect();
+        if graph.is_none() && applicable.is_empty() {
+            continue;
+        }
+        let mut from = graph.as_mut().map(|graph| (graph, nodes[path]));
         for dep in &info.deps {
-            for target in modules.targets(info, dep) {
-                graph.add_edge(from, nodes[target], ());
+            let mut matched = applicable
+                .iter_mut()
+                .filter(|check| check.forbid.is_match(dep))
+                .peekable();
+            let banned = matched.peek().is_some();
+            if !banned && from.is_none() {
+                continue;
+            }
+            let mut targets = Vec::new();
+            for (target, owner) in modules.targets(info, dep) {
+                if let Some((graph, source)) = &mut from {
+                    graph.add_edge(*source, nodes[target], owner);
+                }
+                if banned {
+                    targets.push(target);
+                }
+            }
+            for check in matched {
+                check.report(mod_name, path, info, dep, &targets);
             }
         }
     }
-    graph
 }
 
 // rule-source: arch/no-circular-dependencies tarjan
 fn check_dependency_cycles(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>) {
     for scc in tarjan_scc(graph).into_iter().filter(|c| c.len() > 1) {
+        let group: BTreeSet<_> = scc.iter().map(|&idx| graph[idx].1).collect();
+        let owners: BTreeSet<_> = scc
+            .iter()
+            .flat_map(|&idx| graph.edges(idx))
+            .filter_map(|edge| {
+                edge.weight()
+                    .filter(|_| group.contains(graph[edge.target()].1))
+            })
+            .collect();
         let mut members: Vec<_> = scc.into_iter().map(|idx| graph[idx]).collect();
         members.sort_unstable();
         let names: Vec<_> = members.iter().map(|&(name, _)| name).collect();
@@ -394,6 +444,9 @@ fn check_dependency_cycles(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>)
                 Location::file(path.clone()),
                 "Member of the same cyclic dependency group",
             );
+        }
+        for &owner in owners.difference(&group) {
+            diag = diag.with_related(Location::file(owner.clone()), "workspace dependency");
         }
         diags.push(diag);
     }
@@ -471,7 +524,7 @@ pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
     (ccd, normalized_ccd(graph.node_count(), ccd))
 }
 
-fn cumulative_dependencies<N>(graph: &DiGraph<N, ()>) -> usize {
+fn cumulative_dependencies<N, E>(graph: &DiGraph<N, E>) -> usize {
     let mut ccd = 0usize;
     for start in graph.node_indices() {
         let mut visited = BTreeSet::new();
@@ -518,7 +571,7 @@ pub fn compute_martin_instability(graph: &DiGraph<String, ()>) -> BTreeMap<NodeI
 
 #[allow(clippy::cast_precision_loss)]
 // rule-source: arch/unstable-dependency martin
-fn martin_instability<N>(graph: &DiGraph<N, ()>) -> BTreeMap<NodeIndex, f64> {
+fn martin_instability<N, E>(graph: &DiGraph<N, E>) -> BTreeMap<NodeIndex, f64> {
     let mut out = BTreeMap::new();
     for node in graph.node_indices() {
         let ce = graph
@@ -543,8 +596,12 @@ struct ModuleDepInfo {
     deps: BTreeSet<String>,
     locations: BTreeMap<String, Location>,
     inherited: BTreeMap<String, Utf8PathBuf>,
-    paths: BTreeMap<String, BTreeSet<Utf8PathBuf>>,
+    paths: BTreeMap<String, ExplicitTargets>,
 }
+
+// True when at least one inherited alias names this exact manifest.
+// An empty map still prevents name fallback for an invalid explicit path.
+type ExplicitTargets = BTreeMap<Utf8PathBuf, bool>;
 
 #[derive(Debug, Deserialize)]
 struct UnrealPluginDescriptor {
@@ -603,20 +660,24 @@ impl DomainModules {
         &'a self,
         source: &'a ModuleDepInfo,
         name: &str,
-    ) -> impl Iterator<Item = &'a Utf8PathBuf> {
+    ) -> impl Iterator<Item = (&'a Utf8PathBuf, Option<&'a Utf8PathBuf>)> {
+        let owner = source.inherited.get(name);
         let candidates = self.by_name.get(name);
         // An explicit but missing path never falls back to the sole namesake.
         let paths = source.paths.get(name);
         let unique = candidates
             .filter(|group| paths.is_none() && group.len() == 1)
             .and_then(|group| group.keys().next());
-        unique
-            .into_iter()
-            .chain(paths.into_iter().flatten().filter_map(move |path| {
-                candidates?
-                    .get_key_value(path)
-                    .map(|(manifest, _)| manifest)
-            }))
+        unique.into_iter().map(move |target| (target, owner)).chain(
+            paths
+                .into_iter()
+                .flatten()
+                .filter_map(move |(path, inherited)| {
+                    candidates?
+                        .get_key_value(path)
+                        .map(|(manifest, _)| (manifest, owner.filter(|_| *inherited)))
+                }),
+        )
     }
 }
 

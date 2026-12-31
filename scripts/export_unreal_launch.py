@@ -4,7 +4,10 @@ import importlib
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 from typing import Any
+
+load = run_path(str(Path(__file__).resolve().with_name("unreal_json.py")))["load"]
 
 
 def world(ue: Any, requested: str, asset: Any) -> dict:
@@ -67,7 +70,7 @@ def snapshot(ue: Any, plan: dict, revision: str) -> dict:
 
 
 def main() -> None:
-    plan = json.loads(Path(os.environ["LINTPILE_LAUNCH_PLAN"]).read_text(encoding="utf-8"))
+    plan = load(Path(os.environ["LINTPILE_LAUNCH_PLAN"]))
     dest = Path(os.environ["LINTPILE_LAUNCH_OUTPUT"])
     if not dest.name.endswith(".unreal-launch.json"):
         raise ValueError("Use a new *.unreal-launch.json file")

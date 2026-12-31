@@ -24,6 +24,8 @@ Use the engine's spelling of tags and plugin names. Supply the expected generate
 
 ## Capture in UE 5.9, check offline
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter. Use each JSON field name only once per object in the plan.
+
 Use a disposable copy. In PowerShell, set `$editor` to UnrealEditor-Cmd.exe, `$project` to the absolute .uproject path, `$revision` independently from the project build, and `$scratch` to a new private directory. Use absolute paths. Keep the log outside the directory being scanned.
 
 ```powershell

@@ -7,7 +7,10 @@ import os
 import re
 import time
 from pathlib import Path
+from runpy import run_path
 from typing import Any, BinaryIO
+
+load = run_path(str(Path(__file__).resolve().with_name("unreal_json.py")))["load"]
 
 
 def feature_states(lines: list[str]) -> dict[str, str]:
@@ -118,7 +121,7 @@ def snapshot(ue: Any, plan: dict, log: Path, revision: str) -> dict:
 
 
 def main() -> None:
-    plan = json.loads(Path(os.environ["LINTPILE_CUE_PLAN"]).read_text(encoding="utf-8"))
+    plan = load(Path(os.environ["LINTPILE_CUE_PLAN"]))
     dest = Path(os.environ["LINTPILE_CUE_OUTPUT"])
     if not dest.name.endswith(".unreal-cues.json"):
         raise ValueError("Use a new *.unreal-cues.json file")

@@ -6,6 +6,8 @@
 
 ## Export from UE 5.9
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter. Use each JSON field name only once per object in the plan.
+
 In an existing scratch directory outside the project create `widgets.json` with the revision and canonical object paths of the widgets to load:
 
 ```json

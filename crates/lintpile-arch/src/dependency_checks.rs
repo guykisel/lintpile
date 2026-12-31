@@ -1,6 +1,6 @@
 use super::{
-    build_module_graph, check_dependency_boundaries, check_dependency_cycles,
-    check_lakos_nccd_budget, check_martin_stability, cumulative_dependencies, DomainModules,
+    check_dependency_cycles, check_lakos_nccd_budget, check_martin_stability,
+    cumulative_dependencies, resolve_dependencies, BoundaryCheck, DomainModules, ModuleGraph,
     ModuleInventory, RULE_FORBIDDEN_DEPENDENCY, RULE_HIGH_COUPLING_NCCD,
     RULE_NO_CIRCULAR_DEPENDENCIES, RULE_UNSTABLE_DEPENDENCY,
 };
@@ -55,12 +55,21 @@ impl<'a> DependencyChecks<'a> {
                     .domains
                     .values()
                     .any(DomainModules::has_collisions);
+        let mut checks: Vec<_> = self
+            .boundaries
+            .iter()
+            .filter_map(BoundaryCheck::compile)
+            .collect();
         for modules in inventory.domains.into_values() {
-            check_dependency_boundaries(&modules, self.boundaries, &mut diags);
-            if !self.needs_graph() {
-                continue;
+            let mut graph = self.needs_graph().then(ModuleGraph::new);
+            resolve_dependencies(&modules, &mut checks, graph.as_mut());
+            // Preserve declaration order within each boundary, in policy order.
+            for check in &mut checks {
+                diags.append(&mut check.findings);
             }
-            let graph = build_module_graph(&modules);
+            let Some(graph) = graph else {
+                continue;
+            };
             if self.cycles {
                 check_dependency_cycles(&graph, &mut diags);
             }
