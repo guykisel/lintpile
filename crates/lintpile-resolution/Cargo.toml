@@ -8,6 +8,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-camino.workspace = true
 lintpile-core.workspace = true
 petgraph.workspace = true
