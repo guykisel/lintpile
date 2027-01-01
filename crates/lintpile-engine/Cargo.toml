@@ -27,6 +27,7 @@ lintpile-vcs.workspace = true
 fence-windows = "=0.1.0-alpha.2"
 
 [dev-dependencies]
+lintpile-godot = { path = "../lintpile-godot" }
 proptest.workspace = true
 lintpile-files.workspace = true
 lintpile-smells.workspace = true

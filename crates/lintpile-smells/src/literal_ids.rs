@@ -1,7 +1,20 @@
 //! Snapshot and bounded edit operations shared by project-owned ID checks.
 use ast_grep_language::SupportLang;
 use camino::Utf8Path;
+pub(super) use lintpile_core::symbols::is_ascii_identifier as valid_name;
+use lintpile_core::{LintpileConfig, Severity};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// One inventory serves all its outputs, including those downgraded to hints.
+pub(super) fn inventory_enabled(
+    cfg: &LintpileConfig,
+    ids: impl IntoIterator<Item = &'static str>,
+) -> bool {
+    cfg.linters.yaml.enabled
+        && ids
+            .into_iter()
+            .any(|id| cfg.effective_severity(id, Severity::Warning).is_some())
+}
 
 /// Include every configured caller of a source, even when only one rule runs
 /// first. A changed vocabulary requests a different projection.
@@ -34,16 +47,6 @@ impl<'a> ScriptApis<'a> {
     pub fn for_path(&self, path: &Utf8Path) -> Vec<&'a str> {
         self.0.get(path).into_iter().flatten().copied().collect()
     }
-}
-
-pub(super) fn valid_name(s: &str, allow_dollar: bool) -> bool {
-    !s.is_empty()
-        && s.bytes().enumerate().all(|(i, b)| {
-            b.is_ascii_alphabetic()
-                || b == b'_'
-                || (allow_dollar && b == b'$')
-                || (i > 0 && b.is_ascii_digit())
-        })
 }
 
 /// Return all nearby spellings, independent of the evidence stored for each key.

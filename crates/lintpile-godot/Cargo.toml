@@ -1,0 +1,26 @@
+[package]
+name = "lintpile-godot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+standalone = ["dep:lintpile-app"]
+
+[[bin]]
+name = "lintpile-godot"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[dependencies]
+camino.workspace = true
+lintpile-app = { workspace = true, optional = true }
+lintpile-core.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+lintpile-test-support.workspace = true

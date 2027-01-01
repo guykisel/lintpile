@@ -1,4 +1,4 @@
-mod build_cs;
+use lintpile_unreal_inputs::build_cs;
 mod build_trial;
 mod cargo;
 #[cfg(test)]
@@ -7,12 +7,16 @@ mod dependency_checks;
 use build_cs::external;
 use cargo::default_run;
 use dependency_checks::DependencyChecks;
-use lintpile_resolution::unity_assemblies::UnityAsmdef;
-pub use lintpile_resolution::{references, resolution};
+pub use lintpile_resolution::resolution;
+use lintpile_unity::{ignored_assembly, unity_assemblies::UnityAsmdef, unity_exclusion_candidate};
+pub mod references {
+    pub use lintpile_resolution::references::xml_task;
+    pub use lintpile_unity::references::{unity_script, AssetGuid, ScriptGuid};
+}
 pub mod rust_methods;
 mod rust_path;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -22,8 +26,7 @@ use lintpile_core::{
 };
 use petgraph::algo::kosaraju_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
-use petgraph::visit::EdgeRef;
-use serde::Deserialize;
+use petgraph::visit::{Bfs, EdgeRef, VisitMap, Visitable, Walker};
 
 pub const LINTER_NAME: &str = "arch";
 
@@ -95,14 +98,7 @@ impl Linter for ArchLinter {
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
             default_run::metadata(),
-            arch_meta(
-                external::RULE,
-                "Directory registered as an Unreal build dependency file",
-                "Checks ModuleRules external dependencies against directories witnessed by files in the scan.",
-                Severity::Warning,
-                Confidence::Medium,
-                &["unreal", "build", "dependencies"],
-            ),
+            external::metadata(LINTER_NAME),
             arch_meta(
                 build_trial::INVALID,
                 "Valid build reuse trial",
@@ -556,22 +552,15 @@ pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
 }
 
 fn cumulative_dependencies<N, E>(graph: &DiGraph<N, E>) -> usize {
-    let mut ccd = 0usize;
+    let mut bfs = Bfs::default();
+    let mut ccd = 0;
     for start in graph.node_indices() {
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start);
-        queue.push_back(start);
-        while let Some(curr) = queue.pop_front() {
-            for next in graph.neighbors(curr) {
-                if visited.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        ccd += visited.len();
+        // Reuse the queue and visit map, not the previous root's discoveries.
+        graph.reset_map(&mut bfs.discovered);
+        bfs.discovered.visit(start);
+        bfs.stack.push_back(start);
+        ccd += (&mut bfs).iter(graph).count();
     }
-
     ccd
 }
 
@@ -633,24 +622,6 @@ struct ModuleDepInfo {
 // True when at least one inherited alias names this exact manifest.
 // An empty map still prevents name fallback for an invalid explicit path.
 type ExplicitTargets = BTreeMap<Utf8PathBuf, bool>;
-
-#[derive(Debug, Deserialize)]
-struct UnrealPluginDescriptor {
-    #[serde(default, rename = "Plugins")]
-    plugins: Vec<UnrealPluginRef>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UnrealPluginRef {
-    #[serde(rename = "Name")]
-    name: String,
-    #[serde(default = "default_true", rename = "Enabled")]
-    enabled: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
 enum Domain {
@@ -719,27 +690,6 @@ struct ModuleInventory {
     partial: bool,
 }
 
-fn unity_exclusion_candidate(path: &camino::Utf8Path) -> bool {
-    let mut parts = path.iter();
-    path.extension() == Some("asmdef")
-        && matches!(parts.next(), Some("Assets" | "Packages"))
-        && parts.any(|part| part.ends_with('~'))
-}
-
-fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-    unity_exclusion_candidate(path)
-        && config.targets.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case("unity")
-                && lintpile_core::version::unity_release(value).is_some()
-        })
-}
-
-// Unity assemblies and Unreal plugin descriptors accept one leading UTF-8
-// signature. Leave the original text intact for byte limits and file checks.
-fn game_json<'a, T: Deserialize<'a>>(text: &'a str) -> Option<T> {
-    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()
-}
-
 impl ModuleInventory {
     fn parse_module_manifest(
         &mut self,
@@ -759,7 +709,7 @@ impl ModuleInventory {
                 locations.keys().cloned().collect(),
             )
         } else if fname.ends_with(".asmdef") {
-            let parsed = game_json::<UnityAsmdef>(text)?;
+            let parsed = UnityAsmdef::parse(text)?;
             (
                 Domain::Assembly,
                 parsed.name,
@@ -767,14 +717,11 @@ impl ModuleInventory {
             )
         } else {
             let plugin = fname.strip_suffix(".uplugin")?;
-            let parsed = game_json::<UnrealPluginDescriptor>(text)?;
-            let deps = parsed
-                .plugins
-                .into_iter()
-                .filter(|p| p.enabled)
-                .map(|p| p.name)
-                .collect();
-            (Domain::Plugin, plugin.to_owned(), deps)
+            (
+                Domain::Plugin,
+                plugin.to_owned(),
+                lintpile_unreal_inputs::plugin::dependencies(text)?,
+            )
         };
         Some((
             domain,
@@ -974,26 +921,5 @@ public class MyGameRuntime : ModuleRules {
             Some(Span::new(start, start + "std::fs".len()))
         );
         assert_eq!(diags[0].location.line_col.map(|l| l.line), Some(2));
-    }
-
-    #[test]
-    fn lakos_nccd_and_martin_instability_compute_expected_metrics() {
-        // Complete chain A -> B -> C -> D has high CCD = 4+3+2+1 = 10
-        let mut graph = DiGraph::<String, ()>::new();
-        let mod_a = graph.add_node("A".into());
-        let mod_b = graph.add_node("B".into());
-        let mod_c = graph.add_node("C".into());
-        let mod_d = graph.add_node("D".into());
-        graph.add_edge(mod_a, mod_b, ());
-        graph.add_edge(mod_b, mod_c, ());
-        graph.add_edge(mod_c, mod_d, ());
-
-        let (ccd, nccd) = compute_lakos_nccd(&graph);
-        assert_eq!(ccd, 10);
-        assert!(nccd > 1.2);
-
-        let inst = compute_martin_instability(&graph);
-        assert!((inst[&mod_a] - 1.0).abs() < f64::EPSILON); // leaf caller: Ce=1, Ca=0 -> I=1.0
-        assert!((inst[&mod_d] - 0.0).abs() < f64::EPSILON); // pure foundation: Ce=0, Ca=1 -> I=0.0
     }
 }

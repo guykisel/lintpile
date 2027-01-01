@@ -34,6 +34,14 @@ The second switch defaults to false. Try it when many unchanged Python scripts s
 
 See the [release comparison](https://github.com/guykisel/lintpile/issues/1494#issuecomment-8274593557) for the workload and the [production change](https://github.com/guykisel/lintpile/issues/1497) for results with the bounded cache.
 
+## Reuse Unreal header imports between checks
+
+To skip repeated decoding of large name and import tables, set `cache_package_imports = true` under `[workspace]` with `cache = true`. This is independent of Python caching and off by default. **Imported package names can reveal project content.** Use a trusted local cache. Staged checks, fixes, `--no-cache` and disabled caching neither consume nor refresh it. The checksum detects accidental damage, not malicious changes.
+
+- For selected assets and unchanged graph companions, checks still read and hash the exact bounded prefix. A changed prefix, executable or project root prevents reuse. A `lintpile::package_imports` trace span marks an extraction, including failed attempts. Compare primed runs with this switch on and off: small files and cold scans may not repay the extra work.
+- Only complete observations qualify: imported package names and an object redirector flag, not the raw header or full name table. Missing and incomplete inputs still go through normal coverage checks. Import budgets, package mounts, graph membership and cycle witnesses use the current inventory and policy. Serialized imports are not evidence of inclusion in a cook.
+- The next generation includes only requested prefixes. If it exceeds 1,024 distinct prefixes, 32,768 names across their import sets, 1 MiB of name bytes or 2 MiB of inner JSON, the engine omits the entire package projection. This affects reuse, never the analysis result.
+
 ## Local cache experiment
 
 On Windows with rustc 1.100.1 and Python 3.12.9, build the debug CLI with `mise exec -- cargo build --locked -p lintpile-cli`. The checkout was based on `ec5e6b3` with pending context and corpus changes. These are correctness observations from one local checkout, with no timing claims.

@@ -104,6 +104,10 @@ pub enum VcsSetting {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "target inference, cache eligibility and each observation opt-in are independent"
+)]
 pub struct WorkspaceConfig {
     pub vcs: VcsSetting,
     /// Infer missing game engine targets from local project descriptors.
@@ -116,6 +120,8 @@ pub struct WorkspaceConfig {
     pub cache: bool,
     /// Reuse bounded Python call observations in the trusted workspace disk cache.
     pub cache_script_calls: bool,
+    /// Store complete Unreal header import names in the trusted workspace disk cache.
+    pub cache_package_imports: bool,
     /// Optional custom cache directory (defaults to `~/.lintpile-cache`, outside `OneDrive`).
     #[schemars(with = "Option<String>")]
     pub cache_dir: Option<Utf8PathBuf>,
@@ -137,6 +143,7 @@ impl Default for WorkspaceConfig {
             baseline: None,
             cache: true,
             cache_script_calls: false,
+            cache_package_imports: false,
             cache_dir: None,
             max_text_read_bytes: 8 * 1024 * 1024,
         }
@@ -266,6 +273,18 @@ pub struct StateKeysConfig {
     pub external_keys: Vec<String>,
 }
 
+/// Expected provenance and selected workspace file for editor package registrations.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistrations {
+    /// Workspace-relative path using forward slashes.
+    pub path: String,
+    /// Exact editor build, not just a compatible release range.
+    pub engine: String,
+    /// Content revision independently supplied by the caller.
+    pub revision: String,
+}
+
 /// Configuration for the Unreal Engine linter pack (`lintpile-unreal`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -280,6 +299,9 @@ pub struct UnrealLinterConfig {
     pub check_cpp_cook: bool,
     /// Enable pure-Rust header-only `.uasset`/`.umap` static package analysis.
     pub check_uasset: bool,
+    /// Optional registrations for explicitly loaded plugins in the package import graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_registrations: Option<PackageRegistrations>,
     /// Report editor-like package names in asset imports as hints, not evidence of runtime use.
     pub report_editor_imports: bool,
     /// Forbid unfixed `ObjectRedirector` assets left in Content/.
@@ -302,6 +324,7 @@ impl Default for UnrealLinterConfig {
             check_buildgraph: true,
             check_cpp_cook: true,
             check_uasset: true,
+            package_registrations: None,
             report_editor_imports: false,
             forbid_object_redirectors: true,
             uasset_max_header_read_bytes: 512 * 1024,

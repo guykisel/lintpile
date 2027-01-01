@@ -5,6 +5,3 @@ pub mod discovery;
 pub mod footprint;
 pub mod references;
 pub mod resolution;
-mod unity;
-pub mod unity_assemblies;
-pub mod unity_scripts;

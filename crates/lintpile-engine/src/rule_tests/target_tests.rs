@@ -216,7 +216,7 @@ fn workspace_controls_cannot_earn_a_pass_beside_file_controls() {
         Box::new(yaml),
         Box::new(lintpile_smells::IdentifierLinter::new(&config).unwrap()),
         Box::new(lintpile_smells::StateKeysLinter::new(&config).unwrap()),
-        Box::new(lintpile_smells::GodotLinter::new(&config)),
+        Box::new(lintpile_godot::GodotLinter::new(&config)),
     ];
     fs::write(
         root.join("neighbor.py"),

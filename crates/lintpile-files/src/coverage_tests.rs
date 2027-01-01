@@ -223,3 +223,31 @@ fn localization_requires_one_unambiguous_envelope_branch() {
         assert!(envelope(tail).is_empty(), "{tail}");
     }
 }
+
+#[test]
+fn discovered_checks_share_text_but_not_switches_or_reporting_identity() {
+    let text = "\u{202e}\n<<<<<<< HEAD\n";
+    let ctx = ctx_from("main.rs", text.as_bytes());
+    let rules = FilesLinter.rules();
+    for id in ["files/no-bidi-trojan-source", "files/no-merge-conflicts"] {
+        assert_eq!(rules.iter().filter(|rule| rule.id == id).count(), 1);
+    }
+    for (bidi, conflicts) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut cfg = LintpileConfig::default();
+        cfg.linters.files.forbid_bidi_trojan_source = bidi;
+        cfg.linters.files.forbid_merge_conflicts = conflicts;
+        let hits = FilesLinter.check_file(&ctx, &cfg);
+        let actual: Vec<_> = hits
+            .iter()
+            .map(|hit| (hit.rule_id.as_str(), hit.location.span))
+            .collect();
+        let mut expected = Vec::new();
+        if bidi {
+            expected.push(("files/no-bidi-trojan-source", Some(Span::new(0, 3))));
+        }
+        if conflicts {
+            expected.push(("files/no-merge-conflicts", Some(Span::new(4, 16))));
+        }
+        assert_eq!(actual, expected);
+    }
+}

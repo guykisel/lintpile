@@ -42,6 +42,7 @@ jobs:
         run: |
           cargo check --locked -p lintpile-files --features standalone --bin lintpile-files
           cargo check --locked -p lintpile-gamemaker --features standalone --bin lintpile-gamemaker
+          cargo check --locked -p lintpile-godot --features standalone --bin lintpile-godot
           cargo check --locked -p lintpile-arch --features standalone --bin lintpile-arch
           cargo check --locked -p lintpile-smells --features standalone --bin lintpile-smells
           cargo check --locked -p lintpile-unreal --features standalone --bin lintpile-unreal
