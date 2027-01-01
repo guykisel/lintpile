@@ -49,6 +49,18 @@ kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/clippy-cases/tests/ui"
 
 [[targets]]
+name = "bevy-dbg-before"
+expect = { require_source = true, files = 1, rules = { "smells/rust-dbg-macro" = 1 } }
+kind = "local"
+path = "${HOME}/.lintpile-corpus/source-v1/bevy-dbg-before/crates/bevy_remote/src"
+
+[[targets]]
+name = "bevy-dbg-fixed"
+expect = { require_source = true, files = 1, rules = { "smells/rust-dbg-macro" = 0 } }
+kind = "local"
+path = "${HOME}/.lintpile-corpus/source-v1/bevy-dbg-fixed/crates/bevy_remote/src"
+
+[[targets]]
 name = "rustlings-exercises"
 expect = { require_source = true, files = 95, rules = { "smells/rust-todo-macro" = 5 } }
 kind = "local"

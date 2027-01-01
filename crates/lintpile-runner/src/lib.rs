@@ -128,24 +128,36 @@ pub fn check_with_preflight(
     preflight: impl FnOnce(&Prepared, lintpile_engine::SelectedInputs<'_>) -> Result<()>,
 ) -> Result<Checked> {
     let project = prepare(invocation, options, configure, build_linters)?;
-    let mut result = project.engine.run_with_preflight(
-        &project.root,
-        &project.cfg,
-        project.vcs.as_ref(),
-        &project.options,
-        |inputs| preflight(&project, inputs),
-    )?;
-    let (enforcement, advisories) = gate.evaluate(
-        &project.cfg.policy,
-        &result.diagnostics,
-        result.metrics.source_coverage.incomplete(),
-    );
-    result.metrics.enforcement = enforcement;
-    Ok(Checked {
-        project,
-        result,
-        advisories,
-    })
+    project.check_with_preflight(gate, preflight)
+}
+
+impl Prepared {
+    /// Evaluate the prepared check once, with the same gate as the high-level runner.
+    pub fn check_with_preflight(
+        self,
+        gate: Gate,
+        preflight: impl FnOnce(&Prepared, lintpile_engine::SelectedInputs<'_>) -> Result<()>,
+    ) -> Result<Checked> {
+        let project = self;
+        let mut result = project.engine.run_with_preflight(
+            &project.root,
+            &project.cfg,
+            project.vcs.as_ref(),
+            &project.options,
+            |inputs| preflight(&project, inputs),
+        )?;
+        let (enforcement, advisories) = gate.evaluate(
+            &project.cfg.policy,
+            &result.diagnostics,
+            result.metrics.source_coverage.incomplete(),
+        );
+        result.metrics.enforcement = enforcement;
+        Ok(Checked {
+            project,
+            result,
+            advisories,
+        })
+    }
 }
 
 /// Lower-level preparation shared by checks and the CLI fix path.
