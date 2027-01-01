@@ -155,6 +155,7 @@ pub const RULE_INI_INVALID_REDIRECTOR: &str = "unreal/ini-invalid-redirector";
 pub const RULE_BG_XML_ERROR: &str = "unreal/buildgraph-xml-error";
 pub const RULE_BG_DUPLICATE_NODE: &str = "unreal/buildgraph-duplicate-node";
 pub const RULE_BG_UNDEFINED_REF: &str = "unreal/buildgraph-undefined-ref";
+pub const RULE_BG_INCOMPLETE_EXPANSION: &str = "unreal/buildgraph-incomplete-expansion";
 pub const RULE_BG_CYCLE: &str = "unreal/buildgraph-cycle";
 
 pub const RULE_CPP_RAW_UOBJECT_MEMBER: &str = "unreal/cpp-raw-uobject-member";
@@ -467,6 +468,15 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "buildgraph", "dag"],
+            ),
+            rule_meta(
+                RULE_BG_INCOMPLETE_EXPANSION,
+                "Incomplete BuildGraph macro expansion",
+                "Explains when unresolved macro outputs prevent checking missing references.",
+                Severity::Hint,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "buildgraph", "ci"],
             ),
             rule_meta(
                 RULE_BG_CYCLE,
