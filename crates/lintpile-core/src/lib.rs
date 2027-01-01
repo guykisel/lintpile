@@ -21,6 +21,7 @@ pub mod provider;
 pub mod records;
 pub mod rule;
 pub mod rule_sources;
+pub mod script;
 mod source;
 pub mod suppression;
 pub mod symbols;

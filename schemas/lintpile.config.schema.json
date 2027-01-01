@@ -159,6 +159,7 @@
         "baseline": null,
         "cache": true,
         "cache_dir": null,
+        "cache_script_calls": false,
         "detect_targets": true,
         "exclude": [
           ".git/**",
@@ -1087,6 +1088,11 @@
             "string",
             "null"
           ]
+        },
+        "cache_script_calls": {
+          "description": "Reuse bounded Python call observations in the trusted workspace disk cache.",
+          "default": false,
+          "type": "boolean"
         },
         "detect_targets": {
           "description": "Infer missing game engine targets from local project descriptors.",

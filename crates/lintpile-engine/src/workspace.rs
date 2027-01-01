@@ -375,6 +375,7 @@ fn scoped_graph_checks(
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let graph = WorkspaceContext {
+        script_calls: ctx.script_calls.clone(),
         root: ctx.root.clone(),
         files,
         fs: fs.finish(),
