@@ -725,6 +725,23 @@ Omit `allowed_overrides` for normal last-source-wins behavior. Set it to `[]` to
 
 `lintpile explain studio/probe --format json` shows `origins` in load order (last wins) and `effective_severity` after `[rules]` overrides. These describe the loaded policy, not whether a particular file or target activates the rule. Keep inspection output local when paths are private.
 
+### Observe one rule during an embedded check
+
+Use [`Check::observe`](../crates/lintpile/src/lib.rs) instead of `run` for one uncached check. The path is relative to the project root. It does **not** select extra files. Use `paths` or `changes` as usual to set the scope.
+
+```rust
+let (report, decision) = lintpile::Check::new(root)
+    .observe("a.rs", "smells/rust-dbg-macro")?;
+```
+
+For example, `drop(1);` misses the literal trigger. With `let dbg = 1;`, the rule enters the scan but there is no macro to test. Debug performance traces can show indexing, not how many nodes the matcher saw. [These comparisons](../crates/lintpile/tests/observe.rs) also cover a different macro, an inline suppression and an Unreal version requirement.
+
+- `NotScanned` means no selected file pass at that path, not proof of an exclusion. `Unavailable` includes unreadable text, unsupported native rules and unknown IDs.
+- `Skipped` identifies a language, rule path or disabled declaration, target requirement or literal prefilter rejection.
+- `Evaluated` counts raw matches before binding checks, proposed diagnostics before policy, inline suppressions and diagnostics kept before baseline filtering. A severity override can disable a proposal before suppression. Inspect the returned report for final findings and enforcement. The indexed walk counts matcher calls; the single-rule iterator hides failed attempts, so its call count is `None`, not zero.
+
+Observation does not install a tracing subscriber or record source text. The ordinary report can still include private content. Do not combine observation with `allow_cache`: replayed diagnostics cannot establish which matcher ran.
+
 Use `LINTPILE_CONFIG` to select a config file instead of searching parent directories. An explicit `--config` wins. The selected file's directory becomes the workspace root.
 
 ## Structural example

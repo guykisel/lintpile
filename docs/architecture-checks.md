@@ -6,7 +6,7 @@ The most useful report explains what a change made harder. For example, a UI edi
 
 The [architecture pack](../crates/lintpile-arch/src/lib.rs) checks direct forbidden dependencies, scoped forbidden imports, cycles, normalized cumulative component dependency and dependency stability. The last two are structural indicators. They cannot tell whether a particular feature is easy to change. See the [workspace policy](../lintpile.toml) for working examples.
 
-For build dependencies, [compare recorded reuse with clean builds](build-cache-trials.md) after changing a tool or profile. This requires an explicit trial, not just the source of a build script.
+For build dependencies, [compare recorded reuse with clean builds](build-cache-trials.md) after changing source content, a tool or a profile. This requires an explicit trial, not just the source of a build script.
 
 Turning off `arch/forbidden-import` removes its text requirement even if the policy tables remain. A build trial still needs text if either `arch/invalid-build-trial` or `arch/stale-build-reuse` is on. If both are off, an active import check can still require the same JSON file. `--require-source` and baseline creation also respect independent requirements from the dependency graph and other packs.
 
@@ -19,7 +19,7 @@ The following cases use uncached checks against synthetic Build.cs files. Shared
 | `// PrivateDependencyModuleNames.Add("UnrealEd");` | 0, no architecture finding | Comments do not create edges |
 | `if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | An unconditional ban catches this. A shipping-only ban needs target evaluation |
 
-The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
+The [Build.cs reader](../crates/lintpile-unreal/src/inputs/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
 
 `arch/unreal-external-dependency-directory` warns when a module constructor registers a directory as a file input. For example, with `SDK/v2.0/Api.h` in the scan beside `Game.Build.cs`:
 
@@ -50,6 +50,32 @@ A nonoptional `workspace = true` entry in `[dependencies]` or `[build-dependenci
 Coverage still depends on the checkout, filters and parser. Unreal public, private and dynamically loaded names collapse into one set. Unity assembly references are read verbatim without resolving GUIDs. Cargo skips optional dependencies and merges build dependencies with ordinary dependencies. Renames and target tables need resolution. Treat unresolved references and missing inputs as unknowns.
 
 For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
+
+### Cargo default-run
+
+`arch/cargo-default-run-features` is an experimental hint for a common `cargo run` surprise. Cargo selects the [default binary](https://doc.rust-lang.org/cargo/reference/manifest.html#the-default-run-field), but the binary needs [all its required features](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#the-required-features-field).
+
+```toml
+[package]
+name = "game-tools"
+version = "0.1.0"
+default-run = "cook"
+
+[[bin]]
+name = "cook"
+path = "src/cook.rs"
+required-features = ["assets", "editor"]
+
+[features]
+default = ["assets"]
+assets = []
+launch = ["editor"]
+editor = ["launch"]
+```
+
+The hint points to `"editor"` and links to the selection of `"cook"`. The cycle has no entry from `default`. Adding `"launch"` to `default` reaches both features and clears the hint. If the gate is intentional, consider documenting `cargo run --features editor` or selecting a different default. A gated tool without `default-run` is not flagged.
+
+The check reads one `Cargo.toml` without running Cargo. It needs one matching explicit `[[bin]]` and only reports requirements declared in `[features]`. A dependency requirement cannot trigger a finding or hide a known local blocker. In [dependency feature syntax](https://doc.rust-lang.org/cargo/reference/features.html#dependency-features), `tool/editor` may activate a local `tool` feature, not a local `editor` by name. Neither `dep:tool` nor `tool?/editor` activates local `tool` by itself. The check does not resolve implicit dependency features, workspace feature unification, command-line flags or target files. It does not predict whether a particular build succeeds.
 
 ### Target-specific witnesses for native rules
 

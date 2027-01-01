@@ -22,7 +22,7 @@ chardetng.workspace = true
 lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
 lintpile-formats.workspace = true
-serde_json.workspace = true
+lintpile-unreal-inputs = { path = "../lintpile-unreal/src/inputs" }
 typed-path.workspace = true
 unicode-normalization.workspace = true
 
@@ -30,4 +30,4 @@ unicode-normalization.workspace = true
 lintpile-test-support.workspace = true
 
 [build-dependencies]
-lintpile-discovery = { version = "0.1.0", path = "../lintpile-discovery" }
+lintpile-discovery = { version = "0.2.0", path = "../lintpile-discovery" }

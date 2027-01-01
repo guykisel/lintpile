@@ -1,6 +1,6 @@
 # Quality and release checks
 
-Run tasks from the checkout root with Python 3.11+ available. Report results, skipped checks and platform limits. A passing task in [verify](../mise.toml) counts for the same revision, inputs and environment. Repeat affected checks when those change.
+Run tasks from the checkout root with Python 3.11+ and Node.js 22+ (for the [site tests](development.md#publishing-the-rule-catalog)) available. Report results, skipped checks and platform limits. A passing task in [verify](../mise.toml) counts for the same revision, inputs and environment. Repeat affected checks when those change.
 
 | When | What to run or review |
 |---|---|

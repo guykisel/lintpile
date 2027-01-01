@@ -675,7 +675,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "lintpile"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -683,6 +683,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-files",
  "lintpile-gamemaker",
+ "lintpile-godot",
  "lintpile-runner",
  "lintpile-smells",
  "lintpile-telemetry",
@@ -693,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -708,12 +709,13 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "tempfile",
  "toml",
 ]
 
 [[package]]
 name = "lintpile-arch"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "camino",
  "globset",
@@ -721,18 +723,19 @@ dependencies = [
  "lintpile-core",
  "lintpile-resolution",
  "lintpile-test-support",
+ "lintpile-unity",
+ "lintpile-unreal-inputs",
  "petgraph",
  "serde",
  "serde_json",
  "toml",
  "tree-sitter",
- "tree-sitter-c-sharp",
  "tree-sitter-rust",
 ]
 
 [[package]]
 name = "lintpile-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ast-grep-language",
  "lintpile",
@@ -746,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -763,14 +766,14 @@ dependencies = [
 
 [[package]]
 name = "lintpile-discovery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "lintpile-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -779,6 +782,7 @@ dependencies = [
  "ignore",
  "lintpile-core",
  "lintpile-files",
+ "lintpile-godot",
  "lintpile-smells",
  "lintpile-telemetry",
  "lintpile-vcs",
@@ -793,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-files"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "camino",
  "chardetng",
@@ -802,14 +806,14 @@ dependencies = [
  "lintpile-discovery",
  "lintpile-formats",
  "lintpile-test-support",
- "serde_json",
+ "lintpile-unreal-inputs",
  "typed-path",
  "unicode-normalization",
 ]
 
 [[package]]
 name = "lintpile-formats"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -817,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-gamemaker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "camino",
  "lintpile-app",
@@ -827,8 +831,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-godot"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "lintpile-app",
+ "lintpile-core",
+ "lintpile-test-support",
+]
+
+[[package]]
 name = "lintpile-output"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -844,19 +859,15 @@ dependencies = [
 
 [[package]]
 name = "lintpile-resolution"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "camino",
  "lintpile-core",
- "lintpile-test-support",
  "petgraph",
- "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "lintpile-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -871,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-smells"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -899,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-syntax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ast-grep-config",
@@ -916,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "lintpile-telemetry"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -929,14 +940,26 @@ dependencies = [
 
 [[package]]
 name = "lintpile-test-support"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lintpile-core",
 ]
 
 [[package]]
+name = "lintpile-unity"
+version = "0.2.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "lintpile-resolution",
+ "lintpile-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lintpile-unreal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "binrw",
  "camino",
@@ -954,15 +977,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-unreal-inputs"
+version = "0.2.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "serde",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+]
+
+[[package]]
 name = "lintpile-unreal-patterns"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lintpile-discovery",
 ]
 
 [[package]]
 name = "lintpile-vcs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2167,7 +2202,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unreal-ini"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "unsafe-libyaml"

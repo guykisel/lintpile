@@ -124,6 +124,16 @@ references = [
 
 An empty list has no references. A missing file or records collection, a present `null`, a wrong shape or a non-string element makes the whole affected selector incomplete. Other fields are checked independently. A field absent from every row is silent when optional, so verify the spelling against a populated example.
 
+To check one level of nested JSON records, select a `children` array in each parent. For example, `tech.json` contains `[{"techs":[{"name":"sailing"}]}]` and `teams.json` contains `{"teams":[{"units":[{"requires":"mining"}]}]}`. This reports `mining` in `teams.json`:
+
+```toml
+[linters.identifiers.tech]
+catalog = { path = "tech.json", records = { children = "techs" }, field = "name" }
+references = [{ path = "teams.json", records = { parents = "teams", children = "units" }, field = "requires" }]
+```
+
+Omit `parents` when the JSON document itself is the parent array. Both keys are literal. Every parent must contain the specified array, even for an optional reference field. Empty arrays are valid. A malformed parent or missing child array invalidates the whole selector. All parents share one catalog: IDs must be unique across parents.
+
 - **Inventory:** One authoritative catalog per namespace, plus exact `external_ids` for known aliases or extensions. Use a separate configuration for each active profile. A generated catalog must already be present, current and complete. Do not opt in for open or runtime-defined inventories: Lintpile cannot detect a stale but well-formed catalog. A valid empty JSON array declares no IDs.
 - **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). By default each record must contain a single string (`shape = "scalar"` for references). Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
 - **Calls:** Only direct `.py` or `.js` expression statements at module level with a plain single- or double-quoted first argument. Parentheses around a whole call, such as `(flags.get("harbor_repaired"))`, still count as a direct statement. Both catalog and state-key checks accept grouping around the literal: `flags.get(("harbor_repaired"))` passes the same key as `flags.get("harbor_repaired")`. A tuple or comma expression is not a plain key. Use ASCII identifiers for the namespace and exact function path. Nested calls, runtime expressions and strings with escapes or embedded quotes are skipped. This matches syntax, not bindings: use only where the configured name always denotes the same API. No scripts run.
@@ -221,6 +231,41 @@ The host checks the exact `targets.ember` value and inventory schema, not
 just the version advertised in rule metadata. The inventory is working-tree
 policy, not staged input. Its contents participate in the pack cache key;
 file checks read only the supplied context.
+
+#### Check inherited ability requirements
+
+From `examples/studio/`, use the downstream binary built above:
+
+```sh
+../../target/debug/studio-check check --shadow --format json tests/aerial.ability.toml
+```
+
+The [aerial dash](../examples/studio/tests/aerial.ability.toml) needs `airborne = true`.
+Its parent in [arena mode](../examples/studio/ember.toml) requires `grounded = true`.
+Both flags occur, but never together. Expect `ember/impossible-activation` on `any`,
+with links to the parent and the mode states. Change only the parent to
+`{ grounded = false }` in a copy and rerun the same file: the airborne state now
+satisfies both. Rerun all abilities after inventory changes. Cache invalidation
+does not select unchanged children.
+
+The [Ember rule](../examples/studio/host/src/ability.rs) checks one variant per
+`*.ability.toml`. It uses [finite conditions](rule-authoring.md#finite-conditions),
+not tag spelling or an assumed relationship between flags.
+
+- Choose one `mode` and its `revision` (unsigned 32-bit integer). In that mode,
+  name one resolved `parent`. Each entry of `any` is a conjunction of Boolean
+  requirements; `{}` always matches. At least one alternative must match.
+  `policy = "extend"` also requires the parent on **that same row**. `"replace"`
+  drops its requirements, not the need for a valid parent reference.
+- Export 1–256 complete legal states with identical flag names (up to 32),
+  not independent lists of possible values. Mark `complete = true` only when
+  the export covers the selected mode. Keep revisions synchronized with the
+  source; a matching revision cannot detect a stale export mislabeled as current.
+- Use 1–16 alternatives and at most 64 KiB per variant. Use UTF-8 without BOM
+  and nonblank names of at most 64 bytes without control characters. An unknown
+  flag, missing parent, incomplete mode or revision mismatch yields
+  `ember/invalid-ability`, not proof of impossibility. Malformed inventory
+  prevents host startup. A matching row does not prove runtime reachability.
 
 #### Check reachable dialogue choices
 

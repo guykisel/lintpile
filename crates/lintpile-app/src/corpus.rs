@@ -66,7 +66,7 @@ impl CorpusExpectations {
         if self.files == 0 || self.files != metrics.files_scanned {
             bail!("corpus {name}: expected {} files, scanned {} (check the pinned checkout and exclusions)", self.files, metrics.files_scanned);
         }
-        let registered = engine.all_rules();
+        let registered = engine.rule_metadata();
         for (rule, expected) in &self.rules {
             let metadata = registered
                 .iter()

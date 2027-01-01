@@ -1,13 +1,18 @@
-mod build_cs;
+use lintpile_unreal_inputs::build_cs;
 mod build_trial;
 mod cargo;
 #[cfg(test)]
 mod coverage_tests;
 mod dependency_checks;
 use build_cs::external;
+use cargo::default_run;
 use dependency_checks::DependencyChecks;
-use lintpile_resolution::unity_assemblies::UnityAsmdef;
-pub use lintpile_resolution::{references, resolution};
+pub use lintpile_resolution::resolution;
+use lintpile_unity::{ignored_assembly, unity_assemblies::UnityAsmdef, unity_exclusion_candidate};
+pub mod references {
+    pub use lintpile_resolution::references::xml_task;
+    pub use lintpile_unity::references::{unity_script, AssetGuid, ScriptGuid};
+}
 pub mod rust_methods;
 mod rust_path;
 
@@ -22,7 +27,6 @@ use lintpile_core::{
 use petgraph::algo::kosaraju_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
-use serde::Deserialize;
 
 pub const LINTER_NAME: &str = "arch";
 
@@ -82,7 +86,9 @@ impl Linter for ArchLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         self.needs_workspace_manifest(path, config)
             || (config.linters.arch.enabled
-                && (active_trial(path, config) || matching_imports(path, config).next().is_some()))
+                && (active_trial(path, config)
+                    || default_run::active(path, config)
+                    || matching_imports(path, config).next().is_some()))
     }
 
     fn name(&self) -> &str {
@@ -91,14 +97,8 @@ impl Linter for ArchLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
-            arch_meta(
-                external::RULE,
-                "Directory registered as an Unreal build dependency file",
-                "Checks ModuleRules external dependencies against directories witnessed by files in the scan.",
-                Severity::Warning,
-                Confidence::Medium,
-                &["unreal", "build", "dependencies"],
-            ),
+            default_run::metadata(),
+            external::metadata(LINTER_NAME),
             arch_meta(
                 build_trial::INVALID,
                 "Valid build reuse trial",
@@ -109,8 +109,8 @@ impl Linter for ArchLinter {
             ),
             arch_meta(
                 build_trial::STALE,
-                "Stale build output after a tool or profile change",
-                "Compares a recorded cache hit or skipped action with two clean builds of the changed input.",
+                "Stale build output after a source, tool or profile change",
+                "Compares a cache hit, skipped action or consumed generator output retained across invocations with two clean builds.",
                 Severity::Error,
                 Confidence::High,
                 &["build", "dependencies", "cache"],
@@ -168,6 +168,9 @@ impl Linter for ArchLinter {
         };
 
         let mut diags = Vec::new();
+        if default_run::active(&ctx.rel_path, config) {
+            diags.extend(default_run::check(ctx, text));
+        }
         if active_trial(&ctx.rel_path, config) {
             diags.extend(build_trial::check(ctx, text));
         }
@@ -627,24 +630,6 @@ struct ModuleDepInfo {
 // An empty map still prevents name fallback for an invalid explicit path.
 type ExplicitTargets = BTreeMap<Utf8PathBuf, bool>;
 
-#[derive(Debug, Deserialize)]
-struct UnrealPluginDescriptor {
-    #[serde(default, rename = "Plugins")]
-    plugins: Vec<UnrealPluginRef>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UnrealPluginRef {
-    #[serde(rename = "Name")]
-    name: String,
-    #[serde(default = "default_true", rename = "Enabled")]
-    enabled: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
 enum Domain {
     Cargo,
@@ -712,27 +697,6 @@ struct ModuleInventory {
     partial: bool,
 }
 
-fn unity_exclusion_candidate(path: &camino::Utf8Path) -> bool {
-    let mut parts = path.iter();
-    path.extension() == Some("asmdef")
-        && matches!(parts.next(), Some("Assets" | "Packages"))
-        && parts.any(|part| part.ends_with('~'))
-}
-
-fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-    unity_exclusion_candidate(path)
-        && config.targets.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case("unity")
-                && lintpile_core::version::unity_release(value).is_some()
-        })
-}
-
-// Unity assemblies and Unreal plugin descriptors accept one leading UTF-8
-// signature. Leave the original text intact for byte limits and file checks.
-fn game_json<'a, T: Deserialize<'a>>(text: &'a str) -> Option<T> {
-    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()
-}
-
 impl ModuleInventory {
     fn parse_module_manifest(
         &mut self,
@@ -752,7 +716,7 @@ impl ModuleInventory {
                 locations.keys().cloned().collect(),
             )
         } else if fname.ends_with(".asmdef") {
-            let parsed = game_json::<UnityAsmdef>(text)?;
+            let parsed = UnityAsmdef::parse(text)?;
             (
                 Domain::Assembly,
                 parsed.name,
@@ -760,14 +724,11 @@ impl ModuleInventory {
             )
         } else {
             let plugin = fname.strip_suffix(".uplugin")?;
-            let parsed = game_json::<UnrealPluginDescriptor>(text)?;
-            let deps = parsed
-                .plugins
-                .into_iter()
-                .filter(|p| p.enabled)
-                .map(|p| p.name)
-                .collect();
-            (Domain::Plugin, plugin.to_owned(), deps)
+            (
+                Domain::Plugin,
+                plugin.to_owned(),
+                lintpile_unreal_inputs::plugin::dependencies(text)?,
+            )
         };
         Some((
             domain,

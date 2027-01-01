@@ -11,4 +11,4 @@ path = "lib.rs"
 workspace = true
 
 [build-dependencies]
-lintpile-discovery = { version = "0.1.0", path = "../../../../lintpile-discovery" }
+lintpile-discovery = { version = "0.2.0", path = "../../../../lintpile-discovery" }

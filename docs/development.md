@@ -229,6 +229,10 @@ For a runnable comparison, add a [worked example](site/examples.toml) keyed by r
 
 When adding or renaming a command, update [the site command paths](site/commands.txt) in Clap declaration order. List a parent before its children, with one space between path segments. Omit aliases, hidden commands and generated help. The app test compares this list with Clap and checks that each path accepts `--help`. The site uses the documented checkout's list and binary, falling back to formatted help for older releases without the list.
 
+Run `mise exec -- python -B -m unittest scripts.test_site` to check the generated site without a browser. The test extracts HTML IDs, local fragment links and card IDs into a temporary JSON file. [Project settings](../scripts/site-references.toml) use Lintpile’s [identifier checks](customizing-lintpile.md#closed-identifier-catalogs) to catch duplicate anchors, broken fragments and missing or extra cards against `rules.json`. This does not check external URLs.
+
+[Navigation tests](../scripts/site-navigation.test.mjs) run the published JavaScript with Node’s built-in test runner and simulated DOM events. They test shared links, repeated navigation and reset across reloads, not layout or native browser history. No npm install is needed. Use Node.js 22+ on PATH (provided by mise locally and the runner image in CI).
+
 The site test in `mise run verify` builds the default CLI offline and generates a temporary preview against Git HEAD. Commit new rules and their anchors together before running it. To inspect the links, build the CLI from a clean commit and run `python -B docs/site/build.py target/debug/lintpile preview target/site` (use `lintpile.exe` on Windows). The generator reads committed sources, not uncommitted edits. Pass `--source` when the CLI comes from another checkout.
 
 ## Contributor guides
