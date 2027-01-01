@@ -1,16 +1,17 @@
 //! Compare two trusted, loose project Content trees. See docs/architecture-checks.md.
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::error::Error;
-use std::io::Read;
-use std::{env, fs, io};
+use std::io;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::graph::{ConditionalGraph, Edge, Guard};
-use lintpile_core::{Inventory, Location, UnrealLinterConfig};
-use lintpile_unreal::uasset::{is_uasset_path, parse_uasset_header};
+use lintpile_core::{Inventory, Location};
+use lintpile_unreal::uasset::parse_uasset_header;
 use serde::Serialize;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+use support::Result;
+
 type Imports<'a> = BTreeSet<(&'a str, &'a str)>;
 type Tree = BTreeMap<String, String>;
 
@@ -24,56 +25,21 @@ type Snapshot = BTreeMap<String, Package>;
 
 fn read_snapshot(root: &Utf8Path) -> Result<Snapshot> {
     let mut packages = Snapshot::new();
-    let mut names = BTreeSet::new();
-    let limit = u64::try_from(UnrealLinterConfig::default().uasset_max_header_read_bytes)?;
-    let mut pending = vec![root.to_owned()];
-    let mut bytes = Vec::new();
-    while let Some(dir) = pending.pop() {
-        for item in fs::read_dir(&dir)? {
-            let item = item?;
-            let path = Utf8PathBuf::try_from(item.path())?;
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-                if item.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                    return Err(format!("unexpected reparse point: {path:?}").into());
-                }
-            }
-            let kind = item.file_type()?;
-            if kind.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            if !kind.is_file() {
-                return Err(format!("expected ordinary file or directory: {path:?}").into());
-            }
-            if !is_uasset_path(&path) {
-                continue;
-            }
-            let relative = path.strip_prefix(root)?;
-            let name = format!(
-                "/Game/{}",
-                relative.with_extension("").as_str().replace('\\', "/")
-            );
-            if !names.insert(name.to_lowercase()) {
-                return Err(format!("ambiguous package: {name:?}").into());
-            }
-            bytes.clear();
-            fs::File::open(&path)?.take(limit).read_to_end(&mut bytes)?;
-            let header = parse_uasset_header(&bytes).map_err(|e| format!("{path:?}: {e}"))?;
-            if !header.import_table_complete {
-                return Err(format!("incomplete import table: {path:?}").into());
-            }
-            packages.insert(
-                name,
-                Package {
-                    path: relative.to_owned(),
-                    imports: header.imported_packages,
-                },
-            );
+    support::visit(root, |name, relative, bytes| {
+        let path = root.join(relative);
+        let header = parse_uasset_header(bytes).map_err(|e| format!("{path:?}: {e}"))?;
+        if !header.import_table_complete {
+            return Err(format!("incomplete import table: {path:?}").into());
         }
-    }
+        packages.insert(
+            name,
+            Package {
+                path: relative.to_owned(),
+                imports: header.imported_packages,
+            },
+        );
+        Ok(())
+    })?;
     Ok(packages)
 }
 
@@ -194,10 +160,7 @@ fn compare<'a>(
 }
 
 fn main() -> Result<()> {
-    let args = env::args_os()
-        .skip(1)
-        .map(|arg| arg.into_string().map_err(|_| "expected UTF-8 arguments"))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let args = support::arguments()?;
     let [base, head, root, changed] = args.as_slice() else {
         return Err("expected BASE_CONTENT HEAD_CONTENT ROOT_PACKAGE CHANGED_PACKAGE".into());
     };

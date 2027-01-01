@@ -12,6 +12,8 @@ Use real directories in explicit paths. Lintpile refuses intermediate directory 
 
 `--changed` combines index and working changes, including a staged addition deleted again on disk. `--since BASE` selects the range from the merge base of BASE and HEAD to HEAD. Both analyze **working bytes**. A deletion or move also selects the old name for related workspace checks, subject to workspace includes and excludes. For example, deleting a declared catalog can invalidate an unchanged reader even with zero files scanned. The old name alone never adds a scan or fix target. If restored, the file can supply current graph evidence or qualify separately as a working file (for example, an untracked file with `--changed`).
 
+If Git reports an unmerged path, `check --changed` checks its regular working file once, even if Git also reports it modified. This does not resolve the conflict. A selected missing, linked or non-file destination is an error. `fix --changed` (including previews) refuses the entire operation before editing if any selected path is unmerged. Resolve and stage it first. Workspace exclusions still apply. This guard concerns `--changed`, not explicit paths or an unscoped fix.
+
 For `check --staged`, Lintpile pins HEAD, inventories its tree and applies the cached raw diff with full object IDs. Local [replacement refs](https://git-scm.com/docs/git-replace) cannot substitute a different base tree, policy or blob for the stored objects. An unborn branch starts empty. A move is a deletion plus an addition, preserving both spellings. Deleted manifests can invalidate unchanged callers. Each enabled graph expands independently from selected changes, including deletions. An unchanged companion shared by two graphs does not activate the second graph. Project policy inputs are resolved separately. Lintpile reads selected blobs and graph inputs into a temporary directory. Workspace includes and excludes apply when selecting graph inputs from the proposed tree. Neither a copied `.ignore` nor ignore files above the temporary directory can filter those inputs a second time. Multi-file copies stream raw blobs through `git cat-file --batch` in request order. Single-file copies redirect `git cat-file blob` directly. Unmerged entries and unsupported selected modes fail the check. This includes added or updated submodule references (gitlinks), even when Git normally hides them from diffs. Staged checks do not scan the child checkout. Git LFS pointers are checked as stored, without fetching payloads. Staged checks bypass the disk cache and refuse fixes.
 
 Lintpile discovers `lintpile.toml` from the proposed inventory, from the invocation directory up to the repository root. It resolves inherited TOML, project-relative YAML rule directories, configured baselines and project target descriptors from the same inventory. Stage an untracked project policy or pass `--config` to use a working-tree configuration and its associated inputs. The same override applies to `LINTPILE_CONFIG`. Explicit baseline and rule arguments and environment rule directories are external inputs. Keep automatic rule and baseline paths within the project. With no proposed configuration, defaults apply at the invocation directory.
@@ -35,6 +37,22 @@ A checkout with `core.symlinks=false` is not itself a staged type change. A diff
 The check includes in-scope unchanged assets when staging or deleting an ancestor `.gitattributes` changes their effective conversion. Only unchanged assets subject to conversion under the proposed policy need their previous attributes evaluated. These context reads do not add files to the ordinary scan count. Lintpile uses `git check-attr` in an isolated, case-sensitive tree containing only the relevant versioned attributes, not checkout edits, local or global overrides. It reads raw Git blobs, never exports assets or runs conversion drivers. Missing input or an attribute evaluation warning fails the check rather than proving safety.
 
 The rule targets `text` and implicit text from `eol` when `text` and the legacy `crlf` attribute are unspecified. It does not predict local Git settings, `text=auto`, custom filters or working-tree encodings, validate entire images, or fetch LFS payloads. A pointer or a text example with a `.png` suffix is not a PNG signature. Other VCS providers and offline manifests do not supply Git conversion evidence.
+
+### Git LFS pointer agreement
+
+Enable the experimental `files/git-lfs-pointer` review on `check --staged` in the **staged** `lintpile.toml`:
+
+```toml
+[rules]
+"files/git-lfs-pointer" = "info"
+```
+
+For each changed in-scope regular file, compare the raw index blob with the versioned `filter` attribute. Also review unchanged files when an ancestor `.gitattributes` edit adds or removes `filter=lfs` for that path. A different setting for `text` alone does not retrigger an existing mismatch. Git evaluates the same isolated attributes as for PNG conversion. Neither a checkout edit nor `.git/info/attributes` changes this policy.
+
+- A nonempty blob under `filter=lfs` that is not a **basic** Git LFS v1 pointer may be a full asset staged without its clean filter. Check exclusions, extended pointers and intentional exceptions before re-staging. Empty files are expected to remain empty.
+- A complete basic pointer without `filter=lfs` may leave consumers with pointer text. Check for an intentional fixture, another filter or a separate materialization step before changing attributes. Use workspace exclusions for out-of-scope paths.
+
+The [basic pointer reader](../crates/lintpile-formats/src/delivery.rs) accepts only the canonical three-line representation with a positive size. A blob of 1,024 bytes or more cannot match. For unchanged objects needed only for this comparison, Git can report size without streaming large payloads. Attribute warnings and missing required Git objects fail the check. No Git LFS installation, filter execution, downloads or automatic edits are involved. Use Git LFS tooling for broader pointer validation. Neither agreement nor disagreement establishes actual export behavior, object availability or digest integrity. The files pack keeps this advisory and off by default because intentional exceptions and frequency vary by project.
 
 ### Staged object reads
 

@@ -447,7 +447,7 @@
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IdentifierField"
+            "$ref": "#/definitions/IdentifierReference"
           }
         }
       },
@@ -500,6 +500,46 @@
           "additionalProperties": false
         }
       ]
+    },
+    "IdentifierReference": {
+      "description": "One reference field per selected record. Catalog fields remain mandatory strings.",
+      "type": "object",
+      "required": [
+        "field",
+        "path"
+      ],
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "Skip absent fields only, not missing sources, malformed records or nulls.",
+          "default": false,
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "records": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IdentifierRecords"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shape": {
+          "default": "scalar",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReferenceShape"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "IdentifierRoot": {
       "type": "string",
@@ -719,6 +759,13 @@
         }
       },
       "additionalProperties": false
+    },
+    "ReferenceShape": {
+      "type": "string",
+      "enum": [
+        "scalar",
+        "list"
+      ]
     },
     "RuleCategory": {
       "description": "Semantic category of a rule, separating deterministic bugs from advisory code smells.",

@@ -176,7 +176,7 @@ impl LintersConfig {
 pub struct IdentifierConfig {
     pub catalog: IdentifierField,
     #[serde(default)]
-    pub references: Vec<IdentifierField>,
+    pub references: Vec<IdentifierReference>,
     #[serde(default)]
     pub calls: Vec<IdentifierCall>,
     /// Exact IDs supplied elsewhere, such as aliases or enabled extensions.
@@ -208,6 +208,28 @@ pub struct IdentifierField {
     pub path: String,
     pub records: Option<IdentifierRecords>,
     pub field: String,
+}
+
+/// One reference field per selected record. Catalog fields remain mandatory strings.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifierReference {
+    pub path: String,
+    pub records: Option<IdentifierRecords>,
+    pub field: String,
+    /// Skip absent fields only, not missing sources, malformed records or nulls.
+    #[serde(default)]
+    pub optional: bool,
+    #[serde(default)]
+    pub shape: ReferenceShape,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ReferenceShape {
+    #[default]
+    Scalar,
+    List,
 }
 
 /// Direct module-level Python or JavaScript call with a literal first argument.
