@@ -38,6 +38,20 @@ fn findings(root: &Path, args: &[&str]) -> Vec<Value> {
 }
 
 #[test]
+fn godot_does_not_require_yaml_rules() {
+    let dir = godot_project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml]\nenabled = false\n",
+    )
+    .unwrap();
+    assert_eq!(findings(root, &["--no-cache"]).len(), 1);
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &["--no-cache"]), Vec::<Value>::new());
+}
+
+#[test]
 fn godot_stale_binding_tracks_the_receiver_across_scopes() {
     let dir = godot_project();
     let root = dir.path();

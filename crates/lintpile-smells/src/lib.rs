@@ -3,7 +3,6 @@
 mod audit;
 mod exclusions;
 mod fix;
-mod godot;
 mod identifiers;
 mod language;
 mod template_inputs;
@@ -15,7 +14,6 @@ mod rule_profile;
 mod scan;
 mod schema_paths;
 mod state_keys;
-pub use godot::GodotLinter;
 pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
@@ -193,7 +191,6 @@ pub fn configured_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<B
     }
     Ok(vec![
         Box::new(SmellsLinter::load_configured(root, &cfg.linters.yaml)?),
-        Box::new(GodotLinter::new(cfg)),
         Box::new(StateKeysLinter::new(cfg)?),
         Box::new(IdentifierLinter::new(cfg)?),
     ])

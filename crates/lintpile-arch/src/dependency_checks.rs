@@ -93,7 +93,7 @@ impl<'a> DependencyChecks<'a> {
     pub(super) fn run(&self, ctx: &WorkspaceContext) -> WorkspaceAnalysis {
         let inventory = self.load(ctx);
         let mut diags = if self.external {
-            external::check(ctx, inventory.registrations)
+            external::check(crate::LINTER_NAME, ctx, inventory.registrations)
         } else {
             Vec::new()
         };

@@ -59,12 +59,12 @@ Looking for `GameplayStatics.GetAllActorsOfClass` on Tick? [Export the Blueprint
 | --- | --- | --- | --- | --- |
 | **Project metadata & sidecars** | `project.godot`, `*.uid` | Detect target; compare script UID when resolving a signal receiver | Partial | Duplicate/missing UIDs, export settings hygiene |
 | **GDScript** | `*.gd` | Check direct script for missing handler names | Partial | CST/syntax support, `class_name` dependency graph, Godot 3→4 migration checks |
-| **Scenes & resources** | `*.tscn`, `*.tres` | [Signal connections](../crates/lintpile-smells/src/godot.rs) in text scenes | Partial | Broken `ext_resource` paths/UIDs, circular scene instancing |
+| **Scenes & resources** | `*.tscn`, `*.tres` | [Signal connections](../crates/lintpile-godot/src/lib.rs) in text scenes | Partial | Broken `ext_resource` paths/UIDs, circular scene instancing |
 
 ### Missing signal handlers
 
-Run `lintpile check` at the Godot 4 project root with the `yaml` feature or use
-`lintpile-smells`. `godot/missing-signal-handler` points to the method in a
+Run `lintpile check` at the Godot 4 project root with the `godot` feature or use
+`lintpile-godot`. `godot/missing-signal-handler` points to the method in a
 format-3 `.tscn` and links the receiver. For example, a button might still
 connect `pressed` to `_on_pause_pressed` after a switch to `toggled`. Check
 both signals in the editor before reconnecting or removing anything. The rule

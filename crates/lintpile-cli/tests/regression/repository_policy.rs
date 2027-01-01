@@ -315,9 +315,10 @@ fn rule_pack_inputs_come_from_the_context() {
 
 #[test]
 fn direct_dependencies_respect_layers() {
-    const PACKS: [&str; 5] = [
+    const PACKS: [&str; 6] = [
         "lintpile-files",
         "lintpile-gamemaker",
+        "lintpile-godot",
         "lintpile-arch",
         "lintpile-smells",
         "lintpile-unreal",
@@ -329,6 +330,8 @@ fn direct_dependencies_respect_layers() {
         "lintpile-syntax",
         "lintpile-formats",
         "lintpile-unreal-patterns",
+        "lintpile-unreal-inputs",
+        "lintpile-unity",
         "lintpile-runner",
         "lintpile",
         "lintpile-engine",
@@ -354,7 +357,11 @@ fn direct_dependencies_respect_layers() {
                 "lintpile-core" => {
                     !matches!(to, "clap" | "lintpile-unreal-patterns" | "lintpile-formats")
                 }
-                "lintpile-syntax" | "lintpile-resolution" => {
+                "lintpile-unity" => !matches!(
+                    to,
+                    "lintpile-core" | "lintpile-resolution" | "lintpile-formats"
+                ),
+                "lintpile-syntax" | "lintpile-resolution" | "lintpile-unreal-inputs" => {
                     !matches!(to, "lintpile-core" | "lintpile-formats")
                 }
                 "lintpile-formats" => true,

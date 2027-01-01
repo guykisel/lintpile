@@ -1,5 +1,5 @@
 //! Literal module additions in Unreal Build.cs files. Never evaluate build scripts.
-pub(super) mod external;
+pub mod external;
 
 use std::collections::BTreeMap;
 
@@ -7,13 +7,13 @@ use camino::Utf8Path;
 use lintpile_core::{LineIndex, Location, Span};
 use tree_sitter::{Node, Parser};
 
-pub(super) struct Dependencies {
+pub struct Dependencies {
     pub locations: BTreeMap<String, Location>,
     pub has_errors: bool,
     pub registrations: Vec<external::Registration>,
 }
 
-pub(super) fn dependencies(text: &str, path: &Utf8Path) -> Option<Dependencies> {
+pub fn dependencies(text: &str, path: &Utf8Path) -> Option<Dependencies> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
