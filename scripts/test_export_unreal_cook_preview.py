@@ -77,6 +77,24 @@ class PreviewTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run(cmd, capture_output=True, timeout=10).returncode, 0)
         self.assertEqual(self.output.read_bytes(), b"previous")
 
+    def test_printed_plus_is_not_a_selector_separator(self):
+        for leaf in ["Example++", "Grid+1", "X+Y+Z"]:
+            name = "/Tools/" + leaf
+            body = BODY.replace("/Tools/Grid", name)
+            self.write(body)
+            report = export(PLAN, self.log, self.stdout, TOKEN, "r7", 0)
+            self.assertEqual(report["rows"][1]["package"], name)
+            self.write(body, stdout=BODY)
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                export(PLAN, self.log, self.stdout, TOKEN, "r7", 0)
+        for name in ["/Tools/+Grid", "/Tools/A+/B", "/Tools/Grid+/Game/X", "/Tools/Grid+.X"]:
+            self.write(BODY.replace("/Tools/Grid", name))
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                export(PLAN, self.log, self.stdout, TOKEN, "r7", 0)
+        self.write(BODY.replace("-Package=/Game/Arena", "-Package=/Game/Arena++"))
+        with self.assertRaisesRegex(ValueError, "unsupported command"):
+            export(PLAN, self.log, self.stdout, TOKEN, "r7", 0)
+
     def test_framing_is_not_substring_search(self):
         for before, after in [
             (OK, "LogOther: " + OK),

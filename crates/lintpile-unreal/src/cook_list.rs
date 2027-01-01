@@ -108,6 +108,7 @@ mod tests {
             "/Game//A",
             "/Game/../A",
             "/Game/A.A",
+            "/Game/Example++",
             "C:\\X",
             "/Game/A.uasset",
             "-Map=A",
