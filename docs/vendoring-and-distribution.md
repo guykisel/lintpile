@@ -6,7 +6,7 @@ Build from the workspace with Git, mise, the stable Rust compiler and a native C
 
 ## GitHub Releases
 
-Each [release](https://github.com/guykisel/lintpile/releases) packages the default CLI with all four packs. Choose the ZIP for Windows x64, or a tar.gz for Linux x64 (glibc, built on Ubuntu 22.04), macOS Apple Silicon (`aarch64`) or macOS Intel (`x86_64`). Compare the archive's SHA-256 digest with its entry in `SHA256SUMS` before extracting. Use `Get-FileHash` on Windows, `sha256sum` on Linux or `shasum -a 256` on macOS. The builds have no publisher signature or Apple notarization.
+Each [release](https://github.com/guykisel/lintpile/releases) packages the default CLI with all five packs. Choose the ZIP for Windows x64, or a tar.gz for Linux x64 (glibc, built on Ubuntu 22.04), macOS Apple Silicon (`aarch64`) or macOS Intel (`x86_64`). Compare the archive's SHA-256 digest with its entry in `SHA256SUMS` before extracting. Use `Get-FileHash` on Windows, `sha256sum` on Linux or `shasum -a 256` on macOS. The builds have no publisher signature or Apple notarization.
 
 Each archive includes a quick start, sample configuration, schema, both project licenses and third-party notices. Each platform has a CycloneDX 1.5 inventory of normal Cargo dependencies, excluding development tools, build dependencies and procedural macros. This is a dependency graph, not a byte-level inventory of linked code. The rules JSON comes from the extracted Linux executable in an isolated directory.
 
@@ -81,13 +81,14 @@ mise exec -- cargo build --locked --release -p lintpile-cli
 mise exec -- cargo build --locked --release -p lintpile-cli --no-default-features --features "files,arch"
 ```
 
-The first command enables files, YAML, architecture and Unreal. The second builds a smaller variant without tree-sitter. They write the same executable name. Copy each artifact before building the other variant.
+The first command enables GameMaker, files, YAML, architecture and Unreal. The second builds a smaller variant without tree-sitter. They write the same executable name. Copy each artifact before building the other variant.
 
 Embedded YAML packs require no companion directory. Configured local rules can override them. VCS operations require the corresponding external client. To test the packaging contract, copy only the resulting executable into an empty directory, list rules, check a small fixture and inspect a dry run with networking disabled. Verify runtime dependencies on each supported OS before distributing an artifact.
 
 ## Standalone binaries
 
 ```powershell
+mise exec -- cargo build --locked --release -p lintpile-gamemaker --features standalone --bin lintpile-gamemaker
 mise exec -- cargo build --locked --release -p lintpile-files --features standalone --bin lintpile-files
 mise exec -- cargo build --locked --release -p lintpile-arch --features standalone --bin lintpile-arch
 mise exec -- cargo build --locked --release -p lintpile-smells --features standalone --bin lintpile-smells
