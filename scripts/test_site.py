@@ -7,6 +7,7 @@ import re
 import runpy
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -74,8 +75,9 @@ class RuleCardTests(unittest.TestCase):
         )
         methods = {"walk": {"name": "Parent chain traversal"}}
         with self.assertRaisesRegex(ValueError, "Missing rule source"):
-            rule_card(rule, {}, methods)
-        card = rule_card(rule, {"demo/test": ("source.rs#L12", "walk")}, methods)
+            rule_card(rule, {}, methods, "abc")
+        sources = {"demo/test": ("source.rs#L12", "walk")}
+        card = rule_card(rule, sources, methods, "abc")
         self.assertIn('data-category="style"', card)
         (tags,) = re.findall(r'data-tags="([^"]+)"', card)
         self.assertEqual(json.loads(html.unescape(tags)), rule["tags"])
@@ -83,6 +85,18 @@ class RuleCardTests(unittest.TestCase):
         self.assertIn('href="#tech-walk">Parent chain traversal</a>', card)
         self.assertIn("Test <code>input</code>", card)
         self.assertEqual(rule["description"], "Test `input`")
+
+        self.assertNotIn("#fix-preview", card)
+        self.assertNotIn("Rule guide", card)
+        rule["fixable"] = True
+        prefix = site["REPO"] + "/blob/main/docs/"
+        rule["docs_url"] = prefix + "game-dsls.md#gamemaker"
+        card = rule_card(rule, sources, methods, "abc")
+        self.assertIn('href="#fix-preview"', card)
+        self.assertIn('/blob/abc/docs/game-dsls.md#gamemaker"', card)
+        for url in [None, "javascript:void(0)", prefix + "../README.md", prefix + 'a.md#x"']:
+            with self.subTest(url=url):
+                self.assertEqual(site["guidance"](url, "abc"), "")
 
     def test_default_cli_preview_links_registered_rules_to_committed_sources(self):
         # Refresh the default binary even if a reduced build ran most recently.
@@ -97,8 +111,38 @@ class RuleCardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             site["build"](binary, "preview", Path(tmp), ROOT)
             page = (Path(tmp) / "index.html").read_text(encoding="utf-8")
+            examples = tomllib.loads((ROOT / "docs/site/examples.toml").read_text(encoding="utf-8"))
+            for rule_id, example in examples.items():
+                with self.subTest(rule=rule_id):
+                    card = page.split(f'id="rule-{rule_id}"', 1)[1].split("</details>", 1)[0]
+                    snippets = re.findall(r"<pre>(.*?)</pre>", card, re.DOTALL)
+                    self.assertEqual(
+                        [html.unescape(s) for s in snippets],
+                        [example[key] for key in ("config", "before", "after")],
+                    )
+                    self.check_example(binary, rule_id, example)
             commands = (ROOT / "docs/site/commands.txt").read_text(encoding="utf-8").splitlines()
             self.assertEqual(
                 re.findall(r'<details id="cmd-([^"]+)">', page),
                 [path.replace(" ", "/") for path in commands],
             )
+
+    def check_example(self, binary, rule_id, example):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = example["file"]
+            self.assertRegex(name, r"^[a-zA-Z0-9_.-]+\.(asmdef|cpp)$")
+            (root / "lintpile.toml").write_bytes((example["config"] + "\n").encode())
+            for case, expected in [("before", [(rule_id, name)]), ("after", [])]:
+                (root / name).write_bytes((example[case] + "\n").encode())
+                result = subprocess.run(
+                    [binary, "check", "--format", "json", "--no-cache", "--no-telemetry"],
+                    cwd=root,
+                    stdout=subprocess.PIPE,
+                    timeout=30,
+                )
+                self.assertIn(result.returncode, (0, 1))
+                findings = json.loads(result.stdout)["diagnostics"]
+                self.assertEqual(
+                    [(d["rule_id"], d["location"]["path"]) for d in findings], expected
+                )
