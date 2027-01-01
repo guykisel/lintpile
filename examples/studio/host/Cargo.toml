@@ -10,9 +10,9 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 anyhow = "1"
 camino = "1"
-lintpile-app = { path = "../../../crates/lintpile-app", version = "=0.1.0" }
-lintpile-core = { path = "../../../crates/lintpile-core", version = "=0.1.0" }
-lintpile-smells = { path = "../../../crates/lintpile-smells", version = "=0.1.0" }
+lintpile-app = { path = "../../../crates/lintpile-app", version = "=0.2.0" }
+lintpile-core = { path = "../../../crates/lintpile-core", version = "=0.2.0" }
+lintpile-smells = { path = "../../../crates/lintpile-smells", version = "=0.2.0" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
