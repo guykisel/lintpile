@@ -3,9 +3,21 @@
 #[derive(Clone, Copy)]
 pub(super) struct Legacy(i32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CustomVersions {
+    EnumTags,
+    NamedGuids,
+    Optimized,
+}
+
 impl Legacy {
     pub(super) fn new(raw: i32) -> Option<Self> {
         (-16..0).contains(&raw).then_some(Self(raw))
+    }
+
+    // Only -4 omits the compatibility word; -5 restored it.
+    pub(super) fn has_ue3_version(self) -> bool {
+        self.0 != -4
     }
 
     // Unlike UE4 and UE5, legacy versions decrease as fields are added.
@@ -13,10 +25,11 @@ impl Legacy {
         self.0 <= -8
     }
 
-    pub(super) fn custom_version_size(self) -> Option<usize> {
+    pub(super) fn custom_versions(self) -> Option<CustomVersions> {
         match self.0 {
-            ..=-6 => Some(20), // Optimized custom versions
-            -5..=-2 => Some(16),
+            ..=-6 => Some(CustomVersions::Optimized),
+            -5..=-3 => Some(CustomVersions::NamedGuids),
+            -2 => Some(CustomVersions::EnumTags),
             _ => None,
         }
     }
@@ -90,17 +103,21 @@ mod tests {
 
     #[test]
     fn legacy_fields_arrive_as_versions_decrease() {
-        for (raw, size, ue5) in [
-            (-1, None, false),
-            (-2, Some(16), false),
-            (-5, Some(16), false),
-            (-6, Some(20), false),
-            (-7, Some(20), false),
-            (-8, Some(20), true),
-            (-16, Some(20), true),
+        use CustomVersions::{EnumTags, NamedGuids, Optimized};
+        for (raw, format, ue3, ue5) in [
+            (-1, None, true, false),
+            (-2, Some(EnumTags), true, false),
+            (-3, Some(NamedGuids), true, false),
+            (-4, Some(NamedGuids), false, false),
+            (-5, Some(NamedGuids), true, false),
+            (-6, Some(Optimized), true, false),
+            (-7, Some(Optimized), true, false),
+            (-8, Some(Optimized), true, true),
+            (-16, Some(Optimized), true, true),
         ] {
             let version = Legacy::new(raw).unwrap();
-            assert_eq!(version.custom_version_size(), size);
+            assert_eq!(version.custom_versions(), format);
+            assert_eq!(version.has_ue3_version(), ue3);
             assert_eq!(version.has_ue5_version(), ue5);
         }
         for raw in [-17, 0] {

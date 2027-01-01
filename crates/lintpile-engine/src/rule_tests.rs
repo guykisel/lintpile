@@ -125,6 +125,8 @@ fn run_suite(
     registered: &Registry,
     capture: &mut Capture<'_>,
 ) -> Result<RuleTestReport> {
+    let bound = config.for_rules(registered.values().map(|r| &r.metadata))?;
+    let config = bound.as_ref();
     let mut report = RuleTestReport::default();
 
     for dir in dirs {

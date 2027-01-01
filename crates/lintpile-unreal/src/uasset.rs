@@ -41,7 +41,7 @@ pub use mounts::rel_path_to_game_package;
 mod registrations;
 pub mod registry;
 mod soft;
-use layout::{Legacy, PackageLayout, Ue4, Ue5};
+use layout::{CustomVersions, Legacy, PackageLayout, Ue4, Ue5};
 pub use soft::soft_package_references;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
@@ -198,7 +198,9 @@ fn summary(
     let legacy = Legacy::new(legacy_file_version).ok_or(
         HeaderParseError::UnsupportedLegacyVersion(legacy_file_version),
     )?;
-    let _legacy_ue3 = cur.read::<i32>("LegacyUE3Version")?;
+    if legacy.has_ue3_version() {
+        cur.read::<i32>("LegacyUE3Version")?;
+    }
     let file_version_ue4 = cur.read::<i32>("FileVersionUE4")?;
     let file_version_ue5 = if legacy.has_ue5_version() {
         cur.read::<i32>("FileVersionUE5")?
@@ -297,10 +299,22 @@ fn skip_custom_versions(
     cur: &mut PackageReader<'_>,
     legacy: Legacy,
 ) -> Result<(), HeaderParseError> {
-    let Some(entry_size) = legacy.custom_version_size() else {
+    let Some(format) = legacy.custom_versions() else {
         return Ok(());
     };
     let count = read_bounded_count(cur, "CustomVersionCount", MAX_CUSTOM_VERSIONS)?;
+    let entry_size = match format {
+        CustomVersions::EnumTags => 8,   // Tag and version
+        CustomVersions::Optimized => 20, // GUID and version
+        CustomVersions::NamedGuids => {
+            // Each GUID and version is followed by its own variable-width FString.
+            for _ in 0..count {
+                cur.read_bytes(20, "CustomVersions")?;
+                cur.read_fstring("CustomVersionName")?;
+            }
+            return Ok(());
+        }
+    };
     let total = count
         .checked_mul(entry_size)
         .ok_or(HeaderParseError::InvalidCount("CustomVersions"))?;

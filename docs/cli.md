@@ -76,6 +76,22 @@ lintpile fix --dry-run --format agent
 
 `explain` and `corpus --only` require exact, case-sensitive names. For an unknown name, the CLI may show a related registered rule or manifest target on stderr. A related name can mean something different (for example, a rule for another language). The command still exits with code 2 and never runs the suggested alternative.
 
+### Select rules by tag
+
+Use `lintpile rules --tag unreal` to list the loaded native and YAML rules with that exact tag. Add `--format json` to keep the usual catalog fields and declared defaults. `lintpile explain unreal/cpp-include-engine-h` shows the tags, owner and effective severity. A tag is not an ID prefix, pack name or target. For example, `smells/unreal-unimplemented-macro` also has the `unreal` tag.
+
+```toml
+[rule_tags]
+unreal = "warning"
+
+[rules]
+"unreal/cpp-generated-include-order" = "error"
+```
+
+Tag defaults take effect after project YAML overrides: only the winning definition's tags count. Use `off`, `hint`, `info`, `warning` or `error`. If matching tags disagree, set the exact ID under `[rules]` to resolve the conflict; otherwise the command fails. The CLI warns about tags absent from the catalog, or rejects them with `--strict-rule-ids`. Names are case-sensitive.
+
+A tag changes diagnostic severity, not which packs load. It cannot enable a missing target, bypass a pack switch, opt in to an ID-only check or add a rule directory. `off` suppresses findings and fixes but does not promise to skip all parsing or coverage checks. Other rules keep their normal policy. Suppressions and baseline allowances still use individual findings.
+
 ### Scan scope and policy
 
 When you select a module manifest, architecture checks include unchanged manifests and report cycles and boundaries involving the selection. Git staged checks use index blobs for both sets of files and [staged project policy](vcs-inputs.md#git). Use `--config` to select external policy explicitly. Staged writes and mixed VCS and explicit path scopes are refused. Keep a full scan in CI for other workspace checks. Perforce changed and staged checks read opened workspace files. To check one pending change, run `lintpile check --changelist 123` or `lintpile check --changelist default`. Both read [current local bytes](vcs-inputs.md#perforce), not shelves. Perforce `--since N` selects paths submitted after changelist N and checks their local contents. See the [local P4 smoke test and limits](large-workspaces.md#repeatable-local-p4-test). Lore still needs live integration testing.

@@ -1,3 +1,4 @@
+mod legacy;
 mod mounts;
 mod registrations;
 mod registry;
