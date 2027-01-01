@@ -38,7 +38,9 @@ mod layout;
 mod mounts;
 pub use mounts::rel_path_to_game_package;
 pub mod registry;
+mod soft;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
+pub use soft::soft_package_references;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
 const MAX_NAME_COUNT: usize = 250_000;
@@ -175,9 +177,9 @@ impl<'a> PackageReader<'a> {
     }
 }
 
-/// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
-// rule-source: unreal/uasset-invalid-header header
-pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
+fn summary(
+    bytes: &[u8],
+) -> Result<(UAssetHeader, PackageReader<'_>, PackageLayout), HeaderParseError> {
     if bytes.len() < 4 {
         return Err(HeaderParseError::TooShort);
     }
@@ -239,15 +241,7 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     let import_count = read_bounded_count(&mut cur, "ImportCount", MAX_IMPORT_COUNT)?;
     let import_offset = read_nonneg_offset(&mut cur, "ImportOffset")?;
 
-    let names = parse_name_map(
-        bytes,
-        endian,
-        name_offset,
-        name_count,
-        layout.has_name_hashes(),
-    );
-
-    let mut header = UAssetHeader {
+    let header = UAssetHeader {
         legacy_file_version,
         file_version_ue4,
         file_version_ue5,
@@ -260,13 +254,22 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         export_offset,
         import_count,
         import_offset,
-        names,
+        names: Vec::new(),
         import_table_complete: import_count == 0,
         imported_packages: BTreeSet::new(),
         has_object_redirector: false,
     };
-    if import_count > 0
-        && header.names.len() == name_count
+    Ok((header, cur, layout))
+}
+
+/// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
+// rule-source: unreal/uasset-invalid-header header
+pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
+    let (mut header, cur, layout) = summary(bytes)?;
+    let endian = cur.endian;
+    header.names = parse_name_map(bytes, endian, &header, layout);
+    if header.import_count > 0
+        && header.names.len() == header.name_count
         && let Some(rows) = import_rows(&header, bytes, layout)
     {
         let mut imports = Imports::default();
@@ -327,10 +330,12 @@ fn read_nonneg_offset(
 fn parse_name_map(
     bytes: &[u8],
     endian: Endian,
-    name_offset: usize,
-    name_count: usize,
-    has_hashes: bool,
+    header: &UAssetHeader,
+    layout: PackageLayout,
 ) -> Vec<String> {
+    let name_count = header.name_count;
+    let name_offset = header.name_offset;
+    let has_hashes = layout.has_name_hashes();
     if name_count == 0 || name_offset >= bytes.len() {
         return Vec::new();
     }
@@ -384,6 +389,17 @@ struct ObjectImport {
 }
 
 impl NameRef {
+    fn package(stem: &str, number: u32, remaining: &mut usize) -> Option<String> {
+        // FName stores zero for no suffix, otherwise external number + 1.
+        Some(if let Some(suffix) = number.checked_sub(1) {
+            let name = format!("{stem}_{suffix}");
+            *remaining = remaining.checked_sub(name.len())?;
+            name
+        } else {
+            stem.to_owned()
+        })
+    }
+
     fn stem(self, names: &[String]) -> Option<&str> {
         names
             .get(usize::try_from(self.index).ok()?)
@@ -404,14 +420,7 @@ impl ObjectImport {
             let Some(stem) = reference.stem(names).filter(|name| name.starts_with('/')) else {
                 continue;
             };
-            // FName stores zero for no suffix, otherwise external number + 1.
-            let package = if let Some(suffix) = number.checked_sub(1) {
-                let name = format!("{stem}_{suffix}");
-                *remaining = remaining.checked_sub(name.len())?;
-                name
-            } else {
-                stem.to_owned()
-            };
+            let package = NameRef::package(stem, number, remaining)?;
             imports.imported_packages.insert(package);
         }
         Some(())

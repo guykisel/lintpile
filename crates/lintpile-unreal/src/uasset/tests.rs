@@ -1,5 +1,6 @@
 mod mounts;
 mod registry;
+mod soft;
 mod structured;
 
 use lintpile_core::UnrealLinterConfig;
@@ -301,6 +302,7 @@ proptest! {
     #[test]
     fn uasset_header_parser_never_panics_on_arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
         let _ = parse_uasset_header(&bytes);
+        let _ = soft_package_references(&bytes);
     }
 }
 
