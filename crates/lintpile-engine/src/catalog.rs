@@ -26,6 +26,17 @@ impl Engine {
         &self.linters
     }
 
+    pub(super) fn scan_policy<'a>(
+        &self,
+        config: &'a lintpile_core::LintpileConfig,
+    ) -> anyhow::Result<Cow<'a, lintpile_core::LintpileConfig>> {
+        // Ad hoc engines need not enumerate metadata for an untagged scan.
+        if config.rule_tags.is_empty() {
+            return Ok(Cow::Borrowed(config));
+        }
+        config.for_rules(self.rule_metadata().iter())
+    }
+
     pub fn all_rules(&self) -> Vec<RuleMetadata> {
         self.rule_metadata().into_owned()
     }

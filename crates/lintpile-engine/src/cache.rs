@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use lintpile_core::package::PackageImports;
 use lintpile_core::{Diagnostic, FileMetadata, Linter, LintpileConfig, WorkspaceFileSummary};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -65,15 +66,21 @@ fn key_for_image(
     Some(hasher.finalize().to_hex().to_string())
 }
 
+#[derive(Default)]
+struct Projections {
+    script_calls: Option<String>,
+    package_imports: Option<String>,
+}
+
 pub(super) struct AnalysisCache {
     pub loaded: DiskCache,
-    script_calls: Option<String>,
+    projections: Projections,
     pub next: Mutex<DiskCache>,
 }
 
 impl AnalysisCache {
     pub fn open(path: &Utf8Path, key: String, scoped: bool) -> Self {
-        let (loaded, script_calls) = DiskCache::read(path, &key);
+        let (loaded, projections) = DiskCache::read(path, &key);
         // Scoped checks must retain entries for files not in the selection.
         let next = if scoped {
             loaded.clone()
@@ -82,7 +89,7 @@ impl AnalysisCache {
         };
         Self {
             loaded,
-            script_calls,
+            projections,
             next: Mutex::new(next),
         }
     }
@@ -121,6 +128,8 @@ pub struct DiskCache {
     pub entries: BTreeMap<String, CachedFileEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     script_calls: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    package_imports: Option<String>,
 }
 
 // Only an absent entry or a writable regular file is ours to replace.
@@ -139,6 +148,7 @@ impl DiskCache {
             config_hash,
             entries: BTreeMap::new(),
             script_calls: None,
+            package_imports: None,
         }
     }
 
@@ -152,25 +162,28 @@ impl DiskCache {
         Self::read(path, expected_config_hash).0
     }
 
-    fn read(path: &Utf8Path, expected_config_hash: &str) -> (Self, Option<String>) {
+    fn read(path: &Utf8Path, expected_config_hash: &str) -> (Self, Projections) {
         let empty = || Self::empty(expected_config_hash.to_string());
         let Ok(raw) = fs::read_to_string(path) else {
-            return (empty(), None);
+            return (empty(), Projections::default());
         };
         let Ok(mut cache) = serde_json::from_str::<Self>(&raw) else {
-            return (empty(), None);
+            return (empty(), Projections::default());
         };
         if cache.version != CACHE_SCHEMA_VERSION || cache.tool_version != env!("CARGO_PKG_VERSION")
         {
-            return (empty(), None);
+            return (empty(), Projections::default());
         }
-        // Observation keys cover the exact vocabulary, independently of policy.
-        let scripts = cache.script_calls.take();
+        // Projection keys cover extractor inputs independently of rule policy.
+        let projections = Projections {
+            package_imports: cache.package_imports.take(),
+            script_calls: cache.script_calls.take(),
+        };
         if cache.config_hash != expected_config_hash {
-            return (empty(), scripts);
+            return (empty(), projections);
         }
         debug!(path=%path,entries=cache.entries.len(),"loaded incremental disk cache");
-        (cache, scripts)
+        (cache, projections)
     }
 
     pub(super) fn publish(
@@ -179,22 +192,15 @@ impl DiskCache {
         root: &Utf8Path,
         config: &LintpileConfig,
         calls: &lintpile_core::script::ScriptCalls,
+        packages: Option<PackageImports>,
     ) {
         if config.workspace.cache_script_calls {
-            self.retain_calls(root, calls);
+            self.script_calls = encode(root, SCRIPT, &calls.snapshot());
+        }
+        if let Some(packages) = packages {
+            self.package_imports = encode(root, PACKAGE, &packages.take_current());
         }
         self.save(path);
-    }
-
-    fn retain_calls(&mut self, root: &Utf8Path, calls: &lintpile_core::script::ScriptCalls) {
-        let entries = calls.snapshot();
-        if !entries.is_empty()
-            && let Ok(json) = serde_json::to_string(&entries)
-            && json.len() <= MAX_CALL_BYTES
-            && let Some(digest) = call_digest(root, &json)
-        {
-            self.script_calls = Some(format!("{digest}{json}"));
-        }
     }
 
     pub fn save(&self, path: &Utf8Path) {
@@ -270,11 +276,43 @@ impl DiskCache {
 // Same trusted local cache, publication, preflight and exclusions as diagnostics.
 // Bind the payload to root and executable even when rule settings changed.
 // The digest detects accidental corruption; it is not authentication.
-const MAX_CALL_BYTES: usize = 2 * 1024 * 1024;
+const SCRIPT: &str = "lintpile.script-cache.v1";
+const PACKAGE: &str = "lintpile.package-cache.v1";
+const MAX_PROJECTION_BYTES: usize = 2 * 1024 * 1024;
 
-fn call_digest(root: &Utf8Path, json: &str) -> Option<blake3::Hash> {
+fn encode<T: Serialize>(
+    root: &Utf8Path,
+    domain: &str,
+    entries: &BTreeMap<String, T>,
+) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+    let json = serde_json::to_string(entries).ok()?;
+    if json.len() > MAX_PROJECTION_BYTES {
+        return None;
+    }
+    let digest = projection_digest(root, domain, &json)?;
+    Some(format!("{digest}{json}"))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(
+    root: &Utf8Path,
+    domain: &str,
+    blob: Option<&str>,
+) -> Option<T> {
+    let (digest, json) = blob?.split_at_checked(64)?;
+    if json.len() > MAX_PROJECTION_BYTES
+        || projection_digest(root, domain, json)?.to_hex().as_str() != digest
+    {
+        return None;
+    }
+    serde_json::from_str(json).ok()
+}
+
+fn projection_digest(root: &Utf8Path, domain: &str, json: &str) -> Option<blake3::Hash> {
     let image = IMAGE.get()?.as_ref().ok()?;
-    let mut hash = blake3::Hasher::new_derive_key("lintpile.script-cache.v1");
+    let mut hash = blake3::Hasher::new_derive_key(domain);
     Some(
         hash.update(image.as_bytes())
             .update(root.as_str().as_bytes())
@@ -285,6 +323,11 @@ fn call_digest(root: &Utf8Path, json: &str) -> Option<blake3::Hash> {
 }
 
 impl AnalysisCache {
+    pub fn packages(&self, root: &Utf8Path) -> PackageImports {
+        decode(root, PACKAGE, self.projections.package_imports.as_deref())
+            .map_or_default(PackageImports::restore)
+    }
+
     pub fn finish_files(
         self,
         root: &Utf8Path,
@@ -292,13 +335,7 @@ impl AnalysisCache {
         calls: &lintpile_core::script::ScriptCalls,
     ) -> Option<DiskCache> {
         if config.workspace.cache_script_calls
-            && let Some((digest, json)) = self
-                .script_calls
-                .as_deref()
-                .and_then(|s| s.split_at_checked(64))
-            && json.len() <= MAX_CALL_BYTES
-            && call_digest(root, json).is_some_and(|h| h.to_hex().as_str() == digest)
-            && let Ok(entries) = serde_json::from_str(json)
+            && let Some(entries) = decode(root, SCRIPT, self.projections.script_calls.as_deref())
         {
             calls.restore(entries);
         }

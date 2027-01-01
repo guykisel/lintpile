@@ -213,6 +213,8 @@ impl Engine {
             self.watch.is_none() || (options.no_cache && !options.apply_fixes),
             "rule observation requires an uncached check"
         );
+        let policy = self.scan_policy(config)?;
+        let config = policy.as_ref();
         let staged = matches!(options.change_scope, Some(ChangeScope::Staged));
         let mut staged_diagnostics = Vec::new();
         let snapshot = if staged
@@ -273,7 +275,16 @@ impl Engine {
                 None
             };
 
-        let workspace = workspace::Checks::new(&self.linters, config, &options.unresolved_targets);
+        let packages = cache
+            .as_ref()
+            .filter(|_| config.workspace.cache_package_imports)
+            .map(|cache| cache.packages(root));
+        let workspace = workspace::Checks::new(
+            &self.linters,
+            config,
+            &options.unresolved_targets,
+            packages.as_ref(),
+        );
         let file_outputs: Vec<FileAnalysisOutput> = files
             .par_iter()
             .map(|(abs_path, rel_path)| {
@@ -335,7 +346,7 @@ impl Engine {
         evidence.preflight(&files, snapshot.as_ref(), preflight)?;
 
         if let Some(updated_cache) = pending_cache {
-            updated_cache.publish(&cache_path, root, config, &calls);
+            updated_cache.publish(&cache_path, root, config, &calls, packages);
         }
 
         evidence.record(&mut metrics);

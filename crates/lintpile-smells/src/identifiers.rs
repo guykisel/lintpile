@@ -2,7 +2,9 @@
 mod extract;
 
 use self::extract::Selector;
-use crate::literal_ids::{candidates, literal_extension, script_language, valid_name};
+use crate::literal_ids::{
+    candidates, inventory_enabled, literal_extension, script_language, valid_name,
+};
 use anyhow::{ensure, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
@@ -17,12 +19,29 @@ const NAME: &str = "identifiers";
 const UNKNOWN: &str = "identifiers/unknown";
 const INCOMPLETE: &str = "identifiers/incomplete";
 
+const RULES: &[(&str, &str, &str, Confidence)] = &[
+    (
+        UNKNOWN,
+        "Unknown identifier",
+        "Check the spelling of a literal reference or add its missing declaration.",
+        Confidence::Medium,
+    ),
+    (
+        INCOMPLETE,
+        "Incomplete identifier check",
+        "Check the configured paths, fields and catalog uniqueness.",
+        Confidence::High,
+    ),
+];
+
 pub struct IdentifierLinter {
     sources: BTreeSet<Utf8PathBuf>,
 }
 
 impl IdentifierLinter {
     pub fn new(cfg: &LintpileConfig) -> Result<Self> {
+        // Validate even disabled declarations, but only request active companions.
+        let active = inventory_enabled(cfg, RULES.iter().map(|rule| rule.0));
         let mut sources = BTreeSet::new();
         for (name, spec) in &cfg.linters.identifiers {
             ensure!(
@@ -58,7 +77,9 @@ impl IdentifierLinter {
                     !source.field.is_empty() && valid_records && matches!(extension, Some("toml" | "json")),
                     "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root and nested arrays require JSON)"
                 );
-                sources.insert(Utf8PathBuf::from(source.path));
+                if active {
+                    sources.insert(Utf8PathBuf::from(source.path));
+                }
             }
             for call in &spec.calls {
                 ensure!(
@@ -66,7 +87,9 @@ impl IdentifierLinter {
                         && call.function.split('.').all(|s| valid_name(s, true)),
                     "linters.identifiers.{name}: expected a project-relative .py or .js file and dotted or bare API name"
                 );
-                sources.insert(Utf8PathBuf::from(&call.path));
+                if active {
+                    sources.insert(Utf8PathBuf::from(&call.path));
+                }
             }
         }
         Ok(Self { sources })
@@ -83,36 +106,24 @@ impl Linter for IdentifierLinter {
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
-        [
-            (
-                UNKNOWN,
-                "Unknown identifier",
-                "Check the spelling of a literal reference or add its missing declaration.",
-                Confidence::Medium,
-            ),
-            (
-                INCOMPLETE,
-                "Incomplete identifier check",
-                "Check the configured paths, fields and catalog uniqueness.",
-                Confidence::High,
-            ),
-        ]
-        .into_iter()
-        .map(|(id, name, description, confidence)| RuleMetadata {
-            id: id.into(),
-            name: name.into(),
-            description: description.into(),
-            confidence,
-            linter: NAME.into(),
-            default_severity: Severity::Warning,
-            category: RuleCategory::Correctness,
-            fixable: false,
-            tags: vec!["cross-file".into()],
-            requires: BTreeMap::new(),
-            maturity: lintpile_core::RuleMaturity::Unassessed,
-            docs_url: None,
-        })
-        .collect()
+        RULES
+            .iter()
+            .copied()
+            .map(|(id, name, description, confidence)| RuleMetadata {
+                id: id.into(),
+                name: name.into(),
+                description: description.into(),
+                confidence,
+                linter: NAME.into(),
+                default_severity: Severity::Warning,
+                category: RuleCategory::Correctness,
+                fixable: false,
+                tags: vec!["cross-file".into()],
+                requires: BTreeMap::new(),
+                maturity: lintpile_core::RuleMaturity::Unassessed,
+                docs_url: None,
+            })
+            .collect()
     }
 
     fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
@@ -321,6 +332,34 @@ mod tests {
     use super::*;
     use lintpile_core::config::{IdentifierCall, IdentifierField};
     use lintpile_test_support::workspace;
+
+    #[test]
+    fn disabled_identifiers_still_validate_and_register_but_request_no_sources() -> Result<()> {
+        let mut cfg: LintpileConfig = toml::from_str(
+            r#"[rules]
+"identifiers/unknown" = "off"
+"identifiers/incomplete" = "off"
+[linters.identifiers.actions]
+catalog = { path = "actions.json", field = "name" }
+references = [{ path = "bindings.toml", field = "action" }]
+calls = [{ path = "player.py", function = "press" }]
+"#,
+        )?;
+        let linter = IdentifierLinter::new(&cfg)?;
+        let rules = linter.rules();
+        for id in ["identifiers/unknown", "identifiers/incomplete"] {
+            assert!(rules.iter().any(|rule| rule.id == id));
+        }
+        for file in ["actions.json", "bindings.toml", "player.py"] {
+            let path = Utf8Path::new(file);
+            assert!(!linter.is_workspace_manifest(path));
+            assert!(!linter.expects_source(path, &cfg));
+        }
+        let calls = &mut cfg.linters.identifiers.get_mut("actions").unwrap().calls;
+        calls.push(calls[0].clone());
+        assert!(IdentifierLinter::new(&cfg).is_err());
+        Ok(())
+    }
 
     #[test]
     fn unavailable_script_is_one_gap_per_namespace_not_per_function() -> Result<()> {

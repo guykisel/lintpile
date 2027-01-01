@@ -500,6 +500,9 @@ pub enum Inventory {
 /// parallel, including file-cache hits. Keep derived facts, not input buffers.
 /// Links, over-limit files and unselected companions are not observed.
 pub trait WorkspacePass: Sync {
+    /// Optional scan-local reuse for Unreal package headers. Called before observation.
+    fn attach_package_imports(&mut self, _imports: crate::package::PackageImports) {}
+
     fn observe(&self, path: &camino::Utf8Path, bytes: &[u8]);
     fn finish(self: Box<Self>, ctx: &WorkspaceContext) -> WorkspaceAnalysis;
 }

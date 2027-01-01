@@ -75,15 +75,15 @@ struct Index<'a> {
 }
 
 impl Selection {
-    fn index(&self) -> Result<Index<'_>, &'static str> {
+    fn index(&self, valid: fn(&str) -> bool) -> Result<Index<'_>, &'static str> {
         let roots: BTreeSet<_> = self.roots.iter().collect();
         let selected: BTreeSet<_> = self.selected.iter().map(String::as_str).collect();
         if roots.len() != self.roots.len()
             || selected.len() != self.selected.len()
             || roots
                 .iter()
-                .any(|r| !package(&r.package) || !label(&r.source))
-            || selected.iter().any(|p| !package(p))
+                .any(|r| !valid(&r.package) || !label(&r.source))
+            || selected.iter().any(|p| !valid(p))
         {
             return Err("Expected unique package/source requests and unique long package names");
         }
@@ -169,9 +169,14 @@ fn route<'a>(mut path: &'a str, parents: &BTreeMap<&str, (&'a str, &str)>) -> St
 
 // rule-source: unreal/cook-selection-expansion walk
 fn compare(ctx: &FileContext, report: &Report) -> Result<Vec<String>, &'static str> {
-    let actual = report.actual.index()?;
+    let actual = report.actual.index(package)?;
     validate(report, &actual)?;
-    differences(ctx, &report.allowed.index()?, &actual, &report.instigators)
+    differences(
+        ctx,
+        &report.allowed.index(package)?,
+        &actual,
+        &report.instigators,
+    )
 }
 
 fn differences(

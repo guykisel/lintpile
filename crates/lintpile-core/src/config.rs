@@ -1,3 +1,6 @@
+mod tags;
+pub use tags::RuleTags;
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 
@@ -23,6 +26,9 @@ pub struct LintpileConfig {
     pub targets: BTreeMap<String, String>,
     pub policy: PolicyConfig,
     pub workspace: WorkspaceConfig,
+    /// Exact metadata tag to severity default. Individual `[rules]` entries take precedence.
+    #[serde(skip_serializing_if = "RuleTags::is_empty")]
+    pub rule_tags: RuleTags,
     /// Per-rule severity overrides (`off`, `hint`, `info`, `warning`, `error`).
     pub rules: BTreeMap<String, RuleSeverityOverride>,
     /// Winning file per override. Diagnostic context only, not policy or cache input.
@@ -104,6 +110,10 @@ pub enum VcsSetting {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "target inference, cache eligibility and each observation opt-in are independent"
+)]
 pub struct WorkspaceConfig {
     pub vcs: VcsSetting,
     /// Infer missing game engine targets from local project descriptors.
@@ -116,6 +126,8 @@ pub struct WorkspaceConfig {
     pub cache: bool,
     /// Reuse bounded Python call observations in the trusted workspace disk cache.
     pub cache_script_calls: bool,
+    /// Store complete Unreal header import names in the trusted workspace disk cache.
+    pub cache_package_imports: bool,
     /// Optional custom cache directory (defaults to `~/.lintpile-cache`, outside `OneDrive`).
     #[schemars(with = "Option<String>")]
     pub cache_dir: Option<Utf8PathBuf>,
@@ -137,6 +149,7 @@ impl Default for WorkspaceConfig {
             baseline: None,
             cache: true,
             cache_script_calls: false,
+            cache_package_imports: false,
             cache_dir: None,
             max_text_read_bytes: 8 * 1024 * 1024,
         }
@@ -633,7 +646,11 @@ impl LintpileConfig {
 
     /// Resolves effective severity for a rule (`None` means disabled).
     pub fn effective_severity(&self, rule_id: &str, default: Severity) -> Option<Severity> {
-        if let Some(override_sev) = self.rules.get(rule_id) {
+        if let Some(override_sev) = self
+            .rules
+            .get(rule_id)
+            .or_else(|| self.rule_tags.resolved.get(rule_id))
+        {
             return override_sev.to_severity();
         }
         Some(default)
@@ -641,7 +658,13 @@ impl LintpileConfig {
 
     /// Returns a stable blake3 hash of this configuration for incremental cache invalidation.
     pub fn cache_fingerprint(&self) -> String {
-        let serialized = serde_json::to_vec(self).unwrap_or_default();
+        // Custom packs can expose different tags under the same cache key.
+        let serialized = if self.rule_tags.resolved.is_empty() {
+            serde_json::to_vec(self)
+        } else {
+            serde_json::to_vec(&(self, &self.rule_tags.resolved))
+        }
+        .unwrap_or_default();
         blake3::hash(&serialized).to_hex()[..16].to_string()
     }
 

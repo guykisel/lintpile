@@ -137,12 +137,18 @@ impl<'a> Checks<'a> {
         linters: &'a [Box<dyn Linter>],
         config: &'a LintpileConfig,
         unresolved: &'a BTreeSet<String>,
+        packages: Option<&lintpile_core::package::PackageImports>,
     ) -> Self {
         let packs = linters
             .iter()
             .map(|linter| Check {
                 linter: linter.as_ref(),
-                pass: linter.workspace_pass(config),
+                pass: linter.workspace_pass(config).map(|mut pass| {
+                    if let Some(packages) = packages {
+                        pass.attach_package_imports(packages.clone());
+                    }
+                    pass
+                }),
                 expand: false,
             })
             .collect();
