@@ -108,7 +108,9 @@ The first package is the forward root (required in both trees). The second is a 
 
 Import names include the serialized Unreal name number. Zero leaves the name unchanged. For example, numbers 1 and 8 on `/Game/Ramp` identify `/Game/Ramp_0` and `/Game/Ramp_7`, even if an unrelated `Ramp.uasset` also exists. The reader withholds the entire import table on a negative number in a consumed name or more than 8 MiB of numbered package text per table (including repeats). This bounds expansion when many rows share one long stem.
 
-This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` header import pairs count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
+For **soft package references only**, put `--soft` immediately after `--` in the command above. `added_soft` and `removed_soft` replace the import pairs. Both searches now follow only the saved soft table, not mixed paths through imports. For example, if a map imports a label and the label gains a soft link, use the label as the forward root: the map is not a soft referencer of the label. A missing or incomplete selected table stops the comparison. See [registry comparison](benchmarking.md#compare-loose-package-imports-with-an-editor-registry) for per-source gaps and limits.
+
+This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` pairs from the selected table count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
 
 ### Generated manifests in a cycle
 

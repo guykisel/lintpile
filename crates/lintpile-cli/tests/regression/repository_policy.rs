@@ -315,8 +315,9 @@ fn rule_pack_inputs_come_from_the_context() {
 
 #[test]
 fn direct_dependencies_respect_layers() {
-    const PACKS: [&str; 4] = [
+    const PACKS: [&str; 5] = [
         "lintpile-files",
+        "lintpile-gamemaker",
         "lintpile-arch",
         "lintpile-smells",
         "lintpile-unreal",

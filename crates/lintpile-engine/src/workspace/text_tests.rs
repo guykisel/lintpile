@@ -78,6 +78,7 @@ fn unavailable_graph_text_does_not_reopen_or_block_bytes() -> Result<()> {
         reads: AtomicUsize::new(0),
     });
     let ctx = WorkspaceContext {
+        script_calls: lintpile_core::script::ScriptCalls::default(),
         root,
         files: vec![],
         fs: probe.clone(),

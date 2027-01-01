@@ -155,6 +155,7 @@ pub const RULE_INI_INVALID_REDIRECTOR: &str = "unreal/ini-invalid-redirector";
 pub const RULE_BG_XML_ERROR: &str = "unreal/buildgraph-xml-error";
 pub const RULE_BG_DUPLICATE_NODE: &str = "unreal/buildgraph-duplicate-node";
 pub const RULE_BG_UNDEFINED_REF: &str = "unreal/buildgraph-undefined-ref";
+pub const RULE_BG_INCOMPLETE_EXPANSION: &str = "unreal/buildgraph-incomplete-expansion";
 pub const RULE_BG_CYCLE: &str = "unreal/buildgraph-cycle";
 
 pub const RULE_CPP_RAW_UOBJECT_MEMBER: &str = "unreal/cpp-raw-uobject-member";
@@ -469,6 +470,15 @@ impl Linter for UnrealLinter {
                 &["unreal", "buildgraph", "dag"],
             ),
             rule_meta(
+                RULE_BG_INCOMPLETE_EXPANSION,
+                "Incomplete BuildGraph macro expansion",
+                "Explains when unresolved macro outputs prevent checking missing references.",
+                Severity::Hint,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "buildgraph", "ci"],
+            ),
+            rule_meta(
                 RULE_BG_CYCLE,
                 "Acyclic BuildGraph dependency DAG",
                 "Detects circular dependency cycles in BuildGraph `<Node>`/`<Aggregate>` graphs using Kosaraju's SCC.",
@@ -611,6 +621,34 @@ impl Linter for UnrealLinter {
             }
             SourceKind::Xml => buildgraph::check_buildgraph_file(ctx, cfg),
             SourceKind::Cpp => cpp::check_cpp_file(ctx, config),
+        }
+    }
+
+    fn graph_input(
+        &self,
+        path: &camino::Utf8Path,
+        config: &LintpileConfig,
+    ) -> Option<lintpile_core::GraphInput> {
+        let cfg = &config.linters.unreal;
+        if !cfg.enabled
+            || !cfg.check_uasset
+            || config
+                .effective_severity(RULE_UASSET_CIRCULAR_REF, Severity::Error)
+                .is_none()
+        {
+            return None;
+        }
+        if uasset::is_uasset_path(path) && path.iter().any(|part| part == "Content") {
+            Some(lintpile_core::GraphInput::Prefix(
+                cfg.uasset_max_header_read_bytes,
+            ))
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("uplugin"))
+        {
+            Some(lintpile_core::GraphInput::Companion)
+        } else {
+            None
         }
     }
 

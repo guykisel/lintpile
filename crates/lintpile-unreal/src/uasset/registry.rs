@@ -38,8 +38,22 @@ struct Queries {
     soft_editor: Names,
 }
 
+// Saved package identities can contain `+`, even though it separates
+// entries in a cook command. Never treat a registry name as an argument.
+pub(super) fn saved_package(name: &str) -> bool {
+    let Some((mount, path)) = name.strip_prefix('/').and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    std::iter::once(mount).chain(path.split('/')).all(|part| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '+'))
+    })
+}
+
 fn game(name: &str) -> bool {
-    name.starts_with("/Game/") && crate::cook_list::package(name)
+    name.starts_with("/Game/") && saved_package(name)
 }
 
 impl Queries {
@@ -57,7 +71,7 @@ impl Queries {
     }
 }
 
-/// Keep only the imports, not the potentially large name table.
+/// Keep only the selected package names, not the full name table.
 pub struct Header(Result<Names, HeaderGap>);
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -69,11 +83,26 @@ pub enum HeaderGap {
     Invalid,
 }
 
-impl Header {
-    pub fn from_prefix(bytes: &[u8]) -> Self {
+impl From<HeaderParseError> for HeaderGap {
+    fn from(error: HeaderParseError) -> Self {
         use HeaderParseError::{
             InvalidCount, InvalidMagic, TooShort, Truncated, UnsupportedLegacyVersion,
         };
+        match error {
+            TooShort | Truncated(_) => Self::Incomplete,
+            UnsupportedLegacyVersion(_) => Self::Unsupported,
+            InvalidMagic(_) | InvalidCount(_) => Self::Invalid,
+        }
+    }
+}
+
+impl Header {
+    /// Select only the saved soft package table, independent of import rows.
+    pub fn from_soft_prefix(bytes: &[u8]) -> Self {
+        Self(super::soft_package_references(bytes))
+    }
+
+    pub fn from_prefix(bytes: &[u8]) -> Self {
         Self(match parse_uasset_header(bytes) {
             Ok(header)
                 if PackageLayout::new(
@@ -90,9 +119,8 @@ impl Header {
             {
                 Ok(header.imported_packages)
             }
-            Ok(_) | Err(TooShort | Truncated(_)) => Err(HeaderGap::Incomplete),
-            Err(UnsupportedLegacyVersion(_)) => Err(HeaderGap::Unsupported),
-            Err(InvalidMagic(_) | InvalidCount(_)) => Err(HeaderGap::Invalid),
+            Ok(_) => Err(HeaderGap::Incomplete),
+            Err(error) => Err(error.into()),
         })
     }
 }

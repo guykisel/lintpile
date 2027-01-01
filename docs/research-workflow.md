@@ -63,9 +63,13 @@ A counterexample or a negative result can finish an investigation. If a techniqu
 
 ## Close the loop
 
-1. State what the evidence supports, the cost, remaining uncertainty and what would reverse the conclusion. Keep failed experiments and their retry conditions. Save a minimized regression or benchmark when adopting behavior.
+Ask **what can the next contributor do differently?** Translate the technique into a question a rule author might ask. Check the [capability inventory](architecture.md#capability-inventory) before proposing new machinery. Sometimes the result changes only a test. If prior work already settles the question under the same conditions, cite it and stop.
+
+For example, a dependency path can stay valid while its source locations change. In the [Godot comparison](https://github.com/guykisel/lintpile/issues/1371#issuecomment-8273248028), adding an identifier left the target and line unchanged but moved the path within that line. Keep the [verification case](https://github.com/guykisel/lintpile/issues/1369#issuecomment-8273340499): check that the reported span still selects the expected bytes. This does not establish a cache bug or justify a new cache. A second check that shares only the failure mode can reuse the example without sharing code.
+
+1. Record what to reuse, change or rule out, the cost, remaining uncertainty and what would reverse the conclusion. Keep failed experiments and their retry conditions. Save a minimized regression or benchmark when adopting behavior.
 2. Search open and closed work by cause. Keep variants with the regression, PR or existing issue. Add new evidence only if it changes a decision or test. Track a separate follow-up when it warrants independent action: link the evidence, distinguish defects from hypotheses and give a next test or acceptance criterion. Note any tracking gap in the handoff. A review may need no filing.
-3. Link reusable results from the relevant roadmap or prior-art section. Keep private identifiers and sensitive details out of shared records. A reproducible result can stand on its own. If proposing a change, describe the alternatives and acceptance tests. Update the decision log and architecture only when the choice is approved.
+3. Link reusable results from the relevant roadmap or prior-art section. If the result is hard to find without its technical name, add the symptom to the [existing index](research/vocabulary.md#maintain-the-mapping). Try the search without the issue number and follow it to the evidence, not just the proposal. Keep private identifiers and sensitive details out of shared records. A reproducible result can stand on its own. If proposing a change, describe the alternatives and acceptance tests. Update the decision log and architecture only when the choice is approved.
 4. When the evidence settles the question, act within scope or hand off the decision. Repeat an experiment only if the result could change the decision, verify the implementation or resolve an outstanding challenge. Say what would reopen a deferred question.
 
 ## Short record for a PR or research note

@@ -11,9 +11,9 @@ use std::{
 const LIMIT: u64 = 64 * 1024 * 1024;
 
 fn main() -> support::Result<()> {
-    let args = support::arguments()?;
+    let (view, args) = support::arguments()?;
     let [content, export, engine, revision] = args.as_slice() else {
-        return Err("expected CONTENT EDITOR_JSON ENGINE REVISION".into());
+        return Err("expected [--soft] CONTENT EDITOR_JSON ENGINE REVISION".into());
     };
     let mut json = Vec::new();
     let bytes = fs::File::open(export)?
@@ -24,11 +24,32 @@ fn main() -> support::Result<()> {
     }
     let mut headers = BTreeMap::new();
     support::visit(Utf8Path::new(content), |name, _, bytes| {
-        headers.insert(name, Header::from_prefix(bytes));
+        let header = match view {
+            support::View::Imports => Header::from_prefix(bytes),
+            support::View::Soft => Header::from_soft_prefix(bytes),
+        };
+        headers.insert(name, header);
         Ok(())
     })?;
     let report = compare(engine, revision, headers, &json)?;
-    serde_json::to_writer_pretty(io::stdout().lock(), &report)?;
+    match view {
+        support::View::Imports => serde_json::to_writer_pretty(io::stdout().lock(), &report)?,
+        support::View::Soft => {
+            #[derive(serde::Serialize)]
+            struct SoftReport<'a> {
+                evidence: &'static str,
+                #[serde(flatten)]
+                comparison: &'a lintpile_unreal::uasset::registry::Comparison,
+            }
+            serde_json::to_writer_pretty(
+                io::stdout().lock(),
+                &SoftReport {
+                    evidence: "soft_package_references",
+                    comparison: &report,
+                },
+            )?;
+        }
+    }
     if report.compared.is_empty() {
         return Err("no paired sources".into());
     }

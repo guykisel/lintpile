@@ -2,6 +2,7 @@
 CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 [tools]
+node = "26.15.1"
 uv = "0.14.0"
 rust = "stable"
 gh = "2.108.0"
