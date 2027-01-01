@@ -496,6 +496,18 @@ pub trait Linter: Send + Sync {
         false
     }
 
+    /// Does an enabled workspace check need this unresolved target?
+    /// The context includes this pack's graph companions. Use existing
+    /// inventory evidence, without reading files again.
+    fn needs_workspace_target(
+        &self,
+        _ctx: &WorkspaceContext,
+        _target: &str,
+        _config: &LintpileConfig,
+    ) -> bool {
+        false
+    }
+
     /// Text-only shorthand used by the default implementation of `file_input`.
     fn expects_source(&self, _path: &camino::Utf8Path, _config: &LintpileConfig) -> bool {
         false

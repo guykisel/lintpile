@@ -100,6 +100,7 @@ fn unavailable_graph_text_does_not_reopen_or_block_bytes() -> Result<()> {
                     &ctx,
                     &cfg,
                     &FileConsumer(required),
+                    |_| {},
                     |graph| {
                         let file = &graph.files[0];
                         assert!(!file.is_binary);

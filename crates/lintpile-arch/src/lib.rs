@@ -189,6 +189,20 @@ impl Linter for ArchLinter {
         diags
     }
 
+    fn needs_workspace_target(
+        &self,
+        ctx: &WorkspaceContext,
+        target: &str,
+        config: &LintpileConfig,
+    ) -> bool {
+        target.eq_ignore_ascii_case("unity")
+            && DependencyChecks::active(config).is_some_and(|checks| {
+                ctx.files.iter().any(|file| {
+                    unity_exclusion_candidate(&file.rel_path) && checks.accepts(&file.rel_path)
+                })
+            })
+    }
+
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         self.is_workspace_manifest(path)
             && !ignored_assembly(path, config)
@@ -698,11 +712,15 @@ struct ModuleInventory {
     partial: bool,
 }
 
-fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+fn unity_exclusion_candidate(path: &camino::Utf8Path) -> bool {
     let mut parts = path.iter();
     path.extension() == Some("asmdef")
         && matches!(parts.next(), Some("Assets" | "Packages"))
         && parts.any(|part| part.ends_with('~'))
+}
+
+fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+    unity_exclusion_candidate(path)
         && config.targets.iter().any(|(key, value)| {
             key.eq_ignore_ascii_case("unity")
                 && lintpile_core::version::unity_release(value).is_some()
