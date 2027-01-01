@@ -1,0 +1,6 @@
+# Aerial dash adds to the base requirements.
+mode = "arena"
+revision = 7
+parent = "Dash"
+policy = "extend"
+any = [{ airborne = true }]

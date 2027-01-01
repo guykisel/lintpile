@@ -4,6 +4,7 @@ use std::borrow::Cow;
 impl Engine {
     pub fn new(linters: Vec<Box<dyn Linter>>) -> Self {
         Self {
+            watch: None,
             linters,
             registered: None,
         }
@@ -15,6 +16,7 @@ impl Engine {
         let (linters, catalog) = packs.into_parts();
         let registered = Some(catalog.into_values().map(|r| r.metadata).collect());
         Self {
+            watch: None,
             linters,
             registered,
         }

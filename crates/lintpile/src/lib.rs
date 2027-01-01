@@ -12,6 +12,7 @@
 //! # Ok::<(), lintpile::Error>(())
 //! ```
 mod stock;
+pub use lintpile_core::observation::{Observation, Skip};
 pub use stock::{stock_linters, stock_registry};
 
 pub use anyhow::Error;
@@ -105,8 +106,30 @@ impl Check {
     }
 
     pub fn run(self) -> Result<Report> {
+        Ok(self.execute(None)?.0)
+    }
+
+    /// Watch one file-local rule without changing scope. Use a project-relative path.
+    /// Currently YAML rules report decisions. Cannot be combined with `allow_cache`.
+    pub fn observe(
+        self,
+        path: impl Into<Utf8PathBuf>,
+        rule: impl Into<String>,
+    ) -> Result<(Report, Observation)> {
+        ensure!(
+            !self.options.allow_cache,
+            "rule observation requires an uncached check"
+        );
+        let (report, observation) = self.execute(Some((path.into(), rule.into())))?;
+        Ok((report, observation.unwrap_or(Observation::Unavailable)))
+    }
+
+    fn execute(
+        self,
+        watch: Option<(Utf8PathBuf, String)>,
+    ) -> Result<(Report, Option<Observation>)> {
         let mut unregistered_overrides = Vec::new();
-        let checked = lintpile_runner::check_with_preflight(
+        let mut project = lintpile_runner::prepare(
             Invocation {
                 cwd: &self.cwd,
                 config: self.config.as_deref(),
@@ -114,7 +137,6 @@ impl Check {
                 vcs: Some(self.vcs),
             },
             self.options,
-            self.gate,
             |_| Ok(()),
             |root, cfg| {
                 let packs = stock_registry(root, cfg)?;
@@ -123,13 +145,19 @@ impl Check {
                     packs.missing_overrides(cfg).into_iter().cloned().collect();
                 Ok(packs)
             },
-            |_, _| Ok(()),
         )?;
-        Ok(Report {
-            diagnostics: checked.result.diagnostics,
-            metrics: checked.result.metrics,
-            advisories: checked.advisories,
-            unregistered_overrides,
-        })
+        if let Some((path, id)) = watch {
+            project.engine.watch_rule(path, id);
+        }
+        let checked = project.check_with_preflight(self.gate, |_, _| Ok(()))?;
+        Ok((
+            Report {
+                diagnostics: checked.result.diagnostics,
+                metrics: checked.result.metrics,
+                advisories: checked.advisories,
+                unregistered_overrides,
+            },
+            checked.result.observation,
+        ))
     }
 }
