@@ -6,6 +6,8 @@ files:
   - crates/lintpile-arch/src/**/*.rs
   - crates/lintpile-files/src/**/*.rs
   - crates/lintpile-gamemaker/src/**/*.rs
+  - crates/lintpile-godot/src/**/*.rs
+  - crates/lintpile-unity/src/**/*.rs
   - crates/lintpile-smells/src/**/*.rs
   - crates/lintpile-unreal/src/**/*.rs
   - '**/tests/absolute-rule-path.rs'

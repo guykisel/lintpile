@@ -1,7 +1,8 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{LintpileConfig, Span};
-use lintpile_resolution::{resolution::Resolution, unity_assemblies::Assemblies};
+use lintpile_resolution::resolution::Resolution;
 use lintpile_test_support::workspace;
+use lintpile_unity::unity_assemblies::Assemblies;
 use std::collections::BTreeSet;
 
 const A: &str = "a123456789abcdefa123456789abcdef";

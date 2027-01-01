@@ -13,7 +13,7 @@
 //! ```
 mod stock;
 pub use lintpile_core::observation::{Observation, Skip};
-pub use stock::stock_linters;
+pub use stock::{stock_linters, stock_registry};
 
 pub use anyhow::Error;
 use anyhow::{ensure, Result};
@@ -139,13 +139,10 @@ impl Check {
             self.options,
             |_| Ok(()),
             |root, cfg| {
-                let packs = stock::assemble(root, cfg)?;
-                lintpile_runner::require_yaml(cfg, &packs, false)?;
-                unregistered_overrides = lintpile_runner::rule_overrides(cfg, &packs)
-                    .1
-                    .into_iter()
-                    .cloned()
-                    .collect();
+                let packs = stock_registry(root, cfg)?;
+                lintpile_runner::require_yaml(cfg, packs.linters(), false)?;
+                unregistered_overrides =
+                    packs.missing_overrides(cfg).into_iter().cloned().collect();
                 Ok(packs)
             },
         )?;

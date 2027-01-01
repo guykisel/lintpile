@@ -19,7 +19,7 @@ The following cases use uncached checks against synthetic Build.cs files. Shared
 | `// PrivateDependencyModuleNames.Add("UnrealEd");` | 0, no architecture finding | Comments do not create edges |
 | `if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");` | 1, forbidden dependency | An unconditional ban catches this. A shipping-only ban needs target evaluation |
 
-The [Build.cs reader](../crates/lintpile-arch/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
+The [Build.cs reader](../crates/lintpile-unreal/src/inputs/src/build_cs.rs) uses the C# syntax tree, not a search for quoted text. It records the first literal location for each name added with `Add` or `AddRange` on public, private and dynamically loaded module lists. It skips literal inactive `if` and preprocessor branches. Unknown target conditions keep both possibilities. It does not evaluate variables, helpers, string escapes or computed module names. These checks never execute the build script.
 
 `arch/unreal-external-dependency-directory` warns when a module constructor registers a directory as a file input. For example, with `SDK/v2.0/Api.h` in the scan beside `Game.Build.cs`:
 

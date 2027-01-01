@@ -19,9 +19,9 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use lintpile_core::rule::rule_registry;
+use lintpile_core::rule::RegisteredPacks;
 use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
-use lintpile_engine::rule_tests::run_inline_rule_dirs;
+use lintpile_engine::rule_tests;
 use lintpile_engine::Engine;
 use lintpile_output::render_report;
 use lintpile_runner::{context, Checked, Options};
@@ -324,6 +324,16 @@ pub fn run_app<F>(spec: AppSpec, build_linters: F) -> ExitCode
 where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
+    run_registered(spec, |root, cfg| {
+        Ok(RegisteredPacks::new(build_linters(root, cfg)?)?)
+    })
+}
+
+/// Use a factory that validates and retains the catalog during assembly.
+pub fn run_registered<F>(spec: AppSpec, build_linters: F) -> ExitCode
+where
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
+{
     let cmd = Cli::command()
         .name(spec.name)
         .about(spec.about)
@@ -357,20 +367,20 @@ where
 
 fn dispatch<F>(cli: Cli, build_linters: &F) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let cwd = Utf8PathBuf::try_from(env::current_dir()?)
         .context("current working directory is not valid UTF-8")?;
     let cfg_arg = &cli.rules;
     let build_linters = &|root: &Utf8Path, cfg: &LintpileConfig| {
-        let linters = build_linters(root, cfg)?;
+        let packs = build_linters(root, cfg)?;
         let requested_yaml = !cfg_arg.rule_dir.is_empty()
             || !cfg_arg.rule.is_empty()
             || cfg_arg.no_builtin_rules
             || env::var_os("LINTPILE_RULE_DIRS").is_some_and(|paths| !paths.is_empty());
-        lintpile_runner::require_yaml(cfg, &linters, requested_yaml)?;
-        rule_overrides::validate(cfg, &linters, cfg_arg.strict_rule_ids)?;
-        Ok(linters)
+        lintpile_runner::require_yaml(cfg, packs.linters(), requested_yaml)?;
+        rule_overrides::validate(cfg, &packs, cfg_arg.strict_rule_ids)?;
+        Ok(packs)
     };
 
     let trace = cli.trace_perf.as_deref();
@@ -378,9 +388,8 @@ where
         Commands::BaselineDiff(args) => baseline_diff::run(args),
         Commands::SuppressionDiff(args) => {
             let config = suppression_diff::fixed_policy(cfg_arg)?;
-            let linters = build_linters(&cwd, &config)?;
-            rule_registry(&linters)?;
-            suppression_diff::run(&args, &config, &linters)
+            let packs = build_linters(&cwd, &config)?;
+            suppression_diff::run(&args, &config, packs.linters())
         }
         Commands::Context => {
             let (mut cfg, root) = load_base_config(&cwd, cfg_arg)?;
@@ -415,10 +424,7 @@ where
             let (cfg, root) = load_config_and_root(&cwd, cfg_arg)?;
             let dirs = fixture_dirs(&root, &dirs);
             let report = match build_linters(&root, &cfg) {
-                Ok(linters) if exclusions => {
-                    lintpile_engine::rule_tests::audit_with_exclusions(&dirs, &linters, &cfg)?
-                }
-                Ok(linters) => lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?,
+                Ok(packs) => rule_tests::audit_registered(&dirs, &packs, &cfg, exclusions)?,
                 Err(error) => {
                     lintpile_engine::rule_tests::AuditReport::duplicate(&error.downcast()?)
                 }
@@ -527,12 +533,11 @@ fn cmd_rules<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let rules: Vec<_> = rule_registry(&build_linters(&root, &cfg)?)?
-        .into_values()
-        .collect();
+    let packs = build_linters(&root, &cfg)?;
+    let rules: Vec<_> = packs.catalog().values().map(|r| &r.metadata).collect();
     write_rule_report("rule list", |out| {
         match format {
             SimpleFormat::Json => writeln!(out, "{}", serde_json::to_string_pretty(&rules)?)?,
@@ -568,19 +573,20 @@ fn cmd_explain<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let linters = build_linters(&root, &cfg)?;
-    let rules = rule_registry(&linters)?;
-    let Some(rule) = rules.get(rule_id) else {
+    let packs = build_linters(&root, &cfg)?;
+    let rules = packs.catalog();
+    let Some(rule) = rules.get(rule_id).map(|r| &r.metadata) else {
         let hint = suggestion::hint(rule_id, rules.keys().map(String::as_str));
         bail!("unknown rule `{rule_id}`{hint} (run `rules` to list registered rule IDs)");
     };
     let effective = cfg
         .effective_severity(&rule.id, rule.default_severity)
         .map_or("off", Severity::as_str);
-    let origins = linters
+    let origins = packs
+        .linters()
         .iter()
         .filter(|linter| linter.name() == rule.linter)
         .flat_map(|linter| linter.audit_rules(&[]))
@@ -659,17 +665,13 @@ fn cmd_test_rules<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let packs = build_linters(&root, &cfg)?;
     let paths = fixture_dirs(&root, dirs);
     if matches!(format, SimpleFormat::Json) {
-        let details = lintpile_engine::rule_tests::run_inline_rule_dirs_detailed(
-            &paths,
-            engine.linters(),
-            &cfg,
-        )?;
+        let details = rule_tests::registered_details(&paths, &packs, &cfg)?;
         write_rule_report("rule test results", |out| {
             writeln!(out, "{}", serde_json::to_string_pretty(&details)?)
         })?;
@@ -679,7 +681,7 @@ where
             ExitCode::from(1)
         });
     }
-    let report = run_inline_rule_dirs(&paths, engine.linters(), &cfg)?;
+    let report = rule_tests::test_registered(&paths, &packs, &cfg)?;
     for fail in &report.failures {
         let loc = fail.line.map_or_else(
             || fail.fixture.to_string(),
@@ -710,11 +712,10 @@ fn cmd_corpus<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_base_config(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    rule_registry(engine.linters())?;
+    let engine = Engine::registered(build_linters(&root, &cfg)?);
     let manifest = if args.manifest.is_absolute() {
         args.manifest
     } else {
@@ -740,7 +741,7 @@ fn run_check<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let Checked {
         project,
@@ -785,7 +786,7 @@ where
     }
 
     let format = args.format.map_or(cfg.output.format, Into::into);
-    let rules = project.engine.all_rules();
+    let rules = project.engine.rule_metadata();
     let mut writer = destination::open_report(args.output.as_deref())?;
     render_report(
         &mut writer,
@@ -816,7 +817,7 @@ fn run_fix<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let mut project = lintpile_runner::prepare(
         args.scope.invocation(cwd, options, None)?,
@@ -947,3 +948,6 @@ fn load_base_config(
     options.apply(cwd, &mut cfg)?;
     Ok((cfg, root))
 }
+
+#[cfg(test)]
+mod catalog_tests;

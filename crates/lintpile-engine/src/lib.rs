@@ -1,5 +1,6 @@
 pub mod autofix;
 pub mod cache;
+mod catalog;
 mod filter;
 mod fix_files;
 mod provenance;
@@ -168,29 +169,10 @@ pub struct RunResult {
 pub struct Engine {
     watch: Option<(Utf8PathBuf, String)>,
     linters: Vec<Box<dyn Linter>>,
+    registered: Option<Vec<RuleMetadata>>,
 }
 
 impl Engine {
-    pub fn new(linters: Vec<Box<dyn Linter>>) -> Self {
-        Self {
-            linters,
-            watch: None,
-        }
-    }
-
-    pub fn linters(&self) -> &[Box<dyn Linter>] {
-        &self.linters
-    }
-
-    pub fn all_rules(&self) -> Vec<RuleMetadata> {
-        let mut rules = Vec::new();
-        for linter in &self.linters {
-            rules.extend(linter.rules());
-        }
-        rules.sort_by(|a, b| a.id.cmp(&b.id));
-        rules
-    }
-
     pub fn run(
         &self,
         root: &Utf8Path,

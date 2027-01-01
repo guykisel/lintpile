@@ -93,7 +93,7 @@ pub(super) fn capture(
             std::env::consts::ARCH,
             &config.targets,
         ))?,
-        rules: digest(&(env!("CARGO_PKG_VERSION"), packs, engine.all_rules()))?,
+        rules: digest(&(env!("CARGO_PKG_VERSION"), packs, engine.rule_metadata()))?,
         inventory: inventory.finalize().to_hex().to_string(),
         filters: filters.finalize().to_hex().to_string(),
     }))
