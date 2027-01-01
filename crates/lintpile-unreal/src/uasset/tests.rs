@@ -1,3 +1,4 @@
+mod registry;
 mod structured;
 
 use lintpile_core::UnrealLinterConfig;

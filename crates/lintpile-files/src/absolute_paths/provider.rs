@@ -40,6 +40,13 @@ impl Linter for WithPathExamples {
     fn git_text_rule(&self, config: &LintpileConfig) -> Option<lintpile_core::rule::GitTextRule> {
         FilesLinter.git_text_rule(config)
     }
+    fn git_attribute_rules(
+        &self,
+        config: &LintpileConfig,
+    ) -> lintpile_core::rule::GitAttributeRules {
+        FilesLinter.git_attribute_rules(config)
+    }
+
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         FilesLinter.expects_source(path, config)
     }

@@ -5,6 +5,55 @@ use std::process::Stdio;
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
 
+fn validate_id(oid: &str) -> Result<()> {
+    ensure!(
+        matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid Git object ID"
+    );
+    Ok(())
+}
+
+fn blob_size(header: &str, oid: &str) -> Result<u64> {
+    let size = header
+        .strip_suffix('\n')
+        .and_then(|s| s.strip_prefix(oid))
+        .and_then(|s| s.strip_prefix(" blob "))
+        .with_context(|| format!("missing or unexpected staged blob {oid}"))?
+        .parse::<u64>()?;
+    Ok(size)
+}
+
+/// Validate every header, including objects whose bodies won't be requested.
+pub(super) fn large_blobs<'a>(
+    root: &Utf8Path,
+    ids: &[&'a str],
+    limit: u64,
+) -> Result<Vec<&'a str>> {
+    let mut large = Vec::new();
+    for chunk in ids.chunks(1024) {
+        for id in chunk {
+            validate_id(id)?;
+        }
+        let out = super::input::exchange(chunk.iter().copied(), b'\n', |input| {
+            let out = super::staged_git(root)
+                .args(["cat-file", "--batch-check"])
+                .stdin(input)
+                .output()
+                .context("run git cat-file --batch-check")?;
+            ensure!(out.status.success(), "cannot check staged object sizes");
+            Ok(out)
+        })?;
+        let mut headers = std::str::from_utf8(&out.stdout)?.split_inclusive('\n');
+        for &oid in chunk {
+            if blob_size(headers.next().context("missing object size")?, oid)? >= limit {
+                large.push(oid);
+            }
+        }
+        ensure!(headers.next().is_none(), "extra Git object size");
+    }
+    Ok(large)
+}
+
 pub(super) fn read<T>(
     root: &Utf8Path,
     requests: Vec<(&str, T)>,
@@ -15,10 +64,7 @@ pub(super) fn read<T>(
     }
     let mut ids = Vec::with_capacity(requests.len());
     for (oid, _) in &requests {
-        ensure!(
-            matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
-            "invalid Git object ID"
-        );
+        validate_id(oid)?;
         ids.push(*oid);
     }
     super::input::exchange(ids.into_iter(), b'\n', |input| {
@@ -64,12 +110,7 @@ fn decode<T>(
         header.clear();
         // At most a 64-character ID, type, decimal u64 and newline.
         stream.by_ref().take(96).read_line(&mut header)?;
-        let size = header
-            .strip_suffix('\n')
-            .and_then(|s| s.strip_prefix(oid))
-            .and_then(|s| s.strip_prefix(" blob "))
-            .with_context(|| format!("missing or unexpected staged blob {oid}"))?
-            .parse::<u64>()?;
+        let size = blob_size(&header, oid)?;
         let mut blob = stream.by_ref().take(size);
         consume(item, &mut blob)?;
         // Prefix-only consumers still need to advance to the next record.
