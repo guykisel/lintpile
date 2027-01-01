@@ -1,4 +1,4 @@
-//! Wire versions are open integers. Only import widths require a known layout.
+//! Wire versions are open integers. Table readers require a known layout.
 
 #[derive(Clone, Copy)]
 pub(super) struct Legacy(i32);
@@ -45,6 +45,17 @@ impl PackageLayout {
 
     pub(super) fn has_soft_object_paths(self) -> bool {
         self.ue5 >= Ue5(1008)
+    }
+
+    // PackageFileSummary serializes cell counts/offsets, then metadata,
+    // before DependsOffset. Older string-based references are unsupported.
+    pub(super) fn before_depends(self) -> Option<usize> {
+        match (self.ue4, self.ue5) {
+            (Ue4(514..=522), Ue5(0)) | (Ue4(520..=522), Ue5(1000..=1013)) => Some(0),
+            (Ue4(520..=522), Ue5(1014)) => Some(4),
+            (Ue4(520..=522), Ue5(1015..=1018)) => Some(20),
+            _ => None,
+        }
     }
 
     pub(super) fn has_localization_id(self, flags: u32) -> bool {

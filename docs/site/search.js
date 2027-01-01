@@ -35,6 +35,16 @@ function filterRules() {
     : "No matches. Try another term or reset the filters.";
 }
 
+function editFilters() {
+  filterRules();
+  // Retire stale links without adding history entries or publishing typed text.
+  // A second click on the same hidden rule would not fire hashchange.
+  const target = document.getElementById(location.hash.slice(1));
+  if (location.hash.startsWith("#rules?") || target?.hidden) {
+    history.replaceState(history.state, "", "#rules");
+  }
+}
+
 function revealTarget() {
   if (location.hash.startsWith("#rules?")) {
     const params = new URLSearchParams(location.hash.slice("#rules?".length));
@@ -52,12 +62,12 @@ function revealTarget() {
 }
 
 filters.hidden = false;
-filters.addEventListener("input", filterRules);
+filters.addEventListener("input", editFilters);
 filters.addEventListener("submit", event => event.preventDefault());
 filters.addEventListener("reset", () => {
   // The reset event fires before the browser restores the defaults.
   for (const control of controls) control.value = "";
-  filterRules();
+  editFilters();
 });
 window.addEventListener("hashchange", revealTarget);
 filterRules();

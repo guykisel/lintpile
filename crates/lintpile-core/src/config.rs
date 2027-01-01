@@ -114,6 +114,8 @@ pub struct WorkspaceConfig {
     pub baseline: Option<Utf8PathBuf>,
     /// Enable content-addressed blake3 incremental disk cache (huge speedup on large repos).
     pub cache: bool,
+    /// Reuse bounded Python call observations in the trusted workspace disk cache.
+    pub cache_script_calls: bool,
     /// Optional custom cache directory (defaults to `~/.lintpile-cache`, outside `OneDrive`).
     #[schemars(with = "Option<String>")]
     pub cache_dir: Option<Utf8PathBuf>,
@@ -134,6 +136,7 @@ impl Default for WorkspaceConfig {
             ],
             baseline: None,
             cache: true,
+            cache_script_calls: false,
             cache_dir: None,
             max_text_read_bytes: 8 * 1024 * 1024,
         }
@@ -184,12 +187,20 @@ pub struct IdentifierConfig {
     pub external_ids: Vec<String>,
 }
 
-/// A literal array key, or an explicit JSON root selection.
+/// Select a named array, a JSON root array or a child array in each JSON parent.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum IdentifierRecords {
     Named(String),
-    Root { root: IdentifierRoot },
+    Root {
+        root: IdentifierRoot,
+    },
+    Nested {
+        /// Literal key of the parent array. Omit for a root array.
+        parents: Option<String>,
+        /// Literal key of the required array in every parent object.
+        children: String,
+    },
 }
 
 #[derive(

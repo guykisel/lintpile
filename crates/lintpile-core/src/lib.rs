@@ -21,6 +21,7 @@ pub mod provider;
 pub mod records;
 pub mod rule;
 pub mod rule_sources;
+pub mod script;
 mod source;
 pub mod suppression;
 pub mod symbols;
@@ -46,8 +47,9 @@ pub use fs::{
 };
 pub use input_gaps::InputGaps;
 pub use rule::{
-    FileContext, FileGap, FileInput, Inventory, Linter, RuleAudit, RuleMaturity, RuleMetadata,
-    SnapshotFiles, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary, WorkspacePass,
+    FileContext, FileGap, FileInput, GraphInput, Inventory, Linter, RuleAudit, RuleMaturity,
+    RuleMetadata, SnapshotFiles, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
+    WorkspacePass,
 };
 pub use source::SourceSlice;
 pub use suppression::SuppressionIndex;

@@ -1,6 +1,7 @@
 //! A small, filename-independent probe for bytes supplied by a snapshot.
 //! Signatures select possible readers. They never establish validity or role.
 mod delivery;
+pub mod payload;
 
 pub use delivery::{basic_lfs_pointer, pe_extent, LfsPointer};
 use std::ops::Range;
@@ -10,6 +11,13 @@ const IHDR: &[u8] = b"\0\0\0\rIHDR";
 const NORMALIZED: &[u8] = b"\x89PNG\n\x1a\n\0\0\0\rIHDR";
 const JPEG: &[u8] = b"\xff\xd8\xff";
 const LFS: &[u8] = b"version https://git-lfs.github.com/spec/v1\n";
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signature {
