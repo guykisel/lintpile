@@ -25,23 +25,44 @@ pub struct Project {
 }
 
 fn read_small(path: &Utf8Path, inputs: &mut Vec<Utf8PathBuf>) -> Option<String> {
+    descriptor(path, inputs).ok().flatten()
+}
+
+// None means the descriptor is absent. A present file we cannot interpret
+// must not be mistaken for a project without that engine.
+fn descriptor(path: &Utf8Path, inputs: &mut Vec<Utf8PathBuf>) -> Result<Option<String>, ()> {
     const LIMIT: u64 = 1024 * 1024;
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => return Err(()),
+    };
     // Invalid or oversized evidence still belongs to the project.
     inputs.push(path.to_owned());
     if meta.len() > LIMIT {
-        return None;
+        return Err(());
     }
     let mut text = String::new();
     fs::File::open(path)
-        .ok()?
+        .map_err(|_| ())?
         .take(LIMIT + 1)
         .read_to_string(&mut text)
-        .ok()?;
-    (text.len() as u64 <= LIMIT).then(|| text.trim_start_matches('\u{feff}').to_owned())
+        .map_err(|_| ())?;
+    if text.len() as u64 > LIMIT {
+        return Err(());
+    }
+    Ok(Some(text.trim_start_matches('\u{feff}').to_owned()))
+}
+
+// Compare the releases used by gates, not editor channel suffixes or the
+// distinct m_EditorVersionWithRevision field. One invalid version defeats inference.
+fn unity_version(text: &str) -> Option<&str> {
+    let mut versions = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("m_EditorVersion:"))
+        .map(lintpile_core::version::unity_release);
+    let first = versions.next()??;
+    versions.all(|v| v == Some(first)).then_some(first)
 }
 
 fn numeric_version(raw: &str) -> Option<String> {
@@ -173,6 +194,26 @@ fn descriptors(root: &Utf8Path) -> Vec<Utf8PathBuf> {
 }
 
 impl Project {
+    fn unity(&mut self, root: &Utf8Path) {
+        match descriptor(
+            &root.join("ProjectSettings/ProjectVersion.txt"),
+            &mut self.inputs,
+        ) {
+            Ok(None) => {}
+            Ok(Some(ref text)) if let Some(version) = unity_version(text) => {
+                self.detected_targets
+                    .insert("unity".into(), version.to_owned());
+            }
+            _ => {
+                self.unresolved_targets.insert("unity".into());
+                self.warnings.push(
+                    "Cannot infer Unity version. Check m_EditorVersion in ProjectSettings/ProjectVersion.txt \
+                     for missing, invalid or conflicting values, or set targets.unity explicitly.".into()
+                );
+            }
+        }
+    }
+
     fn unreal(&mut self, root: &Utf8Path) {
         let paths = descriptors(root);
         self.unreal_descriptors = paths
@@ -251,18 +292,7 @@ pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
         return project;
     }
     project.unreal(root);
-    if let Some(text) = read_small(
-        &root.join("ProjectSettings/ProjectVersion.txt"),
-        &mut project.inputs,
-    ) && let Some(version) = text
-        .lines()
-        .find_map(|line| line.strip_prefix("m_EditorVersion:"))
-        .and_then(lintpile_core::version::unity_release)
-    {
-        project
-            .detected_targets
-            .insert("unity".into(), version.to_owned());
-    }
+    project.unity(root);
     if let Some(text) = read_small(&root.join("project.godot"), &mut project.inputs)
         && let Some(version) = godot_version(&text)
     {
@@ -288,7 +318,25 @@ pub fn apply(root: &Utf8Path, config: &mut LintpileConfig) -> Project {
 
 #[cfg(test)]
 mod tests {
-    use super::godot_version;
+    use super::{godot_version, unity_version};
+
+    #[test]
+    fn unity_requires_consistent_numeric_releases() {
+        let current = "m_EditorVersion: 2022.3.5f1";
+        let revision = "m_EditorVersionWithRevision: 2022.3.5f1 (123456abcdef)";
+        assert_eq!(unity_version(revision), None);
+        for (line, expected) in [
+            (revision, Some("2022.3.5")),
+            (current, Some("2022.3.5")),
+            ("m_EditorVersion: 2022.3.5p2", Some("2022.3.5")),
+            ("m_EditorVersion: 2019.4.0f1", None),
+            ("m_EditorVersion: invalid", None),
+        ] {
+            for pair in [[line, current], [current, line]] {
+                assert_eq!(unity_version(&pair.join("\r\n")), expected, "{pair:?}");
+            }
+        }
+    }
 
     #[test]
     fn settings_inside_descriptions_and_comments_are_not_features() {

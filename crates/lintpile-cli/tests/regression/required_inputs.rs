@@ -532,3 +532,125 @@ fn required_cook_list_distinguishes_empty_missing_bytes_and_valid_roots() {
         serde_json::json!([])
     );
 }
+
+const UNITY_VERSION: &str = "ProjectSettings/ProjectVersion.txt";
+const LEGACY: &[u8] = b"m_EditorVersion: 2019.4.0f1\n";
+const CURRENT: &[u8] = b"m_EditorVersion: 2022.3.5f1\n";
+
+fn unity_project() -> super::TestRepo {
+    let gate = super::rule("legacy", "report($A)", "pass") + "  requires: { unity: '<2020.2' }\n";
+    super::TestRepo::new(&[
+        (
+            "lintpile.toml",
+            b"[workspace]\nvcs='git'\ninclude=['main.py']\ncache_dir='.cache'\n\
+                          [policy]\nfail_on_categories=[]\n",
+        ),
+        ("main.py", b"report(1)\n"),
+        ("rules/gate.yaml", gate.as_bytes()),
+    ])
+}
+
+#[test]
+fn unity_version_gap_is_not_a_repaired_script() {
+    let repo = unity_project();
+    let root = repo.root();
+    // No descriptor is not a failed read.
+    assert!(scan(root, &[], 0)["metrics"]["source_coverage"]["unresolved_targets"].is_null());
+    let conflict = [CURRENT, LEGACY].concat();
+    let invalid = [LEGACY, b"m_EditorVersion: invalid\n"].concat();
+    verify_recovery(
+        root,
+        UNITY_VERSION,
+        LEGACY,
+        &[
+            conflict.as_slice(),
+            &[LEGACY, CURRENT].concat(),
+            &invalid,
+            b"\xff",
+        ]
+        .map(|bytes| Gap {
+            bytes,
+            counter: "unresolved_targets",
+            remaining: &[],
+        }),
+        |input| fs::write(input, CURRENT).expect("resolve version"),
+        &["test/legacy"],
+    );
+}
+
+#[test]
+fn unity_version_gap_follows_the_index_not_disk() {
+    let repo = unity_project();
+    let root = repo.root();
+    repo.write_files(&[(UNITY_VERSION, CURRENT)]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("current");
+    let conflict = [CURRENT, LEGACY].concat();
+    repo.write_files(&[(UNITY_VERSION, &conflict), ("main.py", b"report(2)\n")]);
+    repo.git(&["add", UNITY_VERSION, "main.py"]);
+    repo.write_files(&[(UNITY_VERSION, CURRENT)]);
+    let check = |code| {
+        scan(root, &["--staged"], code)["metrics"]["source_coverage"]["unresolved_targets"].clone()
+    };
+    assert_eq!(check(1), 1);
+    repo.git(&["add", UNITY_VERSION]);
+    repo.write_files(&[(UNITY_VERSION, &conflict)]);
+    assert!(check(0).is_null());
+    assert_eq!(
+        scan(root, &["main.py"], 1)["metrics"]["source_coverage"]["unresolved_targets"],
+        1
+    );
+    let context = run_json(root, &["context"], 0);
+    assert!(context["targets"]["unity"].is_null());
+    assert!(context["project"]["warnings"].to_string().contains("Unity"));
+    // The descriptor is still ambiguous, but this selection no longer needs it.
+    repo.write_files(&[("lintpile.toml", b"[rules]\n\"test/legacy\"='off'\n")]);
+    assert!(
+        scan(root, &["main.py"], 0)["metrics"]["source_coverage"]["unresolved_targets"].is_null()
+    );
+}
+
+#[cfg(feature = "arch")]
+#[test]
+fn unity_version_gap_follows_the_assembly_graph_not_just_selected_files() {
+    let repo = unity_project();
+    let root = repo.root();
+    let policy = "[workspace]\nvcs='none'\ninclude=['Assets/**/*.asmdef']\n[[linters.arch.boundaries]]\nfrom='*'\nforbid=['Base']\n";
+    let base = "Assets/Base.asmdef";
+    let hidden = "Assets/Source~/A.asmdef";
+    repo.write_files(&[
+        ("lintpile.toml", policy.as_bytes()),
+        (base, b"{\"name\":\"Base\"}\n"),
+        (hidden, b"{\"name\":\"A\",\"references\":[\"Base\"]}\n"),
+        (UNITY_VERSION, &[CURRENT, LEGACY].concat()),
+    ]);
+    for paths in [&[][..], &[base], &[hidden]] {
+        let report = scan(root, paths, 1);
+        assert_eq!(
+            report["metrics"]["source_coverage"]["unresolved_targets"],
+            1
+        );
+        // Selecting Base reaches the unchanged caller through its related location.
+        let hit = &report["diagnostics"][0];
+        assert_eq!(hit["rule_id"], "arch/forbidden-dependency");
+        assert_eq!(
+            Path::new(hit["location"]["path"].as_str().unwrap()),
+            Path::new(hidden)
+        );
+        assert_eq!(
+            Path::new(hit["related"][0]["location"]["path"].as_str().unwrap()),
+            Path::new(base)
+        );
+    }
+    repo.write_files(&[(
+        "lintpile.toml",
+        format!("{policy}[targets]\nUnity='2022.3.5f1'\n").as_bytes(),
+    )]);
+    let explicit = scan(root, &[], 0);
+    assert!(explicit["metrics"]["source_coverage"]["unresolved_targets"].is_null());
+    assert_eq!(explicit["diagnostics"], serde_json::json!([]));
+    repo.write_files(&[("lintpile.toml", policy.as_bytes())]);
+    fs::remove_file(root.join(hidden)).unwrap();
+    let regular = scan(root, &[base], 0);
+    assert!(regular["metrics"]["source_coverage"]["unresolved_targets"].is_null());
+}

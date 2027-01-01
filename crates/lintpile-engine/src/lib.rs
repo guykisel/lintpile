@@ -311,7 +311,9 @@ impl Engine {
 
         let file_diagnostics = all_diagnostics.len();
         all_diagnostics.extend(staged_diagnostics);
-        workspace.finish(
+        // Expanded inventories can expose another target requirement. Count
+        // each target only once, before the final baseline completeness gate.
+        metrics.source_coverage.unresolved_targets = workspace.finish(
             &ws_ctx,
             &mut evidence,
             graph_scope,

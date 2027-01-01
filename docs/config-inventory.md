@@ -11,7 +11,7 @@ import json
 import tomllib
 from pathlib import Path
 
-sample = tomllib.loads(Path("corpus/sources.toml").read_text(encoding="utf8"))["godot-platformer"]
+sample = tomllib.loads(Path("corpus/sources.toml").read_text(encoding="utf8"))["godot-platformer-uids"]
 with Path("../frame.json").open("x", encoding="utf8") as stream:
     json.dump([{"repo": sample["repo"], "rev": sample["rev"]}], stream)
 ```
