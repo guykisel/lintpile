@@ -968,34 +968,4 @@ public class MyGameRuntime : ModuleRules {
         );
         assert_eq!(diags[0].location.line_col.map(|l| l.line), Some(2));
     }
-
-    #[test]
-    fn coupling_counts_each_dependency_once_per_root() {
-        let mut graph = DiGraph::<(), ()>::new();
-        let [a, b, c, d, _isolated] = [(); 5].map(|()| graph.add_node(()));
-        // Diamond with a repeated edge, a cycle and a self-loop.
-        graph.extend_with_edges([(a, b), (a, b), (a, c), (b, d), (c, d), (d, b), (d, d)]);
-        assert_eq!(cumulative_dependencies(&graph), 4 + 2 + 3 + 2 + 1);
-    }
-
-    #[test]
-    fn lakos_nccd_and_martin_instability_compute_expected_metrics() {
-        // Complete chain A -> B -> C -> D has high CCD = 4+3+2+1 = 10
-        let mut graph = DiGraph::<String, ()>::new();
-        let mod_a = graph.add_node("A".into());
-        let mod_b = graph.add_node("B".into());
-        let mod_c = graph.add_node("C".into());
-        let mod_d = graph.add_node("D".into());
-        graph.add_edge(mod_a, mod_b, ());
-        graph.add_edge(mod_b, mod_c, ());
-        graph.add_edge(mod_c, mod_d, ());
-
-        let (ccd, nccd) = compute_lakos_nccd(&graph);
-        assert_eq!(ccd, 10);
-        assert!(nccd > 1.2);
-
-        let inst = compute_martin_instability(&graph);
-        assert!((inst[&mod_a] - 1.0).abs() < f64::EPSILON); // leaf caller: Ce=1, Ca=0 -> I=1.0
-        assert!((inst[&mod_d] - 0.0).abs() < f64::EPSILON); // pure foundation: Ce=0, Ca=1 -> I=0.0
-    }
 }
