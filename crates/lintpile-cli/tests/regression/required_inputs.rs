@@ -654,3 +654,94 @@ fn unity_version_gap_follows_the_assembly_graph_not_just_selected_files() {
     let regular = scan(root, &[base], 0);
     assert!(regular["metrics"]["source_coverage"]["unresolved_targets"].is_null());
 }
+
+#[test]
+fn unreal_descriptor_read_limit_is_not_a_version_downgrade() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ninclude=['Probe.hpp']\ncache_dir='.cache'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Probe.hpp"),
+        "#include \"Engine.h\"\nusing namespace Studio;\n",
+    )
+    .unwrap();
+    let mut descriptor = br#"{"EngineAssociation":"5.5"}"#.to_vec();
+    descriptor.resize(1024 * 1024, b' ');
+    let oversized = [descriptor.as_slice(), b" "].concat();
+    verify_recovery(
+        root,
+        "Game.uproject",
+        &descriptor,
+        &[Gap {
+            bytes: &oversized,
+            counter: "unresolved_targets",
+            remaining: &[],
+        }],
+        |file| fs::write(file, br#"{"EngineAssociation":"4.27"}"#).unwrap(),
+        &[
+            "unreal/cpp-include-engine-h",
+            "unreal/cpp-using-namespace-header",
+        ],
+    );
+}
+
+#[test]
+fn unreal_descriptor_set_must_be_unique_in_the_selected_snapshot() {
+    let gate = super::rule("current", "report($A)", "pass") + "  requires: { unreal: '>=5' }\n";
+    let policy = "[workspace]\nvcs='git'\ninclude=['main.py','readme.txt']\ncache_dir='.cache'\n[policy]\nfail_on_categories=[]\n";
+    let repo = super::TestRepo::new(&[
+        ("lintpile.toml", policy.as_bytes()),
+        ("main.py", b"report(1)\n"),
+        ("readme.txt", b"unrelated\n"),
+        ("rules/current.yaml", gate.as_bytes()),
+    ]);
+    let root = repo.root();
+    let selected = |code| scan(root, &["main.py"], code);
+    assert!(selected(0)["metrics"]["source_coverage"]["unresolved_targets"].is_null());
+    repo.write_files(&[("Game.uproject", br#"{"EngineAssociation":"5.5"}"#)]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("one descriptor");
+    let baseline = root.join("accepted.json");
+    let save = ["--shadow", "--write-baseline", "accepted.json"];
+    let original = scan(root, &save, 0);
+    assert_eq!(original["diagnostics"][0]["rule_id"], "test/current");
+    let saved = fs::read(&baseline).unwrap();
+    let other = "Editor.UPROJECT";
+    repo.write_files(&[(other, br#"{"EngineAssociation":"4.27"}"#)]);
+    selected(1);
+    let missing = selected(1);
+    assert_eq!(missing["metrics"]["cache_hits"], 1);
+    assert_eq!(
+        missing["metrics"]["source_coverage"]["unresolved_targets"],
+        1
+    );
+    assert_eq!(missing["diagnostics"], serde_json::json!([]));
+    scan(root, &["readme.txt"], 0);
+    run(
+        root,
+        &["check", "--shadow", "--write-baseline", "accepted.json"],
+        2,
+    );
+    assert_eq!(fs::read(&baseline).unwrap(), saved);
+    repo.write_files(&[("main.py", b"report(2)\n")]);
+    repo.git(&["add", "main.py", other]);
+    fs::remove_file(root.join(other)).unwrap();
+    let staged = scan(root, &["--staged"], 1);
+    assert_eq!(
+        staged["metrics"]["source_coverage"]["unresolved_targets"],
+        1
+    );
+    assert_eq!(selected(1)["diagnostics"][0]["rule_id"], "test/current");
+    repo.write_files(&[
+        (other, b"{}"),
+        (
+            "lintpile.toml",
+            format!("{policy}[targets]\nUnreal='4.27'\n").as_bytes(),
+        ),
+    ]);
+    assert!(selected(0)["metrics"]["source_coverage"]["unresolved_targets"].is_null());
+}
