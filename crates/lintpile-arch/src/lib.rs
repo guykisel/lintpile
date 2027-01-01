@@ -5,6 +5,7 @@ mod cargo;
 mod coverage_tests;
 mod dependency_checks;
 use build_cs::external;
+use cargo::default_run;
 use dependency_checks::DependencyChecks;
 pub use lintpile_resolution::resolution;
 use lintpile_unity::{ignored_assembly, unity_assemblies::UnityAsmdef, unity_exclusion_candidate};
@@ -85,7 +86,9 @@ impl Linter for ArchLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         self.needs_workspace_manifest(path, config)
             || (config.linters.arch.enabled
-                && (active_trial(path, config) || matching_imports(path, config).next().is_some()))
+                && (active_trial(path, config)
+                    || default_run::active(path, config)
+                    || matching_imports(path, config).next().is_some()))
     }
 
     fn name(&self) -> &str {
@@ -94,6 +97,7 @@ impl Linter for ArchLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            default_run::metadata(),
             external::metadata(LINTER_NAME),
             arch_meta(
                 build_trial::INVALID,
@@ -164,6 +168,9 @@ impl Linter for ArchLinter {
         };
 
         let mut diags = Vec::new();
+        if default_run::active(&ctx.rel_path, config) {
+            diags.extend(default_run::check(ctx, text));
+        }
         if active_trial(&ctx.rel_path, config) {
             diags.extend(build_trial::check(ctx, text));
         }

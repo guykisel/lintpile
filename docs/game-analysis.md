@@ -29,7 +29,37 @@ Only exit **0** approves paths. A missing required path or any unlisted file giv
 
 - Use exactly the three keys above, at least one required file and disjoint lists of literal, case-sensitive paths. No globs. Use `/` and ASCII letters, digits, `_`, `-` and interior dots, up to 255 characters per path. Avoid device names, duplicate entries, case aliases and file/directory collisions.
 - Use stored or deflated files with `.txt`, `.json`, `.csv`, `.png`, `.jpg`, `.wav` or `.ogg` extensions. Only parent directory records are allowed. Limit the pack to 10,000 entries and 512 MiB expanded. Use trusted build outputs, not hostile ZIPs.
-- This checks the ZIP inventory as read by Python and tests member CRCs without extracting. It does not inspect asset semantics, detect disguised containers or approve file contents. For opaque bundles use a separate engine inventory tied to the final artifact. This script is not part of `lintpile check`.
+- By default this checks the ZIP inventory as read by Python and tests member CRCs without extracting. It does not inspect asset semantics, detect disguised containers or approve file contents. For opaque bundles use a separate engine inventory tied to the final artifact. This script is not part of `lintpile check`.
+
+### Verify byte-preserving deliveries
+
+Two valid textures can trade names without changing the approved paths or the set of hashes. For a step that must preserve each file, record the **expected** size and SHA-256 per path before that step. Use an independently trusted producer and supply its target and immutable revision from the job, not from the ZIP. This is separate from the archive pin. If a trusted party already approved the exact ZIP digest for delivery, no additional check is needed for transport. For cooked or re-encoded files, use an approved post-conversion reference or skip this comparison.
+
+For example, if `Game/base.txt` should contain exactly `abc` (no newline), save this separate producer record as `payloads.toml`:
+
+```toml
+target = "windows-base"
+revision = "build-412"
+
+[[files]]
+path = "Game/base.txt"
+size = 3
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+```
+
+Use one row per approved payload. Instead of `size` and `sha256`, a row can set `pointer` to the complete [basic Git LFS pointer](rule-authoring.md#inspect-an-asset-prefix) string including its final LF. This describes the expected **materialized bytes**. No checkout, Git LFS installation or download is needed.
+
+Build the [comparison executable](../crates/lintpile-formats/examples/verify_payloads.rs) from a trusted checkout. Pass its absolute path from the trusted job, never from the artifact or manifest (append `.exe` on Windows). The three extra options go together:
+
+```sh
+mise exec -- cargo build --locked -p lintpile-formats --example verify_payloads
+python scripts/verify_release_inventory.py base.toml build.zip --target windows-base --sha256 "$BUILD_SHA256" \
+  --payloads payloads.toml --revision build-412 --verifier "$PWD/target/debug/examples/verify_payloads"
+```
+
+Only **0** approves the named contents. An omitted optional path is fine. Missing required, unexpected, wrong size or wrong digest gives **1**. Incomplete evidence takes precedence (**2**), including an unknown expected hash for a present approved path, duplicate or unapproved references, invalid records, scope mismatch or exhausted budget. Keep producer TOML within 4 MiB, policy within 10,000 files and the private JSON request within 8 MiB. Counts go to the log, not paths, digests or file contents. Use immutable inputs: this comparison neither authenticates producer claims nor protects subsequent reads of a mutable path.
+
+For staged loose assets, `check_snapshot(snapshot, policy_file, record, target, revision, verifier)` in the same script takes a complete dictionary of validated unique names to immutable `bytes` (`None` for a known unavailable entry). Reject duplicates before constructing the dictionary. It applies the same path rules, byte and entry budgets and [Rust comparison](../crates/lintpile-formats/src/payload.rs). Consume the returned copy only on status 0, never reopen the source. Any exception is unverified. See the [ZIP swaps and LFS delivery controls](../scripts/test_verify_payloads.py).
 
 ## Candidate surfaces
 

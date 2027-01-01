@@ -51,6 +51,32 @@ Coverage still depends on the checkout, filters and parser. Unreal public, priva
 
 For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
 
+### Cargo default-run
+
+`arch/cargo-default-run-features` is an experimental hint for a common `cargo run` surprise. Cargo selects the [default binary](https://doc.rust-lang.org/cargo/reference/manifest.html#the-default-run-field), but the binary needs [all its required features](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#the-required-features-field).
+
+```toml
+[package]
+name = "game-tools"
+version = "0.1.0"
+default-run = "cook"
+
+[[bin]]
+name = "cook"
+path = "src/cook.rs"
+required-features = ["assets", "editor"]
+
+[features]
+default = ["assets"]
+assets = []
+launch = ["editor"]
+editor = ["launch"]
+```
+
+The hint points to `"editor"` and links to the selection of `"cook"`. The cycle has no entry from `default`. Adding `"launch"` to `default` reaches both features and clears the hint. If the gate is intentional, consider documenting `cargo run --features editor` or selecting a different default. A gated tool without `default-run` is not flagged.
+
+The check reads one `Cargo.toml` without running Cargo. It needs one matching explicit `[[bin]]` and only reports requirements declared in `[features]`. A dependency requirement cannot trigger a finding or hide a known local blocker. In [dependency feature syntax](https://doc.rust-lang.org/cargo/reference/features.html#dependency-features), `tool/editor` may activate a local `tool` feature, not a local `editor` by name. Neither `dep:tool` nor `tool?/editor` activates local `tool` by itself. The check does not resolve implicit dependency features, workspace feature unification, command-line flags or target files. It does not predict whether a particular build succeeds.
+
 ### Target-specific witnesses for native rules
 
 The [conditional graph query](../crates/lintpile-core/src/graph.rs) is an opt-in Rust API. It does not change the CLI's direct bans or evaluate build scripts. Use it when the pack has **resolved occurrences** for the proposed snapshot. The stock union graph loses the activation of parallel declarations, so it is not sufficient input.
@@ -82,7 +108,9 @@ The first package is the forward root (required in both trees). The second is a 
 
 Import names include the serialized Unreal name number. Zero leaves the name unchanged. For example, numbers 1 and 8 on `/Game/Ramp` identify `/Game/Ramp_0` and `/Game/Ramp_7`, even if an unrelated `Ramp.uasset` also exists. The reader withholds the entire import table on a negative number in a consumed name or more than 8 MiB of numbered package text per table (including repeats). This bounds expansion when many rows share one long stem.
 
-This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` header import pairs count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
+For **soft package references only**, put `--soft` immediately after `--` in the command above. `added_soft` and `removed_soft` replace the import pairs. Both searches now follow only the saved soft table, not mixed paths through imports. For example, if a map imports a label and the label gains a soft link, use the label as the forward root: the map is not a soft referencer of the label. A missing or incomplete selected table stops the comparison. See [registry comparison](benchmarking.md#compare-loose-package-imports-with-an-editor-registry) for per-source gaps and limits.
+
+This reads all `.uasset` and `.umap` files under each supplied directory without workspace filters. Use ordinary files and directories without links. Only distinct, non-self `/Game/` pairs from the selected table count. No plugin mounts, redirects, target filtering, registry classification or dynamic loads are resolved. A path suggests where to review, not a hard load, rebuild requirement or reason to skip tests. This is not a `lintpile check` rule.
 
 ### Generated manifests in a cycle
 

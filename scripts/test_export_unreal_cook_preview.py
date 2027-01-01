@@ -5,9 +5,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from unittest.mock import patch
 
-from export_unreal_cook_preview import export
+from export_unreal_cook_preview import destination, export
+from prepare_unreal_cook_preview import prepare
 
 DOC = (Path(__file__).resolve().parents[1] / "docs/unreal-cook-preview.md").read_text(
     encoding="utf-8"
@@ -26,7 +28,7 @@ TAIL = STAMP + "Log file closed, 12/31/26 04:00:01\n"
 ARGS = DOC.split("```text\n")[1].splitlines()[0]
 BODY = (
     f"LogInit: Engine Version: {SAMPLE['planned']['engine']}\n"
-    f'LogInit: Command Line:  "C:\\Test Game\\Probe.uproject" {ARGS}\n'
+    f'LogInit: Command Line:  "C:\\scratch\\Probe\\Probe.uproject" {ARGS}\n'
     + "".join(STAMP + msg + "\n" for msg in [START, ROOT, LINK, END, OK, EXIT])
 )
 
@@ -113,3 +115,56 @@ class PreviewTests(unittest.TestCase):
         for rev, code in [("r8", 0), ("r7", 1)]:
             with self.assertRaises(ValueError):
                 export(PLAN, self.log, self.stdout, TOKEN, rev, code)
+
+    def test_isolation_is_bound_to_project_and_capture(self):
+        directory = f"C:/scratch/CookPreview-{TOKEN}"
+        output = f"-OutputDir={directory}/[Platform]"
+        for replacement in [
+            "",
+            "-OutputDir=C:/scratch/Probe/Saved/Cooked/[Platform] ",
+            output.replace(TOKEN, "b" * 32) + " ",
+            output + " " + output + " ",
+            output + "/../other ",
+            output.replace("[Platform]", "Windows") + " ",
+        ]:
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                self.write(BODY.replace(output + " ", replacement))
+                export(PLAN, self.log, self.stdout, TOKEN, "r7", 0)
+        for change in [BODY.replace("capture.log", "other.log"), BODY.replace("C:/", "D:/")]:
+            self.write(change)
+            with self.assertRaises(ValueError):
+                export(PLAN, self.log, self.stdout, TOKEN, "r7", 0)
+
+    def test_refuse_ambiguous_project_paths(self):
+        for name in ["Probe", "C:/a/../b", "C:/two words", f"C:/cookpreview-{TOKEN}"]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                destination(PureWindowsPath(name) / "Probe.uproject", TOKEN)
+
+    @unittest.skipUnless(sys.platform == "win32", "native Windows reservation")
+    def test_reservation_cannot_reuse_an_existing_directory(self):
+        project = self.log.parent.resolve() / "Probe" / "Probe.uproject"
+        project.parent.mkdir()
+        project.write_text("{}", encoding="utf-8")
+        original = project.parent / "Saved/Cooked/Windows/Probe/Metadata/CookedSettings.txt"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"keep")
+        with patch("prepare_unreal_cook_preview.uuid.uuid4") as uuid:
+            uuid.return_value.hex = TOKEN
+            root = project.parent.parent / f"CookPreview-{TOKEN}"
+            with self.assertRaises(ValueError):
+                prepare(project, "/Game/Arena -OutputDir=elsewhere", False)
+            with patch.object(Path, "resolve", return_value=project.parent / "Other.uproject"):
+                with self.assertRaises(ValueError):
+                    prepare(project, "/Game/Arena", False)
+            self.assertFalse(root.exists())
+            prepared = prepare(project, "/Game/Arena", True)
+            self.assertEqual(list(root.iterdir()), [])
+            self.assertEqual(prepared["directory"], root.as_posix())
+            expected = ARGS.replace("C:/scratch", root.parent.as_posix()).replace(
+                "-Package=", "-CookSinglePackageNoRefs -Package="
+            )
+            self.assertEqual(prepared["argv"], [str(project), *expected.split()])
+            with self.assertRaises(FileExistsError):
+                prepare(project, "/Game/Arena", False)
+            self.assertEqual(original.read_bytes(), b"keep")
+            self.assertEqual(list(root.iterdir()), [])

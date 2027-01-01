@@ -7,11 +7,24 @@ use std::{collections::BTreeSet, error::Error, fs, io::Read};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-pub fn arguments() -> Result<Vec<String>> {
-    Ok(std::env::args_os()
+#[derive(Clone, Copy)]
+pub enum View {
+    Imports,
+    Soft,
+}
+
+pub fn arguments() -> Result<(View, Vec<String>)> {
+    let mut args = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string().map_err(|_| "expected UTF-8 arguments"))
-        .collect::<std::result::Result<Vec<_>, _>>()?)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let view = if args.first().is_some_and(|arg| arg == "--soft") {
+        args.remove(0);
+        View::Soft
+    } else {
+        View::Imports
+    };
+    Ok((view, args))
 }
 
 pub fn visit(

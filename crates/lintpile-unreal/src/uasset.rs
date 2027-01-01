@@ -35,8 +35,12 @@ pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
 pub mod cycles;
 mod layout;
+mod mounts;
+pub use mounts::rel_path_to_game_package;
 pub mod registry;
+mod soft;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
+pub use soft::soft_package_references;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
 const MAX_NAME_COUNT: usize = 250_000;
@@ -173,9 +177,9 @@ impl<'a> PackageReader<'a> {
     }
 }
 
-/// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
-// rule-source: unreal/uasset-invalid-header header
-pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
+fn summary(
+    bytes: &[u8],
+) -> Result<(UAssetHeader, PackageReader<'_>, PackageLayout), HeaderParseError> {
     if bytes.len() < 4 {
         return Err(HeaderParseError::TooShort);
     }
@@ -237,15 +241,7 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     let import_count = read_bounded_count(&mut cur, "ImportCount", MAX_IMPORT_COUNT)?;
     let import_offset = read_nonneg_offset(&mut cur, "ImportOffset")?;
 
-    let names = parse_name_map(
-        bytes,
-        endian,
-        name_offset,
-        name_count,
-        layout.has_name_hashes(),
-    );
-
-    let mut header = UAssetHeader {
+    let header = UAssetHeader {
         legacy_file_version,
         file_version_ue4,
         file_version_ue5,
@@ -258,13 +254,22 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         export_offset,
         import_count,
         import_offset,
-        names,
+        names: Vec::new(),
         import_table_complete: import_count == 0,
         imported_packages: BTreeSet::new(),
         has_object_redirector: false,
     };
-    if import_count > 0
-        && header.names.len() == name_count
+    Ok((header, cur, layout))
+}
+
+/// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
+// rule-source: unreal/uasset-invalid-header header
+pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
+    let (mut header, cur, layout) = summary(bytes)?;
+    let endian = cur.endian;
+    header.names = parse_name_map(bytes, endian, &header, layout);
+    if header.import_count > 0
+        && header.names.len() == header.name_count
         && let Some(rows) = import_rows(&header, bytes, layout)
     {
         let mut imports = Imports::default();
@@ -325,10 +330,12 @@ fn read_nonneg_offset(
 fn parse_name_map(
     bytes: &[u8],
     endian: Endian,
-    name_offset: usize,
-    name_count: usize,
-    has_hashes: bool,
+    header: &UAssetHeader,
+    layout: PackageLayout,
 ) -> Vec<String> {
+    let name_count = header.name_count;
+    let name_offset = header.name_offset;
+    let has_hashes = layout.has_name_hashes();
     if name_count == 0 || name_offset >= bytes.len() {
         return Vec::new();
     }
@@ -382,6 +389,17 @@ struct ObjectImport {
 }
 
 impl NameRef {
+    fn package(stem: &str, number: u32, remaining: &mut usize) -> Option<String> {
+        // FName stores zero for no suffix, otherwise external number + 1.
+        Some(if let Some(suffix) = number.checked_sub(1) {
+            let name = format!("{stem}_{suffix}");
+            *remaining = remaining.checked_sub(name.len())?;
+            name
+        } else {
+            stem.to_owned()
+        })
+    }
+
     fn stem(self, names: &[String]) -> Option<&str> {
         names
             .get(usize::try_from(self.index).ok()?)
@@ -402,14 +420,7 @@ impl ObjectImport {
             let Some(stem) = reference.stem(names).filter(|name| name.starts_with('/')) else {
                 continue;
             };
-            // FName stores zero for no suffix, otherwise external number + 1.
-            let package = if let Some(suffix) = number.checked_sub(1) {
-                let name = format!("{stem}_{suffix}");
-                *remaining = remaining.checked_sub(name.len())?;
-                name
-            } else {
-                stem.to_owned()
-            };
+            let package = NameRef::package(stem, number, remaining)?;
             imports.imported_packages.insert(package);
         }
         Some(())
@@ -420,20 +431,6 @@ pub fn is_uasset_path(rel_path: &Utf8Path) -> bool {
     rel_path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("uasset") || e.eq_ignore_ascii_case("umap"))
-}
-
-/// Converts a workspace-relative Content path (e.g. `Content/Maps/Main.umap`) into an Unreal
-/// virtual package path (`/Game/Maps/Main`).
-pub fn rel_path_to_game_package(rel_path: &Utf8Path) -> Option<String> {
-    let norm = rel_path.as_str().replace('\\', "/");
-    let after_content = norm
-        .strip_prefix("Content/")
-        .or_else(|| norm.split_once("/Content/").map(|(_, rhs)| rhs))?;
-    let without_ext = after_content
-        .strip_suffix(".uasset")
-        .or_else(|| after_content.strip_suffix(".umap"))
-        .unwrap_or(after_content);
-    Some(format!("/Game/{without_ext}"))
 }
 
 fn has_editor_package_name(pkg: &str) -> bool {
@@ -465,14 +462,11 @@ enum Observation {
 }
 
 fn imports(prefix: &[u8]) -> Observation {
-    let mut header = match parse_uasset_header(prefix) {
+    let header = match parse_uasset_header(prefix) {
         Err(error) => return Observation::Invalid(error),
         Ok(header) if !header.import_table_complete => return Observation::Incomplete,
         Ok(header) => header,
     };
-    header
-        .imported_packages
-        .retain(|name| name.starts_with("/Game/") || has_editor_package_name(name));
     Observation::Complete(Imports {
         imported_packages: header.imported_packages,
         has_object_redirector: header.has_object_redirector,
@@ -513,7 +507,7 @@ impl WorkspacePass for PackagePass<'_> {
             .observed
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        analyze(ctx, &self.config.linters.unreal, observed, |id, default| {
+        analyze(ctx, self.config, observed, |id, default| {
             self.config.effective_severity(id, default).is_some()
         })
     }
@@ -524,15 +518,18 @@ pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) 
     if !cfg.check_uasset {
         return Vec::new();
     }
-    analyze(ctx, cfg, HashMap::new(), |_, _| true).diagnostics
+    let mut config = LintpileConfig::default();
+    config.linters.unreal = cfg.clone();
+    analyze(ctx, &config, HashMap::new(), |_, _| true).diagnostics
 }
 
 fn analyze(
     ctx: &WorkspaceContext,
-    cfg: &UnrealLinterConfig,
+    config: &LintpileConfig,
     mut observed: HashMap<Utf8PathBuf, Observation>,
     enabled: impl Fn(&str, Severity) -> bool,
 ) -> WorkspaceAnalysis {
+    let cfg = &config.linters.unreal;
     let mut result = WorkspaceAnalysis::default();
     let validate = enabled(RULE_UASSET_INVALID_HEADER, Severity::Error);
     let budget = enabled(RULE_UASSET_EXCESSIVE_HARD_REFS, Severity::Warning)
@@ -541,6 +538,11 @@ fn analyze(
         cfg.forbid_object_redirectors && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning);
     let cycles = enabled(RULE_UASSET_CIRCULAR_REF, Severity::Error);
     let editor = cfg.report_editor_imports && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint);
+    let mut identities = if cycles {
+        mounts::identities(ctx, config, &mut result)
+    } else {
+        BTreeMap::new()
+    };
     let mut packages = BTreeMap::new();
 
     for file in &ctx.files {
@@ -549,15 +551,17 @@ fn analyze(
         }
         // An invalid header is a result, not permission to read the file again.
         let observation = observed.remove(&file.rel_path).or_else(|| {
+            if file.metadata.is_symlink {
+                return None;
+            }
             ctx.fs
                 .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
                 .ok()
                 .map(|prefix| imports(&prefix))
         });
-        let game_package = rel_path_to_game_package(&file.rel_path).filter(|_| cycles);
+        let package = identities.remove(file.rel_path.as_path());
         let review_editor = editor && !is_editor_content_path(&file.rel_path);
-        let needs_imports =
-            budget.is_some() || redirectors || game_package.is_some() || review_editor;
+        let needs_imports = budget.is_some() || redirectors || package.is_some() || review_editor;
         let observation = if validate {
             result.require(&file.rel_path, "unreal/package-header/v1", observation)
         } else {
@@ -588,11 +592,11 @@ fn analyze(
             &mut result.diagnostics,
         );
 
-        if let Some(game_pkg) = game_package {
+        if let Some(name) = package {
             let mut imports = header.imported_packages;
-            imports.retain(|dep| dep.starts_with("/Game/") && dep != &game_pkg);
+            imports.remove(&name);
             packages.insert(
-                game_pkg,
+                name,
                 Package {
                     path: &file.rel_path,
                     imports,
@@ -775,8 +779,7 @@ fn detect_uasset_cycles(
             message.push_str("; group members: ");
             message.push_str(&sorted.join(", "));
         }
-        diagnostics.push(
-            Diagnostic::new(
+        let mut diagnostic = Diagnostic::new(
                 RULE_UASSET_CIRCULAR_REF,
                 LINTER_NAME,
                 Severity::Error,
@@ -788,8 +791,15 @@ fn detect_uasset_cycles(
             .with_confidence(Confidence::High)
             .with_hint(Hint::new(
                 "Check the dependency types in the Asset Registry for the intended target. Header imports alone do not establish a hard load cycle or a cook failure.",
-            )),
-        );
+            ));
+        // A shorter witness can omit members that still affect this finding.
+        for member in sorted.iter().skip(1) {
+            diagnostic = diagnostic.with_related(
+                Location::file(packages[*member].path),
+                "Member of this package import cycle group",
+            );
+        }
+        diagnostics.push(diagnostic);
     }
 }
 

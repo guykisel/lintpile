@@ -1,4 +1,6 @@
 //! Resolve dependencies using only the manifests in the selected snapshot.
+pub(super) mod default_run;
+
 use super::{
     BTreeMap, BTreeSet, Domain, ModuleDepInfo, ModuleInventory, Utf8PathBuf, WorkspaceContext,
 };

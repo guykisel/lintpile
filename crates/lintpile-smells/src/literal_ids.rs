@@ -4,6 +4,39 @@ use camino::Utf8Path;
 pub(super) use lintpile_core::symbols::is_ascii_identifier as valid_name;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Include every configured caller of a source, even when only one rule runs
+/// first. A changed vocabulary requests a different projection.
+#[derive(Default)]
+pub(super) struct ScriptApis<'a>(BTreeMap<&'a Utf8Path, BTreeSet<&'a str>>);
+
+impl<'a> ScriptApis<'a> {
+    pub fn new(cfg: &'a lintpile_core::LintpileConfig) -> Self {
+        let mut index = Self::default();
+        for spec in cfg.linters.identifiers.values() {
+            for call in &spec.calls {
+                index
+                    .0
+                    .entry(Utf8Path::new(&call.path))
+                    .or_default()
+                    .insert(&call.function);
+            }
+        }
+        for spec in cfg.linters.state_keys.values() {
+            for source in &spec.sources {
+                index
+                    .0
+                    .entry(Utf8Path::new(source))
+                    .or_default()
+                    .extend(spec.readers.iter().chain(&spec.writers).map(String::as_str));
+            }
+        }
+        index
+    }
+    pub fn for_path(&self, path: &Utf8Path) -> Vec<&'a str> {
+        self.0.get(path).into_iter().flatten().copied().collect()
+    }
+}
+
 /// Return all nearby spellings, independent of the evidence stored for each key.
 pub(super) fn candidates<'a, R, W>(
     reads: &'a BTreeMap<String, R>,
