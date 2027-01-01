@@ -3,10 +3,16 @@ name: Release
 on:
   push:
     tags: ['v*']
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  GH_REPO: ${{ github.repository }}
+  LINTPILE_RELEASE_SSH_KEY: ${{ vars.LINTPILE_RELEASE_SSH_KEY }}
 
 concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
@@ -14,21 +20,48 @@ concurrency:
 
 jobs:
   authorize:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      scheduled_tag: ${{ steps.schedule.outputs.tag }}
+      previous: ${{ steps.schedule.outputs.previous }}
       tag_oid: ${{ steps.verify.outputs.tag_oid }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event_name == 'push' && github.event.repository.default_branch || github.ref }}
+          ref: ${{ github.event_name == 'push' && github.event.repository.default_branch || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Select new green main revision
+        id: schedule
+        if: github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && -z "$LINTPILE_RELEASE_SSH_KEY" ]] || {
+            echo '::error::Automatic unsigned releases require main and no mandatory signing key'
+            exit 1
+          }
+          previous=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          tag=$(python3 -B scripts/release_version.py --after "$previous")
+          prior=$(git rev-parse --verify "refs/tags/$previous^{commit}")
+          if [[ "$prior" == "$GITHUB_SHA" ]]; then exit 0; fi
+          git merge-base --is-ancestor "$prior" "$GITHUB_SHA"
+          result=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
+            --limit 1 --json conclusion --jq '.[0].conclusion')
+          if [[ "$result" != success ]]; then
+            echo '::notice::No successful main CI yet; skip this interval'
+            exit 0
+          fi
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Verify release tag
         if: github.event_name == 'push'
         id: verify
-        env:
-          LINTPILE_RELEASE_SSH_KEY: ${{ vars.LINTPILE_RELEASE_SSH_KEY }}
         shell: bash
         run: |
           if [[ -n "$LINTPILE_RELEASE_SSH_KEY" ]]; then
@@ -41,7 +74,10 @@ jobs:
           echo "tag_oid=$oid" >> "$GITHUB_OUTPUT"
 
   build:
+    if: github.event_name != 'schedule' || needs.authorize.outputs.scheduled_tag != ''
     needs: authorize
+    env:
+      TAG: ${{ needs.authorize.outputs.scheduled_tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,14 +91,22 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Test release policy
-        run: python -B scripts/test_package_release.py
-      - name: Build default CLI
-        run: cargo build --locked --release -p lintpile-cli
+      - name: Test release policy and build default CLI
+        shell: bash
+        run: |
+          python -B -m unittest discover -s scripts -p "test_*release*.py"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python -B scripts/release_version.py --stamp "$TAG"
+          fi
+          cargo build --locked --release -p lintpile-cli
       - name: Package, inventory and test extracted executable
         shell: bash
         run: |
           args=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            [[ "$(target/release/lintpile --version)" == "lintpile ${TAG#v}" ]]
+            args+=(--tag "$TAG")
+          fi
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             args+=(--tag "$GITHUB_REF_NAME")
           fi
@@ -99,7 +143,7 @@ jobs:
           if-no-files-found: error
 
   provenance:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref_type == 'tag')
     needs: assemble
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -119,7 +163,7 @@ jobs:
           create-storage-record: false
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref_type == 'tag')
     needs: [authorize, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -135,8 +179,9 @@ jobs:
         working-directory: dist
         shell: bash
         env:
+          TAG: ${{ needs.authorize.outputs.scheduled_tag || github.ref_name }}
+          PREVIOUS: ${{ needs.authorize.outputs.previous }}
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           VERIFIED_TAG: ${{ needs.authorize.outputs.tag_oid }}
         run: |
           sha256sum --check SHA256SUMS
@@ -146,16 +191,28 @@ jobs:
             echo "::error::Wait for successful main CI on $GITHUB_SHA before retrying"
             exit 1
           fi
-          current=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            [[ -z "$LINTPILE_RELEASE_SSH_KEY" && "$GITHUB_REF" == refs/heads/main ]]
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" == "$PREVIOUS" ]]
+            # Never move a ref. A prior interrupted run may already own this exact tag.
+            if ! gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"; then
+              echo '::notice::Checking existing tag before continuing'
+            fi
+            VERIFIED_TAG=$GITHUB_SHA
+          fi
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
           [[ -n "$VERIFIED_TAG" && "$current" == "$VERIFIED_TAG" ]]
           flags=()
-          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
+          if [[ "$TAG" == *-rc.* ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" lintpile-* SHA256SUMS
+          gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" lintpile-* SHA256SUMS
 
   verify-published:
-    needs: publish
+    needs: [authorize, publish]
+    env:
+      TAG: ${{ needs.authorize.outputs.scheduled_tag || github.ref_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -166,15 +223,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          gh release download "$GITHUB_REF_NAME"
+          gh release download "$TAG"
           for attempt in 1 2 3 4 5; do
-            if gh release verify "$GITHUB_REF_NAME"; then break; fi
+            if gh release verify "$TAG"; then break; fi
             if [[ "$attempt" == 5 ]]; then exit 1; fi
             sleep 10
           done
-          gh release verify-asset "$GITHUB_REF_NAME" SHA256SUMS
+          gh release verify-asset "$TAG" SHA256SUMS
           sha256sum --check --strict SHA256SUMS
           for asset in SHA256SUMS lintpile-*; do
             gh attestation verify "$asset" --repo "$GH_REPO" \

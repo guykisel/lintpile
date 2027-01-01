@@ -5,6 +5,7 @@ mod cargo;
 mod coverage_tests;
 mod dependency_checks;
 use build_cs::external;
+use cargo::default_run;
 use dependency_checks::DependencyChecks;
 use lintpile_resolution::unity_assemblies::UnityAsmdef;
 pub use lintpile_resolution::{references, resolution};
@@ -82,7 +83,9 @@ impl Linter for ArchLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         self.needs_workspace_manifest(path, config)
             || (config.linters.arch.enabled
-                && (active_trial(path, config) || matching_imports(path, config).next().is_some()))
+                && (active_trial(path, config)
+                    || default_run::active(path, config)
+                    || matching_imports(path, config).next().is_some()))
     }
 
     fn name(&self) -> &str {
@@ -91,6 +94,7 @@ impl Linter for ArchLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            default_run::metadata(),
             arch_meta(
                 external::RULE,
                 "Directory registered as an Unreal build dependency file",
@@ -109,8 +113,8 @@ impl Linter for ArchLinter {
             ),
             arch_meta(
                 build_trial::STALE,
-                "Stale build output after a tool or profile change",
-                "Compares a recorded cache hit or skipped action with two clean builds of the changed input.",
+                "Stale build output after a source, tool or profile change",
+                "Compares a cache hit, skipped action or consumed generator output retained across invocations with two clean builds.",
                 Severity::Error,
                 Confidence::High,
                 &["build", "dependencies", "cache"],
@@ -168,6 +172,9 @@ impl Linter for ArchLinter {
         };
 
         let mut diags = Vec::new();
+        if default_run::active(&ctx.rel_path, config) {
+            diags.extend(default_run::check(ctx, text));
+        }
         if active_trial(&ctx.rel_path, config) {
             diags.extend(build_trial::check(ctx, text));
         }

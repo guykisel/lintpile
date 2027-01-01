@@ -47,6 +47,10 @@ fn unchanged_imports_determine_the_group_beyond_the_shortest_witness() {
     repo.commit_fixture("A and B import each other; C cannot return to A");
     let smaller = full_scan(&repo, &base);
     assert_eq!(cycle(&smaller)["message"], WITNESS);
+    assert_eq!(
+        rows(&check(repo.root(), &[C], &[C], false)),
+        &[] as &[Value]
+    );
     let scope = [A, B, C];
     let selected = || check(repo.root(), &scope, &[A, B, C], true);
     compare(&smaller, &selected(), Scope::Provider);
@@ -60,29 +64,104 @@ fn unchanged_imports_determine_the_group_beyond_the_shortest_witness() {
         format!("{WITNESS}; group members: /Game/A, /Game/B, /Game/C")
     );
     assert_ne!(cycle(&smaller)["fingerprint"], cycle(&full)["fingerprint"]);
-    let warm = selected();
+    let warm = check(repo.root(), &[A, B], &[A, B], true);
     assert_eq!(warm["metrics"]["cache_hits"], 2);
     compare(&full, &warm, Scope::Provider);
 
-    // Select A and B for Git without changing either header. Until #865,
-    // omitting these trailing bytes leaves only C selected and loses the cycle.
-    let a = [a.as_slice(), &[0]].concat();
-    let b = [b.as_slice(), &[0]].concat();
-    repo.write_files(&[(A, &a), (B, &b)]);
-    repo.git(&["add", A, B]);
+    // Only C is staged. Its header points back to A, but the shorter cycle
+    // displayed in the message does not visit C.
+    for path in [A, B, C] {
+        let single = check(repo.root(), &[path], &[path], true);
+        compare(&full, &single, Scope::Provider);
+    }
     let tree = repo.git(&["write-tree"]);
-    let proposed = full_scan(&repo, &files(&a, &b, &inside));
-    assert_eq!(records(rows(&proposed).iter()), records(rows(&full).iter()));
     repo.write_files(&[(C, &outside)]);
     compare(&smaller, &selected(), Scope::Provider);
-    let mut staged = check(repo.root(), &["--staged", "--no-cache"], &[A, B, C], true);
-    // Git uses slashes; the full walk uses native separators. Check the path
-    // before aligning that one field. Never rewrite messages or fingerprints.
-    let path = &mut staged["diagnostics"][0]["location"]["path"];
-    assert_eq!(*path, A);
-    *path = A.replace('/', std::path::MAIN_SEPARATOR_STR).into();
-    compare(&proposed, &staged, Scope::Provider);
+    // Neither the selected header nor the unchanged partner comes from disk.
+    repo.write_files(&[(A, &a[..3])]);
+    compare_git(&repo, &full, &["--staged", "--no-cache"]);
     assert_eq!(repo.git(&["write-tree"]), tree);
+    repo.write_files(&[(A, &a), (C, &inside)]);
+    compare_git(&repo, &full, &["--changed"]);
+    repo.commit_fixture("C joins the group");
+    compare_git(&repo, &full, &["--since", "HEAD~1"]);
+}
+
+fn compare_git(repo: &TestRepo, full: &Value, args: &[&str]) {
+    let mut report = check(repo.root(), args, &[C], true);
+    // Git uses slash paths, the independent full walk uses native separators.
+    let hit = &mut report["diagnostics"][0];
+    assert_eq!(
+        hit["related"].as_array().expect("related locations").len(),
+        2
+    );
+    for (i, path) in [A, B, C].into_iter().enumerate() {
+        let location = if i == 0 {
+            &mut hit["location"]
+        } else {
+            &mut hit["related"][i - 1]["location"]
+        };
+        assert_eq!(
+            Path::new(location["path"].as_str().expect("group member path")),
+            Path::new(path)
+        );
+        location["path"] = path.replace('/', std::path::MAIN_SEPARATOR_STR).into();
+    }
+    compare(full, &report, Scope::Provider);
+}
+
+#[test]
+fn unavailable_partner_is_not_a_clean_negative() {
+    let policy = config("[targets]\nunreal='5.5'");
+    let a = asset("/Game/A", &["/Game/B"], &[(-1, 0)]);
+    let b = asset("/Game/B", &["/Game/B"], &[]);
+    let map = "Content/B.umap";
+    let repo = TestRepo::new(&[("lintpile.toml", policy.as_bytes()), (A, &a), (map, &b)]);
+    for (bytes, partial) in [(&b[..3], true), (&b[..], false)] {
+        repo.write_files(&[(map, bytes)]);
+        let report = check(repo.root(), &[A], &[A], partial);
+        assert_eq!(rows(&report), &[] as &[Value]);
+        assert_eq!(
+            report["metrics"]["source_coverage"]["partial_inventories"],
+            usize::from(partial)
+        );
+    }
+}
+
+#[test]
+fn selecting_a_smaller_witness_does_not_reopen_a_baselined_group() {
+    let policy = config("[targets]\nunreal='5.5'");
+    let a = asset("/Game/A", &["/Game/B", "/Game/C"], &[(-1, 0), (-1, 1)]);
+    let b = asset("/Game/B", &["/Game/A"], &[(-1, 0)]);
+    let c = asset("/Game/C", &["/Game/D"], &[(-1, 0)]);
+    let d = asset("/Game/D", &["/Game/A"], &[(-1, 0)]);
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", policy.as_bytes()),
+        (A, &a),
+        (B, &b),
+        (C, &c),
+        ("Content/D.umap", &d),
+    ]);
+    super::super::run(
+        repo.root(),
+        &["check", "--shadow", "--write-baseline", "approved.json"],
+        0,
+    );
+    let report = check(
+        repo.root(),
+        &[A, B, "--baseline", "approved.json"],
+        &[A, B],
+        false,
+    );
+    assert_eq!(rows(&report), &[] as &[Value]);
+    repo.write_files(&[(C, &asset("/Game/C", &["/Game/C"], &[]))]);
+    let changed = check(
+        repo.root(),
+        &[A, B, "--baseline", "approved.json"],
+        &[A, B],
+        true,
+    );
+    assert_eq!(rows(&changed)[0]["message"], WITNESS);
 }
 
 #[test]
@@ -122,12 +201,16 @@ fn staged_descriptor_and_mixed_case_packages_form_one_snapshot() {
         "Package header import cycle: /Game/X -> /P/X -> /Game/X"
     );
     let selected = check(repo.root(), &paths, &paths, true);
+    let single = check(repo.root(), &[PLUGIN], &[PLUGIN], true);
+    assert_eq!(records(rows(&single).iter()), records(rows(&full).iter()));
     assert_eq!(records(rows(&selected).iter()), records(rows(&full).iter()));
     repo.write_files(&[(
         MANIFEST,
         br#"{"FileVersion":3,"CanContainContent":false}
 "#,
     )]);
+    // The descriptor alone does not request the now-unavailable package graph.
+    check(repo.root(), &[MANIFEST], &[MANIFEST], false);
     let staged = check(repo.root(), &["--staged", "--no-cache"], &paths, true);
     let [saved] = rows(&staged) else {
         panic!("expected staged cycle")
@@ -135,4 +218,11 @@ fn staged_descriptor_and_mixed_case_packages_form_one_snapshot() {
     assert_eq!(saved["location"]["path"], MAP);
     assert_eq!(saved["message"], hit["message"]);
     assert_eq!(saved["fingerprint"], hit["fingerprint"]);
+    repo.commit_fixture("plugin content mount");
+    let mut changed = plugin;
+    changed.push(0);
+    repo.write_files(&[(PLUGIN, &changed)]);
+    repo.git(&["add", PLUGIN]);
+    let single = check(repo.root(), &["--staged"], &[PLUGIN], true);
+    assert_eq!(rows(&single), rows(&staged));
 }
