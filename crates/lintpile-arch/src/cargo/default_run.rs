@@ -106,7 +106,7 @@ fn location(ctx: &FileContext, value: &Spanned<String>) -> Location {
     ctx.location(Span::new(span.start, span.end))
 }
 
-// rule-source: arch/cargo-default-run-features check
+// rule-source: arch/cargo-default-run-features grounded
 pub(crate) fn check(ctx: &FileContext, text: &str) -> Option<Diagnostic> {
     // Keep ordinary graph-only manifests on their existing parse path. A
     // quoted TOML key may spell part of either field with Unicode escapes.

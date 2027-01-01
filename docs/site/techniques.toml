@@ -91,3 +91,7 @@ text = "Inspect characters, lines or selected text regions for specific patterns
 [unique]
 name = "Duplicate detection"
 text = "Track names already seen in the relevant scope and flag a repeat when the format requires uniqueness. The same name in a different scope need not conflict."
+
+[grounded]
+name = "Grounded derivation"
+text = "Start from known facts and repeatedly add conclusions whose prerequisites are all established. For Cargo features, start at default and follow local feature references. A cycle cannot enable itself."
