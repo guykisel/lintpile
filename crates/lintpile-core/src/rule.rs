@@ -383,6 +383,32 @@ pub struct RuleAudit {
     pub warnings: Vec<(&'static str, String)>,
 }
 
+/// Independent consumers of one versioned Git attribute evaluation.
+#[derive(Default)]
+pub struct GitAttributeRules {
+    pub text: Option<GitTextRule>,
+    pub filter: Option<GitFilterRule>,
+}
+
+/// Compare a named driver with small staged blobs, regardless of extension.
+pub struct GitFilterRule {
+    pub driver: &'static str,
+    pub check: fn(&GitFilterFile) -> Option<Diagnostic>,
+}
+
+pub struct GitFilterFile {
+    pub path: Utf8PathBuf,
+    pub matches_driver: bool,
+    pub blob: GitFilterBlob,
+}
+
+/// Never interpret the leading bytes of a large file as a complete pointer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitFilterBlob {
+    Complete(Vec<u8>),
+    AtLeastOneKiB,
+}
+
 /// A staged rule that needs versioned text conversion and binary prefix evidence.
 pub struct GitTextRule {
     pub extensions: &'static [&'static str],
@@ -515,6 +541,14 @@ pub trait Linter: Send + Sync {
     /// Opt in to versioned text-conversion evidence for selected asset types.
     fn git_text_rule(&self, _config: &LintpileConfig) -> Option<GitTextRule> {
         None
+    }
+
+    /// Preserve existing text consumers when no driver comparison is requested.
+    fn git_attribute_rules(&self, config: &LintpileConfig) -> GitAttributeRules {
+        GitAttributeRules {
+            text: self.git_text_rule(config),
+            filter: None,
+        }
     }
 
     /// Manifests needed to build the dependency graph even in a scoped run.

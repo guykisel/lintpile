@@ -4,6 +4,7 @@ use absolute_paths::check_absolute_paths;
 mod coverage_tests;
 mod file_kind;
 mod gamemaker;
+mod git_lfs;
 mod git_text;
 mod native;
 mod nfc;
@@ -97,6 +98,16 @@ impl Linter for FilesLinter {
         git_text::rule(config)
     }
 
+    fn git_attribute_rules(
+        &self,
+        config: &LintpileConfig,
+    ) -> lintpile_core::rule::GitAttributeRules {
+        lintpile_core::rule::GitAttributeRules {
+            text: self.git_text_rule(config),
+            filter: git_lfs::rule(config),
+        }
+    }
+
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         config.linters.files.enabled
             && (gamemaker::is_project(path)
@@ -119,7 +130,11 @@ impl Linter for FilesLinter {
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
-        let mut rules = vec![git_text::metadata(), symlinks::metadata()];
+        let mut rules = vec![
+            git_lfs::metadata(),
+            git_text::metadata(),
+            symlinks::metadata(),
+        ];
         rules.extend(gamemaker::metadata());
         rules.extend(native::encoding_rules());
         rules.extend([

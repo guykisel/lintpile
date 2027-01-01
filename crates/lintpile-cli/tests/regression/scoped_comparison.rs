@@ -2,6 +2,10 @@
 //! The fixture, not the selector under test, identifies the affected diagnostics.
 use super::{project_with, run_json, Path, TestRepo, Value};
 
+#[cfg(feature = "unreal")]
+#[path = "scoped_comparison/packages.rs"]
+mod packages;
+
 struct Pair {
     policy: &'static str,
     reader: &'static str,
@@ -103,7 +107,7 @@ fn verify_full(full: &Value, pair: &Pair, edit: Edit) {
 enum Scope {
     Provider,
     Reader { omitted_unreadable_clone: bool },
-    ProviderAndOther,
+    All,
 }
 
 // Order is not evidence. Multiplicity, messages, fingerprints and related spans are.
@@ -129,7 +133,7 @@ fn compare(full: &Value, scoped: &Value, scope: Scope) {
     // Exclude only the known out-of-scope file checks. Retain complete records,
     // including related locations, and never filter the actual scoped output.
     let expected = records(rows(full).iter().filter(|d| match d["rule_id"].as_str() {
-        Some("smells/python-breakpoint") => matches!(scope, Scope::ProviderAndOther),
+        Some("smells/python-breakpoint") => matches!(scope, Scope::All),
         Some("files/utf8-encoding") => !matches!(scope, Scope::Reader { .. }),
         _ => true,
     }));
@@ -178,7 +182,7 @@ fn check_staged(
     // Deleted paths affect selection but contribute no scanned file.
     let (count, scope) = match edit {
         Edit::Delete => (0, Scope::Provider),
-        Edit::Unrelated => (2, Scope::ProviderAndOther),
+        Edit::Unrelated => (2, Scope::All),
         Edit::Rename
         | Edit::Introduce
         | Edit::Move
@@ -485,4 +489,155 @@ fn exercise_policy(pair: &Pair) {
     // Only the threshold changed, not the finding or its evidence.
     assert_eq!(blocking_rows, advisory_rows);
     assert_eq!(initial_rows, restored_rows);
+}
+
+const UNRESOLVED: &str = "player.py";
+const INCOMING: &[u8] = b"score = left(2) + left(3)\n";
+
+fn conflict(delete: bool) -> TestRepo {
+    let policy = "[workspace]\nvcs='git'\ninclude=['*.py']\ncache_dir='.cache'\n[policy]\nfail_on_categories=[]\n";
+    let rule = super::rule("unwrap", "left($X)", "($X)");
+    let repo = TestRepo::new(&[
+        ("lintpile.toml", policy.as_bytes()),
+        ("rules/unwrap.yaml", rule.as_bytes()),
+        (UNRESOLVED, b"score = 0\n"),
+    ]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("base");
+    repo.git(&["checkout", "-qb", "topic"]);
+    repo.write_files(&[(UNRESOLVED, INCOMING)]);
+    repo.git(&["add", UNRESOLVED]);
+    repo.commit_fixture("incoming");
+    repo.git(&["checkout", "-q", "main"]);
+    if delete {
+        repo.git(&["rm", UNRESOLVED]);
+    } else {
+        repo.write_files(&[(UNRESOLVED, b"score = left(4) + left(5)\n")]);
+        repo.git(&["add", UNRESOLVED]);
+    }
+    repo.commit_fixture("ours");
+    let merge = super::fixture_command(repo.root(), "git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "merge",
+            "topic",
+        ])
+        .output()
+        .expect("merge");
+    assert_eq!(merge.status.code(), Some(1), "{merge:?}");
+    assert_eq!(
+        repo.git(&["ls-files", "-u"]).lines().count(),
+        if delete { 2 } else { 3 }
+    );
+    repo
+}
+
+fn refuse_unmerged(repo: &TestRepo, args: &[&str]) {
+    let output = super::command(repo.root())
+        .args(args)
+        .output()
+        .expect("run");
+    assert_eq!(output.status.code(), Some(2), "{args:?} {output:?}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains("unmerged") && err.contains(UNRESOLVED),
+        "{err}"
+    );
+}
+
+#[test]
+fn unmerged_working_inputs_are_read_only_until_staged() {
+    for delete in [true, false] {
+        let repo = conflict(delete);
+        let root = repo.root();
+        let stages = repo.git_bytes(&["ls-files", "--stage", "-z"]);
+        if !delete {
+            repo.git(&["checkout", "--theirs", "--", UNRESOLVED]);
+        }
+        let statuses = repo.git(&["diff", "--name-status", "--", UNRESOLVED]);
+        assert!(statuses.contains("U\tplayer.py"), "{statuses}");
+        assert_eq!(statuses.contains("M\tplayer.py"), !delete, "{statuses}");
+        let player = root.join(UNRESOLVED);
+        assert_eq!(std::fs::read(&player).unwrap(), INCOMING);
+        let full = check(root, &["--no-cache"], 1, true);
+        assert_eq!(rows(&full).len(), 2);
+        assert!(rows(&full)
+            .iter()
+            .all(|hit| hit["rule_id"] == "test/unwrap"));
+        for hits in [0, 1] {
+            let changed = check(root, &["--changed"], 1, true);
+            compare(&full, &changed, Scope::All);
+            assert_eq!(changed["metrics"]["cache_hits"], hits);
+        }
+        super::run(root, &["check", "--staged"], 2);
+        // A refusal after replacing an earlier sorted candidate is too late.
+        repo.write_files(&[("a.py", INCOMING)]);
+        for args in [&["fix", "--changed", "--diff"][..], &["fix", "--changed"]] {
+            refuse_unmerged(&repo, args);
+            assert_eq!(std::fs::read(&player).unwrap(), INCOMING);
+            assert_eq!(std::fs::read(root.join("a.py")).unwrap(), INCOMING);
+            assert_eq!(repo.git_bytes(&["ls-files", "--stage", "-z"]), stages);
+        }
+        std::fs::remove_file(root.join("a.py")).unwrap();
+        repo.git(&["add", UNRESOLVED]);
+        compare(
+            &full,
+            &check(root, &["--changed", "--no-cache"], 1, true),
+            Scope::All,
+        );
+        for _ in 0..2 {
+            super::run(root, &["fix", "--changed"], 0);
+            assert_eq!(std::fs::read(&player).unwrap(), b"score = (2) + (3)\n");
+        }
+    }
+}
+
+#[test]
+fn unmerged_missing_input_is_not_empty_or_outside_policy() {
+    let repo = conflict(true);
+    let root = repo.root();
+    std::fs::remove_file(root.join(UNRESOLVED)).unwrap();
+    refuse_unmerged(&repo, &["check", "--changed"]);
+    repo.write_files(&[
+        (
+            "lintpile.toml",
+            b"[workspace]\nvcs='git'\ninclude=['*.py']\nexclude=['player.py']\n[policy]\nfail_on_categories=[]\n",
+        ),
+        ("other.py", INCOMING),
+    ]);
+    check(root, &["--changed"], 1, true);
+    super::run(root, &["fix", "--changed"], 0);
+    assert_eq!(
+        std::fs::read(root.join("other.py")).unwrap(),
+        b"score = (2) + (3)\n"
+    );
+    assert!(!root.join(UNRESOLVED).exists());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn unmerged_link_is_not_a_working_file() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    let repo = conflict(true);
+    let path = repo.root().join(UNRESOLVED);
+    std::fs::remove_file(&path).unwrap();
+    repo.write_files(&[("target", INCOMING)]);
+    if let Err(error) = symlink("target", &path) {
+        #[cfg(windows)]
+        if error.raw_os_error() == Some(1314) {
+            eprintln!("Skipping symlink test: {error}");
+            return;
+        }
+        panic!("creating symlink: {error}");
+    }
+    refuse_unmerged(&repo, &["check", "--changed"]);
+    refuse_unmerged(&repo, &["fix", "--changed"]);
+    assert_eq!(std::fs::read(repo.root().join("target")).unwrap(), INCOMING);
 }

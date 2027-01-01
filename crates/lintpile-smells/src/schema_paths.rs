@@ -4,7 +4,7 @@ use ast_grep_language::SupportLang;
 use lintpile_core::Span;
 use std::collections::BTreeMap;
 
-type Json<'a> = Node<'a, StrDoc<SupportLang>>;
+pub(super) type Json<'a> = Node<'a, StrDoc<SupportLang>>;
 
 // Decode keys for escaped spellings and reject ambiguous objects. Keep values
 // as syntax nodes: searching decoded text would lose offsets and mix duplicates.

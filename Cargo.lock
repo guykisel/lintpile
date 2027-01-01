@@ -738,6 +738,7 @@ dependencies = [
  "lintpile-app",
  "lintpile-core",
  "lintpile-syntax",
+ "lintpile-test-support",
  "serde_json",
  "tempfile",
 ]
