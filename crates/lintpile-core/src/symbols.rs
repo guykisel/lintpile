@@ -5,6 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Inventory, Location};
 
+/// Check a single ASCII identifier, optionally admitting dollar signs.
+pub fn is_ascii_identifier(s: &str, allow_dollar: bool) -> bool {
+    !s.is_empty()
+        && s.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_alphabetic()
+                || b == b'_'
+                || (allow_dollar && b == b'$')
+                || (i > 0 && b.is_ascii_digit())
+        })
+}
+
 /// One introduction of a name. Include the namespace kind (e.g. type vs value)
 /// in the key if the language distinguishes it. `D` is a declaration identity,
 /// not the text of a use or the current value stored in the binding.

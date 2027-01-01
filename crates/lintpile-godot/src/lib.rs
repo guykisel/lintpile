@@ -17,8 +17,7 @@ pub struct GodotLinter {
 
 impl GodotLinter {
     pub fn new(cfg: &LintpileConfig) -> Self {
-        let active = cfg.linters.yaml.enabled
-            && cfg.effective_severity(ID, Severity::Warning).is_some()
+        let active = cfg.effective_severity(ID, Severity::Warning).is_some()
             && cfg.targets.iter().any(|(key, version)| {
                 key.eq_ignore_ascii_case("godot")
                     && version.trim().trim_start_matches('v').split('.').next() == Some("4")
@@ -291,7 +290,9 @@ fn direct_script(code: &str) -> bool {
         words.next().is_none().then_some(pair)
     };
     let base = match declaration() {
-        Some(("class_name", name)) if crate::literal_ids::valid_name(name, false) => declaration(),
+        Some(("class_name", name)) if lintpile_core::symbols::is_ascii_identifier(name, false) => {
+            declaration()
+        }
         first => first,
     };
     matches!(

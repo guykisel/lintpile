@@ -683,6 +683,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-files",
  "lintpile-gamemaker",
+ "lintpile-godot",
  "lintpile-runner",
  "lintpile-smells",
  "lintpile-telemetry",
@@ -708,6 +709,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "tempfile",
  "toml",
 ]
 
@@ -721,12 +723,13 @@ dependencies = [
  "lintpile-core",
  "lintpile-resolution",
  "lintpile-test-support",
+ "lintpile-unity",
+ "lintpile-unreal-inputs",
  "petgraph",
  "serde",
  "serde_json",
  "toml",
  "tree-sitter",
- "tree-sitter-c-sharp",
  "tree-sitter-rust",
 ]
 
@@ -772,6 +775,7 @@ dependencies = [
  "ignore",
  "lintpile-core",
  "lintpile-files",
+ "lintpile-godot",
  "lintpile-smells",
  "lintpile-telemetry",
  "lintpile-vcs",
@@ -794,7 +798,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-formats",
  "lintpile-test-support",
- "serde_json",
+ "lintpile-unreal-inputs",
  "typed-path",
  "unicode-normalization",
 ]
@@ -819,6 +823,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-godot"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "lintpile-app",
+ "lintpile-core",
+ "lintpile-test-support",
+]
+
+[[package]]
 name = "lintpile-output"
 version = "0.2.0"
 dependencies = [
@@ -838,12 +853,8 @@ dependencies = [
 name = "lintpile-resolution"
 version = "0.2.0"
 dependencies = [
- "camino",
  "lintpile-core",
- "lintpile-test-support",
  "petgraph",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -926,6 +937,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-unity"
+version = "0.2.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "lintpile-resolution",
+ "lintpile-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lintpile-unreal"
 version = "0.2.0"
 dependencies = [
@@ -942,6 +965,18 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-cpp",
  "unreal-ini",
+]
+
+[[package]]
+name = "lintpile-unreal-inputs"
+version = "0.2.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "serde",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
 ]
 
 [[package]]
