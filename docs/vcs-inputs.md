@@ -91,7 +91,7 @@ Test two simultaneous changes, default membership, spaces, exclusions, moves, de
 
 ## Lore
 
-The wrapper contract for `status --short` is one status token (`A`, `M`, `?`, `??` or `D`), a separator and a workspace-relative path. Deletions are omitted. `diff --name-only` emits one entire path per line. Spaces and Unicode within names are preserved. Unrecognized statuses are errors. Both staged and changed checks read local files. Live studio wrapper compatibility remains unverified.
+The wrapper contract for `status --short` is one status token (`A`, `M`, `?`, `??` or `D`), a separator and a workspace-relative path. Deletions are omitted. `diff --name-only` emits one entire path per line. Spaces and Unicode within names are preserved. Unrecognized statuses are errors. Both staged and changed checks read local files. After workspace filtering, `A`, `M`, `?` and `??` must each name a regular local file. Report untracked files individually, not a directory. Missing files and paths through links stop the operation before any checkout or edit. A `D` record does not select retained bytes. Name-only history cannot distinguish a missing edit from a deletion, so this requirement does not apply to `--since`. Live studio wrapper compatibility remains unverified.
 
 ## Offline manifests
 

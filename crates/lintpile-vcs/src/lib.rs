@@ -76,6 +76,13 @@ pub trait VcsProvider: Send + Sync {
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
 
+    /// Whether every entry in `ChangePaths::files` must exist as a regular
+    /// working file after filtering. Leave false for name-only comparisons
+    /// that cannot distinguish deletions.
+    fn requires_local_files(&self, _scope: &ChangeScope) -> bool {
+        false
+    }
+
     /// Ordinary, read-only and graph-only candidates for the same scope.
     fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
         Ok(ChangePaths {
@@ -570,6 +577,15 @@ impl LoreProvider {
 }
 
 impl VcsProvider for LoreProvider {
+    fn requires_local_files(&self, scope: &ChangeScope) -> bool {
+        // Short status omits D in parse_lore_paths. All remaining records,
+        // including untracked files, describe current local inputs.
+        match scope {
+            ChangeScope::WorkingTree | ChangeScope::Staged => true,
+            ChangeScope::SinceRef(_) | ChangeScope::PendingChangelist(_) => false,
+        }
+    }
+
     fn staged_source(&self) -> StagedSource {
         StagedSource::LocalPaths
     }

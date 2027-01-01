@@ -378,6 +378,9 @@ fn scoped_cycles_use_unchanged_manifests_and_filter_unrelated_findings() {
     run(root, &["check", "B.asmdef"], 0);
 }
 
+#[cfg(any(unix, windows))]
+#[path = "regression/lore.rs"]
+mod lore;
 #[path = "regression/staged.rs"]
 mod staged;
 #[path = "regression/staged_outputs.rs"]
