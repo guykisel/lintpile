@@ -1,19 +1,32 @@
 //! Evaluate conditions once in document order. Inner tag scans must see the
 //! same property snapshot as the node/edge scan, not the final assignments.
+mod macros;
+
 use std::collections::{HashMap, HashSet};
 
 use roxmltree::{Node, NodeId};
 
-use super::condition;
+use super::{condition, span, GraphNodeInfo};
+use lintpile_core::Span;
 
 #[derive(Default)]
 pub(super) struct Activation {
     disabled: HashSet<NodeId>,
+    pub(super) calls: HashMap<NodeId, Vec<GraphNodeInfo>>,
+    pub(super) gap: Option<Span>,
+}
+
+fn is_switch_arm(elem: Node<'_, '_>) -> bool {
+    matches!(elem.tag_name().name(), "Case" | "Default")
+        && elem
+            .parent_element()
+            .is_some_and(|p| p.has_tag_name("Switch"))
 }
 
 impl Activation {
     pub(super) fn read(root: Node<'_, '_>) -> Self {
         let mut result = Self::default();
+        let mut macros = macros::Macros::default();
         let mut properties = Properties::new(root.range().end);
         let mut skip_until = 0;
         for elem in root.descendants().filter(Node::is_element) {
@@ -22,14 +35,16 @@ impl Activation {
             }
             properties.advance(elem.range().start);
             // Direct arms were already evaluated at entry to their switch.
-            if matches!(elem.tag_name().name(), "Case" | "Default")
-                && elem
-                    .parent_element()
-                    .is_some_and(|p| p.has_tag_name("Switch"))
-            {
+            if is_switch_arm(elem) {
                 if result.disabled.contains(&elem.id()) {
                     skip_until = elem.range().end;
                 }
+                continue;
+            }
+            if matches!(elem.tag_name().name(), "Macro" | "Extend") {
+                macros.declare(elem, root);
+                result.disabled.insert(elem.id());
+                skip_until = elem.range().end;
                 continue;
             }
             let active = properties.guard(elem);
@@ -43,11 +58,28 @@ impl Activation {
             }
             if elem.has_tag_name("Switch") {
                 result.select_arms(elem, &mut properties);
+            } else if elem.has_tag_name("Expand") {
+                result.expand(elem, &mut macros, &mut properties);
+                skip_until = elem.range().end;
             } else if elem != root {
                 properties.observe(elem);
             }
         }
         result
+    }
+
+    fn expand(
+        &mut self,
+        elem: Node<'_, '_>,
+        macros: &mut macros::Macros<'_, '_>,
+        properties: &mut Properties,
+    ) {
+        if let Some(nodes) = macros.invoke(elem, properties) {
+            self.calls.insert(elem.id(), nodes);
+        } else {
+            self.gap.get_or_insert_with(|| span(elem));
+            properties.invalidate();
+        }
     }
 
     // A later guard is reached only when earlier bodies did not run. Read
@@ -89,6 +121,9 @@ impl Activation {
                 if self.disabled.contains(&elem.id()) {
                     skip_until = elem.range().end;
                     return false;
+                }
+                if elem.has_tag_name("Expand") {
+                    skip_until = elem.range().end;
                 }
                 true
             })
@@ -156,8 +191,7 @@ impl Properties {
             "Agent" if self.scopes.len() == 1 => self.scopes.push(Scope::new(elem.range().end)),
             "Node" if self.scopes.len() == 2 => self.scopes.push(Scope::new(elem.range().end)),
             "Do" => {} // A block shares the enclosing scope.
-            "Include" | "Expand" | "Macro" | "Extend" | "ForEach" | "Option" | "EnvVar"
-            | "Regex" | "StringOp" => {
+            "Include" | "ForEach" | "Option" | "EnvVar" | "Regex" | "StringOp" => {
                 self.invalidate();
                 self.defer(elem);
             }
@@ -220,6 +254,7 @@ impl Properties {
             let value = self
                 .scopes
                 .iter()
+                .rev()
                 .find_map(|scope| scope.values.get(&key))?
                 .as_ref()?;
             self.expanded += value.len();
