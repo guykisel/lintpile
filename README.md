@@ -16,7 +16,7 @@ Coverage varies by language and engine. Expect false positives and missed issues
 
 ## Quick start
 
-Run `lintpile check` from a project directory. It reports findings without editing the files it checks. If you don't have the CLI, [build it from source](#build-from-source).
+Run `lintpile check` from a project directory. It reports findings without editing the files it checks. If you don't have the CLI, [download or build it](#install-lintpile).
 
 ### Catch an editor dependency before shipping
 
@@ -49,9 +49,11 @@ Change `"references":["Game.Editor"]` to `"references":[]` and run `lintpile che
 
 To see what else the `arch` pack checks, open the [rule catalog](https://guykisel.github.io/lintpile/#rules), select `arch` and choose the `dependencies` tag. Expand [arch/forbidden-dependency](https://guykisel.github.io/lintpile/#rule-arch/forbidden-dependency) to see how the check works. For the rule in your local build, run `lintpile explain arch/forbidden-dependency`.
 
-### Build from source
+### Install Lintpile
 
-The [v0.1.0 release](https://github.com/guykisel/lintpile/releases) predates the rename to Lintpile. For the current CLI, install Git, [mise](https://mise.jdx.dev/) and a native compiler toolchain (MSVC C++ build tools on Windows).
+For prebuilt binaries, choose a `lintpile-*` archive from [GitHub Releases](https://github.com/guykisel/lintpile/releases) and [verify the download](docs/vendoring-and-distribution.md#verifying-downloads). The older `vetkit-*` archives predate the rename.
+
+To build from source, install Git, [mise](https://mise.jdx.dev/) and a native compiler toolchain (MSVC C++ build tools on Windows).
 
 ```sh
 git clone https://github.com/guykisel/lintpile.git

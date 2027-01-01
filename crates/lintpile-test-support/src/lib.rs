@@ -30,6 +30,7 @@ pub fn workspace<'a>(inputs: impl IntoIterator<Item = (&'a str, Vec<u8>)>) -> Wo
         fs.insert(path, file.bytes, file.metadata);
     }
     WorkspaceContext {
+        script_calls: lintpile_core::script::ScriptCalls::default(),
         root: ".".into(),
         files,
         fs: Arc::new(fs),

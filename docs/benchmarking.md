@@ -204,10 +204,20 @@ mise exec -- cargo run --locked -p lintpile-unreal --example package_registry --
 
 The pins must match exactly. They don't authenticate the files. Use the same project, case and `/Game/` mount on both sides. The reader visits ordinary `.uasset` and `.umap` files without workspace filters, refuses links below the root and ambiguous file identities, and reads at most the default header prefix per file. Use UTF-8 JSON up to 64 MiB. An export never supplies a filesystem path.
 
-1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_` or `-` in each segment. Keep numbered names distinct.
+1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_`, `+` or `-` in each segment. Keep numbered names distinct.
 2. Capture `all`, `hard`, `soft`, and each combination of hard or soft with game or editor-only. Explicitly select both sides of an unrestricted dimension. Do not infer missing dimensions from defaults. Use `queries: null` if a query is unavailable; `[]` means a successful empty query. The comparison checks all three unions by target identity. The same target can appear in multiple sets.
 3. Inspect `header_gaps` and `registry_gaps` before interpreting `score`. Missing, unsupported, incomplete and invalid headers are not empty tables. Only paired sources contribute. The example prints the gaps and exits unsuccessfully if none pair. Invalid schema, contradictory sets and mismatched pins fail without a score.
 4. Record results separately per engine and revision. Precision against the registry is `confirmed / candidates` (undefined at zero); use `confirmed_hard` or `confirmed_soft` for the respective subset. `missed` counts distinct registry pairs absent from the headers. Don't add overlapping classes. `compared` lists exact targets per source, including unconfirmed and missed pairs. These are editor observations, not load or cook guarantees.
+
+To score **saved soft package references instead of imports**, run the same example with `--soft`:
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_registry -- --soft ../game/Content ../editor.json 5.9 sample
+```
+
+`evidence: soft_package_references` identifies this view. The [reader](../crates/lintpile-unreal/src/uasset/soft.rs) decodes numbered names in `SoftPackageReferences`, not the separate soft object path list. It supports versioned loose headers with UE4 wire versions 514–522 (UE5 field absent or zero), or 520–522 with UE5 1000–1018. Older string tables and unknown layouts are unsupported. A nonempty list requires its names and rows within the prefix. Limits are 100,000 rows and 8 MiB of expanded names including repeats. An observed zero count needs no import rows. Neither table fills gaps in the other.
+
+A saved soft entry can correspond to a hard-only registry pair. Check `confirmed_soft` and `missed_soft` per source for soft coverage; `score.missed` still compares against **all** registry pairs. For combined coverage intersect the two runs' `compared` source keys first, then union exact pairs, never totals. Keep default import checks separate.
 
 The [synthetic control](../crates/lintpile-unreal/src/uasset/tests/registry.rs) pairs `/Game/Ramp_0` and `/Game/Extra` with the sample export. It confirms one of two candidates, both hard and soft, and misses `/Game/Ramp` once. This tests the comparison, not engine accuracy.
 
@@ -278,6 +288,7 @@ The runner checks the file count and selected rule counts per target. Missing in
 | [Pallene compiler](https://github.com/pallene-lang/pallene/tree/b814ba20021a154be339896c94ade59dfcdcd1e5/src/pallene) | 27 | Two Lua placeholder errors, one in the parser and one in the intermediate representation generator. |
 | [Ruff fixtures](https://github.com/astral-sh/ruff/tree/0dfa810e9aad9a465596768b0211c31dd41d3e73/crates/ruff_linter/resources/test/fixtures) | 5 | Two breakpoints, two identity comprehensions and eight empty exception handlers. |
 | [Clippy UI cases](https://github.com/rust-lang/rust-clippy/tree/a1af8474b5fde655471f6bdebee735b89720b9d8/tests/ui) | 11 | Seventeen debug macros, three manual membership searches and six tautological assertions. |
+| [Bevy #15867](https://github.com/bevyengine/bevy/pull/15867) | 1 + 1 | `bevy-dbg-before` finds one debug macro in `http.rs`; `bevy-dbg-fixed` finds none. The [upstream replay](upstream-replay.md#run-the-source-probes) also checks the file digests and original byte span. |
 | [Rustlings](https://github.com/rust-lang/rustlings/tree/e636ebeffee74f77b0bb1d6efa6e3f530447fa51) | 95 + 95 | Five unfinished macros in exercises, zero in the corresponding solutions. |
 | [EditorConfig parser cases](https://github.com/editorconfig/editorconfig-core-test/tree/895b3a65d0d823dbd0acf2bc402376381995d1b1/parser) | 12 | One BOM, two missing final newlines and four trailing whitespace findings. |
 | [Biome analyzer cases](https://github.com/biomejs/biome/tree/fe187124fb362f8e52a74609199a9f3b736f55ec/crates/biome_js_analyze/tests/specs/suspicious) | 10 | Three JavaScript debugger statements. Two empty catches each in JavaScript and TypeScript. Documented catches stay quiet. |

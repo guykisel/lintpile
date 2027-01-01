@@ -48,10 +48,15 @@ impl IdentifierLinter {
                     None => true,
                     Some(IdentifierRecords::Named(key)) => !key.is_empty(),
                     Some(IdentifierRecords::Root { .. }) => extension == Some("json"),
+                    Some(IdentifierRecords::Nested { parents, children }) => {
+                        extension == Some("json")
+                            && !children.is_empty()
+                            && parents.as_ref().is_none_or(|key| !key.is_empty())
+                    }
                 };
                 ensure!(
                     !source.field.is_empty() && valid_records && matches!(extension, Some("toml" | "json")),
-                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root arrays require JSON)"
+                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root and nested arrays require JSON)"
                 );
                 sources.insert(Utf8PathBuf::from(source.path));
             }
@@ -137,7 +142,12 @@ impl Linter for IdentifierLinter {
             .filter(|f| self.is_workspace_manifest(&f.rel_path))
             .map(|f| (f.rel_path.as_path(), f))
             .collect();
-        let inputs = Inputs { ctx, cfg, files };
+        let inputs = Inputs {
+            ctx,
+            cfg,
+            files,
+            apis: crate::literal_ids::ScriptApis::new(cfg),
+        };
 
         for (name, spec) in &cfg.linters.identifiers {
             inputs.check(name, spec, &mut analysis);
@@ -147,6 +157,7 @@ impl Linter for IdentifierLinter {
 }
 
 struct Inputs<'a> {
+    apis: crate::literal_ids::ScriptApis<'a>,
     ctx: &'a WorkspaceContext,
     cfg: &'a LintpileConfig,
     files: BTreeMap<&'a Utf8Path, &'a WorkspaceFileSummary>,
@@ -245,7 +256,15 @@ impl Inputs<'_> {
         let calls = scripts.into_iter().map(|(path, functions)| {
             (
                 path,
-                self.extract(path, |text| extract::calls(text, path, &functions)),
+                self.extract(path, |text| {
+                    extract::calls(
+                        text,
+                        path,
+                        &functions,
+                        &self.apis.for_path(Utf8Path::new(path)),
+                        &self.ctx.script_calls,
+                    )
+                }),
             )
         });
         for (path, result) in data.chain(calls) {

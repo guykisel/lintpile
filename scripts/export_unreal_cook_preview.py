@@ -19,8 +19,26 @@ COMMAND = re.compile(
     r'(?P<project>"[^"\r\n]+\.uproject"|[^"\s]+\.uproject) '
     + re.escape(FLAGS)
     + rf" (?P<single>-CookSinglePackageNoRefs )?-Package=(?P<package>{PACKAGE})"
-    + r' -LintpileCapture=(?P<token>[a-f0-9]{32}) (?:-abslog=(?:"[^"\r\n]+"|[^"\s]+)|"-abslog=[^"\r\n]+")'
+    + r" (?P<destination>.+)"
 )
+
+
+def destination(project: PureWindowsPath, token: str) -> tuple[PureWindowsPath, list[str]]:
+    # One private sibling per invocation, never a caller-selected cook tree.
+    if not re.fullmatch(r"[a-f0-9]{32}", token):
+        raise ValueError("expected a fresh lowercase capture ID")
+    if not re.fullmatch(r"[A-Za-z]:/(?:[\w-]+/)+[\w-]+\.uproject", project.as_posix()):
+        raise ValueError("expected a simple absolute Windows project path without spaces")
+    root = project.parent.parent / f"CookPreview-{token}"
+    if root == project.parent:
+        raise ValueError("preview directory overlaps project")
+    return root, [
+        f"-OutputDir={root.as_posix()}/[Platform]",
+        f"-LintpileCapture={token}",
+        f"-abslog={root.as_posix()}/capture.log",
+    ]
+
+
 STAMP = re.compile(r"\[[0-9]{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3}\]\[ *\d+\]")
 CLOCK = r"[0-9]{2}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}"
 OPEN = re.compile("Log file open, " + CLOCK)
@@ -106,9 +124,13 @@ def export(plan: dict, log: Path, stdout: Path, token: str, revision: str, exit_
     if (engine, command, rows) != capture(stdout, is_log=False):
         raise ValueError("log and stdout disagree")
     args = COMMAND.fullmatch(command)
-    if not args or args["token"] != token or not engine.startswith("5.9."):
+    if not args or not engine.startswith("5.9."):
         raise ValueError("unsupported command, capture ID or engine")
-    project = PureWindowsPath(args["project"].strip('"')).stem
+    path = PureWindowsPath(args["project"].strip('"'))
+    _, expected = destination(path, token)
+    if args["destination"] != " ".join(expected):
+        raise ValueError("expected isolated CookList output and log for this capture ID")
+    project = path.stem
     mode = "single" if args["single"] else "normal"
     package = args["package"]
     observed = dict(

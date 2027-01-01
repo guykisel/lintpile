@@ -3,14 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::literal_ids::{candidates, script_language, valid_name};
 use anyhow::{ensure, Result};
-use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
     LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
 };
-use lintpile_syntax::python_bindings::{Binding, Bindings};
-use lintpile_syntax::script::{ScriptCall, StringArgument};
 
 const NAME: &str = "state-keys";
 const ID: &str = "state-keys/possible-typo";
@@ -124,6 +121,7 @@ impl StateKeysLinter {
             .filter(|f| self.is_workspace_manifest(&f.rel_path))
             .map(|f| (f.rel_path.as_path(), f))
             .collect();
+        let apis = crate::literal_ids::ScriptApis::new(cfg);
         let mut out = Vec::new();
         for (name, spec) in &cfg.linters.state_keys {
             if !include(spec) {
@@ -135,7 +133,15 @@ impl StateKeysLinter {
                 files
                     .get(Utf8Path::new(p))
                     .and_then(|f| ctx.read_text(f, cfg))
-                    .is_some_and(|text| facts.collect(spec, Utf8Path::new(p), &text))
+                    .is_some_and(|text| {
+                        facts.collect(
+                            spec,
+                            Utf8Path::new(p),
+                            &text,
+                            &apis.for_path(Utf8Path::new(p)),
+                            &ctx.script_calls,
+                        )
+                    })
             });
             if complete {
                 facts.report(name, spec, &mut out);
@@ -168,29 +174,28 @@ struct Facts {
 }
 
 impl Facts {
-    fn collect(&mut self, spec: &StateKeysConfig, path: &Utf8Path, text: &str) -> bool {
+    fn collect(
+        &mut self,
+        spec: &StateKeysConfig,
+        path: &Utf8Path,
+        text: &str,
+        apis: &[&str],
+        cache: &lintpile_core::script::ScriptCalls,
+    ) -> bool {
         let Some(lang) = script_language(path.as_str()) else {
             return false;
         };
-        let tree = lang.ast_grep(text);
+        let Some(rows) = lintpile_syntax::script::project(cache, lang, text, apis) else {
+            return false;
+        };
         let index = LineIndex::new(text);
-        let bindings = std::cell::OnceCell::new();
         let at = |span: Span| {
             Location::file(path.to_owned()).with_span(span, Some(index.line_col(text, span.start)))
         };
-        for node in tree.root().dfs() {
-            if node.is_error() || node.is_missing() {
-                return false;
-            }
-            let Some(call) = ScriptCall::from_node(node) else {
-                continue;
-            };
-            let writer = spec.writers.iter().any(|w| call.matches_api(w));
-            let reader = spec.readers.iter().find_map(|r| call.api_root(r));
-            if !writer && reader.is_none() {
-                continue;
-            }
-            let StringArgument::Plain { content: span, .. } = call.string_argument(0) else {
+        for row in rows.iter() {
+            let api = apis[row.api];
+            let writer = spec.writers.iter().any(|w| w == api);
+            let Some((_, span)) = row.literal else {
                 if writer {
                     return false;
                 }
@@ -200,25 +205,10 @@ impl Facts {
             if !eligible_key(key) {
                 continue;
             }
-            if let Some(base) = reader {
-                // Explain the spelling-based match. The caller may still have
-                // passed the actual store, so never remove a read or write.
-                let local_binding = bindings
-                    .get_or_init(|| Bindings::collect(&tree.root()))
-                    .as_ref()
-                    .and_then(|names| match names.lookup(&base) {
-                        Binding::Parameter(id) | Binding::LoopTarget(id) => {
-                            let bytes = id.range();
-                            Some(at(Span::new(bytes.start, bytes.end)))
-                        }
-                        Binding::Import(_)
-                        | Binding::Assignment(_)
-                        | Binding::Unknown
-                        | Binding::NotFound => None,
-                    });
+            if spec.readers.iter().any(|r| r == api) {
                 self.reads.entry(key.to_owned()).or_default().push(Read {
                     location: at(span),
-                    local_binding,
+                    local_binding: row.binding.map(at),
                 });
             }
             if writer {
@@ -305,7 +295,13 @@ mod tests {
         };
         let mut facts = Facts::default();
         let script = "write('harbor_flag')\nread('harbor_flag')\nread('harbour_flag')\nread('harobr_flag')\n";
-        assert!(facts.collect(&spec, Utf8Path::new("quest.py"), script));
+        assert!(facts.collect(
+            &spec,
+            Utf8Path::new("quest.py"),
+            script,
+            &["read", "write"],
+            &lintpile_core::script::ScriptCalls::default()
+        ));
         let mut hits = Vec::new();
         facts.report("quest", &spec, &mut hits);
         assert_eq!(hits.len(), 1);

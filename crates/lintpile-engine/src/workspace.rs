@@ -272,10 +272,11 @@ impl<'a> GraphScope<'a> {
         // graph's companions. Decide once before visiting the workspace.
         let mut active = Vec::new();
         for pack in packs {
-            if self
-                .selected(ctx)
-                .any(|path| pack.linter.needs_workspace_manifest(path, config))
-            {
+            if self.selected(ctx).any(|path| {
+                pack.linter
+                    .graph_input(path, config)
+                    .is_some_and(lintpile_core::GraphInput::activates)
+            }) {
                 pack.expand = true;
                 active.push(pack.linter);
             }
@@ -304,7 +305,7 @@ impl<'a> GraphScope<'a> {
                 discover_targets(&ctx.root, &[], &filter, evidence, |path| {
                     active
                         .iter()
-                        .any(|linter| linter.needs_workspace_manifest(path, config))
+                        .any(|linter| linter.graph_input(path, config).is_some())
                         && !selected.contains(path)
                 })?
             }
@@ -339,7 +340,7 @@ fn scoped_graph_checks(
     let mut files = ctx.files.clone();
     let mut fs = GraphFs::new(Arc::clone(&ctx.fs));
     for (abs_path, rel_path) in &companions.paths {
-        if !linter.needs_workspace_manifest(rel_path, config) {
+        if linter.graph_input(rel_path, config).is_none() {
             continue;
         }
         let metadata = FileMetadata::from_path(abs_path)?;
@@ -374,6 +375,7 @@ fn scoped_graph_checks(
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let graph = WorkspaceContext {
+        script_calls: ctx.script_calls.clone(),
         root: ctx.root.clone(),
         files,
         fs: fs.finish(),
