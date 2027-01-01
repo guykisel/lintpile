@@ -163,15 +163,19 @@ impl<'a> Checks<'a> {
         }
         // A diagnostic cache hit doesn't establish why a rule didn't run.
         // Check each failed target until one selected consumer needs it.
+        self.observe_targets(|target| {
+            !FileContext::is_binary_content(bytes)
+                && std::str::from_utf8(bytes).is_ok_and(|text| {
+                    self.packs
+                        .iter()
+                        .any(|c| c.linter.needs_target(path, text, target, self.config))
+                })
+        });
+    }
+
+    fn observe_targets(&self, needs: impl Fn(&str) -> bool) {
         for (target, needed) in &self.targets {
-            if !needed.load(Ordering::Relaxed)
-                && !FileContext::is_binary_content(bytes)
-                && let Ok(text) = std::str::from_utf8(bytes)
-                && self
-                    .packs
-                    .iter()
-                    .any(|c| c.linter.needs_target(path, text, target, self.config))
-            {
+            if !needed.load(Ordering::Relaxed) && needs(target) {
                 needed.store(true, Ordering::Relaxed);
             }
         }
@@ -187,16 +191,16 @@ impl<'a> Checks<'a> {
     }
 
     pub(super) fn finish(
-        self,
+        mut self,
         ws_ctx: &WorkspaceContext,
         evidence: &mut WorkspaceEvidence,
         scope: Option<GraphScope<'_>>,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<()> {
+    ) -> Result<Option<std::num::NonZeroUsize>> {
         let config = self.config;
         let _ws_span = info_span!("lintpile::workspace").entered();
-        let mut packs = self.packs;
+        let mut packs = std::mem::take(&mut self.packs);
         let companions = match scope {
             Some(scope) => scope.discover(ws_ctx, config, &mut packs, evidence)?,
             None => None,
@@ -207,6 +211,9 @@ impl<'a> Checks<'a> {
             expand,
         } in packs
         {
+            let observe = |ctx: &WorkspaceContext| {
+                self.observe_targets(|target| linter.needs_workspace_target(ctx, target, config));
+            };
             let analyze = |ctx: &WorkspaceContext| match pass {
                 Some(pass) => pass.finish(ctx),
                 None => linter.analyze_workspace(ctx, config),
@@ -215,9 +222,12 @@ impl<'a> Checks<'a> {
             let t0 = Instant::now();
             let analysis = match &companions {
                 Some(shared) if expand => {
-                    scoped_graph_checks(ws_ctx, config, linter, analyze, shared, evidence)?
+                    scoped_graph_checks(ws_ctx, config, linter, observe, analyze, shared, evidence)?
                 }
-                _ => analyze(ws_ctx),
+                _ => {
+                    observe(ws_ctx);
+                    analyze(ws_ctx)
+                }
             };
             evidence.input_gaps.merge(analysis.input_gaps);
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
@@ -231,7 +241,7 @@ impl<'a> Checks<'a> {
                 }
             }
         }
-        Ok(())
+        Ok(self.unresolved_targets())
     }
 }
 
@@ -320,6 +330,7 @@ fn scoped_graph_checks(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     linter: &dyn Linter,
+    observe: impl FnOnce(&WorkspaceContext),
     analyze: impl FnOnce(&WorkspaceContext) -> WorkspaceAnalysis,
     companions: &Companions<'_>,
     evidence: &mut WorkspaceEvidence,
@@ -367,6 +378,7 @@ fn scoped_graph_checks(
         files,
         fs: fs.finish(),
     };
+    observe(&graph);
     if matches!(
         companions.scope,
         GraphScope::Changes(_) | GraphScope::Snapshot(_)
