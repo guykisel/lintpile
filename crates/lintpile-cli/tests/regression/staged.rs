@@ -500,12 +500,16 @@ fn staged_snapshot_failure_names_operation_and_preserves_input() {
 }
 
 fn png_findings(root: &std::path::Path) -> Vec<Value> {
+    staged_findings(root, "files/git-text-png")
+}
+
+fn staged_findings(root: &std::path::Path, rule: &str) -> Vec<Value> {
     let report = run_json(root, &["check", "--staged", "--format", "json"], 0);
     report["diagnostics"]
         .as_array()
         .expect("diagnostics array")
         .iter()
-        .filter(|d| d["rule_id"] == "files/git-text-png")
+        .filter(|d| d["rule_id"] == rule)
         .cloned()
         .collect::<Vec<_>>()
 }
@@ -933,3 +937,6 @@ calls=[{path="game/tool.py",function="press"}]
     let report = run(root, &["check", "--shadow", "--format", "agent"], 0);
     assert!(report.contains("PUBLIC_MARK"));
 }
+
+#[path = "staged_lfs.rs"]
+mod lfs;
