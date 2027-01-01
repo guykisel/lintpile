@@ -51,6 +51,32 @@ Coverage still depends on the checkout, filters and parser. Unreal public, priva
 
 For a [future change review](research/static-analysis.md#compare-two-snapshots), distinguish a newly added edge from an existing violation that moved lines. If the base lacks an intermediate manifest, report the gap before attributing the path to the change.
 
+### Cargo default-run
+
+`arch/cargo-default-run-features` is an experimental hint for a common `cargo run` surprise. Cargo selects the [default binary](https://doc.rust-lang.org/cargo/reference/manifest.html#the-default-run-field), but the binary needs [all its required features](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#the-required-features-field).
+
+```toml
+[package]
+name = "game-tools"
+version = "0.1.0"
+default-run = "cook"
+
+[[bin]]
+name = "cook"
+path = "src/cook.rs"
+required-features = ["assets", "editor"]
+
+[features]
+default = ["assets"]
+assets = []
+launch = ["editor"]
+editor = ["launch"]
+```
+
+The hint points to `"editor"` and links to the selection of `"cook"`. The cycle has no entry from `default`. Adding `"launch"` to `default` reaches both features and clears the hint. If the gate is intentional, consider documenting `cargo run --features editor` or selecting a different default. A gated tool without `default-run` is not flagged.
+
+The check reads one `Cargo.toml` without running Cargo. It needs one matching explicit `[[bin]]` and only reports requirements declared in `[features]`. A dependency requirement cannot trigger a finding or hide a known local blocker. In [dependency feature syntax](https://doc.rust-lang.org/cargo/reference/features.html#dependency-features), `tool/editor` may activate a local `tool` feature, not a local `editor` by name. Neither `dep:tool` nor `tool?/editor` activates local `tool` by itself. The check does not resolve implicit dependency features, workspace feature unification, command-line flags or target files. It does not predict whether a particular build succeeds.
+
 ### Target-specific witnesses for native rules
 
 The [conditional graph query](../crates/lintpile-core/src/graph.rs) is an opt-in Rust API. It does not change the CLI's direct bans or evaluate build scripts. Use it when the pack has **resolved occurrences** for the proposed snapshot. The stock union graph loses the activation of parallel declarations, so it is not sufficient input.
