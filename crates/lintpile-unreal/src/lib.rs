@@ -614,6 +614,24 @@ impl Linter for UnrealLinter {
         }
     }
 
+    fn graph_input(
+        &self,
+        path: &camino::Utf8Path,
+        config: &LintpileConfig,
+    ) -> Option<lintpile_core::GraphInput> {
+        let cfg = &config.linters.unreal;
+        (cfg.enabled
+            && cfg.check_uasset
+            && uasset::is_uasset_path(path)
+            && path.iter().any(|part| part == "Content")
+            && config
+                .effective_severity(RULE_UASSET_CIRCULAR_REF, Severity::Error)
+                .is_some())
+        .then_some(lintpile_core::GraphInput::Prefix(
+            cfg.uasset_max_header_read_bytes,
+        ))
+    }
+
     fn workspace_pass<'a>(
         &'a self,
         config: &'a LintpileConfig,

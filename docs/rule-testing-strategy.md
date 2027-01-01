@@ -301,7 +301,7 @@ Keep these snapshots small. The engine records a timing for each scanned path bu
 
 Run `mise exec -- cargo test --locked -p lintpile-cli --test regression scoped_comparison::packages`. The [package fixture](../crates/lintpile-cli/tests/regression/scoped_comparison/packages.rs) uses the same independent full scan and report comparison as the quest and catalog tests. A imports B and C, B imports A. Redirecting C from D to A enlarges the cyclic group without changing the primary path, shortest witness, count or blocking exit. Require the new fingerprint and complete record, then restore C on disk and compare staged bytes separately.
 
-To challenge the comparison in a disposable checkout, replace `let warm = selected();` with `let warm = check(repo.root(), &[A, B], &[A, B], true);`. Both selected files still hit the cache. A report that loses C looks like the genuine smaller group before the edit and must fail comparison. For the [staged partner case](https://github.com/guykisel/lintpile/issues/865), instead remove both `let` statements that append a zero byte and expect only `&[C]` as the staged paths. Only C changes. The expected group still includes A and B. Keep these as probes until scoped analysis can supply unselected partners; do not bless a missing group as expected output.
+Select only A and B on the warm run. Both must hit the cache, but the group must still include C. Then select each member separately. Only C changes in the Git comparisons. Check its staged, working and committed versions against the same complete group. To challenge the test, omit companions or report related locations only for the displayed witness: each loses evidence even though the full scan still blocks.
 
 ## Check execution modes
 

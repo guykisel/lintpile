@@ -274,7 +274,7 @@ impl<'a> GraphScope<'a> {
         for pack in packs {
             if self
                 .selected(ctx)
-                .any(|path| pack.linter.needs_workspace_manifest(path, config))
+                .any(|path| pack.linter.graph_input(path, config).is_some())
             {
                 pack.expand = true;
                 active.push(pack.linter);
@@ -304,7 +304,7 @@ impl<'a> GraphScope<'a> {
                 discover_targets(&ctx.root, &[], &filter, evidence, |path| {
                     active
                         .iter()
-                        .any(|linter| linter.needs_workspace_manifest(path, config))
+                        .any(|linter| linter.graph_input(path, config).is_some())
                         && !selected.contains(path)
                 })?
             }
@@ -339,7 +339,7 @@ fn scoped_graph_checks(
     let mut files = ctx.files.clone();
     let mut fs = GraphFs::new(Arc::clone(&ctx.fs));
     for (abs_path, rel_path) in &companions.paths {
-        if !linter.needs_workspace_manifest(rel_path, config) {
+        if linter.graph_input(rel_path, config).is_none() {
             continue;
         }
         let metadata = FileMetadata::from_path(abs_path)?;

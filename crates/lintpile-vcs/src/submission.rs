@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
-use lintpile_core::PathFilter;
+use lintpile_core::{GraphInput, PathFilter};
 
 // Replacement refs can substitute both the base tree and blob bytes, even
 // when cat-file --batch echoes the requested object ID in its header.
@@ -299,11 +299,27 @@ impl Submission {
         filter: &'a PathFilter,
         graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> bool>,
     ) -> Result<PreparedSnapshot<'a>> {
+        self.prepare_graph_inputs(
+            project,
+            filter,
+            graphs.into_iter().map(|matches| {
+                move |path: &Utf8Path| matches(path).then_some(GraphInput::Complete)
+            }),
+        )
+    }
+
+    /// Like `prepare_graphs`, with explicit byte requirements for companions.
+    pub fn prepare_graph_inputs<'a>(
+        &'a self,
+        project: &'a Utf8Path,
+        filter: &'a PathFilter,
+        graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> Option<GraphInput>>,
+    ) -> Result<PreparedSnapshot<'a>> {
         Ok(PreparedSnapshot {
             submission: self,
             project,
             filter,
-            view: self.materialize_graphs(project, filter, graphs)?,
+            view: self.materialize_inputs(project, filter, graphs)?,
         })
     }
 
@@ -323,6 +339,17 @@ impl Submission {
         project: &Utf8Path,
         filter: &PathFilter,
         graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> bool>,
+    ) -> Result<Snapshot> {
+        Ok(self
+            .prepare_graphs(project, filter, graphs)?
+            .into_snapshot())
+    }
+
+    fn materialize_inputs(
+        &self,
+        project: &Utf8Path,
+        filter: &PathFilter,
+        graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> Option<GraphInput>>,
     ) -> Result<Snapshot> {
         let prefix = project
             .strip_prefix(&self.root)
@@ -346,26 +373,31 @@ impl Submission {
                 paths.push(rel.to_owned());
             }
         }
-        let mut copy: BTreeSet<_> = paths.iter().map(Utf8PathBuf::as_path).collect();
+        let mut copy: BTreeMap<_, _> = paths
+            .iter()
+            .map(|p| (p.as_path(), GraphInput::Complete))
+            .collect();
         let active: Vec<_> = graphs
             .into_iter()
-            .filter(|matches| paths.iter().chain(&deleted).any(|p| matches(p)))
+            .filter(|matches| paths.iter().chain(&deleted).any(|p| matches(p).is_some()))
             .collect();
         if !active.is_empty() {
-            copy.extend(
-                self.inventory()
-                    .filter_map(|p| p.strip_prefix(prefix).ok())
-                    .filter(|p| active.iter().any(|matches| matches(p)) && filter.matches(p)),
-            );
+            for path in self.inventory().filter_map(|p| p.strip_prefix(prefix).ok()) {
+                if let Some(input) = active.iter().filter_map(|request| request(path)).max()
+                    && filter.matches(path)
+                {
+                    copy.entry(path).or_insert(input);
+                }
+            }
         }
         let mut view = self
-            .extract(project, copy.iter().copied())
+            .extract_inputs(project, copy.iter().map(|(&path, &input)| (path, input)))
             .context("materialize staged files")?;
         // Keep graph-only inputs separate: they must not expand file checks.
         for path in &paths {
             copy.remove(path.as_path());
         }
-        view.companions = copy.into_iter().map(Utf8Path::to_owned).collect();
+        view.companions = copy.into_keys().map(Utf8Path::to_owned).collect();
         view.paths = paths;
         view.deleted = deleted;
         view.replaced_symlinks = replaced_symlinks;
@@ -378,11 +410,22 @@ impl Submission {
         project: &Utf8Path,
         paths: impl IntoIterator<Item = &'a Utf8Path>,
     ) -> Result<Snapshot> {
+        self.extract_inputs(
+            project,
+            paths.into_iter().map(|path| (path, GraphInput::Complete)),
+        )
+    }
+
+    fn extract_inputs<'a>(
+        &self,
+        project: &Utf8Path,
+        paths: impl IntoIterator<Item = (&'a Utf8Path, GraphInput)>,
+    ) -> Result<Snapshot> {
         let prefix = project.strip_prefix(&self.root)?;
         let dir = tempfile::tempdir().context("create snapshot directory")?;
         let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
         let mut requests = Vec::new();
-        for path in paths {
+        for (path, input) in paths {
             validate(path)?;
             let blob = self
                 .files
@@ -393,10 +436,14 @@ impl Submission {
                 .context("create snapshot parent directories")?;
             match blob {
                 Blob::Git { mode, oid } => {
-                    requests.push((oid.as_str(), (path, mode.as_str())));
+                    requests.push((oid.as_str(), (path, mode.as_str(), input)));
                 }
                 Blob::Bytes(bytes) => {
                     use std::io::Write;
+                    let bytes = match input {
+                        GraphInput::Complete => bytes.as_slice(),
+                        GraphInput::Prefix(cap) => &bytes[..cap.min(bytes.len())],
+                    };
                     std::fs::File::create_new(dest)?.write_all(bytes)?;
                 }
             }
@@ -459,5 +506,50 @@ impl PreparedSnapshot<'_> {
 
     pub fn into_snapshot(self) -> Snapshot {
         self.view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use GraphInput::{Complete, Prefix};
+
+    #[test]
+    fn only_unchanged_companions_can_be_shortened() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let filter = PathFilter::compile(&[], &[])?;
+        let bytes = [0, 1, 255, 10].repeat(262_144);
+        let base = Manifest::from([("partner".into(), bytes.clone())]);
+        let mut proposed = base.clone();
+        proposed.insert("selected".into(), vec![7; 32]);
+        let mut input = Submission::from_manifests(root, base, proposed)?;
+        for git in [false, true] {
+            if git {
+                git_output(root, &["init", "--quiet", "--template="])?;
+                std::fs::write(root.join("partner"), &bytes)?;
+                let oid = git_output(root, &["hash-object", "-w", "--no-filters", "partner"])?;
+                input.files.insert(
+                    SubmissionPath::try_from(Utf8PathBuf::from("partner"))?,
+                    Blob::Git {
+                        mode: "100644".into(),
+                        oid: oid.trim().into(),
+                    },
+                );
+                std::fs::remove_file(root.join("partner"))?;
+            }
+            for (other, expected) in [(Prefix(2), 17), (Prefix(19), 19), (Complete, bytes.len())] {
+                let graphs = [Prefix(17), other].map(|input| move |_: &Utf8Path| Some(input));
+                let snapshot = input
+                    .prepare_graph_inputs(root, &filter, graphs)?
+                    .into_snapshot();
+                assert_eq!(std::fs::read(snapshot.root.join("selected"))?, [7; 32]);
+                assert_eq!(
+                    std::fs::read(snapshot.root.join("partner"))?,
+                    bytes[..expected]
+                );
+            }
+        }
+        Ok(())
     }
 }

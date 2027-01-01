@@ -549,6 +549,9 @@ fn analyze(
         }
         // An invalid header is a result, not permission to read the file again.
         let observation = observed.remove(&file.rel_path).or_else(|| {
+            if file.metadata.is_symlink {
+                return None;
+            }
             ctx.fs
                 .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
                 .ok()
@@ -775,8 +778,7 @@ fn detect_uasset_cycles(
             message.push_str("; group members: ");
             message.push_str(&sorted.join(", "));
         }
-        diagnostics.push(
-            Diagnostic::new(
+        let mut diagnostic = Diagnostic::new(
                 RULE_UASSET_CIRCULAR_REF,
                 LINTER_NAME,
                 Severity::Error,
@@ -788,8 +790,15 @@ fn detect_uasset_cycles(
             .with_confidence(Confidence::High)
             .with_hint(Hint::new(
                 "Check the dependency types in the Asset Registry for the intended target. Header imports alone do not establish a hard load cycle or a cook failure.",
-            )),
-        );
+            ));
+        // A shorter witness can omit members that still affect this finding.
+        for member in sorted.iter().skip(1) {
+            diagnostic = diagnostic.with_related(
+                Location::file(packages[*member].path),
+                "Member of this package import cycle group",
+            );
+        }
+        diagnostics.push(diagnostic);
     }
 }
 

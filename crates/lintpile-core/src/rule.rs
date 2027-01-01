@@ -467,6 +467,15 @@ pub trait WorkspacePass: Sync {
     fn finish(self: Box<Self>, ctx: &WorkspaceContext) -> WorkspaceAnalysis;
 }
 
+/// Bytes to materialize for an unchanged graph companion. Selected files
+/// always remain complete. The largest request wins across active graphs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GraphInput {
+    /// Only use bounded prefix reads; snapshot metadata may describe a prefix.
+    Prefix(usize),
+    Complete,
+}
+
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
     /// Whether an inline fixture candidate is actually a rule definition.
@@ -572,6 +581,13 @@ pub trait Linter: Send + Sync {
     /// opt into source coverage to request companions.
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, _config: &LintpileConfig) -> bool {
         self.is_workspace_manifest(path)
+    }
+
+    /// Graph selection and snapshot requirements. Prefix consumers account
+    /// for unavailable evidence themselves, independently of text coverage.
+    fn graph_input(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> Option<GraphInput> {
+        self.needs_workspace_manifest(path, config)
+            .then_some(GraphInput::Complete)
     }
 
     /// Disk policy files loaded by this pack, including overridden definitions.

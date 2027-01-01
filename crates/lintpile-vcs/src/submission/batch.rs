@@ -4,6 +4,7 @@ use std::process::Stdio;
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
+use lintpile_core::GraphInput;
 
 fn validate_id(oid: &str) -> Result<()> {
     ensure!(
@@ -127,9 +128,9 @@ fn decode<T>(
 pub(super) fn copy(
     root: &Utf8Path,
     work: &Utf8Path,
-    requests: Vec<(&str, (&Utf8Path, &str))>,
+    requests: Vec<(&str, (&Utf8Path, &str, GraphInput))>,
 ) -> Result<()> {
-    for (_, (path, mode)) in &requests {
+    for (_, (path, mode, _)) in &requests {
         ensure!(
             matches!(*mode, "100644" | "100755"),
             "unsupported staged file mode {mode} for {path}"
@@ -137,7 +138,7 @@ pub(super) fn copy(
     }
     // No process to amortize for one file. Redirect directly rather than
     // starting a request writer and piping the response through Lintpile.
-    if let [(oid, (path, mode))] = requests.as_slice() {
+    if let [(oid, (path, mode, GraphInput::Complete))] = requests.as_slice() {
         return write_file(&work.join(path), mode, |output| {
             let status = super::staged_git(root)
                 .args(["cat-file", "blob", oid])
@@ -148,9 +149,14 @@ pub(super) fn copy(
             Ok(())
         });
     }
-    read(root, requests, |(path, mode), blob| {
+    read(root, requests, |(path, mode, input), blob| {
         write_file(&work.join(path), mode, |mut output| {
-            io::copy(blob, &mut output).context("copy staged blob to snapshot")?;
+            // The batch decoder drains the remainder before the next response.
+            let limit = match input {
+                GraphInput::Complete => u64::MAX,
+                GraphInput::Prefix(cap) => cap as u64,
+            };
+            io::copy(&mut blob.take(limit), &mut output).context("copy staged blob to snapshot")?;
             Ok(())
         })
     })
