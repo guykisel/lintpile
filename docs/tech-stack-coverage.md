@@ -96,7 +96,7 @@ See the [offline controls](../crates/lintpile-cli/tests/regression/godot.rs).
 
 [Project-defined state keys](customizing-lintpile.md#cross-file-state-keys) connect bare and receiver-qualified Python and JavaScript calls across declared sources. Test a misspelling against an external provider or shared key before treating it as a broken quest. This does not analyze dialogue control flow.
 
-The [embedded pattern registry](../crates/lintpile-smells/src/patterns/mod.rs) lists dedicated language packs. Other grammars can support custom rules without shipping language-specific patterns. Check [routing](../crates/lintpile-smells/src/lib.rs), including header heuristics and interpreter detection, before extending this list.
+The [embedded pattern directory](../crates/lintpile-smells/src/patterns/) contains dedicated language packs. Other grammars can support custom rules without shipping language-specific patterns. Check [routing](../crates/lintpile-smells/src/lib.rs), including header heuristics and interpreter detection, before extending this list.
 
 | Language | Dedicated coverage | Boundary to challenge | Sample or control |
 | --- | --- | --- | --- |
