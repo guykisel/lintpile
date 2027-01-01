@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "engine": "5.9",
+  "revision": "sample",
+  "sources": [
+    {
+      "package": "/Game/Map",
+      "queries": {
+        "all": ["/Game/Ramp", "/Game/Ramp_0"],
+        "hard": ["/Game/Ramp", "/Game/Ramp_0"],
+        "soft": ["/Game/Ramp", "/Game/Ramp_0"],
+        "hard_game": ["/Game/Ramp_0"],
+        "hard_editor": ["/Game/Ramp"],
+        "soft_game": ["/Game/Ramp"],
+        "soft_editor": ["/Game/Ramp_0"]
+      }
+    }
+  ]
+}

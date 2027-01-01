@@ -109,10 +109,23 @@ catalog = { path = "actions.json", records = { root = "array" }, field = "name" 
 references = [{ path = "bindings.json", records = { root = "array" }, field = "action" }]
 ```
 
-`records = "root"` still selects a literal key named `root`. The root array form requires strict JSON (no comments or trailing commas), not TOML. A missing field or non-string value in any row makes that selector incomplete. Nested fields and lists of strings are not traversed.
+`records = "root"` still selects a literal key named `root`. The root array form requires strict JSON (no comments or trailing commas), not TOML. Catalog fields must always be present strings.
+
+For JSON or TOML **references**, use `optional = true` to allow an absent field and `shape = "list"` to check each string in an array. These settings are independent. For example, with `skills.json` containing `[{"name":"dash"}]` and `units.json` containing `[{}, {"skill":"dash","bonuses":["fly","fly"]}]`, both `fly` tokens are reported:
+
+```toml
+[linters.identifiers.skills]
+catalog = { path = "skills.json", records = { root = "array" }, field = "name" }
+references = [
+  { path = "units.json", records = { root = "array" }, field = "skill", optional = true },
+  { path = "units.json", records = { root = "array" }, field = "bonuses", shape = "list", optional = true },
+]
+```
+
+An empty list has no references. A missing file or records collection, a present `null`, a wrong shape or a non-string element makes the whole affected selector incomplete. Other fields are checked independently. A field absent from every row is silent when optional, so verify the spelling against a populated example.
 
 - **Inventory:** One authoritative catalog per namespace, plus exact `external_ids` for known aliases or extensions. Use a separate configuration for each active profile. A generated catalog must already be present, current and complete. Do not opt in for open or runtime-defined inventories: Lintpile cannot detect a stale but well-formed catalog. A valid empty JSON array declares no IDs.
-- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). Each record must contain the string field. Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
+- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). By default each record must contain a single string (`shape = "scalar"` for references). Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
 - **Calls:** Only direct `.py` or `.js` expression statements at module level with a plain single- or double-quoted first argument. Parentheses around a whole call, such as `(flags.get("harbor_repaired"))`, still count as a direct statement. Both catalog and state-key checks accept grouping around the literal: `flags.get(("harbor_repaired"))` passes the same key as `flags.get("harbor_repaired")`. A tuple or comma expression is not a plain key. Use ASCII identifiers for the namespace and exact function path. Nested calls, runtime expressions and strings with escapes or embedded quotes are skipped. This matches syntax, not bindings: use only where the configured name always denotes the same API. No scripts run.
 - **Evidence:** The spelling budget does not limit exact catalog membership. For suggestions, Lintpile tries letter edits on ASCII spellings of 8–64 bytes from either side. Deleting one interior letter can match a seven-byte spelling in the other set. Ties omit the hint. In contrast, [state keys](#cross-file-state-keys) must qualify on both sides.
 - **Coverage:** Without a hint the related path identifies the catalog. Missing, excluded, malformed, oversized or ambiguous catalog inputs (including duplicate or empty IDs) yield `identifiers/incomplete` instead of unknowns when a dependent is selected. An unavailable or malformed script produces one warning per namespace, even if several configured functions use it. Invalid consumer data prevents checking that selector, not other sources. A quiet run does not guarantee full coverage.

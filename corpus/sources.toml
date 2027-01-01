@@ -184,12 +184,13 @@ patterns = [
   "/LICENSE.md",
 ]
 
-[godot-platformer]
+[godot-platformer-uids]
 repo = "godotengine/godot-demo-projects"
 rev = "64e8cd6dd1495acf1dfa1461d632b9b18abeab0e"
 group = "samples"
 patterns = [
   "/2d/platformer/**/*.gd",
+  "/2d/platformer/**/*.gd.uid",
   "/2d/platformer/**/*.tscn",
   "/2d/platformer/project.godot",
   "/LICENSE.md",

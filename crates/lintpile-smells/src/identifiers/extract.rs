@@ -2,7 +2,9 @@
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::Utf8Path;
 use lintpile_core::{
-    config::{IdentifierField, IdentifierRecords, IdentifierRoot},
+    config::{
+        IdentifierField, IdentifierRecords, IdentifierReference, IdentifierRoot, ReferenceShape,
+    },
     Span,
 };
 
@@ -11,72 +13,135 @@ use lintpile_syntax::script::{top_level_calls, StringArgument};
 
 pub(super) type Values = Vec<(String, Span)>;
 
-pub(super) fn data(text: &str, source: &IdentifierField) -> Option<Values> {
-    match Utf8Path::new(&source.path).extension()? {
-        "json" => json(text, source),
-        "toml" => toml(text, source),
-        _ => None,
+pub(super) struct Selector<'a> {
+    pub path: &'a str,
+    pub records: Option<&'a IdentifierRecords>,
+    pub field: &'a str,
+    optional: bool,
+    shape: ReferenceShape,
+}
+
+impl<'a> From<&'a IdentifierField> for Selector<'a> {
+    fn from(source: &'a IdentifierField) -> Self {
+        Self {
+            path: &source.path,
+            records: source.records.as_ref(),
+            field: &source.field,
+            optional: false,
+            shape: ReferenceShape::Scalar,
+        }
     }
 }
 
-fn json(text: &str, source: &IdentifierField) -> Option<Values> {
-    // Tree-sitter recovers invalid JSON and even accepts multiple documents.
-    serde_json::from_str::<serde_json::Value>(text).ok()?;
-    let tree = SupportLang::Json.ast_grep(text);
-    let root = tree.root();
-    if node_has_error(&root) {
-        return None;
+impl<'a> From<&'a IdentifierReference> for Selector<'a> {
+    fn from(source: &'a IdentifierReference) -> Self {
+        Self {
+            path: &source.path,
+            records: source.records.as_ref(),
+            field: &source.field,
+            optional: source.optional,
+            shape: source.shape,
+        }
     }
-    let top = root.child(0)?;
-    let rows = if let Some(records) = &source.records {
-        let array = match records {
-            IdentifierRecords::Named(key) => object(&top)?.remove(key)?,
-            IdentifierRecords::Root {
-                root: IdentifierRoot::Array,
-            } => top,
-        };
-        if array.kind() != "array" {
+}
+
+impl Selector<'_> {
+    pub fn data(&self, text: &str) -> Option<Values> {
+        match Utf8Path::new(self.path).extension()? {
+            "json" => self.json(text),
+            "toml" => self.toml(text),
+            _ => None,
+        }
+    }
+
+    fn json(&self, text: &str) -> Option<Values> {
+        // Tree-sitter recovers invalid JSON and even accepts multiple documents.
+        serde_json::from_str::<serde_json::Value>(text).ok()?;
+        let tree = SupportLang::Json.ast_grep(text);
+        let root = tree.root();
+        if node_has_error(&root) {
             return None;
         }
-        array
-            .children()
-            .filter(ast_grep_core::Node::is_named)
-            .collect::<Vec<_>>()
-    } else {
-        vec![top]
-    };
-    rows.iter()
-        .map(|row| {
-            let value = object(row)?.remove(&source.field)?;
-            let range = value.range();
-            Some((
-                serde_json::from_str::<String>(&value.text()).ok()?,
-                Span::new(range.start, range.end),
-            ))
-        })
-        .collect()
-}
+        let top = root.child(0)?;
+        let rows = if let Some(records) = self.records {
+            let array = match records {
+                IdentifierRecords::Named(key) => object(&top)?.remove(key)?,
+                IdentifierRecords::Root {
+                    root: IdentifierRoot::Array,
+                } => top,
+            };
+            if array.kind() != "array" {
+                return None;
+            }
+            array
+                .children()
+                .filter(ast_grep_core::Node::is_named)
+                .collect::<Vec<_>>()
+        } else {
+            vec![top]
+        };
+        let mut values = Values::new();
+        for row in &rows {
+            let Some(value) = object(row)?.remove(self.field) else {
+                if self.optional {
+                    continue;
+                }
+                return None;
+            };
+            let mut push = |node: &crate::schema_paths::Json<'_>| {
+                let range = node.range();
+                values.push((
+                    serde_json::from_str::<String>(&node.text()).ok()?,
+                    Span::new(range.start, range.end),
+                ));
+                Some(())
+            };
+            match self.shape {
+                ReferenceShape::Scalar => push(&value)?,
+                ReferenceShape::List => {
+                    if value.kind() != "array" {
+                        return None;
+                    }
+                    for item in value.children().filter(ast_grep_core::Node::is_named) {
+                        push(&item)?;
+                    }
+                }
+            }
+        }
+        Some(values)
+    }
 
-fn toml(text: &str, source: &IdentifierField) -> Option<Values> {
-    let doc = toml_edit::ImDocument::parse(text).ok()?;
-    let field = |row: &toml_edit::Table| {
-        let value = row.get(&source.field)?;
-        let range = value.span()?;
-        Some((
-            value.as_str()?.to_owned(),
-            Span::new(range.start, range.end),
-        ))
-    };
-    match &source.records {
-        Some(IdentifierRecords::Named(key)) => doc
-            .as_table()
-            .get(key)?
-            .as_array_of_tables()?
-            .iter()
-            .map(field)
-            .collect(),
-        Some(IdentifierRecords::Root { .. }) => None,
-        None => Some(vec![field(doc.as_table())?]),
+    fn toml(&self, text: &str) -> Option<Values> {
+        let doc = toml_edit::ImDocument::parse(text).ok()?;
+        let mut values = Values::new();
+        let mut push = |value: &toml_edit::Value| {
+            let range = value.span()?;
+            values.push((
+                value.as_str()?.to_owned(),
+                Span::new(range.start, range.end),
+            ));
+            Some(())
+        };
+        let mut field = |row: &toml_edit::Table| {
+            let Some(item) = row.get(self.field) else {
+                return self.optional.then_some(());
+            };
+            match self.shape {
+                ReferenceShape::Scalar => push(item.as_value()?),
+                ReferenceShape::List => item.as_array()?.iter().try_for_each(&mut push),
+            }
+        };
+        match self.records {
+            Some(IdentifierRecords::Named(key)) => doc
+                .as_table()
+                .get(key)?
+                .as_array_of_tables()?
+                .iter()
+                .try_for_each(field)?,
+            Some(IdentifierRecords::Root { .. }) => return None,
+            None => field(doc.as_table())?,
+        }
+        Some(values)
     }
 }
 
