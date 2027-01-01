@@ -1,6 +1,7 @@
 //! Exact membership in a project-declared closed catalog; hints are secondary.
 mod extract;
 
+use self::extract::Selector;
 use crate::literal_ids::{candidates, literal_extension, script_language, valid_name};
 use anyhow::{ensure, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -30,13 +31,20 @@ impl IdentifierLinter {
                 "linters.identifiers.{name}: enable YAML and supply an ASCII namespace and at least one consumer");
             ensure!(
                 spec.calls.iter().collect::<BTreeSet<_>>().len() == spec.calls.len()
-                    && spec.references.iter().collect::<BTreeSet<_>>().len()
+                    && spec
+                        .references
+                        .iter()
+                        .map(|r| (&r.path, &r.records, &r.field))
+                        .collect::<BTreeSet<_>>()
+                        .len()
                         == spec.references.len(),
                 "linters.identifiers.{name}: duplicate consumer"
             );
-            for source in std::iter::once(&spec.catalog).chain(&spec.references) {
-                let extension = literal_extension(&source.path);
-                let valid_records = match &source.records {
+            for source in std::iter::once(Selector::from(&spec.catalog))
+                .chain(spec.references.iter().map(Selector::from))
+            {
+                let extension = literal_extension(source.path);
+                let valid_records = match source.records {
                     None => true,
                     Some(IdentifierRecords::Named(key)) => !key.is_empty(),
                     Some(IdentifierRecords::Root { .. }) => extension == Some("json"),
@@ -45,7 +53,7 @@ impl IdentifierLinter {
                     !source.field.is_empty() && valid_records && matches!(extension, Some("toml" | "json")),
                     "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root arrays require JSON)"
                 );
-                sources.insert(Utf8PathBuf::from(&source.path));
+                sources.insert(Utf8PathBuf::from(source.path));
             }
             for call in &spec.calls {
                 ensure!(
@@ -202,7 +210,7 @@ impl Inputs<'_> {
         }
         let mut writes = BTreeMap::new();
         // rule-source: identifiers/incomplete validate
-        let definitions = self.extract(&catalog.path, |text| extract::data(text, catalog));
+        let definitions = self.extract(&catalog.path, |text| Selector::from(catalog).data(text));
         if !definitions.is_some_and(|rows| {
             rows.into_iter()
                 .all(|(id, loc)| !id.is_empty() && writes.insert(id, loc).is_none())
@@ -222,7 +230,7 @@ impl Inputs<'_> {
         let data = spec.references.iter().map(|s| {
             (
                 &s.path,
-                self.extract(&s.path, |text| extract::data(text, s)),
+                self.extract(&s.path, |text| Selector::from(s).data(text)),
             )
         });
         // A script can fail as a whole, but data selectors on one file can
