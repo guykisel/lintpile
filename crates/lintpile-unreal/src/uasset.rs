@@ -35,6 +35,7 @@ pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
 pub mod cycles;
 mod layout;
+pub mod registry;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;

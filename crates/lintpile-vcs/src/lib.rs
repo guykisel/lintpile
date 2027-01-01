@@ -76,7 +76,7 @@ pub trait VcsProvider: Send + Sync {
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
 
-    /// File candidates and graph-only selection evidence for the same scope.
+    /// Ordinary, unmerged and graph-only candidates for the same scope.
     fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
         Ok(ChangePaths {
             files: self.changed_files(scope)?,
@@ -316,7 +316,11 @@ impl VcsProvider for GitProvider {
     }
 
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
-        Ok(self.select_changes(scope)?.files)
+        let changes = self.select_changes(scope)?;
+        if let Some(path) = changes.unmerged.first() {
+            bail!("unmerged path {path}; use change_paths to distinguish read-only inputs");
+        }
+        Ok(changes.files)
     }
 
     fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
