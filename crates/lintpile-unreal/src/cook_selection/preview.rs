@@ -23,6 +23,18 @@ struct Row {
     instigator: String,
 }
 
+// The command-line selector remains portable. In a printed leaf, + is data.
+fn printed(path: &str) -> bool {
+    let Some((prefix, suffix)) = path.split_once('+') else {
+        return package(path);
+    };
+    label(path)
+        && package(prefix)
+        && suffix
+            .split('+')
+            .all(|part| part.is_empty() || crate::cook_list::component(part))
+}
+
 fn requested(s: &Preview) -> Result<&str, &'static str> {
     let scope = &s.observed;
     if s.version != FORMAT_VERSION
@@ -61,8 +73,11 @@ fn compare(ctx: &FileContext, s: &Preview) -> Result<Vec<String>, &'static str> 
         match source.split_once(" -> ") {
             Some((
                 parent,
-                reason @ ("HardDependency" | "SoftDependency" | "StartupSoftObjectPath"),
-            )) if package(parent) => {
+                reason @ ("HardDependency"
+                | "SoftDependency"
+                | "StartupSoftObjectPath"
+                | "Unsolicited"),
+            )) if printed(parent) => {
                 edges.push(Instigator {
                     from: parent.to_owned(),
                     to: row.package.clone(),
@@ -72,7 +87,10 @@ fn compare(ctx: &FileContext, s: &Preview) -> Result<Vec<String>, &'static str> 
             }
             Some((name, "CommandLineDirectory" | "ModifyCookDelegate" | "GameDefaultObject"))
                 if label(name) => {}
-            None if matches!(source, "StartupPackage" | "StartupSoftObjectPath") => {}
+            None if matches!(
+                source,
+                "StartupPackage" | "StartupSoftObjectPath" | "AssetManagerModifyCook"
+            ) => {}
             None if source == "CommandLinePackage" && row.package == explicit => {}
             _ => return Err("Unsupported CookList instigator; check the native output format"),
         }
@@ -88,7 +106,12 @@ fn compare(ctx: &FileContext, s: &Preview) -> Result<Vec<String>, &'static str> 
     {
         return Err("Missing explicit CookList package witness");
     }
-    differences(ctx, &s.allowed.index()?, &actual.index()?, &edges)
+    differences(
+        ctx,
+        &s.allowed.index(printed)?,
+        &actual.index(printed)?,
+        &edges,
+    )
 }
 
 pub(crate) fn check(ctx: &FileContext, text: &str) -> Vec<Diagnostic> {

@@ -333,6 +333,9 @@ fn native_cook_preview_is_distinct_from_complete_selection() {
     );
     for reason in [
         "Unknown",
+        "Unsolicited",
+        "<NoReferencer> -> Unsolicited",
+        "/Game/Arena -> AssetManagerModifyCook",
         "/Missing/X -> HardDependency",
         "/Tools/Grid -> SoftDependency",
         "CommandLinePackage",
@@ -351,4 +354,63 @@ fn native_cook_preview_is_distinct_from_complete_selection() {
         ids(&check(root, full, 1)),
         ["unreal/cook-selection-invalid"]
     );
+}
+
+#[test]
+fn cook_preview_preserves_literal_plus_in_budget_and_route() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ncache_dir='.cache'\n",
+    )
+    .unwrap();
+    let path = "literal.unreal-cook-preview.json";
+    let scope = serde_json::json!({"engine":"5.9.0-1", "revision":"r1", "target":"Windows", "invocation":"Probe:normal:/Game/Arena"});
+    let mut report = serde_json::json!({
+        "version": 1, "capture": "0123456789abcdef0123456789abcdef",
+        "planned": scope, "observed": scope,
+        "allowed": {
+            "roots": [{"package":"/Game/Arena", "source":"CommandLinePackage"}],
+            "selected": ["/Game/Arena", "/Game/Example++", "/Game/Child+1"]
+        },
+        "rows": [
+            {"package":"/Game/Arena", "instigator":"CommandLinePackage"},
+            {"package":"/Game/Example++", "instigator":"/Game/Arena -> HardDependency"},
+            {"package":"/Game/Child+1", "instigator":"/Game/Example++ -> Unsolicited"}
+        ]
+    });
+    let scan = |s: &Value, code| {
+        fs::write(root.join(path), format!("{s}\n")).unwrap();
+        check(root, path, code)
+    };
+    assert_eq!(ids(&scan(&report, 0)), Vec::<&str>::new());
+    let mut manager = report.clone();
+    manager["rows"][1]["instigator"] = Value::from("AssetManagerModifyCook");
+    let missing_root = scan(&manager, 1);
+    assert_eq!(ids(&missing_root), ["unreal/cook-selection-expansion"]);
+    assert_eq!(
+        missing_root["diagnostics"][0]["message"],
+        "CookList preview: Unexpected cook root /Game/Example++ from AssetManagerModifyCook"
+    );
+    manager["allowed"]["roots"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"package":"/Game/Example++", "source":"AssetManagerModifyCook"}));
+    assert_eq!(ids(&scan(&manager, 0)), Vec::<&str>::new());
+    report["allowed"]["selected"][2] = Value::from("/Game/Child+2");
+    let swapped = scan(&report, 1);
+    assert_eq!(ids(&swapped), ["unreal/cook-selection-expansion"]);
+    assert_eq!(swapped["diagnostics"][0]["message"], "CookList preview: Selected package /Game/Child+1 exceeds cook budget: CommandLinePackage → /Game/Arena → HardDependency → /Game/Example++ → Unsolicited → /Game/Child+1");
+    for (old, new) in [
+        ("/Game/Arena", "/Game/Arena++"),
+        ("/Game/Example++", "/Game/Example+/Other"),
+        ("/Game/Example++", "/Game/+Example"),
+        ("/Game/Example++", "/Game/Example+.Other"),
+        ("/Game/Example++ ->", "/Game/Example+ ->"),
+        ("/Game/Arena ->", "/Game/Child+1 ->"),
+    ] {
+        let invalid = serde_json::from_str(&report.to_string().replace(old, new)).unwrap();
+        assert_eq!(ids(&scan(&invalid, 1)), ["unreal/cook-selection-invalid"]);
+    }
 }

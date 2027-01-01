@@ -43,6 +43,8 @@ lintpile check --require-source run.unreal-cook-preview.json
 }
 ```
 
-Expect one `unreal/cook-selection-expansion` for Grid with the path from Arena. A root allowance uses the exact printed instigator, including any directory, delegate or default-object label. A package parent followed by `HardDependency`, `SoftDependency` or `StartupSoftObjectPath` is a link. A standalone `StartupSoftObjectPath` is a root. Unknown kinds, duplicate packages and ungrounded links invalidate the preview instead of silently dropping rows.
+Expect one `unreal/cook-selection-expansion` for Grid with the path from Arena. A root allowance uses the exact printed instigator, including any directory, delegate or default-object label. A package parent followed by `HardDependency`, `SoftDependency`, `StartupSoftObjectPath` or `Unsolicited` is a link. A standalone `StartupSoftObjectPath` or `AssetManagerModifyCook` is a root. `Unsolicited` without a listed parent is not a root. Unknown kinds, duplicate packages and ungrounded links invalidate the preview instead of silently dropping rows.
+
+A literal `+` after the first character of a **printed leaf name** is part of that identity. For example, `/Game/Example++ -> Unsolicited` refers to exactly `/Game/Example++`. Use that same spelling in allowances. This does not permit `+` in a mount, directory, `-Package` selector, required package list or full selection report. The single-package command profile must not interpret a package separator as name data.
 
 The exporter requires exit zero, a warning-free summary, framed completion and matching command, build and package-to-instigator mappings in both streams. Timestamps can differ. Both streams share a producer: agreement cannot detect common omissions, forged logs or a misidentified checkout. A clean preview means only that the **printed** rows fit the budget. Do not replace a final cook or release gate with it.

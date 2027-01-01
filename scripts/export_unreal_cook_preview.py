@@ -49,7 +49,9 @@ SUCCESS = "LogInit: Display: Success - 0 error(s), 0 warning(s)"
 EXIT = "LogExit: Exiting."
 ENGINE = "LogInit: Engine Version: "
 ARGS = "LogInit: Command Line: "
-ROW = re.compile(rf"LogCookList: Display: ({PACKAGE}), Instigator: ([^\x00-\x1f\x7f]+)")
+# Only a printed leaf can carry literal plus signs. PACKAGE also gates -Package.
+PRINTED = rf"{PACKAGE}(?:\+[\w+-]*)?"
+ROW = re.compile(rf"LogCookList: Display: ({PRINTED}), Instigator: ([^\x00-\x1f\x7f]+)")
 
 
 def records(path: Path, is_log: bool) -> Iterator[str]:
