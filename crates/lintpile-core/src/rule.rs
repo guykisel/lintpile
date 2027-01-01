@@ -71,6 +71,39 @@ impl std::fmt::Display for DuplicateRule {
 
 impl std::error::Error for DuplicateRule {}
 
+/// One configured assembly, after pack-local overlays and before policy selection.
+/// Keep the owners immutable so their registrations cannot drift between consumers.
+pub struct RegisteredPacks {
+    packs: Vec<Box<dyn Linter>>,
+    catalog: BTreeMap<String, RuleRegistration>,
+}
+
+impl RegisteredPacks {
+    pub fn new(packs: Vec<Box<dyn Linter>>) -> Result<Self, DuplicateRule> {
+        let catalog = rule_registrations(&packs)?;
+        Ok(Self { packs, catalog })
+    }
+
+    pub fn linters(&self) -> &[Box<dyn Linter>] {
+        &self.packs
+    }
+
+    pub fn catalog(&self) -> &BTreeMap<String, RuleRegistration> {
+        &self.catalog
+    }
+
+    pub fn missing_overrides<'a>(&self, cfg: &'a LintpileConfig) -> Vec<&'a String> {
+        cfg.rules
+            .keys()
+            .filter(|id| !self.catalog.contains_key(*id))
+            .collect()
+    }
+
+    pub fn into_parts(self) -> (Vec<Box<dyn Linter>>, BTreeMap<String, RuleRegistration>) {
+        (self.packs, self.catalog)
+    }
+}
+
 /// Policy and fixtures address a rule by ID alone, even within a single pack.
 pub fn rule_registry(
     linters: &[Box<dyn Linter>],

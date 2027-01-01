@@ -130,12 +130,37 @@ fn audit(
         Ok(registry) => registry,
         Err(error) => return Ok(AuditReport::duplicate(&error)),
     };
+    inspect(dirs, linters, config, probe_exclusions, &registry)
+}
+
+pub fn audit_registered(
+    dirs: &[impl AsRef<Utf8Path>],
+    packs: &lintpile_core::rule::RegisteredPacks,
+    config: &LintpileConfig,
+    probe_exclusions: bool,
+) -> Result<AuditReport> {
+    inspect(
+        dirs,
+        packs.linters(),
+        config,
+        probe_exclusions,
+        packs.catalog(),
+    )
+}
+
+fn inspect(
+    dirs: &[impl AsRef<Utf8Path>],
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+    probe_exclusions: bool,
+    registry: &super::Registry,
+) -> Result<AuditReport> {
     let mut cases = Cases::default();
     let tests = run_suite(
         dirs,
         linters,
         config,
-        &registry,
+        registry,
         &mut Capture::Audit {
             cases: &mut cases,
             exclusions: probe_exclusions,
@@ -177,7 +202,7 @@ fn audit(
         check_controls(
             ctx,
             &cases.evidence[&ctx.rel_path],
-            &registry,
+            registry,
             &definitions,
             &tests,
             &mut report,
