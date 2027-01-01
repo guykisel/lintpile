@@ -263,6 +263,8 @@ fn staged_editor_registrations_do_not_use_working_copy_evidence() {
         hit["message"],
         "Package header import cycle: /P/X -> /P/Y -> /P/X"
     );
+    let single = check(repo.root(), &[Y], &[Y], true);
+    assert_eq!(rows(&single), rows(&selected));
     repo.write_files(&[(EXPORT, export.replace("abc", "old").as_bytes())]);
     let staged = check(repo.root(), &["--staged", "--no-cache"], &paths, true);
     let [saved] = rows(&staged) else {
@@ -270,4 +272,11 @@ fn staged_editor_registrations_do_not_use_working_copy_evidence() {
     };
     assert_eq!(saved["location"]["path"], X);
     assert_eq!(saved["fingerprint"], hit["fingerprint"]);
+    repo.commit_fixture("registered explicit plugin");
+    let mut changed = y;
+    changed.push(0);
+    repo.write_files(&[(Y, &changed)]);
+    repo.git(&["add", Y]);
+    let single = check(repo.root(), &["--staged"], &[Y], true);
+    assert_eq!(rows(&single), rows(&staged));
 }

@@ -645,6 +645,10 @@ impl Linter for UnrealLinter {
         } else if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("uplugin"))
+            || cfg
+                .package_registrations
+                .as_ref()
+                .is_some_and(|pin| path == camino::Utf8Path::new(&pin.path))
         {
             Some(lintpile_core::GraphInput::Companion)
         } else {
