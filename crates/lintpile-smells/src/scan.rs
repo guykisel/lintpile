@@ -1,5 +1,10 @@
 //! Match eligible YAML rules without changing rule-major diagnostic and edit order.
 
+use camino::Utf8Path;
+use lintpile_core::{
+    observation::{Decision, Skip},
+    targets_satisfy, LintpileConfig,
+};
 use std::cell::OnceCell;
 
 use ast_grep_core::matcher::MatcherExt;
@@ -11,6 +16,49 @@ use lintpile_syntax::python_bindings::{Binding, Bindings};
 use super::{
     fix, map_sg_severity, CompiledYamlRule, LintpileRuleExt, PythonCalleeBinding, LINTER_NAME,
 };
+
+impl CompiledYamlRule {
+    pub(super) fn eligibility(
+        &self,
+        lang: SupportLang,
+        path: &Utf8Path,
+        config: &LintpileConfig,
+    ) -> Result<(), Skip> {
+        if self.config.language != lang {
+            Err(Skip::Language)
+        } else if !self.selected_path(path) {
+            Err(Skip::PathOrOff)
+        } else if !targets_satisfy(&config.targets, &self.ext.requires) {
+            Err(Skip::Target)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn selected(
+        &self,
+        ctx: &FileContext,
+        lang: SupportLang,
+        config: &LintpileConfig,
+        prefilter: Option<&str>,
+    ) -> bool {
+        let result = self
+            .eligibility(lang, &ctx.rel_path, config)
+            .and_then(|()| {
+                if prefilter.is_some_and(|text| !self.passes_prefilter(text)) {
+                    Err(Skip::Prefilter)
+                } else {
+                    Ok(())
+                }
+            });
+        if let Err(reason) = result
+            && ctx.watched_rule().is_some()
+        {
+            ctx.record_decision(&self.config.id, Decision::Skipped(reason));
+        }
+        result.is_ok()
+    }
+}
 
 pub(super) type YamlDoc = ast_grep_core::tree_sitter::StrDoc<SupportLang>;
 
@@ -108,6 +156,7 @@ pub(super) fn run_yaml_rules(
     let evidence = Evidence::default();
     let mut by_kind: Vec<Vec<usize>> = Vec::new();
     let mut hits = Vec::with_capacity(rules.len());
+    let mut watched = None;
     for (index, rule) in rules.iter().enumerate() {
         hits.push(Vec::new());
         // RuleConfig requires potential kinds. If that changes, never drop a rule.
@@ -115,6 +164,9 @@ pub(super) fn run_yaml_rules(
             run_single_yaml_rule(ctx, root, rule, comments, &mut hits[index]);
             continue;
         };
+        if ctx.watched_rule() == Some(rule.config.id.as_str()) {
+            watched = Some(index);
+        }
         // Count rule selection separately from time spent in the shared walk.
         let _index =
             tracing::debug_span!("lintpile::yaml_rule_index", rule = %rule.config.id).entered();
@@ -125,18 +177,33 @@ pub(super) fn run_yaml_rules(
             by_kind[kind].push(index);
         }
     }
+    let (mut calls, mut raw_hits) = (0, 0);
     for node in root.dfs() {
         let Some(indices) = by_kind.get(usize::from(node.kind_id())) else {
             continue;
         };
         for &index in indices {
             let rule = rules[index];
-            if let Some(matched) = rule.config.matcher.match_node(node.clone())
+            let matched = rule.config.matcher.match_node(node.clone());
+            if watched == Some(index) {
+                calls += 1;
+                raw_hits += usize::from(matched.is_some());
+            }
+            if let Some(matched) = matched
                 && evidence.accepts(root, rule, &matched)
             {
                 hits[index].push(yaml_diagnostic(ctx, rule, comments, &matched));
             }
         }
+    }
+    if let Some(index) = watched {
+        ctx.record_decision(
+            &rules[index].config.id,
+            Decision::Evaluated {
+                matcher_calls: Some(calls),
+                matches: raw_hits,
+            },
+        );
     }
     // Preserve rule order for diagnostics and competing edits.
     diagnostics.extend(hits.into_iter().flatten());
@@ -149,24 +216,34 @@ pub(super) fn run_single_yaml_rule(
     comments: &OnceCell<Vec<Span>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    visit_matches(root, compiled, |matched| {
+    let matches = visit_matches(root, compiled, |matched| {
         diagnostics.push(yaml_diagnostic(ctx, compiled, comments, matched));
     });
+    ctx.record_decision(
+        &compiled.config.id,
+        Decision::Evaluated {
+            matcher_calls: None,
+            matches,
+        },
+    );
 }
 
 pub(super) fn visit_matches(
     root: &ast_grep_core::Node<'_, YamlDoc>,
     compiled: &CompiledYamlRule,
     mut visit: impl FnMut(&ast_grep_core::NodeMatch<'_, YamlDoc>),
-) {
+) -> usize {
+    let mut matches = 0;
     let rule = &compiled.config;
     let _rspan = tracing::debug_span!("lintpile::yaml_rule", rule = %rule.id).entered();
     let evidence = Evidence::default();
     for matched in root.find_all(&rule.matcher) {
+        matches += 1;
         if evidence.accepts(root, compiled, &matched) {
             visit(&matched);
         }
     }
+    matches
 }
 
 fn yaml_diagnostic(
