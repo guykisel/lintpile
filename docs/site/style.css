@@ -72,6 +72,8 @@ details p,dl { margin: 1rem 1.25rem; white-space: pre-wrap }
 .labels,details a,footer { font-size: .88rem }
 details a { margin: 0 1.25rem 1rem; display: inline-block }
 .rule p code { background: var(--wash); color: var(--ink); padding: .1rem .25rem; border-radius: .25rem }
+.example pre { margin: 0 1.25rem; padding: .85rem; background: var(--wash); border-radius: .5rem; white-space: pre-wrap; overflow-wrap: anywhere }
+#share { font-size: .9rem }
 .rule .technique { border-radius: 1rem; background: var(--wash); padding: .2rem .7rem }
 .rule a + a { margin-left: 0 }
 dt { font-weight: bold }
@@ -88,4 +90,9 @@ footer { padding: 2rem 0 }
   .guide { margin-left: .4rem }
   .github { font-size: 0 }
   .github::before { content: "GitHub"; font-size: .8rem }
+}
+
+@media (max-width: 390px) {
+  .brand { font-size: 0; gap: 0 }
+  nav { gap: .55rem }
 }
