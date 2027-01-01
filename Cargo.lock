@@ -662,6 +662,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jsonc-parser"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6acd8814253b75f9e4bf41ce7d0900a1c44fd34407fe13db33949cfb8366480"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -683,6 +692,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-files",
  "lintpile-gamemaker",
+ "lintpile-godot",
  "lintpile-runner",
  "lintpile-smells",
  "lintpile-telemetry",
@@ -722,12 +732,13 @@ dependencies = [
  "lintpile-core",
  "lintpile-resolution",
  "lintpile-test-support",
+ "lintpile-unity",
+ "lintpile-unreal-inputs",
  "petgraph",
  "serde",
  "serde_json",
  "toml",
  "tree-sitter",
- "tree-sitter-c-sharp",
  "tree-sitter-rust",
 ]
 
@@ -763,6 +774,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-discovery"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "lintpile-engine"
 version = "0.2.0"
 dependencies = [
@@ -773,6 +791,7 @@ dependencies = [
  "ignore",
  "lintpile-core",
  "lintpile-files",
+ "lintpile-godot",
  "lintpile-smells",
  "lintpile-telemetry",
  "lintpile-vcs",
@@ -793,9 +812,10 @@ dependencies = [
  "chardetng",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-discovery",
  "lintpile-formats",
  "lintpile-test-support",
- "serde_json",
+ "lintpile-unreal-inputs",
  "typed-path",
  "unicode-normalization",
 ]
@@ -813,10 +833,21 @@ name = "lintpile-gamemaker"
 version = "0.2.0"
 dependencies = [
  "camino",
+ "jsonc-parser",
  "lintpile-app",
  "lintpile-core",
  "serde",
- "serde_json",
+]
+
+[[package]]
+name = "lintpile-godot"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "lintpile-app",
+ "lintpile-core",
+ "lintpile-test-support",
 ]
 
 [[package]]
@@ -839,12 +870,8 @@ dependencies = [
 name = "lintpile-resolution"
 version = "0.2.0"
 dependencies = [
- "camino",
  "lintpile-core",
- "lintpile-test-support",
  "petgraph",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -875,6 +902,7 @@ dependencies = [
  "camino",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-discovery",
  "lintpile-syntax",
  "lintpile-test-support",
  "lintpile-unreal-patterns",
@@ -927,6 +955,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-unity"
+version = "0.2.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "lintpile-resolution",
+ "lintpile-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lintpile-unreal"
 version = "0.2.0"
 dependencies = [
@@ -947,8 +987,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-unreal-inputs"
+version = "0.2.0"
+dependencies = [
+ "camino",
+ "lintpile-core",
+ "serde",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+]
+
+[[package]]
 name = "lintpile-unreal-patterns"
 version = "0.2.0"
+dependencies = [
+ "lintpile-discovery",
+]
 
 [[package]]
 name = "lintpile-vcs"

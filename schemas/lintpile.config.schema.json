@@ -738,6 +738,30 @@
         "github"
       ]
     },
+    "PackageRegistrations": {
+      "description": "Expected provenance and selected workspace file for editor package registrations.",
+      "type": "object",
+      "required": [
+        "engine",
+        "path",
+        "revision"
+      ],
+      "properties": {
+        "engine": {
+          "description": "Exact editor build, not just a compatible release range.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Workspace-relative path using forward slashes.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Content revision independently supplied by the caller.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "PolicyConfig": {
       "description": "CI gating & advisory rollout policy separating hard failures from agent hints.",
       "type": "object",
@@ -1035,6 +1059,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "package_registrations": {
+          "description": "Optional registrations for explicitly loaded plugins in the package import graph.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PackageRegistrations"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "report_editor_imports": {
           "description": "Report editor-like package names in asset imports as hints, not evidence of runtime use.",

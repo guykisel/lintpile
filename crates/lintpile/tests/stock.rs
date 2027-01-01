@@ -13,14 +13,14 @@ fn factory_respects_the_selected_features() -> Result<(), Error> {
         "files",
         #[cfg(feature = "gamemaker")]
         "gamemaker",
+        #[cfg(feature = "godot")]
+        "godot",
         #[cfg(feature = "arch")]
         "arch",
         #[cfg(feature = "unreal")]
         "unreal",
         #[cfg(feature = "yaml")]
         "yaml",
-        #[cfg(feature = "yaml")]
-        "godot",
         #[cfg(feature = "yaml")]
         "state-keys",
         #[cfg(feature = "yaml")]
