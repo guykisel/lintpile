@@ -37,6 +37,7 @@ pub mod cycles;
 mod layout;
 mod mounts;
 pub use mounts::rel_path_to_game_package;
+mod registrations;
 pub mod registry;
 mod soft;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
@@ -526,9 +527,46 @@ pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) 
 fn analyze(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
-    mut observed: HashMap<Utf8PathBuf, Observation>,
+    observed: HashMap<Utf8PathBuf, Observation>,
     enabled: impl Fn(&str, Severity) -> bool,
 ) -> WorkspaceAnalysis {
+    let (mut result, packages) = collect_packages(ctx, config, observed, enabled);
+    detect_uasset_cycles(&packages, &mut result.diagnostics);
+    result
+}
+
+/// Explicit query of the selected loose packages, independent of diagnostic switches.
+/// Registrations supply identities only. Keep non-self imports between known providers
+/// with complete tables, and propagate missing evidence to both traversal directions.
+pub fn package_import_graph(
+    ctx: &WorkspaceContext,
+    config: &LintpileConfig,
+) -> lintpile_core::graph::ConditionalGraph<String, cycles::Dependency, ()> {
+    let (result, packages) = collect_packages(ctx, config, HashMap::new(), |id, _| {
+        id == RULE_UASSET_CIRCULAR_REF
+    });
+    let edges = packages.iter().flat_map(|(from, package)| {
+        package
+            .imports
+            .iter()
+            .filter(|to| packages.contains_key(*to))
+            .map(move |to| Edge {
+                from: from.clone(),
+                to: to.clone(),
+                kind: cycles::Dependency::HeaderImport,
+                guard: Guard::Always,
+                site: Location::file(package.path),
+            })
+    });
+    lintpile_core::graph::ConditionalGraph::new(result.inventory, edges)
+}
+
+fn collect_packages<'a>(
+    ctx: &'a WorkspaceContext,
+    config: &LintpileConfig,
+    mut observed: HashMap<Utf8PathBuf, Observation>,
+    enabled: impl Fn(&str, Severity) -> bool,
+) -> (WorkspaceAnalysis, BTreeMap<String, Package<'a>>) {
     let cfg = &config.linters.unreal;
     let mut result = WorkspaceAnalysis::default();
     let validate = enabled(RULE_UASSET_INVALID_HEADER, Severity::Error);
@@ -605,8 +643,7 @@ fn analyze(
         }
     }
 
-    detect_uasset_cycles(&packages, &mut result.diagnostics);
-    result
+    (result, packages)
 }
 
 fn invalid_header(path: &Utf8Path, err: &HeaderParseError) -> Diagnostic {

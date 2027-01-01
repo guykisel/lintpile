@@ -266,6 +266,18 @@ pub struct StateKeysConfig {
     pub external_keys: Vec<String>,
 }
 
+/// Expected provenance and selected workspace file for editor package registrations.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistrations {
+    /// Workspace-relative path using forward slashes.
+    pub path: String,
+    /// Exact editor build, not just a compatible release range.
+    pub engine: String,
+    /// Content revision independently supplied by the caller.
+    pub revision: String,
+}
+
 /// Configuration for the Unreal Engine linter pack (`lintpile-unreal`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -280,6 +292,9 @@ pub struct UnrealLinterConfig {
     pub check_cpp_cook: bool,
     /// Enable pure-Rust header-only `.uasset`/`.umap` static package analysis.
     pub check_uasset: bool,
+    /// Optional registrations for explicitly loaded plugins in the package import graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_registrations: Option<PackageRegistrations>,
     /// Report editor-like package names in asset imports as hints, not evidence of runtime use.
     pub report_editor_imports: bool,
     /// Forbid unfixed `ObjectRedirector` assets left in Content/.
@@ -302,6 +317,7 @@ impl Default for UnrealLinterConfig {
             check_buildgraph: true,
             check_cpp_cook: true,
             check_uasset: true,
+            package_registrations: None,
             report_editor_imports: false,
             forbid_object_redirectors: true,
             uasset_max_header_read_bytes: 512 * 1024,

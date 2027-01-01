@@ -774,6 +774,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lintpile-discovery"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "lintpile-engine"
 version = "0.2.0"
 dependencies = [
@@ -805,6 +812,7 @@ dependencies = [
  "chardetng",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-discovery",
  "lintpile-formats",
  "lintpile-test-support",
  "lintpile-unreal-inputs",
@@ -894,6 +902,7 @@ dependencies = [
  "camino",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-discovery",
  "lintpile-syntax",
  "lintpile-test-support",
  "lintpile-unreal-patterns",
@@ -991,6 +1000,9 @@ dependencies = [
 [[package]]
 name = "lintpile-unreal-patterns"
 version = "0.2.0"
+dependencies = [
+ "lintpile-discovery",
+]
 
 [[package]]
 name = "lintpile-vcs"

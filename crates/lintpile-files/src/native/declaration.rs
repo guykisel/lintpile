@@ -54,12 +54,12 @@ impl Report<'_> {
         self.finding(message, location)
     }
 
-    pub(super) fn at(self, span: Span, message: impl Into<String>) -> Diagnostic {
+    pub(super) fn at(&self, span: Span, message: impl Into<String>) -> Diagnostic {
         let location = self.ctx.location(span);
         self.finding(message, location)
     }
 
-    fn finding(self, message: impl Into<String>, location: Location) -> Diagnostic {
+    fn finding(&self, message: impl Into<String>, location: Location) -> Diagnostic {
         Diagnostic::new(self.id, LINTER_NAME, self.severity, message, location)
             .with_category(self.category)
             .with_confidence(DEFAULT_CONFIDENCE)

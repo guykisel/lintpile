@@ -7,7 +7,7 @@ Check the [capability inventory](../../../docs/architecture.md#capability-invent
 
 Read the [rule guide](../../../docs/rule-authoring.md), inspect a neighboring rule and check for duplicate IDs. Pair a failing example with a quiet lookalike. Choose the path that matches the check:
 
-- **Embedded YAML:** Register new files in the [smells](../../../crates/lintpile-smells/src/patterns/mod.rs) or [Unreal](../../../crates/lintpile-unreal/src/cpp/patterns/lib.rs) registry.
+- **Embedded YAML:** Put documents directly in [smells](../../../crates/lintpile-smells/src/patterns/) or [Unreal](../../../crates/lintpile-unreal/src/cpp/patterns/). Cargo discovers them; verify `published_yaml` outside the checkout via the CLI regression.
 - **Project YAML:** Load from a [configured directory](../../../docs/rule-authoring.md#loading-extra-rules). Do not embed it.
 - **File checks:** Use `ruleid:` and `ok:` fixtures. Run `mise run test-rules` for repository fixtures and verify the intended span. For edits, check exact bytes with `.fixed` or `.unchanged` and follow [autofix review](../lintpile-autofix-review/SKILL.md).
 - **Workspace checks:** Use the [memory workspace](../../../docs/architecture.md#capability-inventory) to test related files together. Inline fixtures only run file checks.

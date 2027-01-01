@@ -28,12 +28,14 @@ def source_index(checkout):
 
     revision = git("rev-parse", "HEAD").strip()
     sources = {}
-    for glob, marker in [("*.rs", "^[[:space:]]*// rule-source: "), ("*patterns/*.yaml", "^id: ")]:
+    for glob, marker in [("*.rs", "^[[:space:]]*// rule-source: "), ("*patterns/*.[yY]*[mM][lL]", "^id: ")]:
         matches = git("grep", "--no-color", "--no-column", "-n", "-e", marker, revision, "--", f"crates/*/src/{glob}")
         for line in matches.splitlines():
             _, path, number, text = line.split(":", 3)
             value = text.split(":", 1)[1].strip()
-            if path.endswith(".yaml"):
+            if glob != "*.rs":
+                if Path(path).parent.name != "patterns" or Path(path).suffix.lower() not in {".yaml", ".yml"}:
+                    continue
                 rule_id, method = value, "ast-grep"
             else:
                 rule_id, method = value.split()
