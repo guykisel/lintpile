@@ -35,6 +35,8 @@ pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
 pub mod cycles;
 mod layout;
+mod mounts;
+pub use mounts::rel_path_to_game_package;
 pub mod registry;
 mod soft;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
@@ -431,20 +433,6 @@ pub fn is_uasset_path(rel_path: &Utf8Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("uasset") || e.eq_ignore_ascii_case("umap"))
 }
 
-/// Converts a workspace-relative Content path (e.g. `Content/Maps/Main.umap`) into an Unreal
-/// virtual package path (`/Game/Maps/Main`).
-pub fn rel_path_to_game_package(rel_path: &Utf8Path) -> Option<String> {
-    let norm = rel_path.as_str().replace('\\', "/");
-    let after_content = norm
-        .strip_prefix("Content/")
-        .or_else(|| norm.split_once("/Content/").map(|(_, rhs)| rhs))?;
-    let without_ext = after_content
-        .strip_suffix(".uasset")
-        .or_else(|| after_content.strip_suffix(".umap"))
-        .unwrap_or(after_content);
-    Some(format!("/Game/{without_ext}"))
-}
-
 fn has_editor_package_name(pkg: &str) -> bool {
     pkg.starts_with("/Engine/Editor")
         || pkg.starts_with("/Script/UnrealEd")
@@ -474,14 +462,11 @@ enum Observation {
 }
 
 fn imports(prefix: &[u8]) -> Observation {
-    let mut header = match parse_uasset_header(prefix) {
+    let header = match parse_uasset_header(prefix) {
         Err(error) => return Observation::Invalid(error),
         Ok(header) if !header.import_table_complete => return Observation::Incomplete,
         Ok(header) => header,
     };
-    header
-        .imported_packages
-        .retain(|name| name.starts_with("/Game/") || has_editor_package_name(name));
     Observation::Complete(Imports {
         imported_packages: header.imported_packages,
         has_object_redirector: header.has_object_redirector,
@@ -522,7 +507,7 @@ impl WorkspacePass for PackagePass<'_> {
             .observed
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        analyze(ctx, &self.config.linters.unreal, observed, |id, default| {
+        analyze(ctx, self.config, observed, |id, default| {
             self.config.effective_severity(id, default).is_some()
         })
     }
@@ -533,15 +518,18 @@ pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) 
     if !cfg.check_uasset {
         return Vec::new();
     }
-    analyze(ctx, cfg, HashMap::new(), |_, _| true).diagnostics
+    let mut config = LintpileConfig::default();
+    config.linters.unreal = cfg.clone();
+    analyze(ctx, &config, HashMap::new(), |_, _| true).diagnostics
 }
 
 fn analyze(
     ctx: &WorkspaceContext,
-    cfg: &UnrealLinterConfig,
+    config: &LintpileConfig,
     mut observed: HashMap<Utf8PathBuf, Observation>,
     enabled: impl Fn(&str, Severity) -> bool,
 ) -> WorkspaceAnalysis {
+    let cfg = &config.linters.unreal;
     let mut result = WorkspaceAnalysis::default();
     let validate = enabled(RULE_UASSET_INVALID_HEADER, Severity::Error);
     let budget = enabled(RULE_UASSET_EXCESSIVE_HARD_REFS, Severity::Warning)
@@ -550,6 +538,11 @@ fn analyze(
         cfg.forbid_object_redirectors && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning);
     let cycles = enabled(RULE_UASSET_CIRCULAR_REF, Severity::Error);
     let editor = cfg.report_editor_imports && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint);
+    let mut identities = if cycles {
+        mounts::identities(ctx, config, &mut result)
+    } else {
+        BTreeMap::new()
+    };
     let mut packages = BTreeMap::new();
 
     for file in &ctx.files {
@@ -563,10 +556,9 @@ fn analyze(
                 .ok()
                 .map(|prefix| imports(&prefix))
         });
-        let game_package = rel_path_to_game_package(&file.rel_path).filter(|_| cycles);
+        let package = identities.remove(file.rel_path.as_path());
         let review_editor = editor && !is_editor_content_path(&file.rel_path);
-        let needs_imports =
-            budget.is_some() || redirectors || game_package.is_some() || review_editor;
+        let needs_imports = budget.is_some() || redirectors || package.is_some() || review_editor;
         let observation = if validate {
             result.require(&file.rel_path, "unreal/package-header/v1", observation)
         } else {
@@ -597,11 +589,11 @@ fn analyze(
             &mut result.diagnostics,
         );
 
-        if let Some(game_pkg) = game_package {
+        if let Some(name) = package {
             let mut imports = header.imported_packages;
-            imports.retain(|dep| dep.starts_with("/Game/") && dep != &game_pkg);
+            imports.remove(&name);
             packages.insert(
-                game_pkg,
+                name,
                 Package {
                     path: &file.rel_path,
                     imports,

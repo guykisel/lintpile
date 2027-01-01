@@ -56,47 +56,52 @@ hint = "Read the file in the caller and pass its text to the reader."
 # Enforce strict layered architecture across lintpile workspace crates
 [[linters.arch.boundaries]]
 from = "lintpile-core"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-syntax", "lintpile-resolution"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-syntax", "lintpile-resolution", "lintpile-gamemaker"]
 reason = "lintpile-core is the foundation layer and must have zero dependencies on upper framework or linter crates"
 
 [[linters.arch.boundaries]]
 from = "lintpile-formats"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "clap", "lintpile-core", "lintpile-syntax", "lintpile-resolution"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "clap", "lintpile-core", "lintpile-syntax", "lintpile-resolution", "lintpile-gamemaker"]
 reason = "Format probes consume supplied bytes, not hosts, syntax trees or rule packs"
 
 [[linters.arch.boundaries]]
 from = "lintpile-syntax"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "lintpile-resolution", "clap"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "lintpile-resolution", "clap", "lintpile-gamemaker"]
 reason = "Shared syntax utilities must not import rule packs, registration or host services"
 
 [[linters.arch.boundaries]]
 from = "lintpile-resolution"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "lintpile-syntax", "clap"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-output", "lintpile-telemetry", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-unreal-patterns", "lintpile-syntax", "clap", "lintpile-gamemaker"]
 reason = "Shared resolution utilities must not import rule packs, registration or host services"
 
 [[linters.arch.boundaries]]
+from = "lintpile-gamemaker"
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-files"]
+reason = "standalone linter crates must stay decoupled from the engine and other linters"
+
+[[linters.arch.boundaries]]
 from = "lintpile-files"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-arch", "lintpile-unreal"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "lintpile-gamemaker"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-arch"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-files", "lintpile-unreal"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-smells", "lintpile-files", "lintpile-unreal", "lintpile-gamemaker"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-smells"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-arch", "lintpile-unreal"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-arch", "lintpile-unreal", "lintpile-gamemaker"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-unreal"
-forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch"]
+forbid = ["lintpile", "lintpile-runner", "lintpile-engine", "lintpile-vcs", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-gamemaker"]
 reason = "standalone linter crates must stay decoupled from the engine and other linters"
 
 [[linters.arch.boundaries]]
 from = "lintpile-runner"
-forbid = ["lintpile", "lintpile-output", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "clap"]
+forbid = ["lintpile", "lintpile-output", "lintpile-app", "lintpile-cli", "lintpile-files", "lintpile-smells", "lintpile-arch", "lintpile-unreal", "clap", "lintpile-gamemaker"]
 reason = "project checks must not select packs, parse arguments or render output"
 
 [[linters.arch.boundaries]]
@@ -107,7 +112,7 @@ reason = "the stock check library must be usable without a CLI or renderer"
 # Rule inputs must come from the analysis context, not the host.
 [[linters.arch.forbidden_imports]]
 name = "no-host-inputs-in-rule-crates"
-files = ["crates/lintpile-files/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**", "crates/lintpile-syntax/src/**", "crates/lintpile-formats/src/**", "crates/lintpile-resolution/src/**"]
+files = ["crates/lintpile-files/src/**", "crates/lintpile-gamemaker/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**", "crates/lintpile-syntax/src/**", "crates/lintpile-formats/src/**", "crates/lintpile-resolution/src/**"]
 mode = "rust-path"
 patterns = [
   "std::fs",
@@ -121,7 +126,7 @@ hint = "Use FileContext or WorkspaceContext.fs for files. Pass other inputs thro
 # Qualified paths and imports complement the bare print macros in project/rule-stdout.
 [[linters.arch.forbidden_imports]]
 name = "no-rule-stdout"
-files = ["crates/lintpile-files/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**"]
+files = ["crates/lintpile-files/src/**", "crates/lintpile-gamemaker/src/**", "crates/lintpile-arch/src/**", "crates/lintpile-unreal/src/**", "crates/lintpile-smells/src/**"]
 mode = "rust-path"
 patterns = ["std::io::stdout", "io::stdout", "std::print", "std::println"]
 message = "Rule packs must not write to the CLI report stream"

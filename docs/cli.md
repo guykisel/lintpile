@@ -11,7 +11,17 @@ See the [quick start](../README.md#quick-start) for a working example and build 
 | arch | Cargo, Unity assembly, Unreal module and plugin boundaries, cycles and metrics | When you select a module manifest, Lintpile also reads unchanged manifests allowed by workspace filters. Optional and renamed dependency handling is incomplete. |
 | unreal | INI, BuildGraph, reflected C++ and package-header analysis | Experimental. Header references and raw XML dependencies need engine validation. Native heuristics may run on generic files. |
 
-All four packs are enabled in the default build. See [architecture](architecture.md) and [distribution](vendoring-and-distribution.md) for standalone or reduced builds.
+These four build features are enabled by default. The catalog also lists checks bundled with `yaml` under their own names: [Godot signal handlers](tech-stack-coverage.md#missing-signal-handlers), [identifiers](customizing-lintpile.md#closed-identifier-catalogs) and [state keys](customizing-lintpile.md#cross-file-state-keys). See [architecture](architecture.md) and [distribution](vendoring-and-distribution.md) for standalone or reduced builds.
+
+## Troubleshooting
+
+| Symptom | First thing to check |
+| --- | --- |
+| A rule is missing | Run `lintpile rules` in the project. The [online examples](https://guykisel.github.io/lintpile/#rules?show=example) use the default build, not your local packs or overrides. |
+| A rule is present but quiet | Run `lintpile context` to check engine targets. Then check [coverage](#source-coverage-and-ci), [baselines and suppressions](#where-did-the-findings-go). |
+| An error didn’t fail CI | Check the advisory counts and [enforcement policy](#scan-scope-and-policy). |
+| An unchanged file has a new warning | Look for a changed dependency, such as a [renamed action in a catalog](customizing-lintpile.md#closed-identifier-catalogs). |
+| A fixable rule produced no patch | Compare the [default and opt-in previews](#previewing-and-applying-fixes). Not every finding has an edit. |
 
 ## Running checks
 
@@ -42,7 +52,7 @@ The same parser-enabled build treats JSON `description` strings as examples at r
 
 ### Rules and command examples
 
-The [online catalog](https://guykisel.github.io/lintpile/#rules) describes the version shown on the site. Search matches words anywhere on a rule card. The pack, category and tag menus require exact matches. For example, select `arch`, `architecture` and `boundaries`, then type `Unity` to narrow the results. **Reset** clears all four filters. **Permalink** links to the rule, not the filtered list.
+The [online catalog](https://guykisel.github.io/lintpile/#rules) describes the version shown on the site. Search matches words anywhere on a rule card. The pack, category and tag menus require exact matches. For example, select `arch`, `architecture` and `boundaries`, then type `Unity` to narrow the results. Choose **With examples** for before-and-after cases or **With fixes** for rules that can offer edits. Copy **Link to results** to share the current filters, including your search text. **Reset** clears them. **Permalink** links to the rule, not the filtered list.
 
 Use `lintpile rules --format json` to see the rules loaded locally and `lintpile explain arch/forbidden-dependency` to inspect one. [Maturity](rule-authoring.md#rule-maturity) describes how far the rule has been validated. `unassessed` means no assessment is recorded. Maturity does not decide whether a finding blocks CI.
 
@@ -107,6 +117,13 @@ See the [workspace configuration](../lintpile.toml) and [generated schema](../sc
 `fix --dry-run` counts prospective edits. `fix --diff` implies a dry run and prints a unified patch on stdout, with notices on stderr. Review the patch before running `fix` on the same paths. Unsafe edits require `--unsafe-fixes` for both preview and application.
 
 **File hygiene edits require explicit opt-in.** Adding a final newline, normalizing line endings, removing a BOM or trimming whitespace can change embedded data, even in source files. Preview with `lintpile fix --diff --unsafe-fixes <path>`. The flag enables every unsafe fix on the selected paths. Check the whole patch and any consumers that depend on exact bytes before applying it.
+
+For example, `files/no-bom` can flag either of these files. Start with `lintpile fix --diff example.txt`. If the preview is empty, compare `lintpile fix --diff --unsafe-fixes example.txt`:
+
+| Input | What the opt-in preview shows | Why |
+| --- | --- | --- |
+| UTF-8 text with a BOM | Removal of the BOM | The remaining bytes are already UTF-8. Check whether a consumer needs the marker. |
+| UTF-16 text with a BOM | No BOM removal | Dropping the marker would not convert the encoding. Re-save as UTF-8 if appropriate. |
 
 `fix --dry-run --format agent` returns `lintpile.fix.v1` JSON with validated per-file diffs, edit and pass counts, and notices. **`fix --format agent` alone writes files.** Each notice identifies the file, action, reason and, when available, the pass and rule IDs. A skipped unsafe fix or deferred overlap is advisory. A refused file produces no patch and exits the command with status 2. Previews continue through other files. Writes stop at the first refusal and keep earlier successful replacements.
 

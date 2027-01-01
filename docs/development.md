@@ -215,7 +215,11 @@ Follow the [rule authoring guide](rule-authoring.md) for placement, registration
 
 GitHub Pages [generates the catalog](site/build.py) from `lintpile rules --format json`. Change the rule itself, not a separate list. The [Pages workflow](../.github/workflows/pages.yml) rebuilds on site edits and checks for updates every four hours. During the source preview, it compares the published `preview-revision.txt` with the current commit on `main`. Once a branded stable release is available, the reference follows the latest release tag instead.
 
-Rule cards link to the documented CLI commit. Put `// rule-source: pack/rule technique` at the native check, using a key from [the technique glossary](site/techniques.toml). For built-in ast-grep rules, the top-level `id: pack/rule` line in `patterns/*.yaml` is the anchor. Keep one anchor per rule. Descriptions support single-backtick code spans, not raw HTML or general Markdown.
+Rule cards link to the documented CLI commit. For a rule guide, use a first-party `https://github.com/guykisel/lintpile/blob/main/docs/guide-name.md#section` URL in rule metadata. Pages pins that link to the same commit. Other URLs are not rendered on cards.
+
+For a runnable comparison, add a [worked example](site/examples.toml) keyed by rule ID. Explain the risk, show the minimal configuration, pair a flagged file with a quiet alternative and state what still needs testing in the engine. The site tests run the CLI against both inputs, not the example code itself.
+
+**Source anchors.** Put `// rule-source: pack/rule technique` at the native check, using a key from [the technique glossary](site/techniques.toml). For built-in ast-grep rules, the top-level `id: pack/rule` line in `patterns/*.yaml` is the anchor. Keep one anchor per rule. Descriptions support single-backtick code spans, not raw HTML or general Markdown.
 
 When adding or renaming a command, update [the site command paths](site/commands.txt) in Clap declaration order. List a parent before its children, with one space between path segments. Omit aliases, hidden commands and generated help. The app test compares this list with Clap and checks that each path accepts `--help`. The site uses the documented checkout's list and binary, falling back to formatted help for older releases without the list.
 

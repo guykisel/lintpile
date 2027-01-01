@@ -40,10 +40,36 @@ def source_index(checkout):
             if rule_id in sources:
                 raise ValueError(f"Duplicate rule source: {rule_id}")
             sources[rule_id] = (f"{REPO}/blob/{revision}/{quote(path)}#L{int(number)}", method)
-    return sources
+    return revision, sources
 
 
-def rule_card(rule, sources, methods):
+def guidance(url, revision):
+    # Only link to the project's guides, pinned like the rule source. A catalog
+    # URL is data, not permission to insert arbitrary links into the page.
+    prefix = f"{REPO}/blob/main/docs/"
+    if not url or not url.startswith(prefix):
+        return ""
+    guide = url[len(prefix):]
+    if not re.fullmatch(r"[a-z0-9_-]+\.md(?:#[a-z0-9_-]+)?", guide):
+        return ""
+    return f'<a href="{REPO}/blob/{revision}/docs/{guide}">Rule guide ↗</a>'
+
+
+def example_block(example):
+    if not example:
+        return ""
+    return f"""<div class="example">
+    <p><b>Why it matters.</b> {esc(example['why'])}</p>
+    <p>Try <code>lintpile check</code> in an empty directory with this <code>lintpile.toml</code>:</p>
+    <pre>{esc(example['config'])}</pre>
+    <p><b>Flagged</b> · <code>{esc(example['file'])}</code></p>
+    <pre>{esc(example['before'])}</pre>
+    <p><b>Instead</b> · replace the file and check again</p>
+    <pre>{esc(example['after'])}</pre>
+    <p>{esc(example['advice'])}</p></div>"""
+
+
+def rule_card(rule, sources, methods, revision, example=None):
     name = esc(rule["id"])
     if rule["id"] not in sources:
         raise ValueError(f"Missing rule source: {name}. See docs/development.md")
@@ -53,14 +79,18 @@ def rule_card(rule, sources, methods):
     labels = [rule["category"], rule["confidence"] + " confidence", *rule["tags"]]
     # The site can also document a release predating this catalog field.
     labels.append(rule.get("maturity", "unassessed") + " maturity")
+    fix = ""
     if rule["fixable"]:
-        labels.append("fix available")
+        fix = '<a class="fix" href="#fix-preview">Fix for some findings · preview and safety</a>'
     return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}"
     data-category="{esc(rule['category'])}" data-tags="{esc(json.dumps(rule['tags']))}">
     <summary><span><code>{name}</code><strong>{esc(rule['name'])}</strong></span>
     <small class="{severity}">{severity}</small></summary>
     <p>{description(rule['description'])}</p>
     <p class="labels">{esc(' · '.join(dict.fromkeys(labels)))}</p>
+    {example_block(example)}
+    {fix}
+    {guidance(rule.get('docs_url'), revision)}
     <a class="technique" href="#tech-{esc(method)}">{technique}</a>
     <a href="{esc(source)}">Rule source ↗</a>
     <a href="#rule-{name}">Permalink</a></details>"""
@@ -130,9 +160,14 @@ def build(binary, tag, out, checkout):
             raise ValueError("Incomplete CLI data")
         help_blocks = [command_card(path, cli) for path in command_paths(checkout, cli)]
 
-    sources = source_index(checkout)
+    revision, sources = source_index(checkout)
+    examples_path = checkout / "docs/site/examples.toml"
+    examples = tomllib.loads(examples_path.read_text(encoding="utf-8")) if examples_path.exists() else {}
     methods = tomllib.loads((SITE / "techniques.toml").read_text(encoding="utf-8"))
-    cards = [rule_card(rule, sources, methods) for rule in sorted(rules, key=lambda r: r["id"])]
+    cards = [
+        rule_card(rule, sources, methods, revision, examples.get(rule["id"]))
+        for rule in sorted(rules, key=lambda r: r["id"])
+    ]
     used = {sources[rule["id"]][1] for rule in rules}
     glossary = [
         f'<details id="tech-{esc(key)}"><summary>{esc(method["name"])}</summary>'
@@ -146,7 +181,7 @@ def build(binary, tag, out, checkout):
 
     values = {
         "tag": "source preview" if preview else tag, "repo": REPO, "count": str(len(rules)),
-        "ref": "main" if preview else tag,
+        "ref": revision,
         "download": "#build-from-source" if preview else f"/releases/tag/{tag}",
         "action": "Build from source" if preview else f"Download {tag} ↓",
         "setup": ("Build the current CLI from source. The v0.1.0 binaries predate the rename." if preview

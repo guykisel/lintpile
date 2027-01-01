@@ -11,6 +11,8 @@ fn factory_respects_the_selected_features() -> Result<(), Error> {
     let expected: &[&str] = &[
         #[cfg(feature = "files")]
         "files",
+        #[cfg(feature = "gamemaker")]
+        "gamemaker",
         #[cfg(feature = "arch")]
         "arch",
         #[cfg(feature = "unreal")]
