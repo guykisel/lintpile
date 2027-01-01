@@ -1,6 +1,7 @@
 //! Private file rules grouped by the evidence they can consume. Each list drives
 //! both registration and execution; no catalog construction on the hot path.
 mod declaration;
+pub(super) mod text;
 
 use camino::Utf8Path;
 use lintpile_core::{

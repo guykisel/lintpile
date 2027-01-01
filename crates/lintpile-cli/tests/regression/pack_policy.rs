@@ -514,7 +514,7 @@ fn published_yaml_matches_the_embedded_packs() {
     for (id, rule) in rules {
         let origins = rule["origins"].as_array().expect("rule origins");
         let [builtin, disk] = origins.as_slice() else {
-            panic!("{id}: check the pack's RULE_FILES registration: {origins:?}");
+            panic!("{id}: check the pack's embedded source membership: {origins:?}");
         };
         let file = Path::new(disk.as_str().expect("source path"));
         let expected = [(smells, "ai-smells"), (unreal, "unreal")]

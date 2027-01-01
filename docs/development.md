@@ -128,7 +128,7 @@ The [pack policy](../crates/lintpile-cli/tests/regression/pack_policy.rs)
 compares each rule's disk and embedded origins, rejects changed definitions
 and requires both a finding and a quiet fixture. It then runs the fixtures
 against the binary alone. If a new file passes locally but has only a disk
-origin, add it to the owning `RULE_FILES` list. Project rules and downstream
+origin, check that it is a direct child of the owning pattern directory and shipped by Cargo. Project rules and downstream
 overrides are outside this check.
 
 `mise run cli` forwards CLI flags including `--help` and runs
@@ -210,6 +210,12 @@ Follow the [rule authoring guide](rule-authoring.md) for placement, registration
 2. Add optional `standalone = ["dep:lintpile-app"]` feature and `[[bin]] name = "lintpile-<name>"` (`src/main.rs`) for a standalone workspace build. Review [publication prerequisites](vendoring-and-distribution.md) separately.
 3. Register it in `crates/lintpile/src/stock.rs` behind an optional feature in `crates/lintpile/Cargo.toml`. Forward that feature in `crates/lintpile-cli/Cargo.toml`.
 4. Test the pack and its invariants. Add layer boundary entries in `lintpile.toml`.
+
+### Adding a native file text check
+
+Add one Rust source directly in [the text pass](../crates/lintpile-files/src/native/text/). Follow [the conflict check](../crates/lintpile-files/src/native/text/20_conflicts.rs): declare `RULE` with its switch and typed callback. Use `Text` for decoded files, `Newlines` for the configured line ending or `Examples` for lazy path-example spans. Report through the supplied reporter. Filenames sort in execution order. Put helpers in subdirectories. Test the new ID, observable hit and quiet control through `FilesLinter`, not just the callback. Run `rustfmt --edition 2024` on the module directly; `cargo fmt` cannot see generated module lists.
+
+[Build discovery](../crates/lintpile-discovery/src/lib.rs) reads only direct members of trusted pack directories. Cargo watches directory membership, so adding or removing a file needs no registry edit. Keep experiments and private checks outside these directories: even untracked matching files can enter a local build. Project YAML still loads at runtime, never as a build input. No native code is loaded from a project being checked.
 
 ## Publishing the rule catalog
 

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/lintpile-discovery",
     "crates/lintpile-core",
     "crates/lintpile-syntax",
     "crates/lintpile-formats",
