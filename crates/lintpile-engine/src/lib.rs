@@ -519,10 +519,19 @@ impl Engine {
             for path in view.replaced_symlinks() {
                 diagnostics.extend(linter.check_replaced_symlink(path, config));
             }
-            if let Some(rule) = linter.git_text_rule(config) {
-                for file in view.git_text_files(rule.extensions)? {
-                    diagnostics.extend((rule.check)(&file));
-                }
+            let rules = linter.git_attribute_rules(config);
+            if rules.text.is_none() && rules.filter.is_none() {
+                continue;
+            }
+            let (text, filters) = view.git_attribute_files(
+                rules.text.as_ref().map_or(&[][..], |rule| rule.extensions),
+                rules.filter.as_ref().map(|rule| rule.driver),
+            )?;
+            if let Some(rule) = rules.text {
+                diagnostics.extend(text.iter().filter_map(rule.check));
+            }
+            if let Some(rule) = rules.filter {
+                diagnostics.extend(filters.iter().filter_map(rule.check));
             }
         }
         Ok(filter_diagnostics(diagnostics, config, None).0)
@@ -736,7 +745,7 @@ fn discover_files(
     let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
 
     if let Some(scope) = &options.change_scope {
-        return scope::discover_changes(root, vcs, scope, &filter);
+        return scope::discover_changes(root, vcs, scope, &filter, options.apply_fixes);
     }
 
     let mut results = discover_targets(root, &options.paths, &filter, evidence, |_| true)?;

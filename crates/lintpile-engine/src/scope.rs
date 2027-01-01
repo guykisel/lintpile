@@ -3,7 +3,10 @@ use super::{workspace, RunOptions};
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
-use lintpile_core::PathFilter;
+use lintpile_core::{
+    fs::{working_targets, WorkingTarget},
+    PathFilter,
+};
 use lintpile_vcs::{ChangeScope, Snapshot, VcsProvider};
 
 /// Borrowed after workspace analysis, before cache publication or edits.
@@ -112,6 +115,7 @@ pub(super) fn discover_changes(
     vcs: &dyn VcsProvider,
     scope: &ChangeScope,
     filter: &PathFilter,
+    apply_fixes: bool,
 ) -> Result<Discovery> {
     let changes = vcs.change_paths(scope)?;
     let select = |path: Utf8PathBuf| {
@@ -120,13 +124,37 @@ pub(super) fn discover_changes(
         let rel = filter.matches(rel).then(|| rel.to_owned())?;
         Some((abs, rel))
     };
-    Ok(Discovery {
-        files: changes
+    // Filter before refusal: a conflict outside this workspace or its
+    // include/exclude policy must not block unrelated edits.
+    let mut files = Vec::new();
+    for (abs, rel) in changes.unmerged.into_iter().filter_map(select) {
+        ensure!(
+            !apply_fixes,
+            "unmerged path {rel}; resolve and stage before fix --changed"
+        );
+        let targets = working_targets(root, std::slice::from_ref(&rel))
+            .with_context(|| format!("cannot inspect unmerged path {rel}"))?;
+        ensure!(
+            matches!(targets.first(), Some(WorkingTarget::Entry(_)))
+                && std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_file()),
+            "unmerged path {rel} is not a regular working file"
+        );
+        files.push((abs, rel));
+    }
+    let has_conflicts = !files.is_empty();
+    files.extend(
+        changes
             .files
             .into_iter()
             .filter_map(select)
-            .filter(|(abs, _)| abs.is_file())
-            .collect(),
+            .filter(|(abs, _)| abs.is_file()),
+    );
+    if has_conflicts {
+        files.sort_unstable();
+        files.dedup();
+    }
+    Ok(Discovery {
+        files,
         deleted: changes
             .deleted
             .into_iter()

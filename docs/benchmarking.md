@@ -164,6 +164,25 @@ report_editor_imports = true
 
 Unreal writes some localization files as UTF-16LE. For `.archive` and `.manifest` files under `Content/Localization`, the file pack accepts a UTF-16LE BOM with decodable JSON and the expected localization root fields. Require one unsigned integer `FormatVersion`, one string `Namespace` and at least one unambiguous array (`Children` or `Subnamespaces`). Repeating one array name does not disqualify the other. This recognizes the format, not the correctness of translations. It does not supply UTF-8 source to other checks. To require UTF-8 or reject BOMs even here, set `"files/utf8-encoding" = "error"` or `"files/no-bom" = "error"` under `[rules]` with the corresponding file checks enabled.
 
+### Compare loose package imports with an editor registry
+
+Use the [offline example](../crates/lintpile-unreal/examples/package_registry.rs) for a trusted, stationary project `Content` directory and a separately captured [version 1 JSON export](../crates/lintpile-unreal/examples/registry.json). No Unreal installation is needed to compare them. Supply the engine build and project revision **from the content checkout**, not by copying labels from an unknown export:
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_registry -- ../game/Content ../editor.json 5.9 sample
+```
+
+The pins must match exactly. They don't authenticate the files. Use the same project, case and `/Game/` mount on both sides. The reader visits ordinary `.uasset` and `.umap` files without workspace filters, refuses links below the root and ambiguous file identities, and reads at most the default header prefix per file. Use UTF-8 JSON up to 64 MiB. An export never supplies a filesystem path.
+
+1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_` or `-` in each segment. Keep numbered names distinct.
+2. Capture `all`, `hard`, `soft`, and each combination of hard or soft with game or editor-only. Explicitly select both sides of an unrestricted dimension. Do not infer missing dimensions from defaults. Use `queries: null` if a query is unavailable; `[]` means a successful empty query. The comparison checks all three unions by target identity. The same target can appear in multiple sets.
+3. Inspect `header_gaps` and `registry_gaps` before interpreting `score`. Missing, unsupported, incomplete and invalid headers are not empty tables. Only paired sources contribute. The example prints the gaps and exits unsuccessfully if none pair. Invalid schema, contradictory sets and mismatched pins fail without a score.
+4. Record results separately per engine and revision. Precision against the registry is `confirmed / candidates` (undefined at zero); use `confirmed_hard` or `confirmed_soft` for the respective subset. `missed` counts distinct registry pairs absent from the headers. Don't add overlapping classes. `compared` lists exact targets per source, including unconfirmed and missed pairs. These are editor observations, not load or cook guarantees.
+
+The [synthetic control](../crates/lintpile-unreal/src/uasset/tests/registry.rs) pairs `/Game/Ramp_0` and `/Game/Extra` with the sample export. It confirms one of two candidates, both hard and soft, and misses `/Game/Ramp` once. This tests the comparison, not engine accuracy.
+
+For optional [Lyra](https://dev.epicgames.com/documentation/en-us/unreal-engine/lyra-sample-game-in-unreal-engine) validation, obtain matching content and source, verify actual binary packages and record the editor build, content revision and source count. Export the same project mount only. Source-only corpus pins do not supply these assets. Report unavailable evidence or a reduced sample separately; don't extrapolate to plugins or cooked packages.
+
 ### Game and content checks
 
 | Sample | Files | What to check |
