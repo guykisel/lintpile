@@ -9,7 +9,6 @@ use lintpile_core::{
 };
 
 use crate::{literal_ids::script_language, node_has_error, schema_paths::object};
-use lintpile_syntax::script::{top_level_calls, StringArgument};
 
 pub(super) type Values = Vec<(String, Span)>;
 
@@ -145,16 +144,20 @@ impl Selector<'_> {
     }
 }
 
-pub(super) fn calls(text: &str, path: &str, functions: &[&str]) -> Option<Values> {
-    let lang = script_language(path)?;
-    let tree = lang.ast_grep(text);
-    let root = tree.root();
+pub(super) fn calls(
+    text: &str,
+    path: &str,
+    functions: &[&str],
+    apis: &[&str],
+    cache: &lintpile_core::script::ScriptCalls,
+) -> Option<Values> {
+    let rows = lintpile_syntax::script::project(cache, script_language(path)?, text, apis)?;
     let mut values = Vec::new();
-    for call in top_level_calls(&root)? {
-        if !functions.iter().any(|function| call.matches_api(function)) {
-            continue;
-        }
-        if let StringArgument::Plain { token, content } = call.string_argument(0) {
+    for row in rows
+        .iter()
+        .filter(|r| r.statement && functions.contains(&apis[r.api]))
+    {
+        if let Some((token, content)) = row.literal {
             values.push((text[content.start..content.end].to_owned(), token));
         }
     }
@@ -168,7 +171,15 @@ mod tests {
     #[test]
     fn grouped_statements_keep_only_direct_catalog_calls() {
         for (path, comment) in [("menu.py", "# café\n"), ("menu.js", "/* café */")] {
-            let extract = |source: &str| calls(source, path, &["flags.get"]);
+            let extract = |source: &str| {
+                calls(
+                    source,
+                    path,
+                    &["flags.get"],
+                    &["flags.get"],
+                    &lintpile_core::script::ScriptCalls::default(),
+                )
+            };
             let call = "flags.get('missing')";
             for source in [format!("({call});"), format!("(({comment}{call}));")] {
                 let start = source.find("'missing'").unwrap();

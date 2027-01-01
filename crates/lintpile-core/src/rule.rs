@@ -232,6 +232,7 @@ pub struct WorkspaceFileSummary {
 }
 
 pub struct WorkspaceContext {
+    pub script_calls: crate::script::ScriptCalls,
     pub root: Utf8PathBuf,
     pub files: Vec<WorkspaceFileSummary>,
     pub fs: Arc<dyn ReadOnlyFs>,
@@ -363,6 +364,7 @@ impl WorkspaceContext {
         Self {
             root,
             files,
+            script_calls: crate::script::ScriptCalls::default(),
             fs: Arc::new(MemoryReadOnlyFs::new()),
         }
     }
@@ -798,6 +800,7 @@ mod tests {
                 limits: Mutex::default(),
             });
             let ctx = WorkspaceContext {
+                script_calls: crate::script::ScriptCalls::default(),
                 root: ".".into(),
                 files: vec![],
                 fs: probe.clone(),
