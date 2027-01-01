@@ -184,10 +184,20 @@ mise exec -- cargo run --locked -p lintpile-unreal --example package_registry --
 
 The pins must match exactly. They don't authenticate the files. Use the same project, case and `/Game/` mount on both sides. The reader visits ordinary `.uasset` and `.umap` files without workspace filters, refuses links below the root and ambiguous file identities, and reads at most the default header prefix per file. Use UTF-8 JSON up to 64 MiB. An export never supplies a filesystem path.
 
-1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_` or `-` in each segment. Keep numbered names distinct.
+1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_`, `+` or `-` in each segment. Keep numbered names distinct.
 2. Capture `all`, `hard`, `soft`, and each combination of hard or soft with game or editor-only. Explicitly select both sides of an unrestricted dimension. Do not infer missing dimensions from defaults. Use `queries: null` if a query is unavailable; `[]` means a successful empty query. The comparison checks all three unions by target identity. The same target can appear in multiple sets.
 3. Inspect `header_gaps` and `registry_gaps` before interpreting `score`. Missing, unsupported, incomplete and invalid headers are not empty tables. Only paired sources contribute. The example prints the gaps and exits unsuccessfully if none pair. Invalid schema, contradictory sets and mismatched pins fail without a score.
 4. Record results separately per engine and revision. Precision against the registry is `confirmed / candidates` (undefined at zero); use `confirmed_hard` or `confirmed_soft` for the respective subset. `missed` counts distinct registry pairs absent from the headers. Don't add overlapping classes. `compared` lists exact targets per source, including unconfirmed and missed pairs. These are editor observations, not load or cook guarantees.
+
+To score **saved soft package references instead of imports**, run the same example with `--soft`:
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_registry -- --soft ../game/Content ../editor.json 5.9 sample
+```
+
+`evidence: soft_package_references` identifies this view. The [reader](../crates/lintpile-unreal/src/uasset/soft.rs) decodes numbered names in `SoftPackageReferences`, not the separate soft object path list. It supports versioned loose headers with UE4 wire versions 514–522 (UE5 field absent or zero), or 520–522 with UE5 1000–1018. Older string tables and unknown layouts are unsupported. A nonempty list requires its names and rows within the prefix. Limits are 100,000 rows and 8 MiB of expanded names including repeats. An observed zero count needs no import rows. Neither table fills gaps in the other.
+
+A saved soft entry can correspond to a hard-only registry pair. Check `confirmed_soft` and `missed_soft` per source for soft coverage; `score.missed` still compares against **all** registry pairs. For combined coverage intersect the two runs' `compared` source keys first, then union exact pairs, never totals. Keep default import checks separate.
 
 The [synthetic control](../crates/lintpile-unreal/src/uasset/tests/registry.rs) pairs `/Game/Ramp_0` and `/Game/Extra` with the sample export. It confirms one of two candidates, both hard and soft, and misses `/Game/Ramp` once. This tests the comparison, not engine accuracy.
 
