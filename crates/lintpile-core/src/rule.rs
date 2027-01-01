@@ -473,7 +473,18 @@ pub trait WorkspacePass: Sync {
 pub enum GraphInput {
     /// Only use bounded prefix reads; snapshot metadata may describe a prefix.
     Prefix(usize),
+    /// Complete context for an active graph, not a trigger on its own.
+    Companion,
     Complete,
+}
+
+impl GraphInput {
+    pub fn activates(self) -> bool {
+        match self {
+            Self::Companion => false,
+            Self::Prefix(_) | Self::Complete => true,
+        }
+    }
 }
 
 /// Core trait implemented by every native Rust linter and declarative rule engine.

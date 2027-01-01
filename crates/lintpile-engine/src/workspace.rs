@@ -272,10 +272,11 @@ impl<'a> GraphScope<'a> {
         // graph's companions. Decide once before visiting the workspace.
         let mut active = Vec::new();
         for pack in packs {
-            if self
-                .selected(ctx)
-                .any(|path| pack.linter.graph_input(path, config).is_some())
-            {
+            if self.selected(ctx).any(|path| {
+                pack.linter
+                    .graph_input(path, config)
+                    .is_some_and(lintpile_core::GraphInput::activates)
+            }) {
                 pack.expand = true;
                 active.push(pack.linter);
             }

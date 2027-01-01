@@ -153,7 +153,7 @@ pub(super) fn copy(
         write_file(&work.join(path), mode, |mut output| {
             // The batch decoder drains the remainder before the next response.
             let limit = match input {
-                GraphInput::Complete => u64::MAX,
+                GraphInput::Complete | GraphInput::Companion => u64::MAX,
                 GraphInput::Prefix(cap) => cap as u64,
             };
             io::copy(&mut blob.take(limit), &mut output).context("copy staged blob to snapshot")?;

@@ -379,7 +379,12 @@ impl Submission {
             .collect();
         let active: Vec<_> = graphs
             .into_iter()
-            .filter(|matches| paths.iter().chain(&deleted).any(|p| matches(p).is_some()))
+            .filter(|matches| {
+                paths
+                    .iter()
+                    .chain(&deleted)
+                    .any(|p| matches(p).is_some_and(GraphInput::activates))
+            })
             .collect();
         if !active.is_empty() {
             for path in self.inventory().filter_map(|p| p.strip_prefix(prefix).ok()) {
@@ -441,7 +446,7 @@ impl Submission {
                 Blob::Bytes(bytes) => {
                     use std::io::Write;
                     let bytes = match input {
-                        GraphInput::Complete => bytes.as_slice(),
+                        GraphInput::Complete | GraphInput::Companion => bytes.as_slice(),
                         GraphInput::Prefix(cap) => &bytes[..cap.min(bytes.len())],
                     };
                     std::fs::File::create_new(dest)?.write_all(bytes)?;
@@ -524,6 +529,10 @@ mod tests {
         let mut proposed = base.clone();
         proposed.insert("selected".into(), vec![7; 32]);
         let mut input = Submission::from_manifests(root, base, proposed)?;
+        let context_only = input
+            .prepare_graph_inputs(root, &filter, [|_: &Utf8Path| Some(GraphInput::Companion)])?
+            .into_snapshot();
+        assert_eq!(context_only.companion_paths().next(), None);
         for git in [false, true] {
             if git {
                 git_output(root, &["init", "--quiet", "--template="])?;

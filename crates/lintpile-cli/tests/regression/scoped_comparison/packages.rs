@@ -1,5 +1,5 @@
 //! A short witness through A and B need not include every cyclic package.
-use super::{check, compare, config, full_scan, rows, Path, Scope, TestRepo, Value};
+use super::{check, compare, config, full_scan, records, rows, Path, Scope, TestRepo, Value};
 use lintpile_test_support::unreal::build_synthetic_ue5_uasset as asset;
 
 const A: &str = "Content/A.uasset";
@@ -201,12 +201,16 @@ fn staged_descriptor_and_mixed_case_packages_form_one_snapshot() {
         "Package header import cycle: /Game/X -> /P/X -> /Game/X"
     );
     let selected = check(repo.root(), &paths, &paths, true);
+    let single = check(repo.root(), &[PLUGIN], &[PLUGIN], true);
+    assert_eq!(records(rows(&single).iter()), records(rows(&full).iter()));
     assert_eq!(records(rows(&selected).iter()), records(rows(&full).iter()));
     repo.write_files(&[(
         MANIFEST,
         br#"{"FileVersion":3,"CanContainContent":false}
 "#,
     )]);
+    // The descriptor alone does not request the now-unavailable package graph.
+    check(repo.root(), &[MANIFEST], &[MANIFEST], false);
     let staged = check(repo.root(), &["--staged", "--no-cache"], &paths, true);
     let [saved] = rows(&staged) else {
         panic!("expected staged cycle")
@@ -214,4 +218,11 @@ fn staged_descriptor_and_mixed_case_packages_form_one_snapshot() {
     assert_eq!(saved["location"]["path"], MAP);
     assert_eq!(saved["message"], hit["message"]);
     assert_eq!(saved["fingerprint"], hit["fingerprint"]);
+    repo.commit_fixture("plugin content mount");
+    let mut changed = plugin;
+    changed.push(0);
+    repo.write_files(&[(PLUGIN, &changed)]);
+    repo.git(&["add", PLUGIN]);
+    let single = check(repo.root(), &["--staged"], &[PLUGIN], true);
+    assert_eq!(rows(&single), rows(&staged));
 }
