@@ -6,6 +6,7 @@ pub use gate::{Advisories, Advisory, Gate};
 
 use anyhow::{bail, ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
+use lintpile_core::rule::RegisteredPacks;
 use lintpile_core::{Baseline, Linter, LintpileConfig, VcsSetting};
 use lintpile_engine::{Engine, RunOptions, RunResult};
 use lintpile_vcs::{detect_provider, ChangeScope};
@@ -22,28 +23,6 @@ pub fn require_yaml(
         "YAML rule options require a build with the YAML linter enabled"
     );
     Ok(())
-}
-
-/// Return the catalog for spelling suggestions and unregistered override IDs.
-/// Avoid materializing metadata when there are no overrides.
-pub fn rule_overrides<'a>(
-    cfg: &'a LintpileConfig,
-    linters: &[Box<dyn Linter>],
-) -> (std::collections::BTreeSet<String>, Vec<&'a String>) {
-    if cfg.rules.is_empty() {
-        return Default::default();
-    }
-    let registered: std::collections::BTreeSet<_> = linters
-        .iter()
-        .flat_map(|l| l.rules())
-        .map(|r| r.id)
-        .collect();
-    let missing: Vec<_> = cfg
-        .rules
-        .keys()
-        .filter(|id| !registered.contains(*id))
-        .collect();
-    (registered, missing)
 }
 
 /// An empty explicit request must never widen to the workspace.
@@ -113,7 +92,7 @@ pub fn check(
         options,
         gate,
         configure,
-        build_linters,
+        |root, cfg| Ok(RegisteredPacks::new(build_linters(root, cfg)?)?),
         |_, _| Ok(()),
     )
 }
@@ -124,7 +103,7 @@ pub fn check_with_preflight(
     options: Options,
     gate: Gate,
     configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
-    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
     preflight: impl FnOnce(&Prepared, lintpile_engine::SelectedInputs<'_>) -> Result<()>,
 ) -> Result<Checked> {
     let project = prepare(invocation, options, configure, build_linters)?;
@@ -153,7 +132,7 @@ pub fn prepare(
     invocation: Invocation<'_>,
     options: Options,
     configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
-    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 ) -> Result<Prepared> {
     let Invocation {
         cwd,
@@ -217,7 +196,7 @@ pub fn prepare(
     } else {
         load()
     }?;
-    lintpile_core::rule::rule_registry(&linters)?;
+
     let baseline_root = if options.baseline.is_some() {
         &root
     } else {
@@ -251,7 +230,7 @@ pub fn prepare(
         cfg,
         root,
         vcs,
-        engine: Engine::new(linters),
+        engine: Engine::registered(linters),
         options,
         _policy: policy,
     })

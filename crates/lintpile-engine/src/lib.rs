@@ -1,5 +1,6 @@
 pub mod autofix;
 pub mod cache;
+mod catalog;
 mod fix_files;
 mod provenance;
 pub mod rule_tests;
@@ -163,26 +164,10 @@ pub struct RunResult {
 /// telemetry & Perfetto tracing, and Ruff-style bounded-convergence VCS-aware autofixing.
 pub struct Engine {
     linters: Vec<Box<dyn Linter>>,
+    registered: Option<Vec<RuleMetadata>>,
 }
 
 impl Engine {
-    pub fn new(linters: Vec<Box<dyn Linter>>) -> Self {
-        Self { linters }
-    }
-
-    pub fn linters(&self) -> &[Box<dyn Linter>] {
-        &self.linters
-    }
-
-    pub fn all_rules(&self) -> Vec<RuleMetadata> {
-        let mut rules = Vec::new();
-        for linter in &self.linters {
-            rules.extend(linter.rules());
-        }
-        rules.sort_by(|a, b| a.id.cmp(&b.id));
-        rules
-    }
-
     pub fn run(
         &self,
         root: &Utf8Path,

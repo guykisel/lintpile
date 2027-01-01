@@ -12,7 +12,7 @@
 //! # Ok::<(), lintpile::Error>(())
 //! ```
 mod stock;
-pub use stock::stock_linters;
+pub use stock::{stock_linters, stock_registry};
 
 pub use anyhow::Error;
 use anyhow::{ensure, Result};
@@ -106,7 +106,7 @@ impl Check {
 
     pub fn run(self) -> Result<Report> {
         let mut unregistered_overrides = Vec::new();
-        let checked = lintpile_runner::check(
+        let checked = lintpile_runner::check_with_preflight(
             Invocation {
                 cwd: &self.cwd,
                 config: self.config.as_deref(),
@@ -117,15 +117,13 @@ impl Check {
             self.gate,
             |_| Ok(()),
             |root, cfg| {
-                let packs = stock::assemble(root, cfg)?;
-                lintpile_runner::require_yaml(cfg, &packs, false)?;
-                unregistered_overrides = lintpile_runner::rule_overrides(cfg, &packs)
-                    .1
-                    .into_iter()
-                    .cloned()
-                    .collect();
+                let packs = stock_registry(root, cfg)?;
+                lintpile_runner::require_yaml(cfg, packs.linters(), false)?;
+                unregistered_overrides =
+                    packs.missing_overrides(cfg).into_iter().cloned().collect();
                 Ok(packs)
             },
+            |_, _| Ok(()),
         )?;
         Ok(Report {
             diagnostics: checked.result.diagnostics,

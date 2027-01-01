@@ -22,3 +22,6 @@ lintpile-runner.workspace = true
 lintpile-output.workspace = true
 lintpile-telemetry.workspace = true
 lintpile-vcs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -41,6 +41,12 @@ Group checks by subject, not implementation language. Engine rules belong in the
 
 The Cargo package is now `lintpile-smells`. The `yaml` CLI feature, linter key and `[linters.yaml]` settings still select the same checks and project overrides. Built-in origin names are logical pack paths, not checkout paths. `smells/unreal-unimplemented-macro` now originates in `unreal/unimplemented.yaml` and requires an Unreal target. Its category is `smell` and its tags include `unreal`: a single finding can belong to both groups. The category and tags describe the check; `requires` determines where it runs.
 
+### Rule registration
+
+Assemble the selected packs once per project configuration. Resolve YAML layers and allowed replacements in the pack before [`RegisteredPacks`](../crates/lintpile-core/src/rule.rs) checks IDs across owners. Listing, explanations, override checks and fixture audits borrow that catalog, including workspace scope. The engine retains its ordered metadata for reports and provenance. Do not discover rules again from a file's findings: disabled checks are still registered.
+
+Hosts that need the catalog should use [`stock_registry`](../crates/lintpile/src/stock.rs). The vector-only `stock_linters` and slice-based fixture helpers remain available for callers without a shared assembly. `Engine::new` still accepts ad hoc packs; use `Engine::registered` to carry an existing validation through execution.
+
 ## Execution
 
 The [product requirements](requirements-review.md) govern coverage, reproducibility, offline operation, data handling and target-specific evidence. A policy pass alone cannot establish completeness. Each linter can declare expected source paths through `Linter::expects_source` so skipped text reads are visible independently of diagnostics.

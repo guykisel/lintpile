@@ -15,8 +15,10 @@ mod exact;
 #[cfg(test)]
 mod target_tests;
 mod targets;
-pub use audit::{audit_rule_dirs, audit_rules, audit_with_exclusions, AuditReport};
-pub use evidence::{run_inline_rule_dirs_detailed, DetailedReport};
+pub use audit::{
+    audit_registered, audit_rule_dirs, audit_rules, audit_with_exclusions, AuditReport,
+};
+pub use evidence::{registered_details, run_inline_rule_dirs_detailed, DetailedReport};
 use evidence::{Capture, Evidence, Lines, Observed};
 use serde::Serialize;
 
@@ -97,6 +99,21 @@ pub fn run_inline_rule_dirs(
         linters,
         config,
         &lintpile_core::rule::rule_registrations(linters)?,
+        &mut Capture::Summary,
+    )
+}
+
+/// Test the same scope and owners used by the configured command.
+pub fn test_registered(
+    dirs: &[Utf8PathBuf],
+    packs: &lintpile_core::rule::RegisteredPacks,
+    config: &LintpileConfig,
+) -> Result<RuleTestReport> {
+    run_suite(
+        dirs,
+        packs.linters(),
+        config,
+        packs.catalog(),
         &mut Capture::Summary,
     )
 }
