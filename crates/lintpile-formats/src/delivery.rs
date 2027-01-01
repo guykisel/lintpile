@@ -24,12 +24,7 @@ pub fn basic_lfs_pointer(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Lf
         .and_then(|b| std::str::from_utf8(b).ok())
         .ok_or(Gap::Unrecognized)?;
     let (sha256, decimal) = fields.split_once("\nsize ").ok_or(Gap::Unrecognized)?;
-    if sha256.len() != 64
-        || !sha256
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        || !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9'))
-    {
+    if !crate::valid_sha256(sha256) || !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
         return Err(Gap::Unrecognized);
     }
     // Git LFS reads a signed 64-bit decimal; zero is stored as an empty file.
