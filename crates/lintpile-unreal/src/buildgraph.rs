@@ -104,7 +104,6 @@ fn validate_buildgraph_doc(ctx: &FileContext, doc: &Document<'_>) -> Vec<Diagnos
     let mut diagnostics = Vec::new();
     let declarations = collect_graph_entities(ctx, doc.root_element(), &mut diagnostics);
     if let Some(site) = declarations.gap {
-        // rule-source: unreal/buildgraph-incomplete-expansion coverage
         diagnostics.push(Diagnostic::new(
             RULE_BG_INCOMPLETE_EXPANSION, LINTER_NAME, Severity::Hint,
             "Unresolved BuildGraph expansion; missing references cannot be verified in this file",

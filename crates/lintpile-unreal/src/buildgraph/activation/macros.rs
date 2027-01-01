@@ -28,6 +28,7 @@ impl<'a, 'input> Macros<'a, 'input> {
         }
     }
 
+    // rule-source: unreal/buildgraph-incomplete-expansion validate
     pub(super) fn invoke(
         &mut self,
         call: Node<'_, '_>,
