@@ -6,7 +6,7 @@ The most useful report explains what a change made harder. For example, a UI edi
 
 The [architecture pack](../crates/lintpile-arch/src/lib.rs) checks direct forbidden dependencies, scoped forbidden imports, cycles, normalized cumulative component dependency and dependency stability. The last two are structural indicators. They cannot tell whether a particular feature is easy to change. See the [workspace policy](../lintpile.toml) for working examples.
 
-For build dependencies, [compare recorded reuse with clean builds](build-cache-trials.md) after changing a tool or profile. This requires an explicit trial, not just the source of a build script.
+For build dependencies, [compare recorded reuse with clean builds](build-cache-trials.md) after changing source content, a tool or a profile. This requires an explicit trial, not just the source of a build script.
 
 Turning off `arch/forbidden-import` removes its text requirement even if the policy tables remain. A build trial still needs text if either `arch/invalid-build-trial` or `arch/stale-build-reuse` is on. If both are off, an active import check can still require the same JSON file. `--require-source` and baseline creation also respect independent requirements from the dependency graph and other packs.
 
