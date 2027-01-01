@@ -89,7 +89,7 @@ fn candidate(line: &str, start: usize) -> &str {
 }
 
 /// Extract source byte offsets without resolving or normalizing the reported text.
-pub(super) fn find_machine_absolute_path(line: &str) -> Option<(usize, usize)> {
+pub(crate) fn find_machine_absolute_path(line: &str) -> Option<(usize, usize)> {
     let bytes = line.as_bytes();
     let mut skip = 0;
     for (i, ch) in line.char_indices() {

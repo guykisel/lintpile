@@ -179,7 +179,7 @@ For one version, run `mise run corpus-games --only unreal-5-9`. The manifest exp
 
 `unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. For a single project, the CLI maps `Content/X.UMAP` to `/Game/X`. Only the `.umap` or `.uasset` extension ignores case. With `Plugins/Folder/P.uplugin` declaring content, `Plugins/Folder/Content/X.uasset` is `/P/X`. The descriptor filename, not the folder, supplies the conventional mount. Include the descriptor and all cycle partners in the scan.
 
-The check accepts a unique JSON [plugin descriptor](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Projects/FPluginDescriptor) with `FileVersion` 1–3, `CanContainContent: true` and `ExplicitlyLoaded` absent or false. Missing descriptors under `Plugins`, unsupported or ambiguous mounts and duplicate package identities leave coverage incomplete. Independent cycles can still report. This models loose files in the selected snapshot, not plugin activation, custom mounts or registry results. The comparison examples below still take a single project `Content` tree.
+The check accepts a unique JSON [plugin descriptor](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Projects/FPluginDescriptor) with `FileVersion` 1–3, `CanContainContent: true` and `ExplicitlyLoaded` absent or false by default. For explicitly loaded content, see [editor registrations](#supply-editor-registrations-for-explicit-plugins). Missing descriptors under `Plugins`, unsupported or ambiguous mounts and duplicate package identities leave coverage incomplete. Independent cycles can still report. This models loose files in the selected snapshot, not plugin activation, custom mounts or registry results. The comparison examples below still take a single project `Content` tree.
 
 For a separate check with supplied registry facts, build a [`PackageGraph`](../crates/lintpile-unreal/src/uasset/cycles.rs) for **one** revision, target and view. `EditorHard` includes game and editor-only hard package links. `EditorHardGame` excludes editor-only links. `CookedHard` requires independent evidence from the selected cook. Neither soft nor header edges complete a hard cycle. Pass `Inventory::Partial` when sources, properties or the export are missing. `cycle_through` then retains known paths but returns `Unknown` instead of proving absence. The CLI does not read registry exports.
 
@@ -193,6 +193,35 @@ report_editor_imports = true
 `unreal/uasset-editor-only-ref` now emits hints instead of errors. It still requires `check_uasset` (enabled by default). A `[rules]` severity override alone does not enable the check. A name such as `/Script/UnrealEd` can disappear during cooking, and a package under `/Engine/Editor…` can be cookable. Compare [target-specific evidence](unreal-cook-research.md) before changing an asset.
 
 Unreal writes some localization files as UTF-16LE. For `.archive` and `.manifest` files under `Content/Localization`, the file pack accepts a UTF-16LE BOM with decodable JSON and the expected localization root fields. Require one unsigned integer `FormatVersion`, one string `Namespace` and at least one unambiguous array (`Children` or `Subnamespaces`). Repeating one array name does not disqualify the other. This recognizes the format, not the correctness of translations. It does not supply UTF-8 source to other checks. To require UTF-8 or reject BOMs even here, set `"files/utf8-encoding" = "error"` or `"files/no-bom" = "error"` under `[rules]` with the corresponding file checks enabled.
+
+### Supply editor registrations for explicit plugins
+
+An explicitly loaded plugin can contain content without mounting it automatically. For a trusted, stationary checkout, supply the **expected** build and revision independently of the editor export:
+
+```toml
+[linters.unreal.package_registrations]
+path = "Evidence/packages.json"
+engine = "5.9-cl1"
+revision = "abc"
+```
+
+Wait for editor discovery and the intended Game Features to register. For each registered package in an explicitly loaded plugin, record the selected source file and the exact long package name observed in that session. For example, with `Plugins/Folder/P.uplugin` declaring content and explicit loading:
+
+```json
+{
+  "version": 1,
+  "engine": "5.9-cl1",
+  "revision": "abc",
+  "bindings": [
+    {"path": "Plugins/Folder/Content/X.uasset", "package": "/P/X"},
+    {"path": "Plugins/Folder/Content/Y.umap", "package": "/P/Y"}
+  ]
+}
+```
+
+Use workspace-relative paths with forward slashes. Include the JSON file, descriptors and packages in workspace filters. [Scoped package scans](vcs-inputs.md) bring the unchanged export into the graph. Selecting just the export does not trigger a package scan. Export **only** the selected explicit plugin bindings. Each must agree with one conventional descriptor mount and content path. A mismatched pin, duplicate, conflicting or out-of-scope row invalidates the whole export. Missing registrations leave those identities unknown, not absent. `--require-source` can therefore block even when known cycles report. The normal text read limit applies. The pins are compared, not independently authenticated: refresh both inputs after changes. Don't use this for aliases, custom mount paths or evidence of runtime activation.
+
+The snapshot supplies **identities, not edges**. `unreal/uasset-circular-reference` and the Rust [`package_import_graph`](../crates/lintpile-unreal/src/uasset.rs) query use observed header imports. Query `paths_from` or `paths_to` with `&()` and check inventory before inferring absence. The default scan needs no export. The separate `/Game/` comparison below does not use this setting.
 
 ### Compare loose package imports with an editor registry
 

@@ -289,6 +289,6 @@ off, removes that copy and enables the same embedded rules. It compares
 full diagnostics with the private cook rule still active. Only the Python
 inputs are compared with the stock CLI; it cannot run the linked Ember pack.
 
-For an upstream YAML addition, register new embedded files in the [smells registry](../crates/lintpile-smells/src/lib.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Verify the rule with the binary outside the checkout so a local override cannot mask a missing built-in. For upstream native packs, follow the [layer boundaries](architecture.md) and [quality gates](quality-standards.md). Share only fixtures you can redistribute. A private pack can stay entirely downstream.
+For an upstream YAML addition, put `.yaml` or `.yml` files directly in the [smells](../crates/lintpile-smells/src/patterns/) or [Unreal](../crates/lintpile-unreal/src/cpp/patterns/) pattern directory for automatic embedding. Verify the rule with the binary outside the checkout so a local override cannot mask a missing built-in. For upstream native packs, follow the [layer boundaries](architecture.md) and [quality gates](quality-standards.md). Share only fixtures you can redistribute. A private pack can stay entirely downstream.
 
 See [extension options](extending-lintpile.md) for a checklist covering integration choices and validation.
