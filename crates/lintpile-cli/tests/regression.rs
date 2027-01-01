@@ -782,6 +782,8 @@ mod repository_policy;
 
 #[path = "regression/rule_overrides.rs"]
 mod rule_overrides;
+#[path = "regression/rule_tags.rs"]
+mod rule_tags;
 
 #[cfg(feature = "arch")]
 #[path = "regression/arch.rs"]
