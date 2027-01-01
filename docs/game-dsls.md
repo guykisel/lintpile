@@ -1,6 +1,6 @@
 # FASTBuild and GameMaker preflight
 
-Except for the two GameMaker manifest checks below, these are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
+Except for the GameMaker checks below, these are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
 
 ## FASTBuild
 
@@ -18,12 +18,20 @@ The [FASTBuild command reference](https://fastbuild.org/docs/options.html) makes
 
 ## GameMaker
 
-The `files` pack checks `.yyp` files with `resourceType: GMProject` and `resourceVersion: "2.0"`. Two preview warnings use only the project manifest, so a sparse checkout is sufficient:
+The default `gamemaker` feature and standalone `lintpile-gamemaker` pack check `.yyp` files with `resourceType: GMProject` and `resourceVersion: "2.0"`. Two preview warnings use only the project manifest, so a sparse checkout is sufficient:
 
-- `files/gamemaker-resource-collision` reports each registration after the first with the same `resources[].id.path`, ignoring ASCII case. Resolve duplicates or rename resources that would collide on a case-insensitive export.
-- `files/gamemaker-room-order` reports a `RoomOrderNodes[].roomId` whose name and path do not match **one** resource exactly. After a rename or merge, restore the registration or correct the order entry. Rooms need not appear in the order list.
+- `gamemaker/resource-collision` reports each registration after the first with the same `resources[].id.path`, ignoring ASCII case. Resolve duplicates or rename resources that would collide on a case-insensitive export.
+- `gamemaker/room-order` reports a `RoomOrderNodes[].roomId` whose name and path do not match **one** resource exactly. After a rename or merge, restore the registration or correct the order entry. Rooms need not appear in the order list.
 
-Messages use zero-based array indices. The reader accepts JSON with trailing commas and an optional UTF-8 BOM. Unsupported versions, malformed JSON or unreadable required fields skip both checks; silence does not establish project validity. Neither check loads `.yy` files, verifies room types or runs GML.
+Three more preview warnings inspect individual `GMObject` `.yy` descriptors (resource version `2.0`):
+
+- `gamemaker/duplicate-event` checks repeated Create, Step, Draw and Collision slots. Different event numbers or different collision targets are distinct. Inherited events are not compared.
+- `gamemaker/collision-target` checks for absent, null or empty collision targets on Collision events. It does not require the target file on disk.
+- `gamemaker/self-parent` reports a parent reference matching the object's own name and descriptor path. It does not detect longer inheritance cycles.
+
+When upgrading from the initial preview, change `files/gamemaker-resource-collision` to `gamemaker/resource-collision` and `files/gamemaker-room-order` to `gamemaker/room-order` in rule settings and suppressions. Review baseline changes. Disabling generic file hygiene no longer disables these checks.
+
+Messages use zero-based array indices. The reader accepts JSON with trailing commas and an optional UTF-8 BOM. Unsupported versions, malformed JSON or unreadable required fields skip checks on that descriptor; silence does not establish project validity. The checks do not follow references, verify room types or run GML.
 
 ### Proposed extensions
 
