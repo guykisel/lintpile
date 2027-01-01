@@ -77,7 +77,7 @@ class RuleCardTests(unittest.TestCase):
             rule_card(rule, {}, methods)
         card = rule_card(rule, {"demo/test": ("source.rs#L12", "walk")}, methods)
         self.assertIn('data-category="style"', card)
-        tags = re.search(r'data-tags="([^"]+)"', card)[1]
+        (tags,) = re.findall(r'data-tags="([^"]+)"', card)
         self.assertEqual(json.loads(html.unescape(tags)), rule["tags"])
         self.assertIn('href="source.rs#L12"', card)
         self.assertIn('href="#tech-walk">Parent chain traversal</a>', card)
