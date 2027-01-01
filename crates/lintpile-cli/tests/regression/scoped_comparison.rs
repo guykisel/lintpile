@@ -29,7 +29,7 @@ enum Edit {
     Unrelated,
 }
 
-fn check(root: &Path, scope: &[&str], files: usize, blocked: bool) -> Value {
+fn check(root: &Path, scope: &[&str], files: &[&str], blocked: bool) -> Value {
     let args = [
         &["check", "--require-source", "--format", "json"][..],
         scope,
@@ -37,7 +37,19 @@ fn check(root: &Path, scope: &[&str], files: usize, blocked: bool) -> Value {
     .concat();
     let report = run_json(root, &args, i32::from(blocked));
     let metrics = &report["metrics"];
-    assert_eq!(metrics["files_scanned"], files, "{scope:?}");
+    assert_eq!(metrics["files_scanned"], files.len(), "{scope:?}");
+    // The engine retains one timing per scanned path up to its cap. Require
+    // complete evidence for these small fixtures, never compare a top-N sample.
+    let mut scanned: Vec<_> = metrics["slowest_files"]
+        .as_array()
+        .expect("file timings")
+        .iter()
+        .map(|entry| Path::new(entry["path"].as_str().expect("scanned path")))
+        .collect();
+    let mut expected: Vec<_> = files.iter().map(Path::new).collect();
+    scanned.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(scanned, expected, "scanned paths for {scope:?}");
     assert_eq!(
         metrics["enforcement"],
         if blocked { "block" } else { "pass" }
@@ -163,12 +175,12 @@ fn full_scan(repo: &TestRepo, files: &[(&str, &[u8])]) -> Value {
     check(
         reference.path(),
         &["--vcs", "none", "--no-cache"],
-        files.len(),
+        &files.iter().map(|&(path, _)| path).collect::<Vec<_>>(),
         true,
     )
 }
 
-fn check_staged(
+fn check_git_scopes(
     repo: &TestRepo,
     pair: &Pair,
     edit: Edit,
@@ -176,27 +188,35 @@ fn check_staged(
     blocked: bool,
     full: &Value,
 ) {
+    // Deleted paths affect selection but contribute no scanned file.
+    let moved = format!("moved-{}", pair.provider);
+    let (paths, scope): (&[&str], _) = match edit {
+        Edit::Delete => (&[], Scope::Provider),
+        Edit::Unrelated => (&[pair.provider, "other.py"], Scope::All),
+        Edit::Rename => (&[&moved], Scope::Provider),
+        Edit::Introduce | Edit::Move | Edit::Unreadable | Edit::Repair | Edit::Undo => {
+            (&[pair.provider], Scope::Provider)
+        }
+    };
+    if matches!(edit, Edit::Delete | Edit::Rename) {
+        check_range(repo, pair, paths, valid, blocked, full);
+    }
     // Leave an opposing answer on disk. Staged must still read the index.
     let opposite = if blocked { valid } else { pair.definition };
     repo.write_files(&[(pair.provider, opposite.as_bytes())]);
-    // Deleted paths affect selection but contribute no scanned file.
-    let (count, scope) = match edit {
-        Edit::Delete => (0, Scope::Provider),
-        Edit::Unrelated => (2, Scope::All),
-        Edit::Rename
-        | Edit::Introduce
-        | Edit::Move
-        | Edit::Unreadable
-        | Edit::Repair
-        | Edit::Undo => (1, Scope::Provider),
-    };
-    let staged = check(repo.root(), &["--staged", "--no-cache"], count, blocked);
+    let staged = check(repo.root(), &["--staged", "--no-cache"], paths, blocked);
     compare(full, &staged, scope);
 }
 
-fn check_range(repo: &TestRepo, pair: &Pair, edit: Edit, valid: &str, blocked: bool, full: &Value) {
-    let count = usize::from(matches!(edit, Edit::Rename));
-    let changed = check(repo.root(), &["--changed", "--no-cache"], count, blocked);
+fn check_range(
+    repo: &TestRepo,
+    pair: &Pair,
+    paths: &[&str],
+    valid: &str,
+    blocked: bool,
+    full: &Value,
+) {
+    let changed = check(repo.root(), &["--changed", "--no-cache"], paths, blocked);
     compare(full, &changed, Scope::Provider);
 
     let base = repo.git(&["rev-parse", "HEAD"]);
@@ -204,14 +224,14 @@ fn check_range(repo: &TestRepo, pair: &Pair, edit: Edit, valid: &str, blocked: b
     let range = || ["--since", base.trim(), "--no-cache"];
     compare(
         full,
-        &check(repo.root(), &range(), count, blocked),
+        &check(repo.root(), &range(), paths, blocked),
         Scope::Provider,
     );
 
     // The range still selects the old graph key. The restored file can
     // supply evidence without becoming a scanned file or fix candidate.
     repo.write_files(&[(pair.provider, valid.as_bytes())]);
-    let restored = check(repo.root(), &range(), count, false);
+    let restored = check(repo.root(), &range(), paths, false);
     assert_eq!(rows(&restored), &[] as &[Value]);
     repo.git(&["reset", "--soft", base.trim()]);
 }
@@ -297,13 +317,13 @@ fn exercise(pair: &Pair) {
             !matches!(edit, Edit::Repair)
         };
         if !removed {
-            let provider = || check(repo.root(), &[pair.provider], 1, blocked);
+            let provider = || check(repo.root(), &[pair.provider], &[pair.provider], blocked);
             compare(&full, &provider(), Scope::Provider);
             let warm = provider();
             assert_eq!(warm["metrics"]["cache_hits"], 1);
             compare(&full, &warm, Scope::Provider);
         }
-        let reader = check(repo.root(), &["read.py"], 1, blocked);
+        let reader = check(repo.root(), &["read.py"], &["read.py"], blocked);
         if removed {
             assert_eq!(reader["metrics"]["cache_hits"], 1);
         }
@@ -330,10 +350,7 @@ fn exercise(pair: &Pair) {
             Edit::Undo | Edit::Unrelated => assert_eq!(rows(&reader), original),
             Edit::Unreadable | Edit::Repair | Edit::Delete | Edit::Rename => {}
         }
-        if removed {
-            check_range(&repo, pair, edit, &valid, blocked, &full);
-        }
-        check_staged(&repo, pair, edit, &valid, blocked, &full);
+        check_git_scopes(&repo, pair, edit, &valid, blocked, &full);
         assert_eq!(repo.git(&["write-tree"]), tree);
     }
 }
@@ -397,19 +414,24 @@ fn working_deletion_is_not_an_index_edit_or_an_unscoped_scan() {
     repo.write_files(&[("actions.json", typo)]);
     repo.git(&["add", "actions.json"]);
     std::fs::remove_file(repo.root().join("actions.json")).expect("working deletion");
-    let changed = |count, blocked| check(repo.root(), &["--changed", "--no-cache"], count, blocked);
-    let missing = changed(0, true);
+    let changed = |paths, blocked| check(repo.root(), &["--changed", "--no-cache"], paths, blocked);
+    let missing = changed(&[], true);
     assert_eq!(rows(&missing)[0]["rule_id"], "identifiers/incomplete");
-    let index = check(repo.root(), &["--staged", "--no-cache"], 1, true);
+    let index = check(
+        repo.root(),
+        &["--staged", "--no-cache"],
+        &["actions.json"],
+        true,
+    );
     assert_eq!(rows(&index)[0]["rule_id"], "identifiers/unknown");
 
     repo.git(&["add", "-u"]);
     repo.write_files(&[("actions.json", typo)]);
-    compare(&index, &changed(1, true), Scope::Provider);
+    compare(&index, &changed(&["actions.json"], true), Scope::Provider);
     repo.git(&["add", "actions.json"]);
     repo.commit_fixture("pre-existing typo");
     std::fs::remove_file(repo.root().join("other.py")).expect("unrelated deletion");
-    assert_eq!(rows(&changed(0, false)), &[] as &[Value]);
+    assert_eq!(rows(&changed(&[], false)), &[] as &[Value]);
 }
 
 // Hold both providers fixed. An exact definition masks the near miss if the
@@ -446,7 +468,7 @@ fn exercise_policy(pair: &Pair) {
         "lintpile.toml\n"
     );
     repo.write_files(&[("lintpile.toml", matching.as_bytes())]);
-    let policy_only = check(repo.root(), &["--staged"], 1, false);
+    let policy_only = check(repo.root(), &["--staged"], &["lintpile.toml"], false);
     assert_eq!(rows(&policy_only), &[] as &[Value]);
 
     // Stage the reader once. Only TOML varies across the following snapshots.
@@ -473,13 +495,18 @@ fn exercise_policy(pair: &Pair) {
         ]);
         let full = full_scan(&repo, &files);
         verify_full(&full, pair, edit);
-        let selected = || check(repo.root(), &["read.py"], 1, blocked);
+        let selected = || check(repo.root(), &["read.py"], &["read.py"], blocked);
         compare(&full, &selected(), scope);
         let warm = selected();
         assert_eq!(warm["metrics"]["cache_hits"], 1);
         compare(&full, &warm, scope);
         repo.write_files(&[("lintpile.toml", opposite.as_bytes())]);
-        let staged = check(repo.root(), &["--staged"], 2, blocked);
+        let staged = check(
+            repo.root(),
+            &["--staged"],
+            &["lintpile.toml", "read.py"],
+            blocked,
+        );
         compare(&full, &staged, scope);
         assert_eq!(repo.git(&["write-tree"]), tree);
         records(rows(&staged).iter())
@@ -562,13 +589,13 @@ fn unmerged_working_inputs_are_read_only_until_staged() {
         assert_eq!(statuses.contains("M\tplayer.py"), !delete, "{statuses}");
         let player = root.join(UNRESOLVED);
         assert_eq!(std::fs::read(&player).unwrap(), INCOMING);
-        let full = check(root, &["--no-cache"], 1, true);
+        let full = check(root, &["--no-cache"], &[UNRESOLVED], true);
         assert_eq!(rows(&full).len(), 2);
         assert!(rows(&full)
             .iter()
             .all(|hit| hit["rule_id"] == "test/unwrap"));
         for hits in [0, 1] {
-            let changed = check(root, &["--changed"], 1, true);
+            let changed = check(root, &["--changed"], &[UNRESOLVED], true);
             compare(&full, &changed, Scope::All);
             assert_eq!(changed["metrics"]["cache_hits"], hits);
         }
@@ -585,7 +612,7 @@ fn unmerged_working_inputs_are_read_only_until_staged() {
         repo.git(&["add", UNRESOLVED]);
         compare(
             &full,
-            &check(root, &["--changed", "--no-cache"], 1, true),
+            &check(root, &["--changed", "--no-cache"], &[UNRESOLVED], true),
             Scope::All,
         );
         for _ in 0..2 {
@@ -608,7 +635,7 @@ fn unmerged_missing_input_is_not_empty_or_outside_policy() {
         ),
         ("other.py", INCOMING),
     ]);
-    check(root, &["--changed"], 1, true);
+    check(root, &["--changed"], &["other.py"], true);
     super::run(root, &["fix", "--changed"], 0);
     assert_eq!(
         std::fs::read(root.join("other.py")).unwrap(),

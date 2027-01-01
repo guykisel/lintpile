@@ -291,11 +291,17 @@ On Windows with Rust 1.100.1 and Lintpile `a7bfa68`, the full and paired checks 
 
 Replace the contents of `b.rs` with `fn main() {}` and repeat. The clone disappeared from the full and paired reports and returned in both after restoring the original line. The single-file report stayed empty throughout. If scoped checks gain access to unchanged clone candidates, require the single-file run to detect the original and restored pair and stay quiet after the replacement.
 
+### Check the scanned paths before comparing findings
+
+Run `mise exec -- cargo test --locked -p lintpile-cli --test regression scoped_comparison`. The [shared check](../crates/lintpile-cli/tests/regression/scoped_comparison.rs) takes the expected paths separately from the CLI arguments. Reuse the same Git setup, blob checks and report comparison for another reader and provider. A deleted provider can affect the graph without contributing a scanned file. A rename adds the destination, not the old path.
+
+Keep these snapshots small. The engine records a timing for each scanned path but retains only five. Compare all paths including duplicates, ignoring durations and order. The comparison fails if the list is truncated. To see why counts alone are insufficient, request `read.py` instead of the provider in the explicit repair check without changing the expected path. Both scans pass with one file and no findings, but only one tested the provider as a selected file.
+
 ### Check a package partner outside the cycle witness
 
 Run `mise exec -- cargo test --locked -p lintpile-cli --test regression scoped_comparison::packages`. The [package fixture](../crates/lintpile-cli/tests/regression/scoped_comparison/packages.rs) uses the same independent full scan and report comparison as the quest and catalog tests. A imports B and C, B imports A. Redirecting C from D to A enlarges the cyclic group without changing the primary path, shortest witness, count or blocking exit. Require the new fingerprint and complete record, then restore C on disk and compare staged bytes separately.
 
-To challenge the comparison in a disposable checkout, replace `let warm = selected();` with `let warm = check(repo.root(), &[A, B], 2, true);`. Both selected files still hit the cache. A report that loses C looks like the genuine smaller group before the edit and must fail comparison. For the [staged partner case](https://github.com/guykisel/lintpile/issues/865), instead remove both `let` statements that append a zero byte and expect one staged file, not three. Only C changes. The expected group still includes A and B. Keep these as probes until scoped analysis can supply unselected partners; do not bless a missing group as expected output.
+To challenge the comparison in a disposable checkout, replace `let warm = selected();` with `let warm = check(repo.root(), &[A, B], &[A, B], true);`. Both selected files still hit the cache. A report that loses C looks like the genuine smaller group before the edit and must fail comparison. For the [staged partner case](https://github.com/guykisel/lintpile/issues/865), instead remove both `let` statements that append a zero byte and expect only `&[C]` as the staged paths. Only C changes. The expected group still includes A and B. Keep these as probes until scoped analysis can supply unselected partners; do not bless a missing group as expected output.
 
 ## Check execution modes
 
