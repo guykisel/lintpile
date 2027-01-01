@@ -157,6 +157,73 @@ impl<'tree> ScriptCall<'tree> {
     }
 }
 
+/// Project both direct and nested calls for the same ordered vocabulary.
+/// Callers choose which API slots, argument forms and statement positions matter.
+pub fn project(
+    cache: &lintpile_core::script::ScriptCalls,
+    language: SupportLang,
+    text: &str,
+    apis: &[&str],
+) -> Option<std::sync::Arc<Vec<lintpile_core::script::Call>>> {
+    use ast_grep_language::LanguageExt;
+    let extract = || {
+        let _span = tracing::info_span!("lintpile::script_projection").entered();
+        let tree = language.ast_grep(text);
+        observations(&tree.root(), apis)
+    };
+    if language == SupportLang::Python {
+        cache.python(text, apis, extract)
+    } else {
+        extract().map(std::sync::Arc::new)
+    }
+}
+
+fn observations(root: &SyntaxNode<'_>, apis: &[&str]) -> Option<Vec<lintpile_core::script::Call>> {
+    use crate::python_bindings::{Binding, Bindings};
+    let direct: std::collections::BTreeSet<_> = top_level_calls(root)?
+        .map(|c| {
+            let r = c.node().range();
+            (r.start, r.end)
+        })
+        .collect();
+    let bindings = std::cell::OnceCell::new();
+    let mut rows = Vec::new();
+    for call in root.dfs().filter_map(ScriptCall::from_node) {
+        let Some((api, base)) = apis
+            .iter()
+            .enumerate()
+            .find_map(|(i, name)| call.api_root(name).map(|b| (i, b)))
+        else {
+            continue;
+        };
+        let literal = match call.string_argument(0) {
+            StringArgument::Plain { token, content } => Some((token, content)),
+            StringArgument::Absent | StringArgument::Other => None,
+        };
+        let binding = bindings
+            .get_or_init(|| Bindings::collect(root))
+            .as_ref()
+            .and_then(|names| match names.lookup(&base) {
+                Binding::Parameter(id) | Binding::LoopTarget(id) => {
+                    let bytes = id.range();
+                    Some(Span::new(bytes.start, bytes.end))
+                }
+                Binding::Import(_)
+                | Binding::Assignment(_)
+                | Binding::Unknown
+                | Binding::NotFound => None,
+            });
+        let range = call.node().range();
+        rows.push(lintpile_core::script::Call {
+            api,
+            statement: direct.contains(&(range.start, range.end)),
+            literal,
+            binding,
+        });
+    }
+    Some(rows)
+}
+
 // Tree-sitter has already delimited an identifier. Compare each escape to
 // one configured ASCII byte; never decode a dot into a path separator.
 fn javascript_name(mut raw: &str, expected: &str) -> bool {

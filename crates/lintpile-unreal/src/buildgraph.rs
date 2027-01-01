@@ -21,7 +21,7 @@ use roxmltree::{Document, Node};
 
 use crate::{
     span_diag, SourceKind, LINTER_NAME, RULE_BG_CYCLE, RULE_BG_DUPLICATE_NODE,
-    RULE_BG_UNDEFINED_REF, RULE_BG_XML_ERROR,
+    RULE_BG_INCOMPLETE_EXPANSION, RULE_BG_UNDEFINED_REF, RULE_BG_XML_ERROR,
 };
 
 #[derive(Debug, Clone)]
@@ -29,6 +29,41 @@ struct GraphNodeInfo {
     name: String,
     span: Span,
     requires: Vec<String>,
+    produces: Vec<String>,
+    kind: &'static str,
+    origins: Vec<Span>,
+}
+
+impl GraphNodeInfo {
+    fn with_origin(&self, ctx: &FileContext, diagnostic: Diagnostic) -> Diagnostic {
+        self.origins
+            .iter()
+            .enumerate()
+            .fold(diagnostic, |hit, (index, &origin)| {
+                hit.with_related(
+                    ctx.location(origin),
+                    if index == 0 {
+                        "Declared in this macro body"
+                    } else {
+                        "Nested expansion here"
+                    },
+                )
+            })
+    }
+}
+
+fn span(elem: Node<'_, '_>) -> Span {
+    let range = elem.range();
+    Span::new(range.start, range.end)
+}
+
+#[derive(Default)]
+struct Declarations {
+    nodes: Vec<GraphNodeInfo>,
+    by_name: HashMap<String, usize>,
+    producers: HashMap<String, Vec<usize>>,
+    external_tags: HashSet<String>,
+    gap: Option<Span>,
 }
 
 // rule-source: unreal/buildgraph-xml-error parse
@@ -67,58 +102,51 @@ pub fn check_buildgraph_file(ctx: &FileContext, cfg: &UnrealLinterConfig) -> Vec
 
 fn validate_buildgraph_doc(ctx: &FileContext, doc: &Document<'_>) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let mut nodes: Vec<GraphNodeInfo> = Vec::new();
-    let mut node_by_name: HashMap<String, usize> = HashMap::new();
-    let mut tag_producers: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut external_tags: HashSet<String> = HashSet::new();
-
-    collect_graph_entities(
-        ctx,
-        doc.root_element(),
-        &mut nodes,
-        &mut node_by_name,
-        &mut tag_producers,
-        &mut external_tags,
-        &mut diagnostics,
-    );
-
-    let graph = build_dependency_graph(
-        ctx,
-        &nodes,
-        &node_by_name,
-        &tag_producers,
-        &external_tags,
-        &mut diagnostics,
-    );
-
-    detect_graph_cycles(ctx, &graph, &nodes, &mut diagnostics);
+    let declarations = collect_graph_entities(ctx, doc.root_element(), &mut diagnostics);
+    if let Some(site) = declarations.gap {
+        diagnostics.push(Diagnostic::new(
+            RULE_BG_INCOMPLETE_EXPANSION, LINTER_NAME, Severity::Hint,
+            "Unresolved BuildGraph expansion; missing references cannot be verified in this file",
+            ctx.location(site),
+        ).with_category(RuleCategory::Correctness).with_confidence(Confidence::High)
+        .with_hint(Hint::new("Check macro definitions, arguments and activation in the preprocessed graph.")));
+    }
+    let graph = build_dependency_graph(ctx, &declarations, &mut diagnostics);
+    detect_graph_cycles(ctx, &graph, &declarations.nodes, &mut diagnostics);
     diagnostics
 }
 
-// rule-source: unreal/buildgraph-duplicate-node unique
 fn collect_graph_entities(
     ctx: &FileContext,
     root: Node<'_, '_>,
-    nodes: &mut Vec<GraphNodeInfo>,
-    node_by_name: &mut HashMap<String, usize>,
-    tag_producers: &mut HashMap<String, Vec<usize>>,
-    external_tags: &mut HashSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
-) {
-    let activation = activation::Activation::read(root);
+) -> Declarations {
+    let mut activation = activation::Activation::read(root);
+    let mut calls = std::mem::take(&mut activation.calls);
+    let mut declarations = Declarations {
+        gap: activation.gap,
+        ..Declarations::default()
+    };
     for elem in activation.elements(root) {
-        let tag = elem.tag_name().name();
-        if tag == "Tag" || tag == "Expand" {
-            if let Some(name) = elem.attribute("Name") {
-                for t in split_semicolon_list(name) {
-                    external_tags.insert(normalize_tag(t));
+        let kind = match elem.tag_name().name() {
+            "Expand" => {
+                for node in calls.remove(&elem.id()).into_iter().flatten() {
+                    declarations.record(ctx, node, diagnostics);
                 }
+                continue;
             }
-            continue;
-        }
-        if tag != "Node" && tag != "Aggregate" {
-            continue;
-        }
+            "Tag" => {
+                if let Some(name) = elem.attribute("Name") {
+                    declarations
+                        .external_tags
+                        .extend(split_semicolon_list(name).into_iter().map(normalize_tag));
+                }
+                continue;
+            }
+            "Node" => "Node",
+            "Aggregate" => "Aggregate",
+            _ => continue,
+        };
         let Some(name) = elem
             .attribute("Name")
             .map(str::trim)
@@ -126,101 +154,88 @@ fn collect_graph_entities(
         else {
             continue;
         };
-        let range = elem.range();
-        let span = Span::new(range.start, range.end);
-        let key = name.to_ascii_lowercase();
-
-        if let Some(&prev_idx) = node_by_name.get(&key) {
-            let prev_span = nodes[prev_idx].span;
-            let loc = ctx.location(span);
-            let prev_loc = ctx.location(prev_span);
-            diagnostics.push(
-                Diagnostic::new(
-                    RULE_BG_DUPLICATE_NODE,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!("Duplicate BuildGraph {tag} name `{name}`"),
-                    loc,
-                )
-                .with_category(RuleCategory::Correctness)
-                .with_confidence(Confidence::High)
-                .with_related(prev_loc, "Previously defined here")
-                .with_hint(Hint::new(
-                    "Give each `<Node>` and `<Aggregate>` a unique `Name` within the BuildGraph.",
-                )),
-            );
-            continue;
+        let list = |raw: &str| {
+            split_semicolon_list(raw)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let mut produces = elem.attribute("Produces").map_or_default(list);
+        for tag in activation
+            .elements(elem)
+            .filter_map(|task| task.attribute("Tag"))
+        {
+            produces.extend(list(tag));
         }
+        declarations.record(
+            ctx,
+            GraphNodeInfo {
+                name: name.to_owned(),
+                span: span(elem),
+                origins: Vec::new(),
+                kind,
+                requires: elem.attribute("Requires").map_or_default(list),
+                produces,
+            },
+            diagnostics,
+        );
+    }
+    declarations
+}
 
-        let requires = elem
-            .attribute("Requires")
-            .map_or_default(split_semicolon_list)
-            .into_iter()
-            .map(ToString::to_string)
-            .collect();
-        let produces = elem
-            .attribute("Produces")
-            .map_or_default(split_semicolon_list);
-
-        let idx = nodes.len();
-        for prod in produces {
-            tag_producers
-                .entry(normalize_tag(prod))
+impl Declarations {
+    // rule-source: unreal/buildgraph-duplicate-node unique
+    fn record(
+        &mut self,
+        ctx: &FileContext,
+        node: GraphNodeInfo,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let key = node.name.to_ascii_lowercase();
+        if let Some(&prev_idx) = self.by_name.get(&key) {
+            let duplicate = Diagnostic::new(
+                RULE_BG_DUPLICATE_NODE,
+                LINTER_NAME,
+                Severity::Error,
+                format!("Duplicate BuildGraph {} name `{}`", node.kind, node.name),
+                ctx.location(node.span),
+            )
+            .with_category(RuleCategory::Correctness)
+            .with_confidence(Confidence::High)
+            .with_related(
+                ctx.location(self.nodes[prev_idx].span),
+                "Previously defined here",
+            )
+            .with_hint(Hint::new(
+                "Give each `<Node>` and `<Aggregate>` a unique `Name` within the BuildGraph.",
+            ));
+            diagnostics.push(node.with_origin(ctx, duplicate));
+            return;
+        }
+        let idx = self.nodes.len();
+        for tag in &node.produces {
+            self.producers
+                .entry(normalize_tag(tag))
                 .or_default()
                 .push(idx);
         }
-        collect_inner_tag_outputs(&activation, elem, idx, tag_producers);
-
-        node_by_name.insert(key, idx);
-        nodes.push(GraphNodeInfo {
-            name: name.to_string(),
-            span,
-            requires,
-        });
-    }
-}
-
-fn collect_inner_tag_outputs(
-    activation: &activation::Activation,
-    node_elem: Node<'_, '_>,
-    node_idx: usize,
-    tag_producers: &mut HashMap<String, Vec<usize>>,
-) {
-    for child in activation.elements(node_elem) {
-        if let Some(tag_attr) = child.attribute("Tag") {
-            for t in split_semicolon_list(tag_attr) {
-                tag_producers
-                    .entry(normalize_tag(t))
-                    .or_default()
-                    .push(node_idx);
-            }
-        }
+        self.by_name.insert(key, idx);
+        self.nodes.push(node);
     }
 }
 
 fn build_dependency_graph(
     ctx: &FileContext,
-    nodes: &[GraphNodeInfo],
-    node_by_name: &HashMap<String, usize>,
-    tag_producers: &HashMap<String, Vec<usize>>,
-    external_tags: &HashSet<String>,
+    declarations: &Declarations,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> DiGraph<usize, ()> {
+    let nodes = &declarations.nodes;
     let mut graph = DiGraph::new();
     let indices: Vec<_> = (0..nodes.len()).map(|i| graph.add_node(i)).collect();
     let mut targets = Vec::new();
     for (src, info) in nodes.iter().enumerate() {
         for req in &info.requires {
-            resolve_requirement(
-                ctx,
-                info,
-                req,
-                node_by_name,
-                tag_producers,
-                external_tags,
-                &mut targets,
-                diagnostics,
-            );
+            resolve_requirement(ctx, info, req, declarations, &mut targets, diagnostics);
         }
         // DiGraph exposes newest edges first. DfsPostOrder pushes those
         // neighbors onto a stack, so insert in reverse to keep the original
@@ -232,15 +247,12 @@ fn build_dependency_graph(
     graph
 }
 
-#[allow(clippy::too_many_arguments)]
 // rule-source: unreal/buildgraph-undefined-ref lookup
 fn resolve_requirement(
     ctx: &FileContext,
     info: &GraphNodeInfo,
     req: &str,
-    node_by_name: &HashMap<String, usize>,
-    tag_producers: &HashMap<String, Vec<usize>>,
-    external_tags: &HashSet<String>,
+    declarations: &Declarations,
     targets: &mut Vec<usize>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -250,18 +262,18 @@ fn resolve_requirement(
     }
     if req.starts_with('#') {
         let norm = normalize_tag(req);
-        if let Some(producers) = tag_producers.get(&norm) {
+        if let Some(producers) = declarations.producers.get(&norm) {
             targets.extend_from_slice(producers);
-        } else if !external_tags.contains(&norm) {
+        } else if declarations.gap.is_none() && !declarations.external_tags.contains(&norm) {
             emit_undefined_ref(ctx, info, req, "tag", diagnostics);
         }
         return;
     }
 
     let key = req.to_ascii_lowercase();
-    if let Some(&target_idx) = node_by_name.get(&key) {
+    if let Some(&target_idx) = declarations.by_name.get(&key) {
         targets.push(target_idx);
-    } else {
+    } else if declarations.gap.is_none() {
         emit_undefined_ref(ctx, info, req, "node or aggregate", diagnostics);
     }
 }
@@ -274,7 +286,7 @@ fn emit_undefined_ref(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let loc = ctx.location(info.span);
-    diagnostics.push(
+    diagnostics.push(info.with_origin(ctx,
         Diagnostic::new(
             RULE_BG_UNDEFINED_REF,
             LINTER_NAME,
@@ -294,7 +306,7 @@ fn emit_undefined_ref(
                     "If the reference comes from an `<Include>`d BuildGraph fragment, check the included file.".to_string(),
                 ]),
         ),
-    );
+    ));
 }
 
 // The former SCC traversal highlighted the first member to finish DFS.
@@ -337,7 +349,7 @@ fn detect_graph_cycles(
         names.sort_unstable();
         let loc = ctx.location(nodes[graph[anchor]].span);
 
-        diagnostics.push(
+        diagnostics.push(nodes[graph[anchor]].with_origin(ctx,
             Diagnostic::new(
                 RULE_BG_CYCLE,
                 LINTER_NAME,
@@ -353,7 +365,7 @@ fn detect_graph_cycles(
             .with_hint(Hint::new(
                 "Break the cycle in `Requires`/`Produces` so BuildGraph forms a valid Directed Acyclic Graph (DAG).",
             )),
-        );
+        ));
     }
 }
 
@@ -396,6 +408,7 @@ fn xml_error_span(text: &str, pos: roxmltree::TextPos) -> Span {
 #[cfg(test)]
 mod tests {
     mod conditions;
+    mod invocations;
     mod model;
     mod scopes;
     mod switches;

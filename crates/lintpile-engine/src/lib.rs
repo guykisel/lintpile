@@ -248,8 +248,8 @@ impl Engine {
             let graphs = self
                 .linters
                 .iter()
-                .map(|linter| move |path: &Utf8Path| linter.needs_workspace_manifest(path, config));
-            let view = submission.prepare_graphs(root, &filter, graphs)?;
+                .map(|linter| move |path: &Utf8Path| linter.graph_input(path, config));
+            let view = submission.prepare_graph_inputs(root, &filter, graphs)?;
             staged_diagnostics = self.staged_checks(&view, config)?;
             Some(view.into_snapshot())
         } else {
@@ -307,7 +307,8 @@ impl Engine {
             .collect::<Result<_>>()?;
 
         // Release the loaded cache before expanding graphs, but defer publication.
-        let pending_cache = cache.and_then(|cache| cache.next.into_inner().ok());
+        let calls = lintpile_core::script::ScriptCalls::default();
+        let pending_cache = cache.and_then(|cache| cache.finish_files(root, config, &calls));
         metrics.source_coverage = self.source_coverage(&file_outputs, config);
         metrics.source_coverage.unresolved_targets = workspace.unresolved_targets();
         let provenance = provenance::capture(
@@ -319,8 +320,13 @@ impl Engine {
             &file_outputs,
         )?;
         let observation = self.watch.as_ref().map(|_| filter::collect(&file_outputs));
-        let (mut all_diagnostics, ws_ctx, fix_candidates) =
-            aggregate_file_outputs(root, file_outputs, options.apply_fixes, &mut metrics);
+        let (mut all_diagnostics, ws_ctx, fix_candidates) = aggregate_file_outputs(
+            root,
+            file_outputs,
+            options.apply_fixes,
+            &mut metrics,
+            calls.clone(),
+        );
 
         let file_diagnostics = all_diagnostics.len();
         all_diagnostics.extend(staged_diagnostics);
@@ -347,7 +353,7 @@ impl Engine {
         evidence.preflight(&files, snapshot.as_ref(), preflight)?;
 
         if let Some(updated_cache) = pending_cache {
-            updated_cache.save(&cache_path);
+            updated_cache.publish(&cache_path, root, config, &calls);
         }
 
         evidence.record(&mut metrics);
@@ -507,7 +513,7 @@ impl Engine {
             };
             if self.linters.iter().any(|linter| {
                 source.missing(linter.file_input(path, config), || {
-                    linter.needs_workspace_manifest(path, config)
+                    linter.graph_input(path, config).is_some()
                 })
             }) {
                 source.record(&mut coverage);
@@ -621,6 +627,7 @@ fn aggregate_file_outputs(
     file_outputs: Vec<FileAnalysisOutput>,
     apply_fixes: bool,
     metrics: &mut RunMetrics,
+    script_calls: lintpile_core::script::ScriptCalls,
 ) -> (
     Vec<Diagnostic>,
     lintpile_core::WorkspaceContext,
@@ -667,6 +674,7 @@ fn aggregate_file_outputs(
     file_timings.truncate(5);
     metrics.slowest_files = file_timings;
     let ctx = lintpile_core::WorkspaceContext {
+        script_calls,
         root: root.to_owned(),
         files: ws_summaries,
         fs: fs.finish(),
