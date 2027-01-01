@@ -27,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -104,20 +104,20 @@ tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
 lintpile-test-support = { path = "crates/lintpile-test-support" }
-lintpile-formats = { version = "0.1.0", path = "crates/lintpile-formats" }
-lintpile-syntax = { version = "0.1.0", path = "crates/lintpile-syntax" }
-lintpile-core = { version = "0.1.0", path = "crates/lintpile-core" }
-lintpile-vcs = { version = "0.1.0", path = "crates/lintpile-vcs" }
-lintpile-telemetry = { version = "0.1.0", path = "crates/lintpile-telemetry" }
-lintpile-output = { version = "0.1.0", path = "crates/lintpile-output" }
-lintpile-files = { version = "0.1.0", path = "crates/lintpile-files" }
-lintpile-smells = { version = "0.1.0", path = "crates/lintpile-smells" }
-lintpile-resolution = { version = "0.1.0", path = "crates/lintpile-resolution" }
-lintpile-arch = { version = "0.1.0", path = "crates/lintpile-arch" }
-lintpile-unreal-patterns = { version = "0.1.0", path = "crates/lintpile-unreal/src/cpp/patterns" }
-unreal-ini = { version = "0.1.0", path = "crates/unreal-ini" }
-lintpile-unreal = { version = "0.1.0", path = "crates/lintpile-unreal" }
-lintpile-engine = { version = "0.1.0", path = "crates/lintpile-engine" }
-lintpile-runner = { version = "0.1.0", path = "crates/lintpile-runner" }
-lintpile = { version = "0.1.0", path = "crates/lintpile", default-features = false }
-lintpile-app = { version = "0.1.0", path = "crates/lintpile-app" }
+lintpile-formats = { version = "0.2.0", path = "crates/lintpile-formats" }
+lintpile-syntax = { version = "0.2.0", path = "crates/lintpile-syntax" }
+lintpile-core = { version = "0.2.0", path = "crates/lintpile-core" }
+lintpile-vcs = { version = "0.2.0", path = "crates/lintpile-vcs" }
+lintpile-telemetry = { version = "0.2.0", path = "crates/lintpile-telemetry" }
+lintpile-output = { version = "0.2.0", path = "crates/lintpile-output" }
+lintpile-files = { version = "0.2.0", path = "crates/lintpile-files" }
+lintpile-smells = { version = "0.2.0", path = "crates/lintpile-smells" }
+lintpile-resolution = { version = "0.2.0", path = "crates/lintpile-resolution" }
+lintpile-arch = { version = "0.2.0", path = "crates/lintpile-arch" }
+lintpile-unreal-patterns = { version = "0.2.0", path = "crates/lintpile-unreal/src/cpp/patterns" }
+unreal-ini = { version = "0.2.0", path = "crates/unreal-ini" }
+lintpile-unreal = { version = "0.2.0", path = "crates/lintpile-unreal" }
+lintpile-engine = { version = "0.2.0", path = "crates/lintpile-engine" }
+lintpile-runner = { version = "0.2.0", path = "crates/lintpile-runner" }
+lintpile = { version = "0.2.0", path = "crates/lintpile", default-features = false }
+lintpile-app = { version = "0.2.0", path = "crates/lintpile-app" }

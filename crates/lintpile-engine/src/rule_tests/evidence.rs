@@ -87,12 +87,34 @@ pub fn run_inline_rule_dirs_detailed(
     linters: &[Box<dyn super::Linter>],
     config: &LintpileConfig,
 ) -> anyhow::Result<DetailedReport> {
+    details(
+        dirs,
+        linters,
+        config,
+        &lintpile_core::rule::rule_registrations(linters)?,
+    )
+}
+
+pub fn registered_details(
+    dirs: &[Utf8PathBuf],
+    packs: &lintpile_core::rule::RegisteredPacks,
+    config: &LintpileConfig,
+) -> anyhow::Result<DetailedReport> {
+    details(dirs, packs.linters(), config, packs.catalog())
+}
+
+fn details(
+    dirs: &[Utf8PathBuf],
+    linters: &[Box<dyn super::Linter>],
+    config: &LintpileConfig,
+    registry: &super::Registry,
+) -> anyhow::Result<DetailedReport> {
     let mut fixtures = Vec::new();
     let summary = super::run_suite(
         dirs,
         linters,
         config,
-        &lintpile_core::rule::rule_registrations(linters)?,
+        registry,
         &mut Capture::Detailed(&mut fixtures),
     )?;
     Ok(DetailedReport {

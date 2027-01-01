@@ -109,8 +109,8 @@ impl Linter for ArchLinter {
             ),
             arch_meta(
                 build_trial::STALE,
-                "Stale build output after a tool or profile change",
-                "Compares a recorded cache hit or skipped action with two clean builds of the changed input.",
+                "Stale build output after a source, tool or profile change",
+                "Compares a cache hit, skipped action or consumed generator output retained across invocations with two clean builds.",
                 Severity::Error,
                 Confidence::High,
                 &["build", "dependencies", "cache"],

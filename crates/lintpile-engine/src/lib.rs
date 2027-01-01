@@ -1,5 +1,7 @@
 pub mod autofix;
 pub mod cache;
+mod catalog;
+mod filter;
 mod fix_files;
 mod provenance;
 pub mod rule_tests;
@@ -15,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
+use filter::{filter_diagnostics, suppressions};
 use lintpile_core::fs::{working_targets, WorkingTarget};
+use lintpile_core::observation::Observation;
 use lintpile_core::{
     Baseline, Diagnostic, FileContext, FileInput, FileMetadata, Linter, LintpileConfig, PathFilter,
     RuleMetadata, SuppressionIndex, WorkspaceFileSummary,
@@ -151,6 +155,7 @@ pub struct FileFixSummary {
 /// Complete output of an engine run.
 #[derive(Debug, Clone)]
 pub struct RunResult {
+    pub observation: Option<Observation>,
     pub diagnostics: Vec<Diagnostic>,
     pub metrics: RunMetrics,
     pub fix_notices: Vec<FixNotice>,
@@ -162,27 +167,12 @@ pub struct RunResult {
 /// Core execution engine: file discovery, parallel execution, suppression/baseline filtering,
 /// telemetry & Perfetto tracing, and Ruff-style bounded-convergence VCS-aware autofixing.
 pub struct Engine {
+    watch: Option<(Utf8PathBuf, String)>,
     linters: Vec<Box<dyn Linter>>,
+    registered: Option<Vec<RuleMetadata>>,
 }
 
 impl Engine {
-    pub fn new(linters: Vec<Box<dyn Linter>>) -> Self {
-        Self { linters }
-    }
-
-    pub fn linters(&self) -> &[Box<dyn Linter>] {
-        &self.linters
-    }
-
-    pub fn all_rules(&self) -> Vec<RuleMetadata> {
-        let mut rules = Vec::new();
-        for linter in &self.linters {
-            rules.extend(linter.rules());
-        }
-        rules.sort_by(|a, b| a.id.cmp(&b.id));
-        rules
-    }
-
     pub fn run(
         &self,
         root: &Utf8Path,
@@ -219,6 +209,10 @@ impl Engine {
         let mut metrics = RunMetrics::new_now();
 
         options.validate_scope()?;
+        ensure!(
+            self.watch.is_none() || (options.no_cache && !options.apply_fixes),
+            "rule observation requires an uncached check"
+        );
         let staged = matches!(options.change_scope, Some(ChangeScope::Staged));
         let mut staged_diagnostics = Vec::new();
         let snapshot = if staged
@@ -307,6 +301,7 @@ impl Engine {
             metrics.source_coverage,
             &file_outputs,
         )?;
+        let observation = self.watch.as_ref().map(|_| filter::collect(&file_outputs));
         let (mut all_diagnostics, ws_ctx, fix_candidates) = aggregate_file_outputs(
             root,
             file_outputs,
@@ -360,6 +355,7 @@ impl Engine {
         finalize_metrics(&all_diagnostics, linter_timings, run_start, &mut metrics);
 
         Ok(RunResult {
+            observation,
             recorded_baseline: provenance
                 .filter(|_| !metrics.source_coverage.incomplete())
                 .map(|evidence| Baseline {
@@ -428,11 +424,20 @@ impl Engine {
             ctx.text()
                 .map_or(TextState::InvalidUtf8, TextState::decoded)
         };
+        if let Some((path, id)) = &self.watch
+            && path == rel_path
+        {
+            ctx.watch_rule(id);
+        }
         let suppressions = suppressions(&ctx, &self.linters, config);
         let raw_diags = self.run_file_linters(&ctx, config, linter_timings);
+        let proposed = ctx
+            .watched_rule()
+            .map_or(0, |id| filter::count(id, &raw_diags));
         let (mut kept, suppressed_by_rule) =
             filter_diagnostics(raw_diags, config, suppressions.as_ref());
 
+        let observation = filter::filtered(&ctx, proposed, &kept, &suppressed_by_rule);
         let has_applicable_fix = kept.iter().any(|d| d.fix.is_some());
         // Batch planning uses original proposals, not individual report eligibility.
         let source = (!metadata.is_symlink && !skipped_large).then_some(&ctx);
@@ -458,6 +463,7 @@ impl Engine {
         }
 
         Ok(FileAnalysisOutput {
+            observation,
             summary,
             diagnostics: kept,
             suppressed_by_rule,
@@ -584,6 +590,7 @@ fn lookup_cache_hit(
         );
     }
     Some(FileAnalysisOutput {
+        observation: None,
         summary,
         diagnostics: cached.diagnostics.clone(),
         suppressed_by_rule: cached.suppressed_by_rule.clone(),
@@ -593,43 +600,6 @@ fn lookup_cache_hit(
         cache_hit: true,
         text_state: cached.text_state,
     })
-}
-
-fn suppressions(
-    ctx: &FileContext,
-    linters: &[Box<dyn Linter>],
-    config: &LintpileConfig,
-) -> Option<SuppressionIndex> {
-    let text = ctx.text()?;
-    if !text.contains("lintpile-ignore") {
-        return None;
-    }
-    linters
-        .iter()
-        .find_map(|l| l.suppressions(ctx, config))
-        .or_else(|| Some(SuppressionIndex::parse(text)))
-}
-
-fn filter_diagnostics(
-    raw_diags: Vec<Diagnostic>,
-    config: &LintpileConfig,
-    suppressions: Option<&SuppressionIndex>,
-) -> (Vec<Diagnostic>, BTreeMap<String, usize>) {
-    let mut kept = Vec::new();
-    let mut suppressed_by_rule = BTreeMap::new();
-    for mut diag in raw_diags {
-        let Some(effective_sev) = config.effective_severity(&diag.rule_id, diag.severity) else {
-            continue;
-        };
-        diag.severity = effective_sev;
-        let line = diag.location.line_col.map(|lc| lc.line);
-        if suppressions.is_some_and(|s| s.is_suppressed(&diag.rule_id, line)) {
-            *suppressed_by_rule.entry(diag.rule_id).or_default() += 1;
-            continue;
-        }
-        kept.push(diag);
-    }
-    (kept, suppressed_by_rule)
 }
 
 type FixCandidate = (Utf8PathBuf, Utf8PathBuf, FileMetadata, String);
@@ -735,6 +705,7 @@ fn finalize_metrics(
 }
 
 struct FileAnalysisOutput {
+    observation: Option<Box<Observation>>,
     summary: WorkspaceFileSummary,
     diagnostics: Vec<Diagnostic>,
     suppressed_by_rule: BTreeMap<String, usize>,

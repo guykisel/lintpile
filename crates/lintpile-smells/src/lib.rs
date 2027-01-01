@@ -439,12 +439,6 @@ fn map_sg_severity(sev: &SgSeverity) -> Severity {
 }
 
 impl CompiledYamlRule {
-    fn eligible(&self, lang: SupportLang, path: &Utf8Path, config: &LintpileConfig) -> bool {
-        self.config.language == lang
-            && self.selected_path(path)
-            && targets_satisfy(&config.targets, &self.ext.requires)
-    }
-
     fn needs_target(&self, target: &str, config: &LintpileConfig) -> bool {
         if !self
             .ext
@@ -690,10 +684,7 @@ impl SmellsLinter {
         let matching_rules: Vec<&CompiledYamlRule> = self
             .rules
             .iter()
-            .filter(|r| {
-                r.eligible(lang, &ctx.rel_path, config)
-                    && (!use_prefilter || r.passes_prefilter(text))
-            })
+            .filter(|r| r.selected(ctx, lang, config, use_prefilter.then_some(text)))
             .collect();
 
         let run_cst_smells = config.linters.yaml.smells.enabled

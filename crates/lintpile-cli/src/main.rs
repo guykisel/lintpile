@@ -1,14 +1,14 @@
 use std::process::ExitCode;
 
-use lintpile_app::{run_app, AppSpec};
+use lintpile_app::{run_registered, AppSpec};
 
 fn main() -> ExitCode {
-    run_app(
+    run_registered(
         AppSpec {
             name: "lintpile",
             about: "Agent-first, vendoring-friendly static analysis & linting framework",
             version: env!("CARGO_PKG_VERSION"),
         },
-        lintpile::stock_linters,
+        lintpile::stock_registry,
     )
 }

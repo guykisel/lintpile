@@ -45,6 +45,12 @@ Engine adapters can supply generic checks without linking one rule pack to anoth
 
 The Cargo package is now `lintpile-smells`. The `yaml` CLI feature, linter key and `[linters.yaml]` settings still select the same checks and project overrides. Built-in origin names are logical pack paths, not checkout paths. `smells/unreal-unimplemented-macro` now originates in `unreal/unimplemented.yaml` and requires an Unreal target. Its category is `smell` and its tags include `unreal`: a single finding can belong to both groups. The category and tags describe the check; `requires` determines where it runs.
 
+### Rule registration
+
+Assemble the selected packs once per project configuration. Resolve YAML layers and allowed replacements in the pack before [`RegisteredPacks`](../crates/lintpile-core/src/rule.rs) checks IDs across owners. Listing, explanations, override checks and fixture audits borrow that catalog, including workspace scope. The engine retains its ordered metadata for reports and provenance. Do not discover rules again from a file's findings: disabled checks are still registered.
+
+Hosts that need the catalog should use [`stock_registry`](../crates/lintpile/src/stock.rs). The vector-only `stock_linters` and slice-based fixture helpers remain available for callers without a shared assembly. `Engine::new` still accepts ad hoc packs; use `Engine::registered` to carry an existing validation through execution.
+
 ## Execution
 
 The [product requirements](requirements-review.md) govern coverage, reproducibility, offline operation, data handling and target-specific evidence. A policy pass alone cannot establish completeness. Each linter can declare expected source paths through `Linter::expects_source` so skipped text reads are visible independently of diagnostics.
@@ -108,6 +114,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Partial workspace results | `Linter::analyze_workspace`, [architecture inventory](../crates/lintpile-arch/src/lib.rs) | Return proven diagnostics with `Inventory::Partial` when required facts are unavailable. If overriding change projection, use `analyze_workspace_changes` too. Legacy diagnostics-only hooks cannot signal partial results. Test [skip, restore and repair](../crates/lintpile-cli/tests/regression/required_inputs.rs) |
 | File syntax shared across checks | [`FileContext::parse` and `FileGrammar`](rule-authoring.md#reuse-a-whole-file-parse) | Share the unchanged tree, not the meaning of its nodes. Keep suppression comments separate from Rust test examples and schema descriptions. |
 | Declarative source pattern | [Smells loader and evaluator](../crates/lintpile-smells/src/lib.rs), [pattern packs](rule-authoring.md) | After target, path and trigger filtering, multiple YAML rules share a depth-first walk. [`run_yaml_rules`](../crates/lintpile-smells/src/scan.rs) indexes rules by syntax kind, not nodes by file. Preserve rule order and compare against independent `find_all` walks in `test-rules` |
+| Why was one rule quiet? | [Observe an embedded check](rule-authoring.md#observe-one-rule-during-an-embedded-check) | Watch one file and rule in the original scope. YAML reports selection and matching; the engine records policy and suppression counts before baseline filtering. |
 | Native structural walk or duplication | [Structural checks](../crates/lintpile-smells/src/structural.rs), [clone matching](../crates/lintpile-smells/src/clones.rs) | Inspect existing traversals before adding another parse. Test deep trees, generated code and scope changes |
 | Which C# accessor does this use? | [Target API binding](rule-authoring.md#bind-c-property-contracts) | Resolve parameter types against all visible competitors before consulting version-specific getter or setter facts. |
 | Where did this C# array store land? | [Indexed stores](rule-authoring.md#trace-c-array-stores) | Supply verified array and element contracts. Follow fresh getters, local aliases and explicit setters to separate discarded stores from shared edits. |

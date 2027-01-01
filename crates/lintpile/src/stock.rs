@@ -4,12 +4,20 @@ use lintpile_core::{Linter, LintpileConfig};
 
 /// Construct the same feature-selected packs for embedded checks and the umbrella CLI.
 pub fn stock_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
-    let linters = assemble(root, cfg)?;
-    lintpile_core::rule::rule_registry(&linters)?;
-    Ok(linters)
+    Ok(stock_registry(root, cfg)?.into_parts().0)
 }
 
-pub(super) fn assemble(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
+/// Keep the validated catalog for hosts that also list, test or run the checks.
+pub fn stock_registry(
+    root: &Utf8Path,
+    cfg: &LintpileConfig,
+) -> Result<lintpile_core::rule::RegisteredPacks> {
+    Ok(lintpile_core::rule::RegisteredPacks::new(assemble(
+        root, cfg,
+    )?)?)
+}
+
+fn assemble(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
     let linters: Vec<Box<dyn Linter>> = vec![
         #[cfg(feature = "files")]
         {
