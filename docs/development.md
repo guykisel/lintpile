@@ -18,6 +18,35 @@ Use these tasks for faster feedback or optional analysis:
 - **Corpus Regression Check**: `mise run corpus` (or `--only ripgrep` / set `LINTPILE_LYRA_DIR` for Unreal Lyra)
 - **Optional analysis**: Run `mise run install-analysis` once, then `mise run matrix`, `mise run coverage` or `mise run semver`. Fetch `origin/main` first if stale for the compatibility check.
 
+## Check CLI write guards
+
+`mise run vet` and CI run the [write guard check](../crates/lintpile-cli/examples/write_guards.rs)
+against [the CLI implementation](../crates/lintpile-app/src/lib.rs). To check a disposable copy:
+
+```sh
+mise exec -- cargo run --quiet --locked -p lintpile-cli --example write_guards -- path/to/copy.rs
+```
+
+For engine consumers, `RunResult::recorded_baseline()` replaces the public
+`provenance` field. It borrows counts and evidence captured together before
+report edits. Unrecorded and incomplete runs return `None`. A scoped record
+can be saved, but only a verified full comparison with external confirmation
+can produce a reduction in the [application](../crates/lintpile-app/src/baseline.rs).
+
+Move `base.save` before `baseline::Snapshot::try_from(&result)?`, or move
+`fs::write` before the overwrite refusal in `cmd_init` (after constructing
+`starter`). A bypass reports byte offsets in the copy. The [paired
+controls](../crates/lintpile-cli/tests/write_guards.rs) distinguish a refusal
+in both arms from a branch-local binding that cannot reach the write. They
+also reject substituting a different run or rebinding the checked value.
+
+This checks written structure, not runtime safety. The adapter starts at the
+containing block, treats `bail!` as terminating and follows normal completion
+of the listed setup operations. An unfamiliar statement or changed write
+inventory fails for review, not as a confirmed bypass. When refactoring,
+classify any new effects and keep the independent behavioral tests. Never
+infer file identity or race freedom from the presence of a guard.
+
 ## Check split Rust integration tests
 
 Before moving a test module, compare the files on disk with the declarations
@@ -43,6 +72,22 @@ modules and module-level macro calls. The CLI inventory should show a
 potential owner for each file even when the active configuration is unknown.
 Exit 0 covers only supported declarations, not custom harnesses, generated
 tests, files missing from the checkout or other Cargo feature combinations.
+
+## Check Lintpile's own policy
+
+Run `mise run test-policy` after editing [layer boundaries](../lintpile.toml)
+or [project rules](../crates/lintpile-cli/rules/project). This selects the
+[repository policy tests](../crates/lintpile-cli/tests/regression/repository_policy.rs)
+from the normal CLI suite. Unlike a clean self-scan, these checks require
+known violations to fire under the real configuration.
+
+- For a new `project/` rule, add a positive path and a quiet control to the
+  route table. Use production filenames, not just inline fixture names.
+  Expected rule IDs and lines come from the cases, not the YAML selectors.
+- For a new layer, update the crate groups and expected bans. Synthetic
+  manifests exercise both directions of each pair. A quiet edge means no
+  **direct ban**, not approval of the dependency. Still review optional and
+  target-specific dependencies separately.
 
 ## Check the rule you just edited
 
@@ -77,6 +122,14 @@ Use `test-rules` for focused fixtures. Narrowing the fixture directory for
 [`lint-rules`](rule-audit.md) leaves the full registry active: rules from
 other packs can appear to have no examples. Use the repository task above
 for the full audit. Exit 0 can include audit warnings.
+
+For **built-in YAML** run `mise exec -- cargo test --locked -p lintpile-cli --test regression published_yaml`.
+The [pack policy](../crates/lintpile-cli/tests/regression/pack_policy.rs)
+compares each rule's disk and embedded origins, rejects changed definitions
+and requires both a finding and a quiet fixture. It then runs the fixtures
+against the binary alone. If a new file passes locally but has only a disk
+origin, check that it is a direct child of the owning pattern directory and shipped by Cargo. Project rules and downstream
+overrides are outside this check.
 
 `mise run cli` forwards CLI flags including `--help` and runs
 `cargo run --quiet --locked -p lintpile-cli --` in this checkout.
@@ -158,13 +211,27 @@ Follow the [rule authoring guide](rule-authoring.md) for placement, registration
 3. Register it in `crates/lintpile/src/stock.rs` behind an optional feature in `crates/lintpile/Cargo.toml`. Forward that feature in `crates/lintpile-cli/Cargo.toml`.
 4. Test the pack and its invariants. Add layer boundary entries in `lintpile.toml`.
 
+### Adding a native file text check
+
+Add one Rust source directly in [the text pass](../crates/lintpile-files/src/native/text/). Follow [the conflict check](../crates/lintpile-files/src/native/text/20_conflicts.rs): declare `RULE` with its switch and typed callback. Use `Text` for decoded files, `Newlines` for the configured line ending or `Examples` for lazy path-example spans. Report through the supplied reporter. Filenames sort in execution order. Put helpers in subdirectories. Test the new ID, observable hit and quiet control through `FilesLinter`, not just the callback. Run `rustfmt --edition 2024` on the module directly; `cargo fmt` cannot see generated module lists.
+
+[Build discovery](../crates/lintpile-discovery/src/lib.rs) reads only direct members of trusted pack directories. Cargo watches directory membership, so adding or removing a file needs no registry edit. Keep experiments and private checks outside these directories: even untracked matching files can enter a local build. Project YAML still loads at runtime, never as a build input. No native code is loaded from a project being checked.
+
 ## Publishing the rule catalog
 
 GitHub Pages [generates the catalog](site/build.py) from `lintpile rules --format json`. Change the rule itself, not a separate list. The [Pages workflow](../.github/workflows/pages.yml) rebuilds on site edits and checks for updates every four hours. During the source preview, it compares the published `preview-revision.txt` with the current commit on `main`. Once a branded stable release is available, the reference follows the latest release tag instead.
 
-Rule cards link to the documented CLI commit. Put `// rule-source: pack/rule technique` at the native check, using a key from [the technique glossary](site/techniques.toml). For built-in ast-grep rules, the top-level `id: pack/rule` line in `patterns/*.yaml` is the anchor. Keep one anchor per rule. Descriptions support single-backtick code spans, not raw HTML or general Markdown.
+Rule cards link to the documented CLI commit. For a rule guide, use a first-party `https://github.com/guykisel/lintpile/blob/main/docs/guide-name.md#section` URL in rule metadata. Pages pins that link to the same commit. Other URLs are not rendered on cards.
+
+For a runnable comparison, add a [worked example](site/examples.toml) keyed by rule ID. Explain the risk, show the minimal configuration, pair a flagged file with a quiet alternative and state what still needs testing in the engine. The site tests run the CLI against both inputs, not the example code itself.
+
+**Source anchors.** Put `// rule-source: pack/rule technique` at the native check, using a key from [the technique glossary](site/techniques.toml). For built-in ast-grep rules, the top-level `id: pack/rule` line in `patterns/*.yaml` is the anchor. Keep one anchor per rule. Descriptions support single-backtick code spans, not raw HTML or general Markdown.
 
 When adding or renaming a command, update [the site command paths](site/commands.txt) in Clap declaration order. List a parent before its children, with one space between path segments. Omit aliases, hidden commands and generated help. The app test compares this list with Clap and checks that each path accepts `--help`. The site uses the documented checkout's list and binary, falling back to formatted help for older releases without the list.
+
+Run `mise exec -- python -B -m unittest scripts.test_site` to check the generated site without a browser. The test extracts HTML IDs, local fragment links and card IDs into a temporary JSON file. [Project settings](../scripts/site-references.toml) use Lintpile’s [identifier checks](customizing-lintpile.md#closed-identifier-catalogs) to catch duplicate anchors, broken fragments and missing or extra cards against `rules.json`. This does not check external URLs.
+
+[Navigation tests](../scripts/site-navigation.test.mjs) run the published JavaScript with Node’s built-in test runner and simulated DOM events. They test shared links, repeated navigation and reset across reloads, not layout or native browser history. No npm install is needed. Use Node.js 22+ on PATH (provided by mise locally and the runner image in CI).
 
 The site test in `mise run verify` builds the default CLI offline and generates a temporary preview against Git HEAD. Commit new rules and their anchors together before running it. To inspect the links, build the CLI from a clean commit and run `python -B docs/site/build.py target/debug/lintpile preview target/site` (use `lintpile.exe` on Windows). The generator reads committed sources, not uncommitted edits. Pass `--source` when the CLI comes from another checkout.
 

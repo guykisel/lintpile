@@ -11,14 +11,16 @@ fn factory_respects_the_selected_features() -> Result<(), Error> {
     let expected: &[&str] = &[
         #[cfg(feature = "files")]
         "files",
+        #[cfg(feature = "gamemaker")]
+        "gamemaker",
+        #[cfg(feature = "godot")]
+        "godot",
         #[cfg(feature = "arch")]
         "arch",
         #[cfg(feature = "unreal")]
         "unreal",
         #[cfg(feature = "yaml")]
         "yaml",
-        #[cfg(feature = "yaml")]
-        "godot",
         #[cfg(feature = "yaml")]
         "state-keys",
         #[cfg(feature = "yaml")]
@@ -45,6 +47,44 @@ fn rejects_empty_or_conflicting_scopes_before_checking() -> Result<(), Error> {
         .changes(VcsSetting::Git, ChangeScope::Staged)?
         .paths(["hero.txt"])
         .is_err());
+    Ok(())
+}
+
+#[test]
+fn unavailable_yaml_rejects_explicit_script_inventories() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_str().unwrap();
+    // Exercise the disabled pack in default builds and the absent pack in reduced builds.
+    let config = if cfg!(feature = "yaml") {
+        "[linters.yaml]\nenabled=false\n"
+    } else {
+        ""
+    };
+    let path = temp.path().join("lintpile.toml");
+    fs::write(&path, config)?;
+    Check::new(root).run()?;
+    for (section, fields) in [
+        (
+            "state_keys",
+            "sources=['a.py']\nreaders=['read']\nwriters=['write']",
+        ),
+        (
+            "identifiers",
+            "catalog={path='a.json',field='id'}\ncalls=[{path='a.py',function='press'}]",
+        ),
+    ] {
+        fs::write(
+            &path,
+            format!("{config}[linters.{section}.quest]\n{fields}\n"),
+        )?;
+        let error = Check::new(root).run().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("linters.{section} requires")),
+            "{error:#}"
+        );
+    }
     Ok(())
 }
 
@@ -207,5 +247,31 @@ fn invalid_invocation_cannot_fall_back_to_a_parent_project() -> Result<(), Error
     assert!(check().is_err());
     fs::write(&nested, b"not a directory\n")?;
     assert!(check().is_err());
+    Ok(())
+}
+
+#[cfg(feature = "yaml")]
+#[test]
+fn catalog_identity_depends_on_the_loaded_packs_not_the_id_prefix() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    fs::create_dir(root.join("rules"))?;
+    fs::write(root.join("lintpile.toml"), "")?;
+    fs::write(root.join("hero.py"), "report(1)\n")?;
+    fs::write(root.join("rules/test.yaml"), "id: files/final-newline\nlanguage: Python\nseverity: error\nmessage: studio sentinel\nrule: {pattern: 'report($A)'}\n")?;
+    let packs = lintpile::stock_linters(root, &lintpile_core::LintpileConfig::default());
+    let check = Check::new(root).paths(["hero.py"])?.run();
+    if cfg!(feature = "files") {
+        for error in [packs.err().unwrap(), check.unwrap_err()] {
+            let message = error.to_string();
+            assert!(
+                message.contains("files/final-newline") && message.contains("yaml"),
+                "{message}"
+            );
+        }
+    } else {
+        assert!(!packs?.is_empty());
+        assert_eq!(check?.diagnostics[0].message, "studio sentinel");
+    }
     Ok(())
 }

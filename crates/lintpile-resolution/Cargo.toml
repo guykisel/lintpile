@@ -1,0 +1,12 @@
+[package]
+name = "lintpile-resolution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lintpile-core.workspace = true
+petgraph.workspace = true

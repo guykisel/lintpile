@@ -159,6 +159,8 @@
         "baseline": null,
         "cache": true,
         "cache_dir": null,
+        "cache_package_imports": false,
+        "cache_script_calls": false,
         "detect_targets": true,
         "exclude": [
           ".git/**",
@@ -447,14 +449,14 @@
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IdentifierField"
+            "$ref": "#/definitions/IdentifierReference"
           }
         }
       },
       "additionalProperties": false
     },
     "IdentifierField": {
-      "description": "One string field at the root, or in each record of a named array.",
+      "description": "One string field at the root, or in each selected record.",
       "type": "object",
       "required": [
         "field",
@@ -469,13 +471,103 @@
           "type": "string"
         },
         "records": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IdentifierRecords"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
       "additionalProperties": false
+    },
+    "IdentifierRecords": {
+      "description": "Select a named array, a JSON root array or a child array in each JSON parent.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "required": [
+            "root"
+          ],
+          "properties": {
+            "root": {
+              "$ref": "#/definitions/IdentifierRoot"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "children"
+          ],
+          "properties": {
+            "children": {
+              "description": "Literal key of the required array in every parent object.",
+              "type": "string"
+            },
+            "parents": {
+              "description": "Literal key of the parent array. Omit for a root array.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "IdentifierReference": {
+      "description": "One reference field per selected record. Catalog fields remain mandatory strings.",
+      "type": "object",
+      "required": [
+        "field",
+        "path"
+      ],
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "Skip absent fields only, not missing sources, malformed records or nulls.",
+          "default": false,
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "records": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IdentifierRecords"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shape": {
+          "default": "scalar",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReferenceShape"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "IdentifierRoot": {
+      "type": "string",
+      "enum": [
+        "array"
+      ]
     },
     "ImportMode": {
       "oneOf": [
@@ -646,6 +738,30 @@
         "github"
       ]
     },
+    "PackageRegistrations": {
+      "description": "Expected provenance and selected workspace file for editor package registrations.",
+      "type": "object",
+      "required": [
+        "engine",
+        "path",
+        "revision"
+      ],
+      "properties": {
+        "engine": {
+          "description": "Exact editor build, not just a compatible release range.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Workspace-relative path using forward slashes.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Content revision independently supplied by the caller.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "PolicyConfig": {
       "description": "CI gating & advisory rollout policy separating hard failures from agent hints.",
       "type": "object",
@@ -689,6 +805,13 @@
         }
       },
       "additionalProperties": false
+    },
+    "ReferenceShape": {
+      "type": "string",
+      "enum": [
+        "scalar",
+        "list"
+      ]
     },
     "RuleCategory": {
       "description": "Semantic category of a rule, separating deterministic bugs from advisory code smells.",
@@ -937,6 +1060,17 @@
             "type": "string"
           }
         },
+        "package_registrations": {
+          "description": "Optional registrations for explicitly loaded plugins in the package import graph.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PackageRegistrations"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "report_editor_imports": {
           "description": "Report editor-like package names in asset imports as hints, not evidence of runtime use.",
           "default": false,
@@ -990,6 +1124,16 @@
             "string",
             "null"
           ]
+        },
+        "cache_package_imports": {
+          "description": "Store complete Unreal header import names in the trusted workspace disk cache.",
+          "default": false,
+          "type": "boolean"
+        },
+        "cache_script_calls": {
+          "description": "Reuse bounded Python call observations in the trusted workspace disk cache.",
+          "default": false,
+          "type": "boolean"
         },
         "detect_targets": {
           "description": "Infer missing game engine targets from local project descriptors.",

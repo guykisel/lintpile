@@ -1,6 +1,6 @@
 # FASTBuild and GameMaker preflight
 
-These are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
+Except for the GameMaker checks below, these are proposed checks. The research covered documentation and project descriptions. Neither toolchain was run. Use target-specific fixtures before enabling blocking rules.
 
 ## FASTBuild
 
@@ -18,6 +18,25 @@ The [FASTBuild command reference](https://fastbuild.org/docs/options.html) makes
 
 ## GameMaker
 
+The default `gamemaker` feature and standalone `lintpile-gamemaker` pack check `.yyp` files with `resourceType: GMProject` and `resourceVersion: "2.0"`. Two preview warnings use only the project manifest, so a sparse checkout is sufficient:
+
+- `gamemaker/resource-collision` reports each registration after the first with the same `resources[].id.path`, ignoring ASCII case. Resolve duplicates or rename resources that would collide on a case-insensitive export.
+- `gamemaker/room-order` reports a `RoomOrderNodes[].roomId` whose name and path do not match **one** resource exactly. After a rename or merge, restore the registration or correct the order entry. Rooms need not appear in the order list.
+
+Three more preview warnings inspect individual `GMObject` `.yy` descriptors (resource version `2.0`):
+
+- `gamemaker/duplicate-event` checks repeated Create, Step, Draw and Collision slots. Different event numbers or different collision targets are distinct. Inherited events are not compared.
+- `gamemaker/collision-target` checks for absent, null or empty collision targets on Collision events. It does not require the target file on disk.
+- `gamemaker/self-parent` reports a parent reference matching the object's own name and descriptor path. It does not detect longer inheritance cycles.
+
+When upgrading from the initial preview, change `files/gamemaker-resource-collision` to `gamemaker/resource-collision` and `files/gamemaker-room-order` to `gamemaker/room-order` in rule settings and suppressions. Review baseline changes. Disabling generic file hygiene no longer disables these checks.
+
+`gamemaker/invalid-descriptor` reports a parser error at its original source location instead of checking a partial descriptor. The reader accepts comments, a UTF-8 BOM and trailing commas, but not unquoted keys, single quotes or missing commas. This is a reader policy, not a claim about IDE support. `.yy` also names unrelated grammars, so look for JSON-like input with a `"resourceType"` or `"$GM` marker. Other resource kinds and versions do not receive object or project schema checks.
+
+Semantic messages use zero-based array indices. The checks do not follow references, verify room types or run GML.
+
+### Proposed extensions
+
 Start at the project boundary. Join project resource entries in .yyp to .yy descriptors, event scripts, sprite frames and actual files with exact case. Check for missing resources and path collisions on a clean export. Diagnose mismatches between event declarations and available event code only for understood versions. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
 
 | Existing work | What to evaluate |
@@ -26,5 +45,7 @@ Start at the project boundary. Join project resource entries in .yyp to .yy desc
 | [gmcheck](https://github.com/Yuliosity/gmcheck) | The README describes GML 2.3 features, resource and type checks and HTML output. It lists unsupported regions and possible false positives. Verify current syntax, diagnostic locations and output stability before integrating |
 | [Stitch](https://github.com/bscotch/stitch) | First candidate for a CI comparison. It documents a GML checker, semantic analysis, project tooling and YY validation. Verify machine output, installed runtime compatibility and distribution requirements independently |
 | [Project format history](https://github.com/bscotch/gamemaker-info/blob/develop/notes/gamemaker-projects.md) | Pin fixtures by IDE and project format. An unfamiliar version should produce an explicit coverage gap |
+
+For GML source, the [PyPI `tree-sitter-gml` 0.1.1 package](https://pypi.org/project/tree-sitter-gml/0.1.1/) targets **Game Modeling Language**, not GameMaker. Before writing a grammar, compare the Rust parser APIs in [Duck](https://github.com/imlazyeye/duck/blob/86db8a1dd1ad499b50f7f6b1ad086a0f64b044af/src/lib.rs) and [gml-lint](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/lib.rs). Neither was run here. Test a real `event_inherited()` call against a string, a comment and a macro body. Require original UTF-8 spans and check whether a syntax error before the call makes an absence claim unreliable.
 
 For a pilot, remove a referenced sprite frame, rename a script with a case-only change, introduce a known bad resource reference and leave one valid dynamic lookup intact. Compare results across editor, analyzer and clean build. Preserve the original tool and rule ID. Collapse duplicate findings only with matching evidence. Prefer importing versioned reports over executing project scripts. Apply the [same adoption workflow](ratcheting.md) after diagnostic identity is stable.

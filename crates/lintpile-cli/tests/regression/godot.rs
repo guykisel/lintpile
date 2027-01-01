@@ -1,4 +1,6 @@
-use super::{fs, init_git, project, run, Path, Value};
+use super::{
+    commit_fixture, fs, init_git, project_with, run_json, shadow_diagnostics, Path, TempDir, Value,
+};
 
 const RULE: &str = "godot/missing-signal-handler";
 const SCENE: &str = r#"[gd_scene load_steps=2 format=3]
@@ -15,39 +17,44 @@ text = "Café
 const SCRIPT: &str = "extends Control\nfunc _on_pause_toggled(on):\n    visible = on\n";
 const HANDLER: &str = "func _on_pause_pressed():\n    hide()\n";
 
-fn setup(root: &Path) {
-    fs::write(
-        root.join("project.godot"),
-        "config_version=5\nconfig/features=PackedStringArray(\"4.3\")\n",
-    )
-    .expect("write fixture");
-    fs::write(root.join("menu.tscn"), SCENE).expect("write fixture");
-    fs::write(root.join("receiver.gd"), SCRIPT).expect("write fixture");
-    fs::write(
-        root.join("unrelated.gd"),
-        format!("extends Control\n{HANDLER}"),
-    )
-    .expect("write fixture");
+fn godot_project() -> TempDir {
+    project_with(&[
+        (
+            "project.godot",
+            "config_version=5\nconfig/features=PackedStringArray(\"4.3\")\n",
+        ),
+        ("menu.tscn", SCENE),
+        ("receiver.gd", SCRIPT),
+        ("unrelated.gd", &format!("extends Control\n{HANDLER}")),
+    ])
 }
 
+#[track_caller]
 fn findings(root: &Path, args: &[&str]) -> Vec<Value> {
-    let mut cmd = vec!["check", "--shadow", "--format", "json"];
-    cmd.extend_from_slice(args);
-    let report: Value = serde_json::from_str(&run(root, &cmd, 0)).expect("diagnostic report");
-    report["diagnostics"]
-        .as_array()
-        .expect("diagnostic report")
-        .iter()
+    shadow_diagnostics(root, args)
+        .into_iter()
         .filter(|d| d["rule_id"] == RULE)
-        .cloned()
         .collect()
 }
 
 #[test]
-fn godot_stale_binding_tracks_the_receiver_across_scopes() {
-    let dir = project();
+fn godot_does_not_require_yaml_rules() {
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml]\nenabled = false\n",
+    )
+    .unwrap();
+    assert_eq!(findings(root, &["--no-cache"]).len(), 1);
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    assert_eq!(findings(root, &["--no-cache"]), Vec::<Value>::new());
+}
+
+#[test]
+fn godot_stale_binding_tracks_the_receiver_across_scopes() {
+    let dir = godot_project();
+    let root = dir.path();
     let hits = findings(root, &["--no-cache"]);
     assert_eq!(hits.len(), 1);
     let hit = &hits[0];
@@ -83,17 +90,7 @@ fn godot_stale_binding_tracks_the_receiver_across_scopes() {
         "receiver.gd",
         "menu.tscn",
     ]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    commit_fixture(&git, "base");
     fs::write(
         &receiver,
         format!("{SCRIPT}{HANDLER}").replace("pause_pressed", "pause_clicked"),
@@ -117,9 +114,8 @@ fn godot_stale_binding_tracks_the_receiver_across_scopes() {
 
 #[test]
 fn godot_requires_resolved_script_and_plain_root() {
-    let dir = project();
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
     let scene = root.join("menu.tscn");
     let script = root.join("receiver.gd");
     for other in [
@@ -164,9 +160,8 @@ fn godot_requires_resolved_script_and_plain_root() {
 
 #[test]
 fn godot_skips_incomplete_inputs() {
-    let dir = project();
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
     let script = root.join("receiver.gd");
     for byte in [0, 255] {
         let mut bytes = SCRIPT.as_bytes().to_vec();
@@ -208,9 +203,8 @@ script = ExtResource("2")
 
 #[test]
 fn godot_uses_the_full_destination_not_the_leaf_or_scene_root() {
-    let dir = project();
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
     let scene = root.join("menu.tscn");
     fs::write(&scene, CHILDREN).unwrap();
     fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
@@ -256,9 +250,8 @@ fn godot_uses_the_full_destination_not_the_leaf_or_scene_root() {
 
 #[test]
 fn godot_direct_base_allows_trivia_not_other_bases() {
-    let dir = project();
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
     let expected = findings(root, &[]);
     assert_eq!(expected.len(), 1);
     for base in [
@@ -295,14 +288,13 @@ fn godot_direct_base_allows_trivia_not_other_bases() {
 
 #[test]
 fn godot_signal_gate_uses_application_features() {
-    let dir = project();
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
     let hits = findings(root, &[]);
     assert_eq!(hits.len(), 1);
     let target = |settings: &str| {
         fs::write(root.join("project.godot"), settings).unwrap();
-        let context: Value = serde_json::from_str(&run(root, &["context"], 0)).unwrap();
+        let context = run_json(root, &["context"], 0);
         context["targets"]["godot"].clone()
     };
     let app = "[application]\nconfig/features = PackedStringArray(\"4.3\", \"Mobile\")\n";
@@ -323,9 +315,8 @@ fn godot_signal_gate_uses_application_features() {
 
 #[test]
 fn target_layers_agree_for_native_and_yaml_gates_on_disk_and_in_the_index() {
-    let dir = project();
+    let dir = godot_project();
     let root = dir.path();
-    setup(root);
     let git = init_git(root);
     fs::write(root.join("probe.py"), "report(1)\n").unwrap();
     fs::write(
@@ -356,7 +347,7 @@ fn target_layers_agree_for_native_and_yaml_gates_on_disk_and_in_the_index() {
             "gate.yaml",
         ];
         args.extend_from_slice(scope);
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         let hits = report["diagnostics"].as_array().unwrap();
         for id in [RULE, "test/v4"] {
             let count = hits.iter().filter(|hit| hit["rule_id"] == id).count();
@@ -370,4 +361,125 @@ fn target_layers_agree_for_native_and_yaml_gates_on_disk_and_in_the_index() {
     configure("4.3", "3.5");
     check(&files, 0);
     check(&["--staged"], 1);
+}
+
+#[test]
+fn staged_output_guard_includes_unchanged_scene_even_without_a_finding() {
+    let dir = godot_project();
+    let root = dir.path();
+    let git = init_git(root);
+    git(&[
+        "add",
+        "lintpile.toml",
+        "project.godot",
+        "menu.tscn",
+        "receiver.gd",
+    ]);
+    commit_fixture(&git, "base");
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    git(&["add", "receiver.gd"]);
+    let scene = root.join("menu.tscn");
+    fs::write(&scene, b"unsaved scene\n").unwrap();
+    fs::hard_link(&scene, root.join("alias.json")).unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    assert_eq!(findings(root, &["--staged"]).len(), 0);
+    for (report, baseline) in [("alias.json", "other.json"), ("other.json", "menu.tscn")] {
+        let result = super::command(root)
+            .args([
+                "check",
+                "--staged",
+                "--output",
+                report,
+                "--write-baseline",
+                baseline,
+            ])
+            .output()
+            .unwrap();
+        let err = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{err}");
+        assert!(
+            err.contains("menu.tscn") && !err.contains("Wrote baseline"),
+            "{err}"
+        );
+        assert!(!root.join("other.json").exists());
+        assert_eq!(fs::read(&scene).unwrap(), b"unsaved scene\n");
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    }
+}
+
+#[test]
+fn nested_project_is_not_a_repaired_handler() {
+    let dir = godot_project();
+    let root = dir.path();
+    let outside = super::tempdir().unwrap();
+    let baseline = outside.path().join("saved.json");
+    let save = [
+        "check",
+        "--shadow",
+        "--format",
+        "json",
+        "--write-baseline",
+        baseline.to_str().unwrap(),
+    ];
+    let original = run_json(root, &save, 0);
+    assert_eq!(original["diagnostics"][0]["rule_id"], RULE);
+    let saved = fs::read(&baseline).unwrap();
+
+    fs::create_dir(root.join("Demo")).unwrap();
+    let marker = root.join("Demo/project.godot");
+    fs::write(&marker, "config_version=5\n").unwrap();
+    for scope in [&[][..], &["receiver.gd"], &["Demo/project.godot"]] {
+        let args = ["check", "--require-source", "--format", "json"];
+        let report = run_json(root, &[&args[..], scope].concat(), 1);
+        assert_eq!(
+            report["metrics"]["source_coverage"]["partial_inventories"],
+            1
+        );
+        assert_eq!(report["diagnostics"], serde_json::json!([]));
+    }
+    super::run(root, &save, 2);
+    assert_eq!(fs::read(&baseline).unwrap(), saved);
+
+    fs::rename(marker, root.join("Demo/game.godot")).unwrap();
+    let restored = run_json(root, &save, 0);
+    assert_eq!(restored["diagnostics"], original["diagnostics"]);
+    fs::write(root.join("receiver.gd"), format!("{SCRIPT}{HANDLER}")).unwrap();
+    let repaired = run_json(root, &save, 0);
+    assert_eq!(repaired["diagnostics"], serde_json::json!([]));
+    let snapshot: Value = serde_json::from_slice(&fs::read(baseline).unwrap()).unwrap();
+    assert_eq!(snapshot["fingerprints"], serde_json::json!({}));
+}
+
+#[test]
+fn staged_receiver_regression_uses_the_staged_project_boundary() {
+    let dir = godot_project();
+    let root = dir.path();
+    let git = init_git(root);
+    let receiver = root.join("receiver.gd");
+    fs::write(&receiver, format!("{SCRIPT}{HANDLER}")).unwrap();
+    git(&[
+        "add",
+        "lintpile.toml",
+        "project.godot",
+        "menu.tscn",
+        "receiver.gd",
+    ]);
+    commit_fixture(&git, "working signal");
+    fs::write(&receiver, SCRIPT).unwrap();
+    fs::create_dir(root.join("Demo")).unwrap();
+    let marker = root.join("Demo/project.godot");
+    fs::write(&marker, "config_version=5\n").unwrap();
+    git(&["add", "receiver.gd", "Demo/project.godot"]);
+    fs::remove_file(marker).unwrap();
+    assert_eq!(findings(root, &[]).len(), 1);
+    let report = run_json(
+        root,
+        &["check", "--staged", "--require-source", "--format", "json"],
+        1,
+    );
+    assert_eq!(
+        report["metrics"]["source_coverage"]["partial_inventories"],
+        1
+    );
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
 }

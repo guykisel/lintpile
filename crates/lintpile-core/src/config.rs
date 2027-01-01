@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 
 use anyhow::{bail, Context, Result};
@@ -28,6 +28,10 @@ pub struct LintpileConfig {
     /// Winning file per override. Diagnostic context only, not policy or cache input.
     #[serde(skip)]
     pub rule_sources: BTreeMap<String, Utf8PathBuf>,
+    /// All loaded TOML identities, including parents with no winning overrides.
+    /// Canonical disk paths or normalized submission-relative paths, not policy.
+    #[serde(skip)]
+    pub config_files: BTreeSet<Utf8PathBuf>,
     pub linters: LintersConfig,
     pub output: OutputConfig,
     pub telemetry: TelemetryConfig,
@@ -100,6 +104,10 @@ pub enum VcsSetting {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "target inference, cache eligibility and each observation opt-in are independent"
+)]
 pub struct WorkspaceConfig {
     pub vcs: VcsSetting,
     /// Infer missing game engine targets from local project descriptors.
@@ -110,6 +118,10 @@ pub struct WorkspaceConfig {
     pub baseline: Option<Utf8PathBuf>,
     /// Enable content-addressed blake3 incremental disk cache (huge speedup on large repos).
     pub cache: bool,
+    /// Reuse bounded Python call observations in the trusted workspace disk cache.
+    pub cache_script_calls: bool,
+    /// Store complete Unreal header import names in the trusted workspace disk cache.
+    pub cache_package_imports: bool,
     /// Optional custom cache directory (defaults to `~/.lintpile-cache`, outside `OneDrive`).
     #[schemars(with = "Option<String>")]
     pub cache_dir: Option<Utf8PathBuf>,
@@ -130,6 +142,8 @@ impl Default for WorkspaceConfig {
             ],
             baseline: None,
             cache: true,
+            cache_script_calls: false,
+            cache_package_imports: false,
             cache_dir: None,
             max_text_read_bytes: 8 * 1024 * 1024,
         }
@@ -151,13 +165,28 @@ pub struct LintersConfig {
     pub unreal: UnrealLinterConfig,
 }
 
+impl LintersConfig {
+    /// Stock factories call this when the YAML pack is disabled or compiled out.
+    pub fn validate_without_yaml(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.identifiers.is_empty(),
+            "linters.identifiers requires a build with the YAML linter enabled"
+        );
+        anyhow::ensure!(
+            self.state_keys.is_empty(),
+            "linters.state_keys requires a build with the YAML linter enabled"
+        );
+        Ok(())
+    }
+}
+
 /// Each namespace promises a complete catalog, including any external IDs.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdentifierConfig {
     pub catalog: IdentifierField,
     #[serde(default)]
-    pub references: Vec<IdentifierField>,
+    pub references: Vec<IdentifierReference>,
     #[serde(default)]
     pub calls: Vec<IdentifierCall>,
     /// Exact IDs supplied elsewhere, such as aliases or enabled extensions.
@@ -165,14 +194,60 @@ pub struct IdentifierConfig {
     pub external_ids: Vec<String>,
 }
 
-/// One string field at the root, or in each record of a named array.
+/// Select a named array, a JSON root array or a child array in each JSON parent.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum IdentifierRecords {
+    Named(String),
+    Root {
+        root: IdentifierRoot,
+    },
+    Nested {
+        /// Literal key of the parent array. Omit for a root array.
+        parents: Option<String>,
+        /// Literal key of the required array in every parent object.
+        children: String,
+    },
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum IdentifierRoot {
+    Array,
+}
+
+/// One string field at the root, or in each selected record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdentifierField {
     /// Project-relative JSON or TOML file, without globs.
     pub path: String,
-    pub records: Option<String>,
+    pub records: Option<IdentifierRecords>,
     pub field: String,
+}
+
+/// One reference field per selected record. Catalog fields remain mandatory strings.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifierReference {
+    pub path: String,
+    pub records: Option<IdentifierRecords>,
+    pub field: String,
+    /// Skip absent fields only, not missing sources, malformed records or nulls.
+    #[serde(default)]
+    pub optional: bool,
+    #[serde(default)]
+    pub shape: ReferenceShape,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ReferenceShape {
+    #[default]
+    Scalar,
+    List,
 }
 
 /// Direct module-level Python or JavaScript call with a literal first argument.
@@ -198,6 +273,18 @@ pub struct StateKeysConfig {
     pub external_keys: Vec<String>,
 }
 
+/// Expected provenance and selected workspace file for editor package registrations.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistrations {
+    /// Workspace-relative path using forward slashes.
+    pub path: String,
+    /// Exact editor build, not just a compatible release range.
+    pub engine: String,
+    /// Content revision independently supplied by the caller.
+    pub revision: String,
+}
+
 /// Configuration for the Unreal Engine linter pack (`lintpile-unreal`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -212,6 +299,9 @@ pub struct UnrealLinterConfig {
     pub check_cpp_cook: bool,
     /// Enable pure-Rust header-only `.uasset`/`.umap` static package analysis.
     pub check_uasset: bool,
+    /// Optional registrations for explicitly loaded plugins in the package import graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_registrations: Option<PackageRegistrations>,
     /// Report editor-like package names in asset imports as hints, not evidence of runtime use.
     pub report_editor_imports: bool,
     /// Forbid unfixed `ObjectRedirector` assets left in Content/.
@@ -234,6 +324,7 @@ impl Default for UnrealLinterConfig {
             check_buildgraph: true,
             check_cpp_cook: true,
             check_uasset: true,
+            package_registrations: None,
             report_editor_imports: false,
             forbid_object_redirectors: true,
             uasset_max_header_read_bytes: 512 * 1024,
@@ -485,6 +576,13 @@ pub struct TelemetryConfig {
     pub jsonl_path: Option<Utf8PathBuf>,
 }
 
+impl TelemetryConfig {
+    /// The JSONL destination to preflight and append to, relative to the invocation directory.
+    pub fn enabled_sink(&self) -> Option<&Utf8Path> {
+        self.jsonl_path.as_deref().filter(|_| self.enabled)
+    }
+}
+
 impl LintpileConfig {
     pub const FILE_NAME: &'static str = "lintpile.toml";
 
@@ -531,11 +629,12 @@ impl LintpileConfig {
         path: &Utf8Path,
         read: impl Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
     ) -> Result<Self> {
-        let mut sources = BTreeMap::new();
+        let mut sources = ConfigSources::default();
         let mut config: Self = load_merged_toml(path, &mut HashSet::new(), &read, &mut sources)?
             .try_into()
             .with_context(|| format!("failed to deserialize merged config from `{path}`"))?;
-        config.rule_sources = sources;
+        config.rule_sources = sources.rules;
+        config.config_files = sources.files;
         Ok(config)
     }
 
@@ -560,11 +659,17 @@ impl LintpileConfig {
     }
 }
 
+#[derive(Default)]
+struct ConfigSources {
+    rules: BTreeMap<String, Utf8PathBuf>,
+    files: BTreeSet<Utf8PathBuf>,
+}
+
 fn load_merged_toml(
     path: &Utf8Path,
     visited: &mut HashSet<Utf8PathBuf>,
     read: &dyn Fn(&Utf8Path) -> Result<(Utf8PathBuf, String)>,
-    sources: &mut BTreeMap<String, Utf8PathBuf>,
+    sources: &mut ConfigSources,
 ) -> Result<toml::Value> {
     let (canonical, raw) = read(path)?;
     if !visited.insert(canonical.clone()) {
@@ -591,11 +696,12 @@ fn load_merged_toml(
     // Record in merge order, using the same reader for disk and staged policy.
     if let Some(rules) = child.get("rules").and_then(toml::Value::as_table) {
         for id in rules.keys() {
-            sources.insert(id.clone(), path.to_owned());
+            sources.rules.insert(id.clone(), path.to_owned());
         }
     }
     merge_config(&mut base, child, path)?;
     visited.remove(&canonical);
+    sources.files.insert(canonical);
     Ok(base)
 }
 

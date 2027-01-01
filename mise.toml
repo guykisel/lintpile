@@ -2,6 +2,7 @@
 CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 [tools]
+node = "26.15.1"
 uv = "0.14.0"
 rust = "stable"
 gh = "2.108.0"
@@ -35,6 +36,10 @@ run = "cargo check --locked --workspace --all-targets"
 description = "Run workspace unit, property, and snapshot tests with cargo-nextest"
 run = "cargo nextest run --locked --workspace --profile lintpile"
 
+[tasks.test-policy]
+description = "Exercise this repository's architecture and project rule contracts"
+run = "cargo nextest run --locked --profile lintpile -p lintpile-cli --test regression --no-tests fail repository_policy::"
+
 [tasks.test-rules]
 description = "Run Semgrep-style inline ruleid/ok and .fixed fixture tests"
 run = "cargo run --quiet --locked -p lintpile-cli -- test-rules crates/lintpile-smells/src/patterns crates/lintpile-unreal/src/cpp/patterns crates/lintpile-cli/rules"
@@ -63,6 +68,14 @@ run = ["cargo build --locked -q -p lintpile-cli", "python -B experiments/perforc
 description = "Exercise experimental C# symbol and callback checks on synthetic controls"
 run = "python -B scripts/probe_unity.py"
 
+[tasks.rust-experiments]
+run = [
+  "cargo fmt --manifest-path experiments/rust/Cargo.toml --all -- --check",
+  "cargo deny --manifest-path experiments/rust/Cargo.toml --locked --config deny.toml check",
+  "cargo clippy --target-dir target/experiments --manifest-path experiments/rust/Cargo.toml --locked --workspace --all-targets -- -D warnings",
+  "cargo test --target-dir target/experiments --manifest-path experiments/rust/Cargo.toml --locked --workspace",
+]
+
 [tasks.quick]
 run = [{ task = "check" }, "cargo fmt --all -- --check"]
 
@@ -77,6 +90,7 @@ run = [
   "uv run --locked ruff format --check",
   "uv run --locked ty check",
   "uv run --locked --offline python -B -m unittest discover -s scripts",
+  "python -B scripts/check_guide_index.py",
 ]
 
 [tasks.verify]
@@ -128,7 +142,11 @@ run = "cargo semver-checks -p lintpile-core --baseline-rev origin/main"
 
 [tasks.vet]
 description = "Dogfood lintpile against this repository"
-run = "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats"
+run = [
+  "cargo run --quiet --locked -p lintpile-cli --example write_guards",
+  "cargo run --quiet --locked -p lintpile-cli --example callback_inputs",
+  "cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats",
+]
 
 [tasks.corpus]
 description = "Run ecosystem/corpus check on local targets (add `--only ripgrep` to include GitHub repos)"

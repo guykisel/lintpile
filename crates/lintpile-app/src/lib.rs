@@ -1,8 +1,10 @@
+mod baseline;
 mod baseline_diff;
 pub mod corpus;
 mod destination;
 mod gate;
 mod rule_overrides;
+mod scope;
 #[cfg(test)]
 mod site_commands;
 mod suggestion;
@@ -11,20 +13,21 @@ pub mod trace_summary;
 
 use std::env;
 use std::fs;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use lintpile_core::{Baseline, Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
-use lintpile_engine::rule_tests::run_inline_rule_dirs;
-use lintpile_engine::{Engine, RunOptions};
+use lintpile_core::rule::RegisteredPacks;
+use lintpile_core::{Linter, LintpileConfig, OutputFormat, Severity, VcsSetting};
+use lintpile_engine::rule_tests;
+use lintpile_engine::Engine;
 use lintpile_output::render_report;
-use lintpile_runner::{context, Checked, Invocation, Options, Selection};
-use lintpile_telemetry::init_tracing;
+use lintpile_runner::{context, Checked, Options};
 use lintpile_telemetry::Enforcement;
-use lintpile_vcs::{detect_provider, ChangeScope};
+use lintpile_vcs::detect_provider;
+use scope::SharedScopeArgs;
 
 /// Metadata describing an umbrella or standalone lintpile CLI binary.
 #[derive(Debug, Clone, Copy)]
@@ -101,7 +104,7 @@ struct Cli {
     #[arg(short, long, global = true)]
     verbose: bool,
 
-    /// Export a Perfetto / Chrome trace JSON file of multi-threaded execution spans.
+    /// Export a Perfetto / Chrome trace to a new file. Existing paths are refused.
     #[arg(long, global = true, value_name = "FILE")]
     trace_perf: Option<Utf8PathBuf>,
 
@@ -152,6 +155,8 @@ enum Commands {
     },
     /// Run inline rule assertions and .fixed or .unchanged fixture tests.
     TestRules {
+        #[arg(short, long, default_value = "human")]
+        format: SimpleFormat,
         /// Directories containing rule test fixtures (defaults to `rules`).
         #[arg(default_value = "rules")]
         dirs: Vec<Utf8PathBuf>,
@@ -221,29 +226,6 @@ impl From<CliVcs> for VcsSetting {
 }
 
 #[derive(Debug, Args)]
-struct SharedScopeArgs {
-    /// Files or directories relative to the current directory, or absolute paths.
-    /// With no paths or VCS scope, analyze the workspace root.
-    paths: Vec<Utf8PathBuf>,
-
-    /// Only check working-tree modified/untracked files via VCS.
-    #[arg(long, conflicts_with_all = ["staged", "since"])]
-    changed: bool,
-
-    /// Only check staged / pending-submit files via VCS.
-    #[arg(long, conflicts_with_all = ["changed", "since"])]
-    staged: bool,
-
-    /// Only check files changed since the given VCS ref / changelist.
-    #[arg(long, value_name = "REF", conflicts_with_all = ["changed", "staged"])]
-    since: Option<String>,
-
-    /// Override VCS detection (`auto`, `git`, `perforce`, `lore`, `none`).
-    #[arg(long)]
-    vcs: Option<CliVcs>,
-}
-
-#[derive(Debug, Args)]
 struct CheckArgs {
     #[command(flatten)]
     scope: SharedScopeArgs,
@@ -274,6 +256,10 @@ struct CheckArgs {
     /// Disable the incremental disk cache for this run.
     #[arg(long)]
     no_cache: bool,
+
+    /// Do not append to the configured telemetry file. Does not disable --stats or caching.
+    #[arg(long)]
+    no_telemetry: bool,
 
     /// Print run telemetry and per-linter timing statistics.
     #[arg(long)]
@@ -323,7 +309,7 @@ struct CorpusArgs {
     #[arg(long)]
     only: Vec<String>,
 
-    /// Save run metrics snapshot to a JSON file.
+    /// Save run metrics to a new JSON file. Existing files are never replaced.
     #[arg(long)]
     snapshot: Option<Utf8PathBuf>,
 
@@ -338,6 +324,16 @@ pub fn run_app<F>(spec: AppSpec, build_linters: F) -> ExitCode
 where
     F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 {
+    run_registered(spec, |root, cfg| {
+        Ok(RegisteredPacks::new(build_linters(root, cfg)?)?)
+    })
+}
+
+/// Use a factory that validates and retains the catalog during assembly.
+pub fn run_registered<F>(spec: AppSpec, build_linters: F) -> ExitCode
+where
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
+{
     let cmd = Cli::command()
         .name(spec.name)
         .about(spec.about)
@@ -351,7 +347,7 @@ where
         }
     };
 
-    let _telemetry_guard = match init_tracing(cli.verbose, cli.trace_perf.as_deref()) {
+    let _telemetry_guard = match destination::init_tracing(&cli) {
         Ok(g) => g,
         Err(err) => {
             eprintln!("{} telemetry init error: {err:#}", spec.name);
@@ -371,28 +367,29 @@ where
 
 fn dispatch<F>(cli: Cli, build_linters: &F) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let cwd = Utf8PathBuf::try_from(env::current_dir()?)
         .context("current working directory is not valid UTF-8")?;
     let cfg_arg = &cli.rules;
     let build_linters = &|root: &Utf8Path, cfg: &LintpileConfig| {
-        let linters = build_linters(root, cfg)?;
+        let packs = build_linters(root, cfg)?;
         let requested_yaml = !cfg_arg.rule_dir.is_empty()
             || !cfg_arg.rule.is_empty()
             || cfg_arg.no_builtin_rules
             || env::var_os("LINTPILE_RULE_DIRS").is_some_and(|paths| !paths.is_empty());
-        lintpile_runner::require_yaml(cfg, &linters, requested_yaml)?;
-        rule_overrides::validate(cfg, &linters, cfg_arg.strict_rule_ids)?;
-        Ok(linters)
+        lintpile_runner::require_yaml(cfg, packs.linters(), requested_yaml)?;
+        rule_overrides::validate(cfg, &packs, cfg_arg.strict_rule_ids)?;
+        Ok(packs)
     };
 
+    let trace = cli.trace_perf.as_deref();
     match cli.command {
         Commands::BaselineDiff(args) => baseline_diff::run(args),
         Commands::SuppressionDiff(args) => {
             let config = suppression_diff::fixed_policy(cfg_arg)?;
-            let linters = build_linters(&cwd, &config)?;
-            suppression_diff::run(&args, &config, &linters)
+            let packs = build_linters(&cwd, &config)?;
+            suppression_diff::run(&args, &config, packs.linters())
         }
         Commands::Context => {
             let (mut cfg, root) = load_base_config(&cwd, cfg_arg)?;
@@ -416,19 +413,21 @@ where
             cmd_explain(&cwd, cfg_arg, &rule_id, format, build_linters)
         }
         Commands::TraceSummary { trace_file, format } => cmd_trace_summary(&trace_file, format),
-        Commands::TestRules { dirs } => cmd_test_rules(&cwd, cfg_arg, &dirs, build_linters),
+        Commands::TestRules { dirs, format } => {
+            cmd_test_rules(&cwd, cfg_arg, &dirs, format, build_linters)
+        }
         Commands::LintRules {
             dirs,
             format,
             exclusions,
         } => {
             let (cfg, root) = load_config_and_root(&cwd, cfg_arg)?;
-            let linters = build_linters(&root, &cfg)?;
             let dirs = fixture_dirs(&root, &dirs);
-            let report = if exclusions {
-                lintpile_engine::rule_tests::audit_with_exclusions(&dirs, &linters, &cfg)?
-            } else {
-                lintpile_engine::rule_tests::audit_rule_dirs(&dirs, &linters, &cfg)?
+            let report = match build_linters(&root, &cfg) {
+                Ok(packs) => rule_tests::audit_registered(&dirs, &packs, &cfg, exclusions)?,
+                Err(error) => {
+                    lintpile_engine::rule_tests::AuditReport::duplicate(&error.downcast()?)
+                }
             };
             write_rule_report("rule audit", |out| {
                 match format {
@@ -468,11 +467,11 @@ where
             Ok(ExitCode::from(u8::from(report.failed())))
         }
         Commands::Corpus(args) => cmd_corpus(&cwd, cfg_arg, args, build_linters),
-        Commands::Check(args) => run_check(&cwd, cfg_arg, args, build_linters),
+        Commands::Check(args) => run_check(&cwd, cfg_arg, args, trace, build_linters),
         Commands::Fix(args) => {
             let agent = matches!(args.format, FixFormat::Agent);
             let dry_run = args.dry_run || args.diff;
-            match run_fix(&cwd, cfg_arg, args, build_linters) {
+            match run_fix(&cwd, cfg_arg, args, trace, build_linters) {
                 Err(error) if agent => {
                     println!(
                         "{}",
@@ -534,11 +533,11 @@ fn cmd_rules<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    let rules = engine.all_rules();
+    let packs = build_linters(&root, &cfg)?;
+    let rules: Vec<_> = packs.catalog().values().map(|r| &r.metadata).collect();
     write_rule_report("rule list", |out| {
         match format {
             SimpleFormat::Json => writeln!(out, "{}", serde_json::to_string_pretty(&rules)?)?,
@@ -551,10 +550,11 @@ where
                     };
                     writeln!(
                         out,
-                        "{:<34} [{:<7}] ({:<11}) {}",
+                        "{:<34} [{:<7}] ({:<11}) {:<12} {}",
                         rule.id,
                         rule.default_severity.as_str(),
                         fixable,
+                        rule.maturity.as_str(),
                         rule.description
                     )?;
                 }
@@ -573,19 +573,19 @@ fn cmd_explain<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    let rules = engine.all_rules();
-    let Some(rule) = rules.iter().find(|r| r.id == rule_id) else {
-        let hint = suggestion::hint(rule_id, rules.iter().map(|r| r.id.as_str()));
+    let packs = build_linters(&root, &cfg)?;
+    let rules = packs.catalog();
+    let Some(rule) = rules.get(rule_id).map(|r| &r.metadata) else {
+        let hint = suggestion::hint(rule_id, rules.keys().map(String::as_str));
         bail!("unknown rule `{rule_id}`{hint} (run `rules` to list registered rule IDs)");
     };
     let effective = cfg
         .effective_severity(&rule.id, rule.default_severity)
         .map_or("off", Severity::as_str);
-    let origins = engine
+    let origins = packs
         .linters()
         .iter()
         .filter(|linter| linter.name() == rule.linter)
@@ -612,6 +612,7 @@ where
                 writeln!(out, "Name:        {}", rule.name)?;
                 writeln!(out, "Linter:      {}", rule.linter)?;
                 writeln!(out, "Category:    {}", rule.category.as_str())?;
+                writeln!(out, "Maturity:    {}", rule.maturity.as_str())?;
                 writeln!(out, "Confidence:  {}", rule.confidence.as_str())?;
                 writeln!(out, "Severity:    {}", rule.default_severity.as_str())?;
                 writeln!(out, "Fixable:     {}", rule.fixable)?;
@@ -660,14 +661,27 @@ fn cmd_test_rules<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     dirs: &[Utf8PathBuf],
+    format: SimpleFormat,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
-    let report = run_inline_rule_dirs(&fixture_dirs(&root, dirs), engine.linters(), &cfg)?;
+    let packs = build_linters(&root, &cfg)?;
+    let paths = fixture_dirs(&root, dirs);
+    if matches!(format, SimpleFormat::Json) {
+        let details = rule_tests::registered_details(&paths, &packs, &cfg)?;
+        write_rule_report("rule test results", |out| {
+            writeln!(out, "{}", serde_json::to_string_pretty(&details)?)
+        })?;
+        return Ok(if details.summary.passed() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+    let report = rule_tests::test_registered(&paths, &packs, &cfg)?;
     for fail in &report.failures {
         let loc = fail.line.map_or_else(
             || fail.fixture.to_string(),
@@ -698,10 +712,10 @@ fn cmd_corpus<F>(
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let (cfg, root) = load_base_config(cwd, options)?;
-    let engine = Engine::new(build_linters(&root, &cfg)?);
+    let engine = Engine::registered(build_linters(&root, &cfg)?);
     let manifest = if args.manifest.is_absolute() {
         args.manifest
     } else {
@@ -723,16 +737,17 @@ fn run_check<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     args: CheckArgs,
+    trace: Option<&Utf8Path>,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
     let Checked {
         project,
-        mut result,
+        result,
         advisories,
-    } = lintpile_runner::check(
+    } = lintpile_runner::check_with_preflight(
         args.scope.invocation(cwd, options, args.changelist)?,
         Options {
             allow_cache: !args.no_cache,
@@ -740,39 +755,39 @@ where
             record_provenance: args.write_baseline.is_some(),
         },
         args.gate.into(),
-        |cfg| options.apply(cwd, cfg),
+        |cfg| {
+            options.apply(cwd, cfg)?;
+            if args.no_telemetry {
+                cfg.telemetry.enabled = false;
+            }
+            Ok(())
+        },
         build_linters,
+        |project, inputs| {
+            destination::check_outputs(
+                args.output.as_deref(),
+                args.write_baseline.as_deref(),
+                trace,
+                project,
+                inputs,
+            )
+        },
     )?;
     let cfg = &project.cfg;
-    if let (Some(output), Some(baseline)) = (
-        args.output.as_deref(),
-        args.write_baseline
-            .as_deref()
-            .or(project.baseline_path.as_deref()),
-    ) {
-        destination::require_distinct(output, baseline)?;
-    }
     result.metrics.flush_if_enabled(&cfg.telemetry)?;
 
     if let Some(write_path) = args.write_baseline {
-        if result.metrics.source_coverage.incomplete() {
-            bail!(
-                "refusing to write baseline with incomplete source coverage. {}",
-                lintpile_output::coverage_message(result.metrics.source_coverage)
-            );
-        }
-        let mut base = Baseline::from_diagnostics(&result.diagnostics);
-        base.provenance = result.provenance.take();
+        let base = baseline::Snapshot::try_from(&result)?;
         base.save(&write_path)?;
         eprintln!(
             "Wrote baseline with {} fingerprint(s) to `{write_path}`",
-            base.fingerprints.len()
+            base.fingerprint_count()
         );
     }
 
     let format = args.format.map_or(cfg.output.format, Into::into);
-    let rules = project.engine.all_rules();
-    let mut writer = report_destination(args.output.as_deref())?;
+    let rules = project.engine.rule_metadata();
+    let mut writer = destination::open_report(args.output.as_deref())?;
     render_report(
         &mut writer,
         format,
@@ -794,46 +809,41 @@ where
     )))
 }
 
-fn report_destination(path: Option<&Utf8Path>) -> Result<BufWriter<Box<dyn Write>>> {
-    let destination: Box<dyn Write> = if let Some(path) = path {
-        Box::new(
-            fs::File::create(path)
-                .with_context(|| format!("failed to create output file `{path}`"))?,
-        )
-    } else {
-        Box::new(io::stdout().lock())
-    };
-    Ok(BufWriter::new(destination))
-}
-
 fn run_fix<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     args: FixArgs,
+    trace: Option<&Utf8Path>,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
-    F: Fn(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    F: Fn(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 {
-    let project = lintpile_runner::prepare(
+    let mut project = lintpile_runner::prepare(
         args.scope.invocation(cwd, options, None)?,
         Options::default(),
         |cfg| options.apply(cwd, cfg),
         build_linters,
     )?;
     let cfg = &project.cfg;
-    let options = RunOptions {
-        apply_fixes: true,
-        unsafe_fixes: args.unsafe_fixes,
-        dry_run: args.dry_run || args.diff,
-        preview_diff: args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent)),
-        ..project.options
-    };
-
-    let result =
-        project
-            .engine
-            .run_with_fix_report(&project.root, cfg, project.vcs.as_ref(), &options)?;
+    project.options.apply_fixes = true;
+    project.options.unsafe_fixes = args.unsafe_fixes;
+    project.options.dry_run = args.dry_run || args.diff;
+    project.options.preview_diff =
+        args.diff || (args.dry_run && matches!(args.format, FixFormat::Agent));
+    let options = &project.options;
+    let result = project.engine.run_with_preflight(
+        &project.root,
+        cfg,
+        project.vcs.as_ref(),
+        options,
+        |inputs| {
+            if options.dry_run {
+                return Ok(());
+            }
+            destination::check_outputs(None, None, trace, &project, inputs)
+        },
+    )?;
     let refused = result
         .fix_notices
         .iter()
@@ -939,40 +949,5 @@ fn load_base_config(
     Ok((cfg, root))
 }
 
-impl SharedScopeArgs {
-    fn invocation<'a>(
-        self,
-        cwd: &'a Utf8Path,
-        options: &'a RuleOptions,
-        changelist: Option<String>,
-    ) -> Result<Invocation<'a>> {
-        let selection = match self.change_scope(changelist) {
-            Some(scope) => {
-                if !self.paths.is_empty() {
-                    bail!("use either explicit paths or a VCS scope");
-                }
-                Selection::Changes(scope)
-            }
-            None if self.paths.is_empty() => Selection::Workspace,
-            None => Selection::Paths(self.paths),
-        };
-        Ok(Invocation {
-            cwd,
-            config: options.config.as_deref(),
-            vcs: self.vcs.map(Into::into),
-            selection,
-        })
-    }
-
-    fn change_scope(&self, changelist: Option<String>) -> Option<ChangeScope> {
-        if let Some(cl) = changelist {
-            Some(ChangeScope::PendingChangelist(cl))
-        } else if self.changed {
-            Some(ChangeScope::WorkingTree)
-        } else if self.staged {
-            Some(ChangeScope::Staged)
-        } else {
-            self.since.clone().map(ChangeScope::SinceRef)
-        }
-    }
-}
+#[cfg(test)]
+mod catalog_tests;

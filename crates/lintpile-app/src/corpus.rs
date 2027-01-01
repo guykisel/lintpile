@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::io::Write;
 
 use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -65,7 +66,7 @@ impl CorpusExpectations {
         if self.files == 0 || self.files != metrics.files_scanned {
             bail!("corpus {name}: expected {} files, scanned {} (check the pinned checkout and exclusions)", self.files, metrics.files_scanned);
         }
-        let registered = engine.all_rules();
+        let registered = engine.rule_metadata();
         for (rule, expected) in &self.rules {
             let metadata = registered
                 .iter()
@@ -254,17 +255,31 @@ pub fn run_corpus(
     }
 
     if let Some(out) = snapshot_out {
-        if let Some(parent) = out.parent()
-            && !parent.as_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
         let snap = CorpusSnapshot { targets: results };
-        fs::write(out, format!("{}\n", serde_json::to_string_pretty(&snap)?))?;
+        let mut bytes = serde_json::to_vec_pretty(&snap)?;
+        bytes.push(b'\n');
+        save_snapshot(out, &bytes)?;
         println!("Saved corpus snapshot to `{out}`");
     }
 
     Ok(())
+}
+
+// Even unselected targets may have hard links outside their trees. Require
+// a fresh destination at open time rather than walking every target or
+// assuming that replacing a directory entry protects the comparison input.
+fn save_snapshot(out: &Utf8Path, bytes: &[u8]) -> Result<()> {
+    super::destination::require_regular_name("--snapshot", out)?;
+    if let Some(parent) = out.parent()
+        && !parent.as_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create --snapshot directory `{parent}`"))?;
+    }
+    fs::File::create_new(out)
+        .with_context(|| format!("cannot create --snapshot `{out}`; choose a new file separate from --compare, the manifest and source files"))?
+        .write_all(bytes)
+        .with_context(|| format!("cannot write --snapshot `{out}`"))
 }
 
 fn resolve_target_root(

@@ -24,6 +24,8 @@ Use the engine's spelling of tags and plugin names. Supply the expected generate
 
 ## Capture in UE 5.9, check offline
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter. Use each JSON field name only once per object in the plan.
+
 Use a disposable copy. In PowerShell, set `$editor` to UnrealEditor-Cmd.exe, `$project` to the absolute .uproject path, `$revision` independently from the project build, and `$scratch` to a new private directory. Use absolute paths. Keep the log outside the directory being scanned.
 
 ```powershell
@@ -45,4 +47,6 @@ Check the exit status and that the JSON was selected. Keep the project log and s
 
 The adapter reads `GameplayCueData` on the single `GlobalGameplayCueSet`. It uses the UE 5.9 development console's `obj dump` for the manager's initialized runtime library and expanded roots, `ListGameFeaturePlugins -CSV` for state and `GameplayCue.PrintGameplayCueNotifyMap` for tag-to-index results. The last command prints **warning-level inventory rows**, not defect reports. The adapter joins indices to typed notify paths and checks direct entries and parent relationships. It requires the corresponding UE log format and a project with Game Features. Missing commands, unexpected indices or unsupported library layouts can stop capture; never substitute an empty inventory.
 
-A `*.unreal-cues.json` version 1 snapshot contains `engine`, `revision`, `manager` (class path), `plan`, `roots` (mounted runtime directories), `features` (name to state) and `routes` (observed tag to provider path or explicit null for unmapped). `unreal/cue-snapshot-invalid` rejects invalid evidence such as mismatched revisions or missing roots. For a mismatch, compare the requested path to the captured roots. A plugin-relative `/Extra` might expand to `/Pack/Extra`; do not blindly prepend a plugin name to an already mounted path. Inside a root, check the tag and competing providers. Outside, check registration and rescan timing. A matching route wins regardless of folder. Neither result proves an effect fired, an asset cooked or a player saw the cue.
+A `*.unreal-cues.json` version 1 snapshot contains `engine`, `revision`, `manager` (class path), `plan`, `roots` (mounted runtime directories), `features` (name to state) and `routes` (observed tag to provider path or explicit null for unmapped). `unreal/cue-snapshot-invalid` rejects mismatched revisions, missing roots and repeated keys in `features` or `routes`. Supply one observation per feature name or cue tag, even when repeated values agree.
+
+For a mismatch, compare the requested path to the captured roots. A plugin-relative `/Extra` might expand to `/Pack/Extra`; do not blindly prepend a plugin name to an already mounted path. Inside a root, check the tag and competing providers. Outside, check registration and rescan timing. A matching route wins regardless of folder. Neither result proves an effect fired, an asset cooked or a player saw the cue.

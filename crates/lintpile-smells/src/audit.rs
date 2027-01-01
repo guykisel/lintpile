@@ -19,12 +19,13 @@ pub(super) fn inspect(
     for (ctx, cfg) in fixtures {
         if cfg.linters.yaml.enabled
             && !ctx.is_binary
-            && ctx.text().is_some_and(|text| {
-                detect_ast_lang(&ctx.rel_path, text, cfg)
-                    .is_some_and(|lang| rule.eligible(lang, &ctx.rel_path, cfg))
-            })
+            && detect_ast_lang(ctx, cfg)
+                .is_some_and(|lang| rule.eligibility(lang, &ctx.rel_path, cfg).is_ok())
         {
             info.eligible.insert(ctx.rel_path.clone());
+            if rule.templates.has_inputs() {
+                inspect_templates(rule, ctx, &mut info);
+            }
         }
     }
     let doc = &rule.definition;
@@ -60,6 +61,39 @@ pub(super) fn inspect(
     info
 }
 
+fn inspect_templates(rule: &CompiledYamlRule, ctx: &FileContext, info: &mut RuleAudit) {
+    use super::template_inputs::Gap;
+    let Some(grep) = ctx.parse(super::FileGrammar(rule.config.language)) else {
+        return;
+    };
+    super::scan::visit_matches(&grep.root(), rule, |matched| {
+        for (kind, inputs) in [
+            ("message", &rule.templates.message),
+            ("fix", &rule.templates.fix),
+        ] {
+            let (code, reason) = match inputs.gap(matched) {
+                None => continue,
+                Some(Gap::Missing(binding, name)) => (
+                    "missing-capture",
+                    format!("requires a {binding} binding for {name} on this match"),
+                ),
+                Some(Gap::Unavailable) => (
+                    "unverified-capture",
+                    "cannot verify all input bindings on this match".to_owned(),
+                ),
+            };
+            let range = matched.range();
+            info.warnings.push((
+                code,
+                format!(
+                    "{} bytes {}..{}: {kind} {reason}.",
+                    ctx.rel_path, range.start, range.end
+                ),
+            ));
+        }
+    });
+}
+
 fn inspect_variant(
     rule: &CompiledYamlRule,
     other: &CompiledYamlRule,
@@ -71,7 +105,13 @@ fn inspect_variant(
         if !info.eligible.contains(&ctx.rel_path) {
             continue;
         }
-        if let Some(lines) = lost_lines(ctx, rule, other) {
+        if let Some((lines, spans_changed)) = branch_changes(ctx, rule, other) {
+            if spans_changed {
+                info.branch_span_changes
+                    .entry(branch)
+                    .or_default()
+                    .insert(ctx.rel_path.clone());
+            }
             let losses = info.branch_losses.entry(branch).or_default();
             if !lines.is_empty() {
                 losses.insert(ctx.rel_path.clone(), lines);
@@ -86,11 +126,11 @@ fn inspect_variant(
     }
 }
 
-fn lost_lines(
+fn branch_changes(
     ctx: &FileContext,
     rule: &CompiledYamlRule,
     other: &CompiledYamlRule,
-) -> Option<Vec<usize>> {
+) -> Option<(Vec<usize>, bool)> {
     let text = ctx.text()?;
     let grep = rule.config.language.ast_grep(text);
     let comments = std::cell::OnceCell::new();
@@ -110,7 +150,16 @@ fn lost_lines(
             .map(|hit| hit.location.line_col.map_or(1, |lc| lc.line))
             .collect::<BTreeSet<_>>()
     };
-    Some(lines(&before).difference(&lines(&after)).copied().collect())
+    let lost = lines(&before).difference(&lines(&after)).copied().collect();
+    let spans = |hits: &[lintpile_core::Diagnostic]| {
+        let mut spans: Vec<_> = hits
+            .iter()
+            .map(|hit| hit.location.span.map(|s| (s.start, s.end)))
+            .collect();
+        spans.sort_unstable();
+        spans
+    };
+    Some((lost, spans(&before) != spans(&after)))
 }
 
 // Restrict complement checks to direct siblings. Captures and enclosing

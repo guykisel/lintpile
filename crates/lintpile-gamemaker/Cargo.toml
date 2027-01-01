@@ -1,0 +1,24 @@
+[package]
+name = "lintpile-gamemaker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+standalone = ["dep:lintpile-app"]
+
+[[bin]]
+name = "lintpile-gamemaker"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[dependencies]
+camino.workspace = true
+lintpile-app = { workspace = true, optional = true }
+lintpile-core.workspace = true
+serde.workspace = true
+jsonc-parser = { version = "0.35.0", features = ["serde"] }

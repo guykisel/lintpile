@@ -43,14 +43,16 @@ optional = true
 
 [[targets]]
 name = "unity-bossroom"
+expect = { require_source = true, files = 222, rules = { "arch/no-circular-dependencies" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unity-bossroom"
 optional = true
 
 [[targets]]
 name = "godot-platformer"
+expect = { require_source = true, files = 35, rules = { "godot/missing-signal-handler" = 0 } }
 kind = "local"
-path = "${HOME}/.lintpile-corpus/source-v1/godot-platformer/2d/platformer"
+path = "${HOME}/.lintpile-corpus/source-v1/godot-platformer-uids/2d/platformer"
 optional = true
 
 [[targets]]

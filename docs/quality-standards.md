@@ -1,6 +1,6 @@
 # Quality and release checks
 
-Run tasks from the checkout root with Python 3.11+ available. Report results, skipped checks and platform limits. A passing task in [verify](../mise.toml) counts for the same revision, inputs and environment. Repeat affected checks when those change.
+Run tasks from the checkout root with Python 3.11+ and Node.js 22+ (for the [site tests](development.md#publishing-the-rule-catalog)) available. Report results, skipped checks and platform limits. A passing task in [verify](../mise.toml) counts for the same revision, inputs and environment. Repeat affected checks when those change.
 
 | When | What to run or review |
 |---|---|
@@ -17,6 +17,12 @@ Run tasks from the checkout root with Python 3.11+ available. Report results, sk
 Apply the [product requirements](requirements-review.md) to each claimed capability. Compare coverage, canonical findings and policy outcomes independently. Exclude volatile timing and machine-specific paths. Preserve diagnostic identity across cached, uncached, local and CI runs on equivalent inputs.
 
 Use the [rule validation guide](rule-validation.md) for paired examples, adversarial testing and choosing a validation technique.
+
+## Test the verifier with plausible wrong evidence
+
+When a verification tool could accept the right result for the wrong input, try a planted failure. Start with a passing report. Substitute one detail while keeping the exit status and finding count unchanged. Check that the verifier rejects the substitution for the intended reason. A setup error does not count.
+
+The [rule-quality tests](../scripts/test_rule_quality.py) replay a single-line loader call’s byte span for a multiline call and give both trigger variants the same findings in the wrong file. The two variants still agree. Derive the expected file and span from the fixture, not the reports being compared. For a quiet case, check coverage separately: an empty finding list cannot tell you which files the tool scanned.
 
 ## Choosing a binary reader
 
@@ -49,6 +55,10 @@ Keep boundary cases independent of the parser. Pair literal versions with expect
 ## What qualifies as safe
 
 A safe rewrite preserves semantics, comments and literal data. For structural YAML fixes, `safety: safe` is an upper bound. If any edit overlaps a recognized comment node, the whole fix for that match requires `--unsafe-fixes`. Even a copied comment could move a directive. This guard relies on the language grammar and does not replace preservation tests. Assert the expected bytes and a fixed point. Exercise nested expressions, precedence, side effects, line endings and non-ASCII text. Offer a hint if the implementation cannot reliably generate a valid replacement.
+
+For JavaScript, try renaming `pair([1,,2], [1,2])` and `pair([1,,2,3], [1,2,,3])`. Repeating `$$$S` in both arrays can copy the second list over the first. Even lengths and ordered values can agree while occupied keys change. Use separate captures for independent lists. Lintpile requires review if the rendered fragment changes hole positions by array in traversal order or cannot be parsed for this check. A trailing comma in `[1,2,]` is not a hole. This checks syntax slots, not runtime indices after spreading unknown values.
+
+For Python and JavaScript call rewrites, test dialogue with continuation lines both inside and outside the call’s indentation. Rendering a replacement can insert spaces **inside** a string, even when the result parses and a second run changes nothing. For multiline replacements that differ from the template, Lintpile requires review when the rendered fragment cannot be parsed or its ordered multiline string tokens differ from the match. This can also flag intentional literal changes. Prefer matching the call and editing only the callee when the arguments must stay byte-identical.
 
 The [executable Rust fixtures](../crates/lintpile-cli/tests/regression/behavior.rs) compile and run controlled programs before and after a CLI fix during workspace tests. One fixture requires an actual transformation and compares output including evaluation count. Another checks unchanged consumers of embedded bytes. Its unsafe control must break a fixed-size array and change a string comparison even when compilation succeeds. Add similar controls for each new class of behavior-sensitive rewrite. Keep external fixtures and corpus code inert. Ordinary checks, fixes and rule fixture tests never invoke this harness.
 

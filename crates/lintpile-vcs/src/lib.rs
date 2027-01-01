@@ -1,5 +1,9 @@
+mod changes;
+pub use changes::ChangePaths;
+mod configuration;
+mod references;
 mod submission;
-pub use submission::{Change, Manifest, Snapshot, StagedSource, Submission};
+pub use submission::{Change, Manifest, PreparedSnapshot, Snapshot, StagedSource, Submission};
 
 use std::collections::BTreeSet;
 use std::env;
@@ -39,8 +43,46 @@ pub trait VcsProvider: Send + Sync {
         )
     }
 
+    /// Absolute index paths to protect from auxiliary writes on VCS-scoped runs.
+    /// Hosts need not query them for stdout-only checks.
+    fn index_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    /// Absolute paths supporting the current revision, including reference storage.
+    /// Like index paths, these are for hosts writing auxiliary outputs.
+    fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    /// Include reference storage needed by the comparison as well as HEAD.
+    /// Hosts writing artifacts for a change scope should use this method.
+    fn reference_paths_for(&self, _scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        self.reference_paths()
+    }
+
+    /// Files supplying configuration to scoped VCS queries. Hosts publishing
+    /// auxiliary outputs should keep these separate from writable artifacts.
+    fn configuration_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    /// Exclusion policy paths used to discover working changes. Only needed
+    /// by hosts publishing artifacts with a working-tree change scope.
+    fn working_excludes(&self) -> Result<Vec<Utf8PathBuf>> {
+        Ok(Vec::new())
+    }
+
     /// Returns workspace-relative paths of files changed in `scope`.
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>>;
+
+    /// Ordinary, unmerged and graph-only candidates for the same scope.
+    fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
+        Ok(ChangePaths {
+            files: self.changed_files(scope)?,
+            ..ChangePaths::default()
+        })
+    }
 
     /// Prepares a file for writing prior to applying autofixes.
     /// For Perforce and Lore, this checks out read-only files (`p4 edit` / `lore edit`).
@@ -185,6 +227,86 @@ impl VcsProvider for GitProvider {
         Submission::git(&self.root)
     }
 
+    fn index_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        // Ask the same Git environment as the submission, including linked
+        // worktrees and GIT_INDEX_FILE. One path per command: rev-parse has
+        // no NUL framing and an embedded newline must not split an identity.
+        let index = submission::git_output(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        )?;
+        let mut paths = vec![git_path(&index)?];
+        let shared = submission::git_output(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--shared-index-path"],
+        )?;
+        if !shared.is_empty() {
+            paths.push(git_path(&shared)?);
+        }
+        Ok(paths)
+    }
+
+    fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        references::paths(&self.root, references::Scope::Current)
+    }
+
+    fn reference_paths_for(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+        if matches!(scope, ChangeScope::SinceRef(_)) {
+            references::paths(&self.root, references::Scope::Comparison)
+        } else {
+            self.reference_paths()
+        }
+    }
+
+    fn configuration_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+        configuration::paths(&self.root)
+    }
+
+    fn working_excludes(&self) -> Result<Vec<Utf8PathBuf>> {
+        let exclude = submission::git_output(
+            &self.root,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "info/exclude",
+            ],
+        )?;
+        let mut paths = vec![git_path(&exclude)?];
+        if let Some(global) = global_excludes(&self.root)? {
+            paths.push(global);
+        }
+        // Do not reuse the selected names: an untracked .gitignore can
+        // exclude itself and every other file. Keep the pathspec literal
+        // configuration of the caller out of this internal glob.
+        let mut git = submission::staged_git(&self.root);
+        for key in [
+            "GIT_LITERAL_PATHSPECS",
+            "GIT_GLOB_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+        ] {
+            git.env_remove(key);
+        }
+        let names = run_vcs_output(
+            &mut git,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "-z",
+                "--",
+                ":(icase,glob)**/.gitignore",
+            ],
+        )?;
+        paths.extend(
+            names
+                .split_terminator('\0')
+                .map(|name| self.root.join(name)),
+        );
+        Ok(paths)
+    }
+
     fn kind(&self) -> VcsSetting {
         VcsSetting::Git
     }
@@ -194,49 +316,53 @@ impl VcsProvider for GitProvider {
     }
 
     fn changed_files(&self, scope: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
-        let mut files = BTreeSet::new();
-        let mut collect = |args: &[&str]| -> Result<()> {
-            let raw = if matches!(scope, ChangeScope::Staged) {
-                submission::git_output(&self.root, args)?
-            } else {
-                run_vcs_cmd("git", &self.root, args)?
-            };
-            files.extend(raw.split_terminator('\0').map(Utf8PathBuf::from));
-            Ok(())
-        };
-        match scope {
-            ChangeScope::PendingChangelist(_) => bail!("--changelist requires Perforce"),
-            ChangeScope::WorkingTree => {
-                collect(&["diff", "--name-only", "-z", "--diff-filter=ACMR"])?;
-                collect(&[
-                    "diff",
-                    "--cached",
-                    "--name-only",
-                    "-z",
-                    "--diff-filter=ACMR",
-                ])?;
-                collect(&["ls-files", "--others", "--exclude-standard", "-z"])?;
-            }
-            ChangeScope::Staged => collect(&[
-                "diff",
-                "--cached",
-                "--ignore-submodules=none",
-                "--name-only",
-                "-z",
-                "--diff-filter=ACMR",
-            ])?,
-            ChangeScope::SinceRef(base) => collect(&[
-                "diff",
-                "--name-only",
-                "-z",
-                "--diff-filter=ACMR",
-                "--end-of-options",
-                &format!("{base}...HEAD"),
-                "--",
-            ])?,
+        let changes = self.select_changes(scope)?;
+        if let Some(path) = changes.unmerged.first() {
+            bail!("unmerged path {path}; use change_paths to distinguish read-only inputs");
         }
-        Ok(files.into_iter().collect())
+        Ok(changes.files)
     }
+
+    fn change_paths(&self, scope: &ChangeScope) -> Result<ChangePaths> {
+        self.select_changes(scope)
+    }
+}
+
+// The untracked-file query runs in the Git root. Use effective config
+// (including local overrides) and let Git expand ~, not the walker.
+fn global_excludes(root: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
+    let fallback = match env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        Some(dir) => Utf8PathBuf::try_from(std::path::PathBuf::from(dir))?.join("git/ignore"),
+        None => Utf8PathBuf::from("~/.config/git/ignore"),
+    };
+    // GIT_CONFIG redirects only git config, not the ls-files command
+    // that selected changes. Keep all shared configuration overrides.
+    let raw = run_vcs_output(
+        submission::staged_git(root).env_remove("GIT_CONFIG"),
+        &[
+            "config",
+            "--null",
+            "--path",
+            "--default",
+            fallback.as_str(),
+            "--get",
+            "core.excludesFile",
+        ],
+    )?;
+    let name = raw
+        .strip_suffix('\0')
+        .context("expected Git excludes path")?;
+    let path = root.join(name);
+    Ok(path.is_file().then_some(path))
+}
+
+fn git_path(output: &str) -> Result<Utf8PathBuf> {
+    let path = output.strip_suffix('\n').context("missing Git path")?;
+    let path = Utf8Path::new(path);
+    if !path.is_absolute() || path.as_str().contains('\n') {
+        bail!("expected one absolute Git path");
+    }
+    Ok(path.to_owned())
 }
 
 /// Perforce (Helix Core / `p4`) VCS provider.
@@ -498,11 +624,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn index_identity_requires_one_complete_absolute_path() -> Result<()> {
+        let path = Utf8PathBuf::try_from(std::env::current_dir()?)?.join("alternate index ");
+        assert_eq!(git_path(&format!("{path}\n"))?, path);
+        for invalid in [
+            "relative\n".to_owned(),
+            format!("{path}"),
+            format!("{path}\n{path}\n"),
+        ] {
+            assert!(git_path(&invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_queries_keep_existing_provider_reference_inputs() -> Result<()> {
+        struct Host(Utf8PathBuf);
+        impl VcsProvider for Host {
+            fn kind(&self) -> VcsSetting {
+                VcsSetting::None
+            }
+            fn root(&self) -> &Utf8Path {
+                &self.0
+            }
+            fn reference_paths(&self) -> Result<Vec<Utf8PathBuf>> {
+                Ok(vec![self.root().join("revision")])
+            }
+            fn changed_files(&self, _: &ChangeScope) -> Result<Vec<Utf8PathBuf>> {
+                bail!("reference lookup must not repeat selection")
+            }
+        }
+        let host = Host(Utf8PathBuf::try_from(std::env::current_dir()?)?);
+        assert_eq!(
+            host.reference_paths_for(&ChangeScope::SinceRef("release".into()))?,
+            host.reference_paths()?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn local_selections_never_claim_exact_shelf_bytes() {
         let root = Utf8Path::new("workspace");
         let p4 = PerforceProvider::new(root.to_owned());
         let lore = LoreProvider::new(root.to_owned());
         let fs = FsProvider::new(root.to_owned());
+        for provider in [&p4 as &dyn VcsProvider, &lore, &fs] {
+            assert_eq!(
+                provider.reference_paths().unwrap(),
+                Vec::<Utf8PathBuf>::new()
+            );
+            assert_eq!(
+                provider.working_excludes().unwrap(),
+                Vec::<Utf8PathBuf>::new()
+            );
+            assert_eq!(provider.index_paths().unwrap(), Vec::<Utf8PathBuf>::new());
+        }
         for provider in [&p4 as &dyn VcsProvider, &lore] {
             assert_eq!(provider.staged_source(), StagedSource::LocalPaths);
             assert!(provider.submission().is_err());

@@ -44,7 +44,7 @@ The [utility](../scripts/scan_repo.py) builds the local debug CLI and shallow-fe
 
 Snapshots live under `~/.lintpile-corpus/repos-v1`, separate from pinned samples. Repeated scans of a URL reuse one checkout. Run them sequentially. The utility refuses dirty checkouts, including untracked and ignored files. Git LFS objects and submodules are skipped.
 
-Lintpile runs an uncached, read-only check from the sample root using its configuration if present. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode.
+After synchronizing the checkout, Lintpile runs `check --no-cache --no-telemetry` from the sample root. This uses the sample configuration if present but skips the incremental disk cache and configured JSONL writes. It does not sandbox Git or the build. Human output includes timing statistics. By default findings are informational. Use `--strict` to respect the project's normal exit policy, including any configured shadow mode.
 
 ## Cargo dependencies and developer tools
 
@@ -109,8 +109,8 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | --- | --- | --- |
 | unreal-lyra-source | Epic Lyra, UE 5.9 | C++, module graph and INI. Asset Registry comparison requires content and an export. |
 | unreal-lyra-ue6 | [Epic Lyra, ue6-main](https://github.com/EpicGames/UnrealEngine/tree/86bc26025a81900c4492223b5ddb0d51cb4a2a79/Samples/Games/Lyra) | 6.0.0 development snapshot, 825 files. Source checks only. No UE6 package coverage. |
-| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) | Editor version, C# and assembly definitions. GUID-only edges need a separate resolver. |
-| godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/master/2d/platformer) | Project metadata and text hygiene for scripts and scenes. No GDScript semantic pass. |
+| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop/tree/1299ba4fc97d83b634e7d32a86c438ba668d7f9c) | 222 files. [Check the 30 local assembly references](#replay-a-unity-assembly-cycle). |
+| godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/2d/platformer) | 35 files, including ten script UID sidecars. [Replay a stale button connection](#replay-a-stale-button-connection). |
 | python-flask | [Flask tutorial](https://github.com/pallets/flask/tree/main/examples/tutorial) | Python, templates and project files |
 | cpp-catch2 | [Catch2](https://github.com/catchorg/Catch2) | C++ outside Unreal, useful for detecting accidental engine rule activation |
 | typescript-ky | [Ky](https://github.com/sindresorhus/ky) | TypeScript client source |
@@ -118,6 +118,34 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | lua-socket | [LuaSocket](https://github.com/lunarmodules/luasocket) | Lua modules |
 
 The [source manifest](../corpus/sources.toml) records full commit IDs and sparse patterns. Review both when upgrading. Keep licensed files outside this repository and retain only aggregate metrics here.
+
+### Replay a Unity assembly cycle
+
+`mise run corpus-samples` expects complete source coverage and no assembly cycle when `unity-bossroom` is installed. To check which edges the scanner actually saw, copy only the 15 `Assets/**/*.asmdef` files and `ProjectSettings/ProjectVersion.txt` from `~/.lintpile-corpus/source-v1/unity-bossroom` into an empty temporary directory, preserving paths. Add this `lintpile.toml` there to expose each reference as a diagnostic, not as a recommendation to remove it:
+
+```toml
+[linters.arch]
+enabled = true
+check_circular_dependencies = true
+
+[[linters.arch.boundaries]]
+from = "*"
+forbid = ["*"]
+```
+
+Run a trusted `lintpile check --shadow --no-cache --no-telemetry --vcs none --format json` in the copy. For each `arch/forbidden-dependency`, pair `location.path` with each `related[].location.path`. Compare these directed pairs, including multiplicity, with the paths obtained by joining each JSON `references` entry to an assembly `name`. Normalize path separators. Of 82 references, 30 resolve locally and touch all 15 assemblies. The other 52 have no target in this selection. This pin does not test GUID resolution or Unity compilation conditions.
+
+Add `Unity.BossRoom.Audio` to the `references` of `Unity.BossRoom.Utils` and rerun. Expect one `arch/no-circular-dependencies` group containing only those two manifests. Replacing the added name with `Outside.Sample` or restoring the original clears the cycle. Replacing the Utils manifest with just `{` also clears it, but `metrics.source_coverage.partial_inventories` rises from zero to one. That is lost evidence, not a repair.
+
+### Replay a stale button connection
+
+Run the source setup above, then `mise run corpus-samples`. Check that `godot-platformer` ran: like the other source samples it is optional. Setup uses a new `godot-platformer-uids` directory so it leaves the older 25-file checkout alone. Both copies are quiet for `godot/missing-signal-handler`, but only the new one supplies the script identity needed to catch a stale connection.
+
+To reproduce [the positive control](https://github.com/guykisel/lintpile/pull/915), copy `~/.lintpile-corpus/source-v1/godot-platformer-uids/2d/platformer` to a disposable directory. From the copy, run a trusted `lintpile check --shadow --no-cache --no-telemetry --vcs none --format json` after each edit. Inspect the rule and location, not the shadow exit status. No Godot import is needed.
+
+1. In `gui/pause_menu.gd`, rename only the declaration `_on_quit_button_pressed` to `_on_quit_button_pressex`. Expect one missing handler in `gui/pause_menu.tscn` at bytes `[2194, 2217)`. Resume stays quiet.
+2. Move `gui/pause_menu.gd.uid` outside the copy. The warning disappears because the script identity is unavailable, **not** because the connection works. A replacement containing `uid://abcdef` also leaves the check quiet.
+3. Restore the original sidecar. The same warning must return. Restore the declaration to clear it.
 
 ## Editorial and VFX fixtures
 
@@ -149,6 +177,12 @@ Each UE5 minor below has a matching `.uproject` EngineAssociation and at least o
 
 For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and no editor-import hints by default. The UE 5.2 and Bomber maps import the `ObjectRedirector` class, not an instance of that class. Both should stay quiet.
 
+`unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. For a single project, the CLI maps `Content/X.UMAP` to `/Game/X`. Only the `.umap` or `.uasset` extension ignores case. With `Plugins/Folder/P.uplugin` declaring content, `Plugins/Folder/Content/X.uasset` is `/P/X`. The descriptor filename, not the folder, supplies the conventional mount. Include the descriptor and all cycle partners in the scan.
+
+The check accepts a unique JSON [plugin descriptor](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Projects/FPluginDescriptor) with `FileVersion` 1–3, `CanContainContent: true` and `ExplicitlyLoaded` absent or false by default. For explicitly loaded content, see [editor registrations](#supply-editor-registrations-for-explicit-plugins). Missing descriptors under `Plugins`, unsupported or ambiguous mounts and duplicate package identities leave coverage incomplete. Independent cycles can still report. This models loose files in the selected snapshot, not plugin activation, custom mounts or registry results. The comparison examples below still take a single project `Content` tree.
+
+For a separate check with supplied registry facts, build a [`PackageGraph`](../crates/lintpile-unreal/src/uasset/cycles.rs) for **one** revision, target and view. `EditorHard` includes game and editor-only hard package links. `EditorHardGame` excludes editor-only links. `CookedHard` requires independent evidence from the selected cook. Neither soft nor header edges complete a hard cycle. Pass `Inventory::Partial` when sources, properties or the export are missing. `cycle_through` then retains known paths but returns `Unknown` instead of proving absence. The CLI does not read registry exports.
+
 To review editor-like names in package headers, opt in in `lintpile.toml`:
 
 ```toml
@@ -158,7 +192,65 @@ report_editor_imports = true
 
 `unreal/uasset-editor-only-ref` now emits hints instead of errors. It still requires `check_uasset` (enabled by default). A `[rules]` severity override alone does not enable the check. A name such as `/Script/UnrealEd` can disappear during cooking, and a package under `/Engine/Editor…` can be cookable. Compare [target-specific evidence](unreal-cook-research.md) before changing an asset.
 
-Unreal writes some localization files as UTF-16LE. For `.archive` and `.manifest` files under `Content/Localization`, the file pack accepts a UTF-16LE BOM with decodable JSON and the expected localization root fields. This recognizes the format, not the correctness of translations. It does not supply UTF-8 source to other checks. To require UTF-8 or reject BOMs even here, set `"files/utf8-encoding" = "error"` or `"files/no-bom" = "error"` under `[rules]` with the corresponding file checks enabled.
+Unreal writes some localization files as UTF-16LE. For `.archive` and `.manifest` files under `Content/Localization`, the file pack accepts a UTF-16LE BOM with decodable JSON and the expected localization root fields. Require one unsigned integer `FormatVersion`, one string `Namespace` and at least one unambiguous array (`Children` or `Subnamespaces`). Repeating one array name does not disqualify the other. This recognizes the format, not the correctness of translations. It does not supply UTF-8 source to other checks. To require UTF-8 or reject BOMs even here, set `"files/utf8-encoding" = "error"` or `"files/no-bom" = "error"` under `[rules]` with the corresponding file checks enabled.
+
+### Supply editor registrations for explicit plugins
+
+An explicitly loaded plugin can contain content without mounting it automatically. For a trusted, stationary checkout, supply the **expected** build and revision independently of the editor export:
+
+```toml
+[linters.unreal.package_registrations]
+path = "Evidence/packages.json"
+engine = "5.9-cl1"
+revision = "abc"
+```
+
+Wait for editor discovery and the intended Game Features to register. For each registered package in an explicitly loaded plugin, record the selected source file and the exact long package name observed in that session. For example, with `Plugins/Folder/P.uplugin` declaring content and explicit loading:
+
+```json
+{
+  "version": 1,
+  "engine": "5.9-cl1",
+  "revision": "abc",
+  "bindings": [
+    {"path": "Plugins/Folder/Content/X.uasset", "package": "/P/X"},
+    {"path": "Plugins/Folder/Content/Y.umap", "package": "/P/Y"}
+  ]
+}
+```
+
+Use workspace-relative paths with forward slashes. Include the JSON file, descriptors and packages in workspace filters. [Scoped package scans](vcs-inputs.md) bring the unchanged export into the graph. Selecting just the export does not trigger a package scan. Export **only** the selected explicit plugin bindings. Each must agree with one conventional descriptor mount and content path. A mismatched pin, duplicate, conflicting or out-of-scope row invalidates the whole export. Missing registrations leave those identities unknown, not absent. `--require-source` can therefore block even when known cycles report. The normal text read limit applies. The pins are compared, not independently authenticated: refresh both inputs after changes. Don't use this for aliases, custom mount paths or evidence of runtime activation.
+
+The snapshot supplies **identities, not edges**. `unreal/uasset-circular-reference` and the Rust [`package_import_graph`](../crates/lintpile-unreal/src/uasset.rs) query use observed header imports. Query `paths_from` or `paths_to` with `&()` and check inventory before inferring absence. The default scan needs no export. The separate `/Game/` comparison below does not use this setting.
+
+### Compare loose package imports with an editor registry
+
+Use the [offline example](../crates/lintpile-unreal/examples/package_registry.rs) for a trusted, stationary project `Content` directory and a separately captured [version 1 JSON export](../crates/lintpile-unreal/examples/registry.json). No Unreal installation is needed to compare them. Supply the engine build and project revision **from the content checkout**, not by copying labels from an unknown export:
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_registry -- ../game/Content ../editor.json 5.9 sample
+```
+
+The pins must match exactly. They don't authenticate the files. Use the same project, case and `/Game/` mount on both sides. The reader visits ordinary `.uasset` and `.umap` files without workspace filters, refuses links below the root and ambiguous file identities, and reads at most the default header prefix per file. Use UTF-8 JSON up to 64 MiB. An export never supplies a filesystem path.
+
+1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_`, `+` or `-` in each segment. Keep numbered names distinct.
+2. Capture `all`, `hard`, `soft`, and each combination of hard or soft with game or editor-only. Explicitly select both sides of an unrestricted dimension. Do not infer missing dimensions from defaults. Use `queries: null` if a query is unavailable; `[]` means a successful empty query. The comparison checks all three unions by target identity. The same target can appear in multiple sets.
+3. Inspect `header_gaps` and `registry_gaps` before interpreting `score`. Missing, unsupported, incomplete and invalid headers are not empty tables. Only paired sources contribute. The example prints the gaps and exits unsuccessfully if none pair. Invalid schema, contradictory sets and mismatched pins fail without a score.
+4. Record results separately per engine and revision. Precision against the registry is `confirmed / candidates` (undefined at zero); use `confirmed_hard` or `confirmed_soft` for the respective subset. `missed` counts distinct registry pairs absent from the headers. Don't add overlapping classes. `compared` lists exact targets per source, including unconfirmed and missed pairs. These are editor observations, not load or cook guarantees.
+
+To score **saved soft package references instead of imports**, run the same example with `--soft`:
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_registry -- --soft ../game/Content ../editor.json 5.9 sample
+```
+
+`evidence: soft_package_references` identifies this view. The [reader](../crates/lintpile-unreal/src/uasset/soft.rs) decodes numbered names in `SoftPackageReferences`, not the separate soft object path list. It supports versioned loose headers with UE4 wire versions 514–522 (UE5 field absent or zero), or 520–522 with UE5 1000–1018. Older string tables and unknown layouts are unsupported. A nonempty list requires its names and rows within the prefix. Limits are 100,000 rows and 8 MiB of expanded names including repeats. An observed zero count needs no import rows. Neither table fills gaps in the other.
+
+A saved soft entry can correspond to a hard-only registry pair. Check `confirmed_soft` and `missed_soft` per source for soft coverage; `score.missed` still compares against **all** registry pairs. For combined coverage intersect the two runs' `compared` source keys first, then union exact pairs, never totals. Keep default import checks separate.
+
+The [synthetic control](../crates/lintpile-unreal/src/uasset/tests/registry.rs) pairs `/Game/Ramp_0` and `/Game/Extra` with the sample export. It confirms one of two candidates, both hard and soft, and misses `/Game/Ramp` once. This tests the comparison, not engine accuracy.
+
+For optional [Lyra](https://dev.epicgames.com/documentation/en-us/unreal-engine/lyra-sample-game-in-unreal-engine) validation, obtain matching content and source, verify actual binary packages and record the editor build, content revision and source count. Export the same project mount only. Source-only corpus pins do not supply these assets. Report unavailable evidence or a reduced sample separately; don't extrapolate to plugins or cooked packages.
 
 ### Game and content checks
 
@@ -225,6 +317,7 @@ The runner checks the file count and selected rule counts per target. Missing in
 | [Pallene compiler](https://github.com/pallene-lang/pallene/tree/b814ba20021a154be339896c94ade59dfcdcd1e5/src/pallene) | 27 | Two Lua placeholder errors, one in the parser and one in the intermediate representation generator. |
 | [Ruff fixtures](https://github.com/astral-sh/ruff/tree/0dfa810e9aad9a465596768b0211c31dd41d3e73/crates/ruff_linter/resources/test/fixtures) | 5 | Two breakpoints, two identity comprehensions and eight empty exception handlers. |
 | [Clippy UI cases](https://github.com/rust-lang/rust-clippy/tree/a1af8474b5fde655471f6bdebee735b89720b9d8/tests/ui) | 11 | Seventeen debug macros, three manual membership searches and six tautological assertions. |
+| [Bevy #15867](https://github.com/bevyengine/bevy/pull/15867) | 1 + 1 | `bevy-dbg-before` finds one debug macro in `http.rs`; `bevy-dbg-fixed` finds none. The [upstream replay](upstream-replay.md#run-the-source-probes) also checks the file digests and original byte span. |
 | [Rustlings](https://github.com/rust-lang/rustlings/tree/e636ebeffee74f77b0bb1d6efa6e3f530447fa51) | 95 + 95 | Five unfinished macros in exercises, zero in the corresponding solutions. |
 | [EditorConfig parser cases](https://github.com/editorconfig/editorconfig-core-test/tree/895b3a65d0d823dbd0acf2bc402376381995d1b1/parser) | 12 | One BOM, two missing final newlines and four trailing whitespace findings. |
 | [Biome analyzer cases](https://github.com/biomejs/biome/tree/fe187124fb362f8e52a74609199a9f3b736f55ec/crates/biome_js_analyze/tests/specs/suspicious) | 10 | Three JavaScript debugger statements. Two empty catches each in JavaScript and TypeScript. Documented catches stay quiet. |
@@ -249,7 +342,7 @@ Get-FileHash -LiteralPath $cli | Format-List Path, Hash
 
 Record each revision, absolute executable path and SHA-256 alongside its results. When behavior should differ, first run both binaries on a small input that distinguishes them. For [the Unreal Tick fix](https://github.com/guykisel/lintpile/pull/551), use a separate sample with built-in rules and Unreal 5.5. Inside `Tick`, both versions should flag `(void)LoadObject<UObject>(nullptr, path);` but only the base should flag `(void)sizeof(LoadObject<UObject>(nullptr, path));`. Stop if the expected difference is missing. Identical binaries can be valid for documentation-only changes.
 
-Run both from the same trusted directory containing `corpus/manifest.toml`, with the same configuration. Check for local rule overrides that could mask embedded changes. Keep snapshots outside scanned roots.
+Run both from the same trusted directory containing `corpus/manifest.toml`, with the same configuration. Check for local rule overrides that could mask embedded changes. Keep snapshots outside scanned roots. `corpus --snapshot` requires a new filename for each run. It refuses existing files, including hard links, even when no targets run. Use `--compare` to read a previous snapshot and a distinct fresh path to save the new one.
 
 ```powershell
 $baseline = Join-Path ([IO.Path]::GetTempPath()) "lintpile-$([guid]::NewGuid()).json"
@@ -266,7 +359,7 @@ The runner performs a dry-run fix pass. Snapshots include counts by rule and sev
 For a clean, standalone pinned Git checkout, use [evaluate-corpus](corpus-evaluation.md) to compare full diagnostic records. Separate [linter code from labeled challenges](linter-corpus.md) and [replay upstream fixes](upstream-replay.md) when validating the labels.
 
 1. Use the matching setup and smoke commands above. For example, `mise run corpus-problems` checks the pinned expectations, not whether every hit is justified. Identify the exact sample root from its manifest.
-2. From that same trusted sample root run each separately built binary by absolute path with `check --no-cache --format agent`. Save stdout to separate files **outside** the root. Record exit codes, `context`, effective policy, rule origins, binary revisions and sample pin. Ensure both binaries load the intended rules rather than the same overriding directory. Run a [positive control](rule-validation.md) separately under equivalent settings.
+2. From that same trusted sample root run each separately built binary by absolute path with `check --no-cache --no-telemetry --format agent`. For older binaries without the telemetry switch, confirm the sample has no enabled telemetry sink before omitting it. Save stdout to separate files **outside** the root. Record exit codes, `context`, effective policy, rule origins, binary revisions and sample pin. Ensure both binaries load the intended rules rather than the same overriding directory. Run a [positive control](rule-validation.md) separately under equivalent settings.
 3. Check selected inputs, eligible sites per project/version, skipped files, source coverage and parser failures first. Mark missing or incomparable evidence separately. A zero-hit run with no eligible sites is not a clean control.
 4. Compare findings as a multiset by sample, rule, relative path and span. Inspect moves, duplicates, severity, messages and edits separately. Review additions **and removals**, then sample unchanged hits and eligible non-hits. See [revision comparison](rule-testing-strategy.md#compare-analyzer-revisions).
 5. Label each reviewed site justified, false alarm, missed defect, correct silence or uncertain. Report sample selection and unresolved counts by group. Precision is justified hits divided by classified hits. Recall needs independently known positives, including misses. Do not extrapolate from deliberately selected regressions to ordinary projects.
@@ -278,7 +371,7 @@ Report: `pins and scope | eligible / skipped | added / removed / retained | revi
 ## Time a full scan
 
 ```powershell
-$trace = Join-Path ([IO.Path]::GetTempPath()) "lintpile-trace.json"
+$trace = Join-Path ([IO.Path]::GetTempPath()) "lintpile-trace-$([guid]::NewGuid()).json"
 mise exec -- cargo run --release --locked -p lintpile-cli -- --trace-perf $trace check --no-cache --stats
 mise exec -- cargo run --release --locked -p lintpile-cli -- trace-summary $trace --format json
 ```

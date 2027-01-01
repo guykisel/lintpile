@@ -3,25 +3,32 @@
 mod audit;
 mod exclusions;
 mod fix;
-mod godot;
 mod identifiers;
+mod language;
+mod template_inputs;
+use language::{detect_ast_lang, detect_with_target, is_xml_tsx, path_language};
 mod literal_ids;
 pub use identifiers::IdentifierLinter;
+#[cfg(test)]
+mod rule_profile;
 mod scan;
 mod schema_paths;
 mod state_keys;
-pub use godot::GodotLinter;
 pub use state_keys::StateKeysLinter;
 pub mod clones;
 mod patterns;
 mod placeholder;
+#[cfg(test)]
+mod proposal_tests;
 mod python_debugger;
 pub mod structural;
-mod utilities;
-use utilities::Utilities;
+#[cfg(test)]
+mod utility_tests;
+use lintpile_syntax::{node_has_error, utilities::Utilities, FileGrammar};
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
@@ -31,7 +38,8 @@ use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     targets_satisfy, Confidence, Diagnostic, FileContext, FixSafety, Hint, Linter, LintpileConfig,
-    PathFilter, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext, YamlLinterConfig,
+    PathFilter, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceFileSummary, YamlLinterConfig,
 };
 use serde::Deserialize;
 
@@ -45,12 +53,33 @@ pub struct LintpileRuleExt {
     pub safety: Option<FixSafety>,
     pub category: Option<RuleCategory>,
     pub confidence: Option<Confidence>,
+    pub maturity: lintpile_core::RuleMaturity,
     pub tags: Vec<String>,
     /// Target language/engine version requirements (e.g. `{ python: ">=3.8", unreal: ">=5.4" }`).
     pub requires: BTreeMap<String, String>,
     /// Optional literal trigger strings for fast Aho-Corasick pre-filtering before AST matching.
     pub triggers: Vec<String>,
     pub hint: Option<Hint>,
+    /// Positive lexical evidence for a Python call with a bare callee.
+    #[serde(deserialize_with = "PythonCalleeBinding::required")]
+    pub python_callee_binding: Option<PythonCalleeBinding>,
+    /// Positive lexical evidence for the bare receiver of a Python method call.
+    #[serde(deserialize_with = "PythonCalleeBinding::required")]
+    pub python_receiver_binding: Option<PythonCalleeBinding>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PythonCalleeBinding {
+    Import,
+    Parameter,
+}
+
+impl PythonCalleeBinding {
+    // An explicit null must not silently drop the guard.
+    fn required<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Self>, D::Error> {
+        Self::deserialize(input).map(Some)
+    }
 }
 
 /// Companion header deserialized alongside `ast-grep-config` so lintpile-specific metadata
@@ -58,117 +87,22 @@ pub struct LintpileRuleExt {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RuleExtEnvelope {
-    id: String,
     lintpile: Option<LintpileRuleExt>,
     files: Vec<String>,
     ignores: Vec<String>,
 }
 
 struct CompiledYamlRule {
+    templates: template_inputs::Templates,
     definition: serde_yaml::Value,
     origins: Vec<String>,
     changed_override: bool,
     config: RuleConfig<SupportLang>,
     ext: LintpileRuleExt,
+    binding: Option<scan::CallBinding>,
     path_filter: PathFilter,
     /// Optional Aho-Corasick pre-filter; if `Some`, the file must contain at least one trigger.
     prefilter: Option<AhoCorasick>,
-}
-
-// Tiled uses .tsx for XML tilesets. A bare <tileset /> can also be valid JSX.
-fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tsx"))
-        && text
-            .trim_start_matches('\u{feff}')
-            .trim_start()
-            .strip_prefix("<?xml")
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-}
-
-/// Language evidence available even when source bytes cannot be read.
-fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<SupportLang> {
-    if matches!(
-        path.extension(),
-        Some("script" | "gui_script" | "render_script")
-    ) && config
-        .targets
-        .keys()
-        .any(|key| key.eq_ignore_ascii_case("defold"))
-    {
-        return Some(SupportLang::Lua);
-    }
-    SupportLang::from_path(path.as_std_path())
-}
-
-/// Resolves the `tree-sitter` language for a file, upgrading ambiguous `.h` headers
-/// to `Cpp` when C++/Unreal syntax or `[targets]` indicate C++.
-fn detect_ast_lang(
-    rel_path: &Utf8Path,
-    text: &str,
-    config: &LintpileConfig,
-) -> Option<SupportLang> {
-    if is_xml_tsx(rel_path, text) {
-        return None;
-    }
-    let lang = path_language(rel_path, config).or_else(|| {
-        if rel_path.extension().is_some() {
-            return None;
-        }
-        let mut words = text.lines().next()?.strip_prefix("#!")?.split_whitespace();
-        let executable = Utf8Path::new(words.next()?).file_name()?;
-        let interpreter = if executable == "env" {
-            words.find(|word| *word != "-S")?
-        } else {
-            executable
-        };
-        match interpreter {
-            "bash" | "sh" => Some(SupportLang::Bash),
-            "python" | "python3" => Some(SupportLang::Python),
-            name if name.strip_prefix("python3.").is_some_and(|version| {
-                version
-                    .split('.')
-                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-            }) =>
-            {
-                Some(SupportLang::Python)
-            }
-            "lua" => Some(SupportLang::Lua),
-            _ => None,
-        }
-    })?;
-    if lang == SupportLang::C
-        && rel_path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("h"))
-        && is_cpp_header(text, config)
-    {
-        return Some(SupportLang::Cpp);
-    }
-    Some(lang)
-}
-
-fn is_cpp_header(text: &str, config: &LintpileConfig) -> bool {
-    const CPP_HEADER_MARKERS: &[&str] = &[
-        "class ",
-        "namespace ",
-        "using namespace",
-        "template<",
-        "template <",
-        "UCLASS",
-        "USTRUCT",
-        "GENERATED_BODY",
-        "nullptr",
-        "public:",
-        "private:",
-        "protected:",
-        "::",
-    ];
-    config
-        .targets
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case("cpp") || k.eq_ignore_ascii_case("unreal"))
-        || CPP_HEADER_MARKERS.iter().any(|m| text.contains(m))
 }
 
 /// Non-overlapping source ranges for advisory machine paths, in byte order.
@@ -205,8 +139,8 @@ fn rust_test_item(
 
 fn syntax_spans(ctx: &FileContext, config: &LintpileConfig, scope: SpanScope) -> Option<Vec<Span>> {
     let text = ctx.text()?;
-    let lang = detect_ast_lang(&ctx.rel_path, text, config)?;
-    let tree = lang.ast_grep(text);
+    let lang = detect_ast_lang(ctx, config)?;
+    let tree = ctx.parse(FileGrammar(lang))?;
     if matches!(scope, SpanScope::PathExamples)
         && lang == SupportLang::Json
         && ctx.rel_path.extension() == Some("json")
@@ -248,26 +182,15 @@ pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
     Some(node_has_error(&grep.root()))
 }
 
-fn node_has_error(
-    node: &ast_grep_core::Node<'_, ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
-) -> bool {
-    node.dfs()
-        .any(|child| child.is_error() || child.is_missing())
-}
-
 /// Assemble the same enabled pack for the umbrella and standalone binaries.
 /// The app rejects explicit YAML options when no YAML linter is registered.
 pub fn configured_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>>> {
     if !cfg.linters.yaml.enabled {
-        anyhow::ensure!(
-            cfg.linters.identifiers.is_empty(),
-            "linters.identifiers requires a build with the YAML linter enabled"
-        );
+        cfg.linters.validate_without_yaml()?;
         return Ok(Vec::new());
     }
     Ok(vec![
         Box::new(SmellsLinter::load_configured(root, &cfg.linters.yaml)?),
-        Box::new(GodotLinter::new(cfg)),
         Box::new(StateKeysLinter::new(cfg)?),
         Box::new(IdentifierLinter::new(cfg)?),
     ])
@@ -279,6 +202,7 @@ pub fn configured_linters(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<B
 pub struct SmellsLinter {
     rules: Vec<CompiledYamlRule>,
     source_hash: String,
+    policy_files: Vec<PathBuf>,
     builtins: bool,
 }
 
@@ -319,7 +243,7 @@ impl SmellsLinter {
         let mut by_id: BTreeMap<String, CompiledYamlRule> = BTreeMap::new();
 
         if config.use_builtins {
-            inputs.update(b"python-debugger-call:v1");
+            inputs.update(b"python-debugger-call:v2");
             for (name, content) in patterns::RULE_FILES
                 .iter()
                 .chain(lintpile_unreal_patterns::RULE_FILES)
@@ -339,11 +263,13 @@ impl SmellsLinter {
             }
         }
 
+        let mut policy_files = Vec::new();
         for layer in layers {
             let layer = layer?;
             let mut local_ids = std::collections::BTreeSet::new();
             for source in layer.sources() {
                 let source = source?;
+                policy_files.push(layer.policy_path(&source.path).to_owned());
                 inputs.update(blake3::hash(source.text.as_bytes()).as_bytes());
                 let loaded = parse_yaml_rule_file(&source.text, &globals).with_context(|| {
                     format!("failed to parse YAML rule file `{}`", source.path.display())
@@ -376,6 +302,7 @@ impl SmellsLinter {
         }
         Ok(Self {
             builtins: config.use_builtins,
+            policy_files,
             source_hash: inputs.finalize().to_hex().to_string(),
             rules: by_id.into_values().collect(),
         })
@@ -394,6 +321,7 @@ impl SmellsLinter {
         Ok(Self {
             rules,
             builtins: false,
+            policy_files: Vec::new(),
             source_hash: inputs
                 .update(yaml.as_bytes())
                 .finalize()
@@ -403,55 +331,74 @@ impl SmellsLinter {
     }
 }
 
-fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYamlRule>> {
+struct RuleDocuments {
+    rules: Vec<SerializableRuleConfig<SupportLang>>,
+    extensions: std::collections::HashMap<String, (RuleExtEnvelope, serde_yaml::Value)>,
+}
+
+// Fixture discovery needs the same document syntax as the loader, including
+// multi-document streams and lintpile metadata, but must not compile rules.
+fn decode_rule_documents(raw: &str) -> Result<RuleDocuments> {
     let mut ext_by_id = std::collections::HashMap::new();
     let mut cleaned_docs = Vec::new();
 
-    for doc in serde_yaml::Deserializer::from_str(raw) {
+    for (index, doc) in serde_yaml::Deserializer::from_str(raw).enumerate() {
         let mut value =
             serde_yaml::Value::deserialize(doc).context("invalid YAML syntax in rule file")?;
         if value.is_null() {
             continue;
         }
-        if value.is_mapping() {
-            let env = RuleExtEnvelope::deserialize(&value).with_context(|| {
+        // ast-grep defaults an omitted ID to "". Never detach a rule from its selectors.
+        let id = value
+            .get("id")
+            .and_then(serde_yaml::Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .with_context(|| {
                 format!(
-                    "invalid metadata for rule {}",
-                    value
-                        .get("id")
-                        .and_then(serde_yaml::Value::as_str)
-                        .unwrap_or("<missing>")
+                    "YAML rule in document {} requires a nonblank string id",
+                    index + 1
                 )
             })?;
-            if !env.id.is_empty() {
-                anyhow::ensure!(
-                    !ext_by_id.contains_key(&env.id),
-                    "duplicate rule ID {}",
-                    env.id
-                );
-                ext_by_id.insert(env.id.clone(), (env, value.clone()));
-            }
-            if let Some(map) = value.as_mapping_mut() {
-                map.remove(serde_yaml::Value::String("lintpile".to_string()));
-            }
+        let env = RuleExtEnvelope::deserialize(&value)
+            .with_context(|| format!("invalid metadata for rule {id}"))?;
+        anyhow::ensure!(
+            ext_by_id
+                .insert(id.to_owned(), (env, value.clone()))
+                .is_none(),
+            "duplicate rule ID {id}"
+        );
+        if let Some(map) = value.as_mapping_mut() {
+            map.remove(serde_yaml::Value::String("lintpile".to_string()));
         }
         cleaned_docs.push(serde_yaml::to_string(&value)?);
     }
 
-    if cleaned_docs.is_empty() {
-        return Ok(Vec::new());
-    }
+    let rules = if cleaned_docs.is_empty() {
+        Vec::new()
+    } else {
+        from_multiple(&cleaned_docs.join("\n---\n"))
+            .map_err(|e| anyhow::anyhow!("ast-grep YAML rule error: {e:?}"))?
+    };
+    Ok(RuleDocuments {
+        rules,
+        extensions: ext_by_id,
+    })
+}
 
-    let cleaned_yaml = cleaned_docs.join("\n---\n");
-    let sg_rules = from_multiple::<SerializableRuleConfig<SupportLang>>(&cleaned_yaml)
-        .map_err(|e| anyhow::anyhow!("ast-grep YAML rule error: {e:?}"))?;
-
+fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYamlRule>> {
+    let RuleDocuments {
+        rules: sg_rules,
+        extensions: mut ext_by_id,
+    } = decode_rule_documents(raw)?;
     let mut out = Vec::with_capacity(sg_rules.len());
     for rule in sg_rules {
         let cfg = globals.compile(rule)?;
-        let (env, definition) = ext_by_id.remove(&cfg.id).unwrap_or_default();
+        let (env, definition) = ext_by_id
+            .remove(&cfg.id)
+            .with_context(|| format!("missing YAML metadata for compiled rule {}", cfg.id))?;
         let path_filter = PathFilter::compile(&env.files, &env.ignores)?;
         let ext = env.lintpile.unwrap_or_default();
+        let binding = scan::CallBinding::compile(&cfg, &ext)?;
         for (key, requirement) in &ext.requires {
             if let Err(clause) = lintpile_core::version::validate_requirement(requirement) {
                 anyhow::bail!("rule {}: invalid requires.{key} clause {clause:?} in {requirement:?}; expected a version comparison such as >=5.4", cfg.id);
@@ -468,11 +415,13 @@ fn parse_yaml_rule_file(raw: &str, globals: &Utilities) -> Result<Vec<CompiledYa
             AhoCorasick::new(&ext.triggers).ok()
         };
         out.push(CompiledYamlRule {
+            templates: template_inputs::Templates::compile(&cfg, &definition),
             definition,
             origins: Vec::new(),
             changed_override: false,
             config: cfg,
             ext,
+            binding,
             path_filter,
             prefilter,
         });
@@ -490,11 +439,22 @@ fn map_sg_severity(sev: &SgSeverity) -> Severity {
 }
 
 impl CompiledYamlRule {
-    fn eligible(&self, lang: SupportLang, path: &Utf8Path, config: &LintpileConfig) -> bool {
-        self.config.language == lang
-            && self.config.severity != SgSeverity::Off
-            && targets_satisfy(&config.targets, &self.ext.requires)
-            && self.matches_path(path)
+    fn needs_target(&self, target: &str, config: &LintpileConfig) -> bool {
+        if !self
+            .ext
+            .requires
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case(target))
+        {
+            return false;
+        }
+        let mut others = self.ext.requires.clone();
+        others.retain(|name, _| !name.eq_ignore_ascii_case(target));
+        targets_satisfy(&config.targets, &others)
+    }
+
+    fn selected_path(&self, path: &Utf8Path) -> bool {
+        self.config.severity != SgSeverity::Off && self.matches_path(path)
     }
 
     fn matches_path(&self, rel_path: &Utf8Path) -> bool {
@@ -507,6 +467,11 @@ impl CompiledYamlRule {
 }
 
 impl Linter for SmellsLinter {
+    fn is_rule_definition(&self, path: &Utf8Path, text: &str) -> bool {
+        lintpile_core::rule_sources::is_yaml(path.as_std_path())
+            && decode_rule_documents(text).is_ok_and(|docs| !docs.rules.is_empty())
+    }
+
     fn audit_rules(
         &self,
         fixtures: &[(FileContext, LintpileConfig)],
@@ -524,6 +489,29 @@ impl Linter for SmellsLinter {
             .map_or_else(Vec::new, |rule| exclusions::probes(&rule.definition))
     }
 
+    fn needs_target(
+        &self,
+        path: &Utf8Path,
+        text: &str,
+        target: &str,
+        config: &LintpileConfig,
+    ) -> bool {
+        if !config.linters.yaml.enabled {
+            return false;
+        }
+        let Some(lang) = detect_with_target(path, text, config, Some(target)) else {
+            return false;
+        };
+        self.rules.iter().any(|r| {
+            r.config.language == lang
+                && r.selected_path(path)
+                && config
+                    .effective_severity(&r.config.id, map_sg_severity(&r.config.severity))
+                    .is_some()
+                && r.needs_target(target, config)
+        })
+    }
+
     fn expects_source(&self, path: &Utf8Path, config: &LintpileConfig) -> bool {
         // Without bytes we cannot rule out a supported interpreter shebang.
         config.linters.yaml.enabled
@@ -534,6 +522,18 @@ impl Linter for SmellsLinter {
 
     fn name(&self) -> &str {
         LINTER_NAME
+    }
+
+    fn policy_files(&self) -> &[PathBuf] {
+        &self.policy_files
+    }
+
+    fn baseline_exclusions(
+        &self,
+        file: &WorkspaceFileSummary,
+        config: &LintpileConfig,
+    ) -> &'static [&'static str] {
+        clones::exclusions(file, config)
     }
 
     fn cache_key(&self) -> &str {
@@ -561,11 +561,15 @@ impl Linter for SmellsLinter {
         let Some(original) = before.text() else {
             return true;
         };
-        let Some(lang) = detect_ast_lang(&before.rel_path, original, config) else {
+        let Some(lang) = detect_ast_lang(before, config) else {
             return true;
         };
         !node_has_error(&lang.ast_grep(after).root())
             || node_has_error(&lang.ast_grep(original).root())
+    }
+
+    fn workspace_only(&self, rule_id: &str) -> bool {
+        rule_id == clones::RULE_DUPLICATE_CODE_CLONE
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
@@ -587,6 +591,7 @@ impl Linter for SmellsLinter {
                     fixable: !r.config.fixer.is_empty(),
                     tags,
                     requires: r.ext.requires.clone(),
+                    maturity: r.ext.maturity,
                     docs_url: r.config.url.clone(),
                 }
             })
@@ -603,6 +608,7 @@ impl Linter for SmellsLinter {
             fixable: false,
             tags: vec!["ai-smells".into(), "multi-language".into(), "completeness".into()],
             requires: BTreeMap::new(),
+            maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         });
 
@@ -627,10 +633,18 @@ impl Linter for SmellsLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
-        if !config.linters.yaml.enabled {
-            return Vec::new();
+        self.analyze_workspace(ctx, config).diagnostics
+    }
+
+    fn analyze_workspace(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> WorkspaceAnalysis {
+        if !clones::active(config) {
+            return WorkspaceAnalysis::default();
         }
-        clones::detect_workspace_clones(ctx, &config.linters.yaml.smells)
+        clones::analyze(ctx, &config.linters.yaml.smells)
     }
 }
 
@@ -659,7 +673,7 @@ impl SmellsLinter {
             &mut diagnostics,
         );
 
-        let Some(lang) = detect_ast_lang(&ctx.rel_path, text, config) else {
+        let Some(lang) = detect_ast_lang(ctx, config) else {
             if markers {
                 placeholder::fallback_comments(ctx, text, &mut diagnostics);
             }
@@ -670,10 +684,7 @@ impl SmellsLinter {
         let matching_rules: Vec<&CompiledYamlRule> = self
             .rules
             .iter()
-            .filter(|r| {
-                r.eligible(lang, &ctx.rel_path, config)
-                    && (!use_prefilter || r.passes_prefilter(text))
-            })
+            .filter(|r| r.selected(ctx, lang, config, use_prefilter.then_some(text)))
             .collect();
 
         let run_cst_smells = config.linters.yaml.smells.enabled
@@ -689,10 +700,14 @@ impl SmellsLinter {
             return diagnostics;
         }
 
-        // Parse the file AST exactly once for all YAML rules & CST smells targeting this language.
-        let grep = {
-            let _parse = tracing::info_span!("lintpile::ast_parse", lang = %lang).entered();
-            lang.ast_grep(text)
+        // Keep the unfiltered fixture oracle independent of any earlier parse.
+        let grep = if use_prefilter {
+            let Some(tree) = ctx.parse(FileGrammar(lang)) else {
+                return diagnostics;
+            };
+            tree
+        } else {
+            std::borrow::Cow::Owned(lang.ast_grep(text))
         };
 
         if run_cst_smells {
@@ -730,16 +745,19 @@ mod tests {
         let cfg = LintpileConfig::default();
         let path = Utf8Path::new("desert.tsx");
         let xml = "\u{feff}<?xml version=\"1.0\"?>\r\n<tileset name=\"Desert\"/>";
-        assert!(detect_ast_lang(path, xml, &cfg).is_none());
+        assert!(detect_with_target(path, xml, &cfg, None).is_none());
         for jsx in ["<tileset />", "const name = '<?xml version=\"1.0\"?>';"] {
-            assert!(detect_ast_lang(path, jsx, &cfg).is_some());
+            assert_eq!(
+                detect_with_target(path, jsx, &cfg, None),
+                Some(SupportLang::Tsx)
+            );
         }
     }
 
     #[test]
     fn versioned_python_shebang() {
         let cfg = LintpileConfig::default();
-        let detect = |text| detect_ast_lang(Utf8Path::new("run"), text, &cfg);
+        let detect = |text| detect_with_target(Utf8Path::new("run"), text, &cfg, None);
         for line in ["#!/usr/bin/python3.12", "#!/usr/bin/env -S python3.11.2 -u"] {
             assert_eq!(detect(line), Some(SupportLang::Python));
         }
@@ -836,6 +854,35 @@ lintpile:
                 }
             }
         }
+    }
+
+    #[test]
+    fn yaml_requires_a_nonblank_id_per_rule_not_per_stream() {
+        let body = "language: Python\nrule: {pattern: 'debug()'}\n";
+        let first = format!("---\n# empty\n---\nid: team/first\n{body}---\n");
+        for header in [
+            "",
+            "id: ''\n",
+            "id: ' \u{2003} '\n",
+            "id: 42\n",
+            "id: null\n",
+        ] {
+            let yaml = format!("{first}{header}{body}");
+            let error = SmellsLinter::from_yaml_str(&yaml)
+                .err()
+                .expect("unnamed rule");
+            assert!(
+                error
+                    .to_string()
+                    .contains("document 3 requires a nonblank string id"),
+                "{error:#}"
+            );
+        }
+
+        let yaml = format!("{first}id: team/second\n{body}---\n");
+        let linter = SmellsLinter::from_yaml_str(&yaml).unwrap();
+        let ids: Vec<_> = linter.rules.iter().map(|r| r.config.id.as_str()).collect();
+        assert_eq!(ids, ["team/first", "team/second"]);
     }
 
     #[test]

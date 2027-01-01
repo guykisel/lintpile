@@ -4,6 +4,7 @@
 
 | I want to… | Start here | Then check |
 | --- | --- | --- |
+| Troubleshoot a result | [Troubleshooting](cli.md#troubleshooting) | [Check the installed build](tech-stack-coverage.md#check-the-actual-installation) |
 | Run a check or understand an exit code | [CLI guide](cli.md#running-checks) | [Did the scan cover my source?](cli.md#source-coverage-and-ci) |
 | Introduce linting on an existing game | [Gate new findings](ratcheting.md) | [Staged files and shelves](vcs-inputs.md) |
 | Review an automated edit | [Preview fixes](cli.md#previewing-and-applying-fixes) | [What qualifies as safe](quality-standards.md#what-qualifies-as-safe) |
@@ -12,7 +13,7 @@
 
 ## Change Lintpile
 
-For a bug fix, start with [development setup](development.md#development-checks) and the [verification table](quality-standards.md). Use the guides below for the part you're changing. To check this index's local links and plain section headings, run `mise exec -- python -B -m unittest discover -s scripts -p test_guide_index.py` from the checkout root.
+For a bug fix, start with [development setup](development.md#development-checks) and the [verification table](quality-standards.md). Use the guides below for the part you're changing. To check this index's local links and plain section headings, run `mise exec -- python -B scripts/check_guide_index.py` from the checkout root.
 
 | Task | First step | Check the result |
 | --- | --- | --- |

@@ -12,7 +12,9 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from fixture_report import shadow_findings
 from reduce_fixture import reduce_fixture
+from rule_challenges import challenge_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
@@ -37,10 +39,20 @@ def invoke(root, *args, trace=False):
     return run
 
 
-def findings(root, path, trace=None):
+def findings(root, path, expected_files, trace=None):
     flags = ["--trace-perf", trace] if trace else []
-    run = invoke(root, *flags, "check", path, "--no-cache", "--format", "agent", trace=bool(trace))
-    return json.loads(run.stdout)["findings"]
+    run = invoke(
+        root,
+        *flags,
+        "check",
+        path,
+        "--shadow",
+        "--no-cache",
+        "--format",
+        "agent",
+        trace=bool(trace),
+    )
+    return shadow_findings(run, expected_files)
 
 
 def write(path, text):
@@ -63,13 +75,9 @@ def expression_layout(root):
         ):
             text = f"fn inspect() {{ /* é */ {source} }}\n"
             write(root / path, text)
-            result = invoke(root, "check", path, "--no-cache", "--format", "json")
-            report = json.loads(result.stdout)
-            if report["metrics"]["files_scanned"] != 1:
-                raise ValueError("Layout control did not scan one file")
             spans = [
-                hit["location"]["span"]
-                for hit in report["diagnostics"]
+                hit["span"]
+                for hit in findings(root, path, 1)
                 if hit["rule_id"] == "project/expression-text-split"
             ]
             wanted = []
@@ -256,70 +264,6 @@ def reduction(root):
     print("Fixture reduction: shadow guard, both directions and refusal controls passed")
 
 
-def mutations(root):
-    suite = invoke(root, "test-rules", "rules")
-    if suite.returncode or ", 0 assertion(s)," in suite.stdout:
-        raise RuntimeError((suite.stdout, suite.stderr))
-    print("Baseline", suite.stdout.strip())
-    cases = [
-        (
-            "python",
-            "pattern: $DICT[$KEY]",
-            "pattern: $DICT[$OTHER]",
-            "py",
-            "if key in data:\n    use(data[other])\n",
-            "smells/python-lbyl-dict-lookup",
-        ),
-        (
-            "csharp",
-            "pattern: $DICT[$KEY]",
-            "pattern: $DICT[$OTHER]",
-            "cs",
-            "class C { void F(){ if (d.ContainsKey(k)) { Use(d[j]); } } }\n",
-            "smells/csharp-lbyl-contains-key",
-        ),
-        (
-            "python",
-            "pattern: assert $X == $X",
-            "pattern: assert $X == $Y",
-            "py",
-            "assert a == b\n",
-            "smells/python-tautological-assert",
-        ),
-        (
-            "ts",
-            "pattern: console.log",
-            "pattern: $OBJ.log",
-            "ts",
-            "logger.log(value);\n",
-            "smells/ts-console-log",
-        ),
-    ]
-    for lang, original, mutant, ext, control, rule in cases:
-        path = root / "rules/ai-smells" / f"{lang}-smells.yaml"
-        body = path.read_text(encoding="utf-8")
-        if body.count(original) != 1:
-            raise ValueError(f"Update the mutation for {rule}")
-        probe = root / f"control.{ext}"
-        write(probe, control)
-
-        def hits():
-            return [d["line"] for d in findings(root, probe.name) if d["rule_id"] == rule]
-
-        before = hits()
-        write(path, body.replace(original, mutant))
-        try:
-            after = hits()
-            result = invoke(root, "test-rules", "rules")
-            if before or after != [1]:
-                raise ValueError((rule, before, after))
-            if result.returncode != 1 or f"rule `{rule}` fired" not in result.stderr:
-                raise RuntimeError((rule, "mutation survived", result.stdout, result.stderr))
-            print(rule, "caught", before, after)
-        finally:
-            write(path, body)
-
-
 def loader(root):
     write(
         root / "rules/sample.yaml",
@@ -341,16 +285,20 @@ constraints:
         ('LoadObject<UTexture>(nullptr, TEXT("/Engine/A")); Log("/Game/A");', False),
         ('LoadObject<UTexture>(nullptr, TEXT("/Engine/A"));', False),
     ]
+    prefix = "void Load(){ "
+    rules = ("probe/game-path", "unreal/cpp-hardcoded-game-path")
     for index, (body, expected) in enumerate(cases):
-        write(root / "asset.cpp", "void Load(){ " + body + " }\n")
+        write(root / "asset.cpp", prefix + body + " }\n")
         seen = [
-            (d["rule_id"], d["line"])
-            for d in findings(root, "asset.cpp")
-            if d["rule_id"] in ("unreal/cpp-hardcoded-game-path", "probe/game-path")
+            (d["rule_id"], d["file"], d["line"], d["span"]["start"], d["span"]["end"])
+            for d in findings(root, "asset.cpp", 1)
+            if d["rule_id"] in rules
         ]
         print("loader", index, "expected", expected, "observed", seen)
-        wanted = [("probe/game-path", 1), ("unreal/cpp-hardcoded-game-path", 1)]
-        if sorted(seen) != (wanted if expected else []):
+        start = len(prefix.encode())
+        end = start + len(body.removesuffix(";").encode())
+        wanted = [(rule, "asset.cpp", 1, start, end) for rule in rules] if expected else []
+        if sorted(seen) != wanted:
             raise ValueError(f"Loader mismatch in case {index}")
 
 
@@ -414,16 +362,12 @@ def layout(root):
         folder / "controls.js",
         "console.log`tag`; function f(console) { console.log /*gap*/ (v); }\n",
     )
-    report = json.loads(invoke(root, "check", "layout", "--no-cache", "--format", "json").stdout)
-    if report["metrics"]["files_scanned"] != len(list(folder.iterdir())):
-        raise ValueError("Incomplete layout probe")
     ids = {row[1] for row in cases}
     observed = []
-    for d in report["diagnostics"]:
+    for d in findings(root, "layout", len(list(folder.iterdir()))):
         if d["rule_id"] in ids:
-            loc = d["location"]
-            span = loc["span"]
-            observed.append((Path(loc["path"]).name, d["rule_id"], span["start"], span["end"]))
+            span = d["span"]
+            observed.append((Path(d["file"]).name, d["rule_id"], span["start"], span["end"]))
     if sorted(observed) != sorted(expected):
         raise ValueError(
             "Layout changed a finding",
@@ -448,15 +392,19 @@ def trigger_variants(root):
 def trigger_cost(root):
     sources = root / "sources"
     sources.mkdir()
-    for n in range(20):
+    source_count = 20
+    for n in range(source_count):
         source = "dbg /* gap */ ! (1); todo!();" if n == 0 else "let x = 1;"
         write(sources / f"source{n}.rs", "fn run(){ " + source + " }\n")
     path, unfiltered, body = trigger_variants(root)
     baseline = None
-    for variant, rules, expected in [("unfiltered", unfiltered, 20), ("filtered", body, 1)]:
+    for variant, rules, expected in [
+        ("unfiltered", unfiltered, source_count),
+        ("filtered", body, 1),
+    ]:
         write(path, rules)
         trace = root / f"{variant}.json"
-        actual = findings(root, "sources", trace)
+        actual = findings(root, "sources", source_count, trace)
         events = json.loads(trace.read_text(encoding="utf-8"))
         # With both triggers removed every file has at least two eligible rules.
         # Findings alone cannot detect reverting to one traversal per rule.
@@ -474,10 +422,17 @@ def trigger_cost(root):
             calls = sum(
                 e.get("ph") == "B" and e.get("args", {}).get("rule") == rule for e in events
             )
-            matches = [d["line"] for d in actual if d["rule_id"] == rule]
+            matches = [(d["file"], d["line"]) for d in actual if d["rule_id"] == rule]
             print(variant, rule, calls, "calls", matches)
-            if calls != expected or matches != [1]:
+            if calls != expected or matches != [("sources/source0.rs", 1)]:
                 raise ValueError((rule, variant, calls, expected, matches))
+
+
+def rust_inputs(root):
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).digest()
+        for path in (root / "crates").rglob("*.rs")
+    }
 
 
 def release_comparison(root):
@@ -491,6 +446,8 @@ def release_comparison(root):
         shutil.copyfile(file, target)
         digest.update(rel.as_posix().encode() + b"\0" + target.read_bytes())
     write(root / "crates/sentinel.rs", "fn run(){ dbg /* gap */ ! (1); todo!(); }\n")
+    # Compare staged paths and bytes outside the timer, including quiet files.
+    inputs = rust_inputs(root)
     print(len(files), "Rust files plus sentinel", digest.hexdigest())
     reference = None
     samples = {"unfiltered": [], "filtered": []}
@@ -499,8 +456,10 @@ def release_comparison(root):
         for label, rules in variants:
             write(path, rules)
             start = time.perf_counter()
-            actual = findings(root, "crates")
+            actual = findings(root, "crates", len(files) + 1)
             elapsed = (time.perf_counter() - start) * 1000
+            if rust_inputs(root) != inputs:
+                raise ValueError("Release comparison inputs changed")
             if reference is not None and actual != reference:
                 raise ValueError("Release comparison changed findings")
             reference = actual
@@ -510,7 +469,12 @@ def release_comparison(root):
     if reference is None:
         raise ValueError("Release comparison produced no result")
     for name in ("dbg", "todo"):
-        if not any(d["rule_id"] == f"smells/rust-{name}-macro" for d in reference):
+        if not any(
+            d["rule_id"] == f"smells/rust-{name}-macro"
+            and d["file"] == "crates/sentinel.rs"
+            and d["line"] == 1
+            for d in reference
+        ):
             raise ValueError(f"Missing {name} sentinel")
     print(len(reference), "identical findings")
     for label, times in samples.items():
@@ -525,8 +489,13 @@ def release_comparison(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--release-comparison", action="store_true")
-    release = parser.parse_args().release_comparison
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--release-comparison", action="store_true")
+    mode.add_argument(
+        "--challenge", metavar="RULE_ID", help="run only this rule's seeded challenges"
+    )
+    args = parser.parse_args()
+    release = args.release_comparison
     CLI = TARGET / ("release" if release else "debug") / EXE
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         project = Path(tmp)
@@ -541,13 +510,15 @@ if __name__ == "__main__":
             '[workspace]\nvcs="none"\n[targets]\nunreal="5.5"\n'
             '[linters.yaml]\nuse_builtins=false\nrule_dirs=["rules"]\n',
         )
-        if release:
+        if args.challenge is not None:
+            challenge_rules(project, invoke, args.challenge)
+        elif release:
             release_comparison(project)
         else:
             boundary_checks(project / "boundaries")
             expression_layout(project)
             layout(project)
-            mutations(project)
+            challenge_rules(project, invoke)
             reduction(project)
             comment_reduction(project / "comments")
             loader(project)

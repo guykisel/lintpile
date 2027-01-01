@@ -4,6 +4,8 @@ After a content move, an old object path can legitimately redirect to the new as
 
 ## Capture a trusted UE 5.9 editor snapshot
 
+Keep [unreal_json.py](../scripts/unreal_json.py) beside the exporter. Use each JSON field name only once per object in the plan.
+
 Use a disposable copy with the required feature mounts available. Save a plan outside the scan directory. Mount names are the first package path component without slashes, not folder names on disk:
 
 ```json

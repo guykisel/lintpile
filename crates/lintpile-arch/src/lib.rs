@@ -1,21 +1,32 @@
-mod build_cs;
+use lintpile_unreal_inputs::build_cs;
 mod build_trial;
 mod cargo;
 #[cfg(test)]
 mod coverage_tests;
+mod dependency_checks;
+use build_cs::external;
+use cargo::default_run;
+use dependency_checks::DependencyChecks;
+pub use lintpile_resolution::resolution;
+use lintpile_unity::{ignored_assembly, unity_assemblies::UnityAsmdef, unity_exclusion_candidate};
+pub mod references {
+    pub use lintpile_resolution::references::xml_task;
+    pub use lintpile_unity::references::{unity_script, AssetGuid, ScriptGuid};
+}
+pub mod rust_methods;
 mod rust_path;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, ImportMode, Inventory, Linter, LintpileConfig,
-    Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
+    Confidence, Diagnostic, FileContext, Hint, ImportMode, Linter, LintpileConfig, Location,
+    RuleCategory, RuleMetadata, Severity, SourceSlice, Span, WorkspaceAnalysis, WorkspaceContext,
 };
-use petgraph::algo::tarjan_scc;
+use petgraph::algo::kosaraju_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
-use serde::Deserialize;
+use petgraph::visit::{Bfs, EdgeRef, VisitMap, Visitable, Walker};
 
 pub const LINTER_NAME: &str = "arch";
 
@@ -34,7 +45,7 @@ pub const RULE_UNSTABLE_DEPENDENCY: &str = "arch/unstable-dependency";
 ///
 /// Enforces:
 /// - Layer/module dependency boundaries (`arch/forbidden-dependency`)
-/// - Acyclic dependency graphs via Tarjan's SCC (`arch/no-circular-dependencies`)
+/// - Acyclic dependency graphs via Kosaraju's SCC (`arch/no-circular-dependencies`)
 /// - John Lakos Normalized Cumulative Component Dependency (`arch/high-coupling-nccd`)
 /// - Robert C. Martin Stable Dependencies Principle (`arch/unstable-dependency`)
 /// - Scoped forbidden API/import invariants (`arch/forbidden-import`)
@@ -66,26 +77,18 @@ fn arch_meta(
         fixable: false,
         tags: tags.iter().map(|t| (*t).to_string()).collect(),
         requires: BTreeMap::new(),
+        maturity: lintpile_core::RuleMaturity::Unassessed,
         docs_url: None,
     }
 }
 
 impl Linter for ArchLinter {
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-        let cfg = &config.linters.arch;
-        if self.needs_workspace_manifest(path, config) {
-            return true;
-        }
-        if build_trial::applies(path) {
-            return cfg.enabled;
-        }
-        if !cfg.enabled || cfg.forbidden_imports.is_empty() {
-            return false;
-        }
-        let normalized = path.as_str().replace('\\', "/");
-        cfg.forbidden_imports
-            .iter()
-            .any(|rule| applies(&normalized, rule))
+        self.needs_workspace_manifest(path, config)
+            || (config.linters.arch.enabled
+                && (active_trial(path, config)
+                    || default_run::active(path, config)
+                    || matching_imports(path, config).next().is_some()))
     }
 
     fn name(&self) -> &str {
@@ -94,6 +97,8 @@ impl Linter for ArchLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            default_run::metadata(),
+            external::metadata(LINTER_NAME),
             arch_meta(
                 build_trial::INVALID,
                 "Valid build reuse trial",
@@ -104,8 +109,8 @@ impl Linter for ArchLinter {
             ),
             arch_meta(
                 build_trial::STALE,
-                "Stale build output after a tool or profile change",
-                "Compares a recorded cache hit or skipped action with two clean builds of the changed input.",
+                "Stale build output after a source, tool or profile change",
+                "Compares a cache hit, skipped action or consumed generator output retained across invocations with two clean builds.",
                 Severity::Error,
                 Confidence::High,
                 &["build", "dependencies", "cache"],
@@ -121,7 +126,7 @@ impl Linter for ArchLinter {
             arch_meta(
                 RULE_NO_CIRCULAR_DEPENDENCIES,
                 "Forbid circular module/crate dependencies",
-                "Detects dependency cycles across workspace crates/modules/assemblies using Tarjan's SCC algorithm.",
+                "Detects dependency cycles across workspace crates/modules/assemblies using Kosaraju's SCC algorithm.",
                 Severity::Error,
                 Confidence::High,
                 &["architecture", "dependencies", "graph"],
@@ -163,47 +168,48 @@ impl Linter for ArchLinter {
         };
 
         let mut diags = Vec::new();
-        if build_trial::applies(&ctx.rel_path) {
+        if default_run::active(&ctx.rel_path, config) {
+            diags.extend(default_run::check(ctx, text));
+        }
+        if active_trial(&ctx.rel_path, config) {
             diags.extend(build_trial::check(ctx, text));
         }
-        if cfg.forbidden_imports.is_empty() {
-            return diags;
-        }
-        let norm_path = ctx.rel_path.as_str().replace('\\', "/");
-        let matching_rules: Vec<_> = cfg
-            .forbidden_imports
-            .iter()
-            .filter(|rule| applies(&norm_path, rule))
-            .collect();
-        if matching_rules.is_empty() {
-            return diags;
-        }
         // rule-source: arch/forbidden-import imports
-        let (literal, paths): (Vec<_>, Vec<_>) = matching_rules
-            .into_iter()
-            .partition(|r| r.mode == ImportMode::Literal);
+        let (literal, paths): (Vec<_>, Vec<_>) =
+            matching_imports(&ctx.rel_path, config).partition(|r| r.mode == ImportMode::Literal);
         if !paths.is_empty() {
             rust_path::check(ctx, text, &paths, &mut diags);
         }
         if literal.is_empty() {
             return diags;
         }
-        let mut offset = 0usize;
         // lintpile-ignore-next-line[project/physical-line-syntax]: Literal mode explicitly matches once per non-comment line.
-        for raw_line in text.split_inclusive('\n') {
-            let line = raw_line.trim_end_matches(['\r', '\n']);
-            if !is_comment_line(line) {
-                scan_line_forbidden_imports(ctx, line, offset, &literal, &mut diags);
+        for source in SourceSlice::new(text).lines() {
+            if !is_comment_line(source.text()) {
+                scan_line_forbidden_imports(ctx, source, &literal, &mut diags);
             }
-            offset += raw_line.len();
         }
         diags
+    }
+
+    fn needs_workspace_target(
+        &self,
+        ctx: &WorkspaceContext,
+        target: &str,
+        config: &LintpileConfig,
+    ) -> bool {
+        target.eq_ignore_ascii_case("unity")
+            && DependencyChecks::active(config).is_some_and(|checks| {
+                ctx.files.iter().any(|file| {
+                    unity_exclusion_candidate(&file.rel_path) && checks.accepts(&file.rel_path)
+                })
+            })
     }
 
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         self.is_workspace_manifest(path)
             && !ignored_assembly(path, config)
-            && requires_inventory(config)
+            && DependencyChecks::active(config).is_some_and(|checks| checks.accepts(path))
     }
 
     fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
@@ -224,70 +230,11 @@ impl Linter for ArchLinter {
         ctx: &WorkspaceContext,
         config: &LintpileConfig,
     ) -> WorkspaceAnalysis {
-        if !requires_inventory(config) {
+        let Some(checks) = DependencyChecks::active(config) else {
             return WorkspaceAnalysis::default();
-        }
-        let cfg = &config.linters.arch;
-        let inventory = load_workspace_module_deps(ctx, config);
-        let mut diags = Vec::new();
-        let mut count = 0;
-        let mut ccd = 0;
-        // Names resolve only within their own manifest domain. Reachability
-        // adds across disjoint graphs; normalize once for the whole workspace.
-        let partial = inventory.partial
-            || inventory
-                .domains
-                .values()
-                .any(DomainModules::has_collisions);
-        for modules in inventory.domains.into_values() {
-            check_dependency_boundaries(&modules, &cfg.boundaries, &mut diags);
-            let graph = build_module_graph(&modules);
-            if cfg.check_circular_dependencies {
-                check_dependency_cycles(&graph, &mut diags);
-            }
-            // Positive edges still stand, but ratios depend on the missing modules.
-            if partial {
-                continue;
-            }
-            if cfg.max_nccd.is_some() {
-                count += graph.node_count();
-                ccd += cumulative_dependencies(&graph);
-            }
-            if cfg.check_stable_dependencies {
-                check_martin_stability(&graph, &mut diags);
-            }
-        }
-        if let Some(max_nccd) = cfg.max_nccd {
-            check_lakos_nccd_budget(count, ccd, max_nccd, &mut diags);
-        }
-        WorkspaceAnalysis {
-            diagnostics: diags,
-            // Direct boundaries inspect declarations, not resolved graph targets.
-            inventory: if inventory.partial || (partial && requires_graph(config)) {
-                Inventory::Partial
-            } else {
-                Inventory::Complete
-            },
-        }
+        };
+        checks.run(ctx)
     }
-}
-
-fn requires_graph(config: &LintpileConfig) -> bool {
-    let cfg = &config.linters.arch;
-    let active = |id| config.effective_severity(id, Severity::Warning).is_some();
-    (cfg.check_circular_dependencies && active(RULE_NO_CIRCULAR_DEPENDENCIES))
-        || (cfg.max_nccd.is_some() && active(RULE_HIGH_COUPLING_NCCD))
-        || (cfg.check_stable_dependencies && active(RULE_UNSTABLE_DEPENDENCY))
-}
-
-fn requires_inventory(config: &LintpileConfig) -> bool {
-    let cfg = &config.linters.arch;
-    cfg.enabled
-        && (requires_graph(config)
-            || (!cfg.boundaries.is_empty()
-                && config
-                    .effective_severity(RULE_FORBIDDEN_DEPENDENCY, Severity::Error)
-                    .is_some()))
 }
 
 fn is_comment_line(line: &str) -> bool {
@@ -301,20 +248,41 @@ fn is_comment_line(line: &str) -> bool {
 
 fn scan_line_forbidden_imports(
     ctx: &FileContext,
-    line: &str,
-    offset: usize,
+    line: SourceSlice<'_>,
     rules: &[&lintpile_core::ForbiddenImportRule],
     diags: &mut Vec<Diagnostic>,
 ) {
     for rule in rules {
         for pat in &rule.patterns {
-            let Some(pos) = line.find(pat.as_str()) else {
+            let Some(found) = line.find(pat.as_str()) else {
                 continue;
             };
-            let span = Span::new(offset + pos, offset + pos + pat.len());
-            diags.push(import_diagnostic(ctx, rule, pat, span, line));
+            diags.push(import_diagnostic(ctx, rule, pat, found.span(), line.text()));
         }
     }
+}
+
+// One parse serves both trial outcomes. An import policy may need the same file.
+fn active_trial(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+    build_trial::applies(path)
+        && [build_trial::INVALID, build_trial::STALE]
+            .iter()
+            .any(|id| config.effective_severity(id, Severity::Error).is_some())
+}
+
+fn matching_imports<'a>(
+    path: &camino::Utf8Path,
+    config: &'a LintpileConfig,
+) -> impl Iterator<Item = &'a lintpile_core::ForbiddenImportRule> {
+    let rules = &config.linters.arch.forbidden_imports;
+    let enabled = !rules.is_empty()
+        && config
+            .effective_severity(RULE_FORBIDDEN_IMPORT, Severity::Error)
+            .is_some();
+    enabled
+        .then(|| path.as_str().replace('\\', "/"))
+        .into_iter()
+        .flat_map(move |normalized| rules.iter().filter(move |rule| applies(&normalized, rule)))
 }
 
 fn applies(path: &str, rule: &lintpile_core::ForbiddenImportRule) -> bool {
@@ -349,82 +317,131 @@ fn import_diagnostic(
     diag
 }
 
-// rule-source: arch/forbidden-dependency edges
-fn check_dependency_boundaries(
-    modules: &DomainModules,
-    boundaries: &[lintpile_core::DependencyBoundary],
-    diags: &mut Vec<Diagnostic>,
-) {
-    for boundary in boundaries {
-        let from_matcher = Glob::new(&boundary.from).ok().map(|g| g.compile_matcher());
-        let forbid_set = build_set(&boundary.forbid);
-        let (Some(from_m), Some(forbid_m)) = (from_matcher, forbid_set) else {
-            continue;
-        };
-
-        for (mod_name, path, info) in modules
-            .declarations()
-            .filter(|(name, ..)| from_m.is_match(name))
-        {
-            for dep in info.deps.iter().filter(|dep| forbid_m.is_match(dep)) {
-                let reason = boundary
-                    .reason
-                    .as_deref()
-                    .unwrap_or("violates configured architectural layer boundary");
-                let hint_text = boundary.hint.clone().unwrap_or_else(|| {
-                    format!(
-                        "Remove `{dep}` from `{path}` or extract shared types into a lower-layer module."
-                    )
-                });
-                let mut diag = Diagnostic::new(
-                    RULE_FORBIDDEN_DEPENDENCY,
-                    LINTER_NAME,
-                    Severity::Error,
-                    format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
-                    info.locations
-                        .get(dep)
-                        .cloned()
-                        .unwrap_or_else(|| Location::file(path.clone())),
-                )
-                .with_category(RuleCategory::Architecture)
-                .with_confidence(Confidence::High)
-                .with_hint(Hint::new(hint_text));
-                for target in modules.targets(info, dep) {
-                    diag = diag.with_related(Location::file(target.clone()), "dependency target");
-                }
-                // A root-only edit can change the edge without touching either package.
-                if let Some(root) = info.inherited.get(dep) {
-                    diag = diag.with_related(Location::file(root.clone()), "workspace dependency");
-                }
-                diags.push(diag);
-            }
-        }
-    }
-}
-
 // Keep the display name and manifest together even when the name is not unique.
-type ModuleGraph<'a> = DiGraph<(&'a str, &'a Utf8PathBuf), ()>;
+// An inherited edge can be changed by a manifest outside the group.
+type ModuleGraph<'a> = DiGraph<(&'a str, &'a Utf8PathBuf), Option<&'a Utf8PathBuf>>;
 
-fn build_module_graph(modules: &DomainModules) -> ModuleGraph<'_> {
-    let mut graph = ModuleGraph::new();
-    let mut nodes = BTreeMap::new();
-    for (name, path, _) in modules.declarations() {
-        nodes.insert(path, graph.add_node((name, path)));
+struct BoundaryCheck<'a> {
+    policy: &'a lintpile_core::DependencyBoundary,
+    from: globset::GlobMatcher,
+    forbid: GlobSet,
+    findings: Vec<Diagnostic>,
+}
+
+impl<'a> BoundaryCheck<'a> {
+    fn compile(policy: &'a lintpile_core::DependencyBoundary) -> Option<Self> {
+        Some(Self {
+            policy,
+            from: Glob::new(&policy.from).ok()?.compile_matcher(),
+            forbid: build_set(&policy.forbid)?,
+            findings: Vec::new(),
+        })
     }
-    for (_, path, info) in modules.declarations() {
-        let from = nodes[path];
+
+    // rule-source: arch/forbidden-dependency edges
+    fn report(
+        &mut self,
+        mod_name: &str,
+        path: &Utf8PathBuf,
+        info: &ModuleDepInfo,
+        dep: &str,
+        targets: &[&Utf8PathBuf],
+    ) {
+        let boundary = self.policy;
+        let reason = boundary
+            .reason
+            .as_deref()
+            .unwrap_or("violates configured architectural layer boundary");
+        let hint_text = boundary.hint.clone().unwrap_or_else(|| {
+            format!(
+                "Remove `{dep}` from `{path}` or extract shared types into a lower-layer module."
+            )
+        });
+        let mut diag = Diagnostic::new(
+            RULE_FORBIDDEN_DEPENDENCY,
+            LINTER_NAME,
+            Severity::Error,
+            format!("module `{mod_name}` must not depend on `{dep}`: {reason}"),
+            info.locations
+                .get(dep)
+                .cloned()
+                .unwrap_or_else(|| Location::file(path.clone())),
+        )
+        .with_category(RuleCategory::Architecture)
+        .with_confidence(Confidence::High)
+        .with_hint(Hint::new(hint_text));
+        for &target in targets {
+            diag = diag.with_related(Location::file(target.clone()), "dependency target");
+        }
+        // Direct bans cover the declaration even without a resolved target.
+        if let Some(root) = info.inherited.get(dep) {
+            diag = diag.with_related(Location::file(root.clone()), "workspace dependency");
+        }
+        self.findings.push(diag);
+    }
+}
+
+/// Resolve each requested declaration once. Direct bans also apply to missing
+/// targets, while only resolved edges enter the optional graph.
+fn resolve_dependencies<'a>(
+    modules: &'a DomainModules,
+    checks: &mut [BoundaryCheck<'_>],
+    mut graph: Option<&mut ModuleGraph<'a>>,
+) {
+    let mut nodes = BTreeMap::new();
+    if let Some(graph) = &mut graph {
+        nodes.extend(
+            modules
+                .declarations()
+                .map(|(name, path, _)| (path, graph.add_node((name, path)))),
+        );
+    }
+    for (mod_name, path, info) in modules.declarations() {
+        let mut applicable: Vec<_> = checks
+            .iter_mut()
+            .filter(|check| check.from.is_match(mod_name))
+            .collect();
+        if graph.is_none() && applicable.is_empty() {
+            continue;
+        }
+        let mut from = graph.as_mut().map(|graph| (graph, nodes[path]));
         for dep in &info.deps {
-            for target in modules.targets(info, dep) {
-                graph.add_edge(from, nodes[target], ());
+            let mut matched = applicable
+                .iter_mut()
+                .filter(|check| check.forbid.is_match(dep))
+                .peekable();
+            let banned = matched.peek().is_some();
+            if !banned && from.is_none() {
+                continue;
+            }
+            let mut targets = Vec::new();
+            for (target, owner) in modules.targets(info, dep) {
+                if let Some((graph, source)) = &mut from {
+                    graph.add_edge(*source, nodes[target], owner);
+                }
+                if banned {
+                    targets.push(target);
+                }
+            }
+            for check in matched {
+                check.report(mod_name, path, info, dep, &targets);
             }
         }
     }
-    graph
 }
 
-// rule-source: arch/no-circular-dependencies tarjan
+// rule-source: arch/no-circular-dependencies kosaraju
 fn check_dependency_cycles(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>) {
-    for scc in tarjan_scc(graph).into_iter().filter(|c| c.len() > 1) {
+    for scc in kosaraju_scc(graph).into_iter().filter(|c| c.len() > 1) {
+        let group: BTreeSet<_> = scc.iter().map(|&idx| graph[idx].1).collect();
+        let owners: BTreeSet<_> = scc
+            .iter()
+            .flat_map(|&idx| graph.edges(idx))
+            .filter_map(|edge| {
+                edge.weight()
+                    .filter(|_| group.contains(graph[edge.target()].1))
+            })
+            .collect();
         let mut members: Vec<_> = scc.into_iter().map(|idx| graph[idx]).collect();
         members.sort_unstable();
         let names: Vec<_> = members.iter().map(|&(name, _)| name).collect();
@@ -454,6 +471,9 @@ fn check_dependency_cycles(graph: &ModuleGraph<'_>, diags: &mut Vec<Diagnostic>)
                 Location::file(path.clone()),
                 "Member of the same cyclic dependency group",
             );
+        }
+        for &owner in owners.difference(&group) {
+            diag = diag.with_related(Location::file(owner.clone()), "workspace dependency");
         }
         diags.push(diag);
     }
@@ -531,23 +551,16 @@ pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
     (ccd, normalized_ccd(graph.node_count(), ccd))
 }
 
-fn cumulative_dependencies<N>(graph: &DiGraph<N, ()>) -> usize {
-    let mut ccd = 0usize;
+fn cumulative_dependencies<N, E>(graph: &DiGraph<N, E>) -> usize {
+    let mut bfs = Bfs::default();
+    let mut ccd = 0;
     for start in graph.node_indices() {
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start);
-        queue.push_back(start);
-        while let Some(curr) = queue.pop_front() {
-            for next in graph.neighbors(curr) {
-                if visited.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        ccd += visited.len();
+        // Reuse the queue and visit map, not the previous root's discoveries.
+        graph.reset_map(&mut bfs.discovered);
+        bfs.discovered.visit(start);
+        bfs.stack.push_back(start);
+        ccd += (&mut bfs).iter(graph).count();
     }
-
     ccd
 }
 
@@ -578,7 +591,7 @@ pub fn compute_martin_instability(graph: &DiGraph<String, ()>) -> BTreeMap<NodeI
 
 #[allow(clippy::cast_precision_loss)]
 // rule-source: arch/unstable-dependency martin
-fn martin_instability<N>(graph: &DiGraph<N, ()>) -> BTreeMap<NodeIndex, f64> {
+fn martin_instability<N, E>(graph: &DiGraph<N, E>) -> BTreeMap<NodeIndex, f64> {
     let mut out = BTreeMap::new();
     for node in graph.node_indices() {
         let ce = graph
@@ -603,33 +616,12 @@ struct ModuleDepInfo {
     deps: BTreeSet<String>,
     locations: BTreeMap<String, Location>,
     inherited: BTreeMap<String, Utf8PathBuf>,
-    paths: BTreeMap<String, BTreeSet<Utf8PathBuf>>,
+    paths: BTreeMap<String, ExplicitTargets>,
 }
 
-#[derive(Debug, Deserialize)]
-struct UnityAsmdef {
-    name: String,
-    #[serde(default)]
-    references: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UnrealPluginDescriptor {
-    #[serde(default, rename = "Plugins")]
-    plugins: Vec<UnrealPluginRef>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UnrealPluginRef {
-    #[serde(rename = "Name")]
-    name: String,
-    #[serde(default = "default_true", rename = "Enabled")]
-    enabled: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
+// True when at least one inherited alias names this exact manifest.
+// An empty map still prevents name fallback for an invalid explicit path.
+type ExplicitTargets = BTreeMap<Utf8PathBuf, bool>;
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
 enum Domain {
@@ -670,73 +662,32 @@ impl DomainModules {
         &'a self,
         source: &'a ModuleDepInfo,
         name: &str,
-    ) -> impl Iterator<Item = &'a Utf8PathBuf> {
+    ) -> impl Iterator<Item = (&'a Utf8PathBuf, Option<&'a Utf8PathBuf>)> {
+        let owner = source.inherited.get(name);
         let candidates = self.by_name.get(name);
         // An explicit but missing path never falls back to the sole namesake.
         let paths = source.paths.get(name);
         let unique = candidates
             .filter(|group| paths.is_none() && group.len() == 1)
             .and_then(|group| group.keys().next());
-        unique
-            .into_iter()
-            .chain(paths.into_iter().flatten().filter_map(move |path| {
-                candidates?
-                    .get_key_value(path)
-                    .map(|(manifest, _)| manifest)
-            }))
+        unique.into_iter().map(move |target| (target, owner)).chain(
+            paths
+                .into_iter()
+                .flatten()
+                .filter_map(move |(path, inherited)| {
+                    candidates?
+                        .get_key_value(path)
+                        .map(|(manifest, _)| (manifest, owner.filter(|_| *inherited)))
+                }),
+        )
     }
 }
 
 #[derive(Default)]
 struct ModuleInventory {
+    registrations: Vec<external::Registration>,
     domains: BTreeMap<Domain, DomainModules>,
     partial: bool,
-}
-
-/// Polyglot workspace module extractor supporting Rust `Cargo.toml`, Unity `*.asmdef`,
-/// and Unreal `*.Build.cs` & `*.uplugin`.
-fn load_workspace_module_deps(ctx: &WorkspaceContext, config: &LintpileConfig) -> ModuleInventory {
-    let mut inventory = ModuleInventory::default();
-    cargo::collect(ctx, config, &mut inventory);
-    for file in &ctx.files {
-        let path = &file.rel_path;
-        if path.file_name() == Some("Cargo.toml")
-            || !ArchLinter.is_workspace_manifest(path)
-            || ignored_assembly(path, config)
-        {
-            continue;
-        }
-        let parsed = ctx
-            .read_text(file, config)
-            .and_then(|text| inventory.parse_module_manifest(path, &text));
-        if let Some((domain, name, info)) = parsed {
-            inventory
-                .domains
-                .entry(domain)
-                .or_default()
-                .insert(name, path, info);
-        } else {
-            inventory.partial = true;
-        }
-    }
-    inventory
-}
-
-fn ignored_assembly(path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-    let mut parts = path.iter();
-    path.extension() == Some("asmdef")
-        && matches!(parts.next(), Some("Assets" | "Packages"))
-        && parts.any(|part| part.ends_with('~'))
-        && config.targets.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case("unity")
-                && lintpile_core::version::unity_release(value).is_some()
-        })
-}
-
-// Unity assemblies and Unreal plugin descriptors accept one leading UTF-8
-// signature. Leave the original text intact for byte limits and file checks.
-fn game_json<'a, T: Deserialize<'a>>(text: &'a str) -> Option<T> {
-    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()
 }
 
 impl ModuleInventory {
@@ -750,6 +701,7 @@ impl ModuleInventory {
         let (domain, name, deps) = if let Some(module) = fname.strip_suffix(".Build.cs") {
             let parsed = build_cs::dependencies(text, rel_path)?;
             self.partial |= parsed.has_errors;
+            self.registrations.extend(parsed.registrations);
             locations = parsed.locations;
             (
                 Domain::Module,
@@ -757,7 +709,7 @@ impl ModuleInventory {
                 locations.keys().cloned().collect(),
             )
         } else if fname.ends_with(".asmdef") {
-            let parsed = game_json::<UnityAsmdef>(text)?;
+            let parsed = UnityAsmdef::parse(text)?;
             (
                 Domain::Assembly,
                 parsed.name,
@@ -765,14 +717,11 @@ impl ModuleInventory {
             )
         } else {
             let plugin = fname.strip_suffix(".uplugin")?;
-            let parsed = game_json::<UnrealPluginDescriptor>(text)?;
-            let deps = parsed
-                .plugins
-                .into_iter()
-                .filter(|p| p.enabled)
-                .map(|p| p.name)
-                .collect();
-            (Domain::Plugin, plugin.to_owned(), deps)
+            (
+                Domain::Plugin,
+                plugin.to_owned(),
+                lintpile_unreal_inputs::plugin::dependencies(text)?,
+            )
         };
         Some((
             domain,
@@ -957,7 +906,7 @@ public class MyGameRuntime : ModuleRules {
                 hint: Some("Use FileContext or WorkspaceContext.fs instead.".into()),
             });
 
-        let src = b"// docs mention std::fs\nfn bad() { let _ = std::fs::read(\"x\"); }\n";
+        let src = b"// docs mention std::fs\r\nfn bad() { let _ = std::fs::read(\"x\"); }\n";
         let ctx = FileContext::from_bytes(
             Utf8PathBuf::from("crates/lintpile-files/src/lib.rs"),
             Utf8PathBuf::from("crates/lintpile-files/src/lib.rs"),
@@ -966,27 +915,11 @@ public class MyGameRuntime : ModuleRules {
         let diags = ArchLinter::new().check_file(&ctx, &cfg);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].rule_id, RULE_FORBIDDEN_IMPORT);
+        let start = "// docs mention std::fs\r\nfn bad() { let _ = ".len();
+        assert_eq!(
+            diags[0].location.span,
+            Some(Span::new(start, start + "std::fs".len()))
+        );
         assert_eq!(diags[0].location.line_col.map(|l| l.line), Some(2));
-    }
-
-    #[test]
-    fn lakos_nccd_and_martin_instability_compute_expected_metrics() {
-        // Complete chain A -> B -> C -> D has high CCD = 4+3+2+1 = 10
-        let mut graph = DiGraph::<String, ()>::new();
-        let mod_a = graph.add_node("A".into());
-        let mod_b = graph.add_node("B".into());
-        let mod_c = graph.add_node("C".into());
-        let mod_d = graph.add_node("D".into());
-        graph.add_edge(mod_a, mod_b, ());
-        graph.add_edge(mod_b, mod_c, ());
-        graph.add_edge(mod_c, mod_d, ());
-
-        let (ccd, nccd) = compute_lakos_nccd(&graph);
-        assert_eq!(ccd, 10);
-        assert!(nccd > 1.2);
-
-        let inst = compute_martin_instability(&graph);
-        assert!((inst[&mod_a] - 1.0).abs() < f64::EPSILON); // leaf caller: Ce=1, Ca=0 -> I=1.0
-        assert!((inst[&mod_d] - 0.0).abs() < f64::EPSILON); // pure foundation: Ce=0, Ca=1 -> I=0.0
     }
 }

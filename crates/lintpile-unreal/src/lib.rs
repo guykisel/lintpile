@@ -9,6 +9,8 @@
 
 pub mod buildgraph;
 mod collision;
+mod cook_list;
+mod cook_selection;
 pub mod cpp;
 mod cues;
 pub mod ini;
@@ -16,6 +18,7 @@ mod input;
 mod launch;
 mod redirectors;
 pub mod uasset;
+mod validation;
 mod widget;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,35 +69,41 @@ enum SourceKind {
     Ini,
     Input,
     Launch,
+    Validation,
+    CookSelection,
+    CookPreview,
     Cues,
     Collision,
     Redirectors,
     Tick(widget::Owner),
     Xml,
+    CookList,
     Cpp,
 }
 
 impl SourceKind {
     fn snapshot(path: &str) -> Option<Self> {
-        if path.ends_with(".unreal-input.json") {
-            Some(Self::Input)
-        } else if path.ends_with(".unreal-launch.json") {
-            Some(Self::Launch)
-        } else if path.ends_with(".unreal-cues.json") {
-            Some(Self::Cues)
-        } else if path.ends_with(".unreal-collision.json") {
-            Some(Self::Collision)
-        } else if path.ends_with(".unreal-redirectors.json") {
-            Some(Self::Redirectors)
-        } else {
-            widget::Owner::from_path(path).map(Self::Tick)
-        }
+        [
+            (".unreal-cook-preview.json", Self::CookPreview),
+            (".unreal-cook-selection.json", Self::CookSelection),
+            (".unreal-validation.json", Self::Validation),
+            (".unreal-input.json", Self::Input),
+            (".unreal-launch.json", Self::Launch),
+            (".unreal-cues.json", Self::Cues),
+            (".unreal-collision.json", Self::Collision),
+            (".unreal-redirectors.json", Self::Redirectors),
+        ]
+        .into_iter()
+        .find_map(|(suffix, kind)| path.ends_with(suffix).then_some(kind))
+        .or_else(|| widget::Owner::from_path(path).map(Self::Tick))
     }
 
     fn from_path(path: &camino::Utf8Path) -> Option<Self> {
         let ext = path.extension()?;
         if let Some(kind) = Self::snapshot(path.as_str()) {
             Some(kind)
+        } else if path.as_str().ends_with(".unreal-required-packages.txt") {
+            Some(Self::CookList)
         } else if ext.eq_ignore_ascii_case("ini") {
             Some(Self::Ini)
         } else if ext.eq_ignore_ascii_case("xml") {
@@ -110,10 +119,14 @@ impl SourceKind {
         match self {
             Self::Ini => cfg.check_ini,
             Self::Input
+            | Self::CookPreview
+            | Self::CookSelection
+            | Self::Validation
             | Self::Launch
             | Self::Cues
             | Self::Collision
             | Self::Redirectors
+            | Self::CookList
             | Self::Tick(_) => true,
             Self::Xml => cfg.check_buildgraph,
             Self::Cpp => cfg.check_cpp_cook,
@@ -142,6 +155,7 @@ pub const RULE_INI_INVALID_REDIRECTOR: &str = "unreal/ini-invalid-redirector";
 pub const RULE_BG_XML_ERROR: &str = "unreal/buildgraph-xml-error";
 pub const RULE_BG_DUPLICATE_NODE: &str = "unreal/buildgraph-duplicate-node";
 pub const RULE_BG_UNDEFINED_REF: &str = "unreal/buildgraph-undefined-ref";
+pub const RULE_BG_INCOMPLETE_EXPANSION: &str = "unreal/buildgraph-incomplete-expansion";
 pub const RULE_BG_CYCLE: &str = "unreal/buildgraph-cycle";
 
 pub const RULE_CPP_RAW_UOBJECT_MEMBER: &str = "unreal/cpp-raw-uobject-member";
@@ -186,6 +200,7 @@ fn rule_meta(
         fixable: false,
         tags: tags.iter().map(|s| (*s).to_string()).collect(),
         requires: BTreeMap::new(),
+        maturity: lintpile_core::RuleMaturity::Unassessed,
         docs_url: None,
     }
 }
@@ -202,6 +217,33 @@ impl Linter for UnrealLinter {
 
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![
+            rule_meta(
+                cook_selection::INVALID,
+                "Valid Unreal cook selection evidence",
+                "Rejects incomplete, inconsistent or unsupported Unreal cook selection or CookList preview reports.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cook", "packages"],
+            ),
+            rule_meta(
+                cook_selection::EXTRA,
+                "Unreal cook selection exceeds its budget",
+                "Identifies unexpected root requests and traces selected packages outside the declared budget to recorded instigators.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cook", "packages"],
+            ),
+            rule_meta(
+                cook_list::INVALID,
+                "Required Unreal cook package list",
+                "Checks `*.unreal-required-packages.txt` for at least one entry and the declared package-only path format. Does not infer the final cook selection.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "cook", "packages"],
+            ),
             rule_meta(
                 RULE_PROFILE_CYCLE,
                 "Acyclic Unreal device profile inheritance",
@@ -300,6 +342,24 @@ impl Linter for UnrealLinter {
                 RuleCategory::Correctness,
                 Confidence::High,
                 &["unreal", "cues"],
+            ),
+            rule_meta(
+                validation::INVALID,
+                "Valid Unreal validation evidence",
+                "Rejects incomplete, inconsistent or unsupported `*.unreal-validation.json` reports.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "validation"],
+            ),
+            rule_meta(
+                validation::OMITTED,
+                "Required Unreal object lacks a validation result",
+                "Identifies where a required object stopped between registry enumeration and a recorded result. This checks coverage, not asset validity.",
+                Severity::Error,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "validation"],
             ),
             rule_meta(
                 launch::INVALID,
@@ -410,9 +470,18 @@ impl Linter for UnrealLinter {
                 &["unreal", "buildgraph", "dag"],
             ),
             rule_meta(
+                RULE_BG_INCOMPLETE_EXPANSION,
+                "Incomplete BuildGraph macro expansion",
+                "Explains when unresolved macro outputs prevent checking missing references.",
+                Severity::Hint,
+                RuleCategory::Correctness,
+                Confidence::High,
+                &["unreal", "buildgraph", "ci"],
+            ),
+            rule_meta(
                 RULE_BG_CYCLE,
                 "Acyclic BuildGraph dependency DAG",
-                "Detects circular dependency cycles in BuildGraph `<Node>`/`<Aggregate>` graphs using Tarjan's SCC.",
+                "Detects circular dependency cycles in BuildGraph `<Node>`/`<Aggregate>` graphs using Kosaraju's SCC.",
                 Severity::Error,
                 RuleCategory::Correctness,
                 Confidence::High,
@@ -510,8 +579,8 @@ impl Linter for UnrealLinter {
             ),
             rule_meta(
                 RULE_UASSET_CIRCULAR_REF,
-                "Forbid circular .uasset hard references",
-                "Detects circular hard-reference cycles across `.uasset`/`.umap` packages using Tarjan's SCC.",
+                "Circular Unreal package imports",
+                "Reports cycles in `.uasset`/`.umap` header imports, not verified hard loads.",
                 Severity::Error,
                 RuleCategory::Architecture,
                 Confidence::High,
@@ -525,43 +594,93 @@ impl Linter for UnrealLinter {
         if !cfg.enabled {
             return Vec::new();
         }
-        if let Some(text) = SourceKind::Collision.text(ctx, cfg) {
-            return collision::check(ctx, text);
+        let Some(kind) = SourceKind::from_path(&ctx.rel_path).filter(|kind| kind.enabled(cfg))
+        else {
+            return Vec::new();
+        };
+        let Some(text) = ctx.text() else {
+            return Vec::new();
+        };
+        match kind {
+            SourceKind::CookList => cook_list::check(ctx, text),
+            SourceKind::CookPreview => cook_selection::preview::check(ctx, text),
+            SourceKind::CookSelection => cook_selection::check(ctx, text),
+            SourceKind::Collision => collision::check(ctx, text),
+            SourceKind::Redirectors => redirectors::check(ctx, text),
+            SourceKind::Cues => cues::check(ctx, text),
+            SourceKind::Validation => validation::check(ctx, text),
+            SourceKind::Launch => launch::check(ctx, text),
+            SourceKind::Input => input::check(ctx, text),
+            SourceKind::Tick(owner) => widget::check(ctx, text, owner),
+            SourceKind::Ini => {
+                let explicit = config
+                    .targets
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case("unreal"));
+                ini::check_ini_for_target(ctx, cfg, explicit)
+            }
+            SourceKind::Xml => buildgraph::check_buildgraph_file(ctx, cfg),
+            SourceKind::Cpp => cpp::check_cpp_file(ctx, config),
         }
-        if let Some(text) = SourceKind::Redirectors.text(ctx, cfg) {
-            return redirectors::check(ctx, text);
+    }
+
+    fn graph_input(
+        &self,
+        path: &camino::Utf8Path,
+        config: &LintpileConfig,
+    ) -> Option<lintpile_core::GraphInput> {
+        let cfg = &config.linters.unreal;
+        if !cfg.enabled
+            || !cfg.check_uasset
+            || config
+                .effective_severity(RULE_UASSET_CIRCULAR_REF, Severity::Error)
+                .is_none()
+        {
+            return None;
         }
-        if let Some(text) = SourceKind::Cues.text(ctx, cfg) {
-            return cues::check(ctx, text);
+        if uasset::is_uasset_path(path) && path.iter().any(|part| part == "Content") {
+            Some(lintpile_core::GraphInput::Prefix(
+                cfg.uasset_max_header_read_bytes,
+            ))
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("uplugin"))
+            || cfg
+                .package_registrations
+                .as_ref()
+                .is_some_and(|pin| path == camino::Utf8Path::new(&pin.path))
+        {
+            Some(lintpile_core::GraphInput::Companion)
+        } else {
+            None
         }
-        if let Some(text) = SourceKind::Launch.text(ctx, cfg) {
-            return launch::check(ctx, text);
+    }
+
+    fn workspace_pass<'a>(
+        &'a self,
+        config: &'a LintpileConfig,
+    ) -> Option<Box<dyn lintpile_core::WorkspacePass + 'a>> {
+        let cfg = &config.linters.unreal;
+        if cfg.enabled && cfg.check_uasset {
+            Some(Box::new(uasset::PackagePass::new(config)))
+        } else {
+            None
         }
-        if let Some(text) = SourceKind::Input.text(ctx, cfg) {
-            return input::check(ctx, text);
-        }
-        if let Some(SourceKind::Tick(owner)) = SourceKind::from_path(&ctx.rel_path) {
-            return ctx
-                .text()
-                .map_or_else(Vec::new, |text| widget::check(ctx, text, owner));
-        }
-        let mut out = Vec::new();
-        let explicit = config
-            .targets
-            .keys()
-            .any(|key| key.eq_ignore_ascii_case("unreal"));
-        out.extend(ini::check_ini_for_target(ctx, cfg, explicit));
-        out.extend(buildgraph::check_buildgraph_file(ctx, cfg));
-        out.extend(cpp::check_cpp_file(ctx, config));
-        out
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, config: &LintpileConfig) -> Vec<Diagnostic> {
-        let cfg = &config.linters.unreal;
-        if !cfg.enabled {
-            return Vec::new();
-        }
-        uasset::check_uasset_workspace(ctx, cfg)
+        self.analyze_workspace(ctx, config).diagnostics
+    }
+
+    fn analyze_workspace(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> lintpile_core::WorkspaceAnalysis {
+        self.workspace_pass(config)
+            .map_or_else(lintpile_core::WorkspaceAnalysis::default, |pass| {
+                pass.finish(ctx)
+            })
     }
 }
 
@@ -592,8 +711,8 @@ mod tests {
         let mut sorted = paths.to_vec();
         sorted.sort_unstable();
         sorted
-            .windows(2)
-            .all(|pair| pair[0] != pair[1])
+            .array_windows()
+            .all(|[left, right]| left != right)
             .then_some(sorted)
     }
 

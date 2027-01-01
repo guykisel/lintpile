@@ -1,0 +1,26 @@
+[package]
+name = "lintpile-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+yaml = ["dep:anyhow", "dep:ast-grep-config", "dep:blake3"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+ast-grep-config = { workspace = true, optional = true }
+ast-grep-core.workspace = true
+ast-grep-language.workspace = true
+blake3 = { workspace = true, optional = true }
+lintpile-core.workspace = true
+tracing.workspace = true
+tree-sitter.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+lintpile-test-support.workspace = true
+proptest.workspace = true

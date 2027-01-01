@@ -1,0 +1,26 @@
+id: project/rule-stdout
+language: Rust
+severity: warning
+message: Printing from a rule can corrupt the CLI report or patch on stdout.
+files:
+  - crates/lintpile-arch/src/**/*.rs
+  - crates/lintpile-files/src/**/*.rs
+  - crates/lintpile-gamemaker/src/**/*.rs
+  - crates/lintpile-godot/src/**/*.rs
+  - crates/lintpile-unity/src/**/*.rs
+  - crates/lintpile-smells/src/**/*.rs
+  - crates/lintpile-unreal/src/**/*.rs
+  - '**/tests/rule-stdout.rs'
+rule:
+  kind: macro_invocation
+  has:
+    field: macro
+    kind: identifier
+    regex: '^(r#)?print(ln)?$'
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [print]
+  tags: [rust, correctness]
+  hint:
+    message: Return a diagnostic to the host. Use format! to build its message without writing output.

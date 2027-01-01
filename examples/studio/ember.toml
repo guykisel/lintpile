@@ -1,3 +1,13 @@
 [ember]
 schema = 1
 retired_maps = ["Harbor"]
+features = { guest = false }
+
+[ember.modes.arena]
+revision = 7
+complete = true
+parents = { Dash = { grounded = true } }
+states = [
+  { grounded = true, airborne = false },
+  { grounded = false, airborne = true },
+]

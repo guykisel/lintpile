@@ -122,3 +122,85 @@ fn render(
         Location::file("Build.xml").with_span(span, Some(position)),
     )
 }
+
+#[test]
+fn cycle_groups_match_mutual_reachability() {
+    use std::fmt::Write;
+
+    // All directed three-node graphs, including loops. Duplicate each edge:
+    // repeated prerequisites cannot add a cycle or duplicate a diagnostic.
+    let names = ["A", "B", "C"];
+    for mask in 0..512 {
+        let mut paths = [[false; 3]; 3];
+        let mut xml = String::from("<BuildGraph>");
+        for (i, name) in names.iter().enumerate() {
+            let mut deps = Vec::new();
+            for (j, dep) in names.iter().enumerate() {
+                if mask & (1 << (3 * i + j)) != 0 {
+                    paths[i][j] = true;
+                    deps.extend([*dep, *dep]);
+                }
+            }
+            write!(
+                xml,
+                r#"<Node Name="{name}" Requires="{}"/>"#,
+                deps.join(";")
+            )
+            .unwrap();
+        }
+        xml.push_str("</BuildGraph>");
+        let expected = expected_cycles(names, paths);
+        let mut actual: Vec<_> = check(&xml)
+            .into_iter()
+            .map(|d| {
+                assert_eq!(d.rule_id, "unreal/buildgraph-cycle");
+                d.message
+            })
+            .collect();
+        actual.sort();
+        assert_eq!(actual, expected, "{xml}");
+    }
+}
+
+fn expected_cycles(names: [&str; 3], mut paths: [[bool; 3]; 3]) -> Vec<String> {
+    // Nonempty paths only: a singleton requires a self edge.
+    for k in 0..3 {
+        for i in 0..3 {
+            for j in 0..3 {
+                paths[i][j] |= paths[i][k] && paths[k][j];
+            }
+        }
+    }
+    let mut expected = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let group: Vec<_> = (0..3)
+            .filter(|&j| paths[i][j] && paths[j][i])
+            .map(|j| names[j])
+            .collect();
+        if group.first() == Some(name) {
+            expected.push(format!(
+                "BuildGraph dependency cycle; group members: {}",
+                group.join(", ")
+            ));
+        }
+    }
+    expected
+}
+
+#[test]
+fn cycle_spans_keep_the_first_finished_member() {
+    for (deps, anchor) in [("B", "B"), ("B;C", "C"), ("C;B", "B"), ("B;C;B", "B")] {
+        let xml = format!(
+            r#"<BuildGraph><Node Name="A" Requires="{deps}"/><Node Name="B" Requires="A"/><Node Name="C" Requires="A"/></BuildGraph>"#
+        );
+        let hits = check(&xml);
+        let [hit] = hits.as_slice() else {
+            panic!("{hits:?}")
+        };
+        let span = hit.location.span.unwrap();
+        assert_eq!(
+            &xml[span.start..span.end],
+            format!(r#"<Node Name="{anchor}" Requires="A"/>"#)
+        );
+    }
+}

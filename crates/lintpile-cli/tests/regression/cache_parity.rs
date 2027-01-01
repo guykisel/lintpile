@@ -14,9 +14,10 @@ fn scan(root: &Path, workers: &str, second: &str, cached: bool) -> Value {
     serde_json::from_slice(&output.stdout).expect("JSON report")
 }
 
+#[track_caller]
 fn check_game(root: &Path, extra: &[&str], code: i32) -> Value {
     let args = [&["check", "--format", "json", "game.py"][..], extra].concat();
-    serde_json::from_str(&super::run(root, &args, code)).expect("JSON report")
+    super::run_json(root, &args, code)
 }
 
 #[test]
@@ -355,9 +356,9 @@ fn only_cache_eligible_checks_prefetch_the_executable() {
     let git = super::init_git(root);
     fs::write(root.join("main.py"), "pass\n").unwrap();
     git(&["add", "main.py", "lintpile.toml"]);
-    let outside = tempdir().unwrap();
-    let trace = outside.path().join("trace.json");
     let check = |args: &[&str], expected| {
+        let trace_dir = tempdir().unwrap();
+        let trace = trace_dir.path().join("trace.json");
         let output = command(root)
             .env("LINTPILE_LOG", "info")
             .env("RAYON_NUM_THREADS", "1")
@@ -380,4 +381,397 @@ fn only_cache_eligible_checks_prefetch_the_executable() {
     check(&["fix", "--dry-run", "main.py"], 0);
     fs::write(root.join("lintpile.toml"), "[workspace]\ncache=false\n").unwrap();
     check(&["check", "main.py"], 0);
+}
+
+struct Route<'a> {
+    blocked: bool,
+    text: &'a str,
+    labels: &'a [(&'a str, &'a str)],
+}
+
+// Use the same two paths and cache across a same-size edit and restoration.
+// Both files get identical bytes. The labels, not the uncached run alone,
+// establish which checks should actually fire at each path.
+fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, second: &Route<'_>) {
+    assert_eq!(first.text.len(), second.text.len());
+    let config = format!(
+        "[workspace]\nvcs='git'\ncache_dir='.cache'\ninclude=['{}','{}']\n\
+         [policy]\nfail_on_categories=[]\nfail_on_severity='error'\n\
+         [linters.yaml.smells]\ndetect_clones=true\n",
+        paths[0], paths[1]
+    );
+    let repo = super::TestRepo::new(probes);
+    repo.write_files(&[("lintpile.toml", config.as_bytes())]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("routing policy");
+    for (current, opposite) in [(first, second), (second, first), (first, second)] {
+        let write = |text: &str| repo.write_files(&paths.map(|path| (path, text.as_bytes())));
+        write(current.text);
+        repo.git(&["add", "--", paths[0], paths[1]]);
+        for path in paths {
+            assert_eq!(
+                repo.git_bytes(&["cat-file", "blob", &format!(":{path}")]),
+                current.text.as_bytes()
+            );
+        }
+        let check = |args: &[&str], hits| {
+            let args = [&["check", "--require-source", "--format", "json"][..], args].concat();
+            let data = super::run_json(repo.root(), &args, i32::from(current.blocked));
+            let m = &data["metrics"];
+            assert_eq!(m["files_scanned"], 2);
+            assert_eq!(m["cache_hits"], hits);
+            assert_eq!(
+                m["enforcement"],
+                if current.blocked { "block" } else { "pass" }
+            );
+            (data["diagnostics"].clone(), m["source_coverage"].clone())
+        };
+        let reference = check(&["--no-cache"], 0);
+        check_labels(&reference.0, current.labels, paths[0]);
+        for key in [
+            "over_limit",
+            "binary",
+            "invalid_utf8",
+            "symlink",
+            "partial_inventories",
+        ] {
+            assert_eq!(reference.1[key], 0, "{key}");
+        }
+        assert_eq!(check(&[], 0), reference);
+        assert_eq!(check(&[], 2), reference);
+        write(opposite.text);
+        assert_eq!(check(&["--staged"], 0), reference);
+    }
+}
+
+fn clone_body() -> String {
+    use std::fmt::Write;
+    // Keep enough control flow for the clone pass independently of the parser.
+    let mut body = String::new();
+    for i in 0..10 {
+        writeln!(body, "if (active{i}) tick({i}); else reset({i});").expect("format clone fixture");
+    }
+    body
+}
+
+#[test]
+fn tsx_routes_follow_the_snapshot_not_the_extension() {
+    let body = clone_body();
+    let xml = format!("<?xml version=\"1.0\"?>  \n<tileset><!--\n{body}--></tileset>\n");
+    let jsx = format!("<tileset />;\n{body}");
+    let jsx = format!("{jsx: <width$}\n", width = xml.len() - 1);
+    check_routes(
+        ["A.tsx", "B.tsx"],
+        // Match the syntax root even under error recovery. Looking for a call
+        // inside the XML comment stays quiet even if TSX parsing ran by mistake.
+        &[(
+            "rules/tsx.yaml",
+            b"id: test/tsx\nlanguage: Tsx\nseverity: error\nmessage: TSX selected\nrule: {kind: program}\n",
+        )],
+        &Route {
+            blocked: false,
+            text: &xml,
+            labels: &[
+                ("A.tsx", "files/no-trailing-whitespace"),
+                ("B.tsx", "files/no-trailing-whitespace"),
+            ],
+        },
+        &Route {
+            blocked: true,
+            text: &jsx,
+            labels: &[
+                ("A.tsx", "test/tsx"),
+                ("A.tsx", "files/no-trailing-whitespace"),
+                ("B.tsx", "smells/duplicate-code-clone"),
+                ("B.tsx", "test/tsx"),
+                ("B.tsx", "files/no-trailing-whitespace"),
+            ],
+        },
+    );
+}
+
+#[test]
+fn only_the_extensionless_sibling_depends_on_the_versioned_shebang() {
+    const ID: &str = "smells/python-breakpoint";
+    check_routes(
+        ["export", "export.py"],
+        &[],
+        &Route {
+            blocked: true,
+            text: "#!/usr/bin/env -S python3.12 -u\nbreakpoint()\n",
+            labels: &[("export", ID), ("export.py", ID)],
+        },
+        &Route {
+            blocked: true,
+            text: "#!/usr/bin/env -S python3.xx -u\nbreakpoint()\n",
+            labels: &[("export.py", ID)],
+        },
+    );
+}
+
+#[test]
+fn cpp_header_route_survives_whitespace_changes() {
+    let labels = [
+        ("Game.h", "smells/cpp-empty-catch"),
+        ("Game.hpp", "smells/duplicate-code-clone"),
+        ("Game.hpp", "smells/cpp-empty-catch"),
+    ];
+    let space = "class Game { void tick() { try { throw 1; } catch (...) {} } };\n".to_owned()
+        + "void update() {\n"
+        + &clone_body()
+        + "}\n";
+    check_routes(
+        ["Game.h", "Game.hpp"],
+        &[],
+        &Route {
+            text: &space,
+            labels: &labels,
+            blocked: false,
+        },
+        &Route {
+            text: &space.replace("class ", "class\t"),
+            labels: &labels,
+            blocked: false,
+        },
+    );
+}
+
+#[test]
+fn c_header_route_ignores_qualification_inside_a_comment() {
+    const ID: &str = "test/c-call";
+    let labels = [("Game.c", ID), ("Game.h", ID)];
+    let plain = "void EXPECT_EQ(int,int);\nvoid run(int x) { EXPECT_EQ(x, x); } // --\n";
+    check_routes(
+        ["Game.c", "Game.h"],
+        &[(
+            "rules/c.yaml",
+            b"id: test/c-call\nlanguage: C\nseverity: warning\nmessage: C call\nrule: {pattern: 'EXPECT_EQ($A, $B)'}\n",
+        )],
+        &Route { text: plain, labels: &labels, blocked: false },
+        &Route { text: &plain.replace("--", "::"), labels: &labels, blocked: false },
+    );
+}
+
+fn script_scan(root: &Path, args: &[&str], parses: usize) -> Value {
+    projection_scan(root, args, parses, "lintpile::script_projection")
+}
+
+fn projection_scan(root: &Path, args: &[&str], parses: usize, span: &str) -> Value {
+    let dir = tempdir().expect("trace directory");
+    let trace = dir.path().join("trace.json");
+    let result = command(root)
+        .env("LINTPILE_LOG", "info")
+        .env("RAYON_NUM_THREADS", "1")
+        .arg("--trace-perf")
+        .arg(&trace)
+        .args(["check", "--shadow", "--format", "json"])
+        .args(args)
+        .output()
+        .expect("run traced scan");
+    assert!(result.status.success(), "{result:?}");
+    let events: Vec<Value> =
+        serde_json::from_slice(&fs::read(trace).expect("read trace")).expect("trace JSON");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["ph"] == "B" && e["name"] == span)
+            .count(),
+        parses
+    );
+    serde_json::from_slice(&result.stdout).expect("report JSON")
+}
+
+#[test]
+fn script_observations_cross_processes_without_caching_inventory_decisions() {
+    let dir = super::project();
+    let root = dir.path();
+    let policy = root.join("lintpile.toml");
+    let base="[workspace]\ncache_dir='.cache'\ncache_script_calls=true\n[linters.identifiers.moves]\ncatalog={path='moves.json',field='id'}\ncalls=[{path='game.py',function='read'},{path='game.py',function='write'}]\n";
+    let state =
+        "[linters.state_keys.quest]\nsources=['game.py']\nreaders=['read']\nwriters=['write']\n";
+    let file = root.join("game.py");
+    let catalog = root.join("moves.json");
+    let source =
+        "def level(read):\n    read('jump_heavy')\n    write('jump_heavy')\nwrite('jump_haevy')\n";
+    fs::write(&file, source).unwrap();
+    fs::write(&catalog, "{\"id\":\"jump_haevy\"}\n").unwrap();
+    fs::write(&policy, base).unwrap();
+    let check = |expected| {
+        let cached = script_scan(root, &["game.py"], expected);
+        let fresh = script_scan(root, &["game.py", "--no-cache"], 1);
+        assert_eq!(cached["diagnostics"], fresh["diagnostics"]);
+        for key in ["files_scanned", "source_coverage", "rule_occurrences"] {
+            assert_eq!(cached["metrics"][key], fresh["metrics"][key]);
+        }
+        cached["metrics"]["diagnostics_by_rule"].clone()
+    };
+    assert_eq!(check(1), json!({}));
+    fs::write(&policy, format!("{base}{state}")).unwrap();
+    assert_eq!(check(0), json!({}));
+    let old = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(
+        &file,
+        source.replace("write('jump_heavy')", "write('jump_haevy')"),
+    )
+    .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert_eq!(check(1), json!({"state-keys/possible-typo":1}));
+    assert_eq!(check(0), json!({"state-keys/possible-typo":1}));
+    fs::write(&catalog, "{\"id\":\"other_item\"}\n").unwrap();
+    assert_eq!(
+        check(0),
+        json!({"state-keys/possible-typo":1,"identifiers/unknown":1})
+    );
+    fs::write(
+        &policy,
+        format!("{base}{state}").replace("readers=['read']", "readers=['query']"),
+    )
+    .unwrap();
+    assert_eq!(check(1), json!({"identifiers/unknown":1}));
+    fs::write(
+        &file,
+        "read('jump_heavy')\nwrite(key)\nwrite('jump_haevy')\n",
+    )
+    .unwrap();
+    fs::write(&policy, format!("{base}{state}")).unwrap();
+    assert_eq!(check(1)["state-keys/possible-typo"], Value::Null);
+    assert_eq!(check(0)["state-keys/possible-typo"], Value::Null);
+}
+
+#[test]
+fn script_calls_follow_companions_but_not_staged_or_corrupt_cache_data() {
+    let dir = super::project();
+    let root = dir.path();
+    let git = super::init_git(root);
+    let policy = root.join("lintpile.toml");
+    let config="[workspace]\ncache_dir='.cache'\ncache_script_calls=true\n[linters.state_keys.quest]\nsources=['game.py','writer.py']\nreaders=['read']\nwriters=['write']\n";
+    fs::write(&policy, config).unwrap();
+    fs::write(
+        root.join("game.py"),
+        "read('jump_heavy')\nwrite('jump_haevy')\n",
+    )
+    .unwrap();
+    let companion = root.join("writer.py");
+    fs::write(&companion, "write('jump_heavy')\n").unwrap();
+    let args = ["game.py"];
+    assert_eq!(script_scan(root, &args, 2)["diagnostics"], json!([]));
+    let cache = fs::read_dir(root.join(".cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut stored: Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+    let blob = stored["script_calls"].as_str().unwrap();
+    assert!(!blob.contains("jump_heavy"));
+    stored["script_calls"] = json!(format!("{}{{}}", &blob[..64]));
+    fs::write(&cache, serde_json::to_vec(&stored).unwrap()).unwrap();
+    assert_eq!(script_scan(root, &args, 2)["diagnostics"], json!([]));
+    git(&["add", "lintpile.toml", "game.py", "writer.py"]);
+    fs::write(&companion, "# removed\n").unwrap();
+    let typo = script_scan(root, &args, 1);
+    assert_eq!(
+        typo["metrics"]["diagnostics_by_rule"]["state-keys/possible-typo"],
+        1
+    );
+    let before = fs::read(&cache).unwrap();
+    let staged = script_scan(root, &["--staged"], 2);
+    assert_eq!(staged["diagnostics"], json!([]));
+    assert_eq!(before, fs::read(&cache).unwrap());
+    fs::remove_file(&companion).unwrap();
+    assert_eq!(script_scan(root, &args, 0)["diagnostics"], json!([]));
+    fs::write(&companion, "write('jump_heavy')\n").unwrap();
+    assert_eq!(script_scan(root, &args, 1)["diagnostics"], json!([]));
+    fs::write(&companion, "write(\n").unwrap();
+    for _ in 0..2 {
+        let report = script_scan(root, &args, 1);
+        assert_eq!(
+            report["metrics"]["diagnostics_by_rule"]["state-keys/possible-typo"],
+            Value::Null
+        );
+    }
+    fs::write(&policy, config.replace("cache_script_calls=true", "")).unwrap();
+    for _ in 0..2 {
+        script_scan(root, &args, 2);
+        let disk: Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+        assert!(disk.get("script_calls").is_none());
+    }
+}
+
+#[test]
+fn package_projection_reuses_imports_not_edges_or_policy() {
+    use lintpile_test_support::unreal::build_synthetic_ue5_uasset as asset;
+    const A: &str = "Content/A.uasset";
+    const B: &str = "Content/B.umap";
+    const CYCLE: &str = "unreal/uasset-circular-reference";
+    const BUDGET: &str = "unreal/uasset-excessive-hard-refs";
+    let dir = super::project();
+    let root = dir.path();
+    let git = super::init_git(root);
+    let policy = root.join("lintpile.toml");
+    let config = "[workspace]\ncache_dir='.cache'\ncache_package_imports=true\n[targets]\nunreal='5.5'\n[linters.unreal]\nuasset_max_hard_imports=1\n";
+    fs::write(&policy, config).unwrap();
+    fs::create_dir(root.join("Content")).unwrap();
+    let a = asset("/Game/A", &["/Game/B", "PrivateUnusedName"], &[(-1, 0)]);
+    let b = asset("/Game/B", &["/Game/A"], &[(-1, 0)]);
+    let other = asset("/Game/B", &["/Game/C"], &[(-1, 0)]);
+    assert_eq!(b.len(), other.len());
+    fs::write(root.join(A), &a).unwrap();
+    let companion = root.join(B);
+    fs::write(&companion, &b).unwrap();
+    git(&["add", "lintpile.toml", A, B]);
+    let scan =
+        |args: &[&str], parses| projection_scan(root, args, parses, "lintpile::package_imports");
+    let compare = |parses, files| {
+        let warm = scan(&[A], parses);
+        let fresh = scan(&[A, "--no-cache"], files);
+        assert_eq!(warm["diagnostics"], fresh["diagnostics"]);
+        assert_eq!(
+            warm["metrics"]["source_coverage"],
+            fresh["metrics"]["source_coverage"]
+        );
+        warm["metrics"]["diagnostics_by_rule"].clone()
+    };
+    assert_eq!(compare(2, 2)[CYCLE], 1);
+    assert_eq!(compare(0, 2)[CYCLE], 1);
+    fs::write(&policy, config.replace("imports=1", "imports=0")).unwrap();
+    assert_eq!(compare(0, 2)[BUDGET], 1);
+    let file = fs::read_dir(root.join(".cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut disk: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let blob = disk["package_imports"].as_str().unwrap();
+    assert!(blob.contains("/Game/A") && !blob.contains("PrivateUnusedName"));
+    disk["package_imports"] = json!(blob.replace("/Game/A", "/Game/C"));
+    fs::write(&file, serde_json::to_vec(&disk).unwrap()).unwrap();
+    assert_eq!(compare(2, 2)[CYCLE], 1);
+
+    fs::write(&companion, other).unwrap();
+    assert!(compare(1, 2)[CYCLE].is_null());
+    let before = fs::read(&file).unwrap();
+    assert_eq!(
+        scan(&["--staged"], 2)["metrics"]["diagnostics_by_rule"][CYCLE],
+        1
+    );
+    assert_eq!(before, fs::read(&file).unwrap());
+    fs::remove_file(&companion).unwrap();
+    assert!(compare(0, 1)[CYCLE].is_null());
+    fs::write(&companion, &b).unwrap();
+    assert_eq!(compare(1, 2)[CYCLE], 1);
+    fs::write(&companion, &b[..b.len() - 1]).unwrap();
+    for _ in 0..2 {
+        assert!(compare(1, 2)[CYCLE].is_null());
+    }
+    fs::write(&policy, config.replace("cache_package_imports=true", "")).unwrap();
+    compare(2, 2);
+    let disk: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert!(disk.get("package_imports").is_none());
 }

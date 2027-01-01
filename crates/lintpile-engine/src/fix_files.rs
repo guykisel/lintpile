@@ -13,6 +13,17 @@ use crate::autofix::{converge_with_baseline, FixNotice, FixReason};
 use crate::{cache, Engine, FileFixSummary, FixCandidate, RunOptions};
 
 impl Engine {
+    /// Keeps per-file refusals in the report. Callers must check for refused fixes.
+    pub fn run_with_fix_report(
+        &self,
+        root: &Utf8Path,
+        config: &LintpileConfig,
+        vcs: &dyn VcsProvider,
+        options: &RunOptions,
+    ) -> Result<crate::RunResult> {
+        self.run_with_preflight(root, config, vcs, options, |_| Ok(()))
+    }
+
     pub(super) fn apply_converged_fixes(
         &self,
         fix_candidates: Vec<FixCandidate>,
@@ -168,12 +179,68 @@ fn replace_file(
         ));
     }
     tmp.as_file().set_permissions(permissions)?;
+    // Checkout can attach data without changing the primary bytes. A
+    // replacement publishes only those bytes, unlike a preview or no-op.
+    #[cfg(windows)]
+    require_default_stream(path)?;
     if !fs::symlink_metadata(path)?.is_file()
         || cache::DiskCache::file_fingerprint(&fs::read(path)?, meta) != expected
     {
         return Err(changed());
     }
     tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn stream_error(error: fence_windows::WindowsError) -> std::io::Error {
+    use std::io::{Error, ErrorKind};
+    // ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED are capability
+    // failures. Never treat permission or other query errors as absence.
+    if let fence_windows::WindowsError::Io { source, .. } = &error
+        && (source.kind() == ErrorKind::Unsupported
+            || matches!(source.raw_os_error(), Some(1 | 50)))
+    {
+        return Error::new(
+            ErrorKind::Unsupported,
+            "Storage does not support Windows data stream inspection; refusing replacement",
+        );
+    }
+    Error::other(
+        anyhow::Error::new(error)
+            .context("Cannot inspect Windows data streams; refusing replacement"),
+    )
+}
+
+#[cfg(windows)]
+fn require_default_stream(path: &Utf8Path) -> std::io::Result<()> {
+    use fence_windows::{NodeKind, RootHandle};
+    use std::io::Error;
+
+    // open_named_child uses the exact stored spelling, even for an
+    // invocation using a case alias. Never print stream names or data.
+    let stored = fs::canonicalize(path)?;
+    let (Some(parent), Some(name)) = (stored.parent(), stored.file_name()) else {
+        return Err(Error::other(
+            "Cannot identify source for data stream inspection",
+        ));
+    };
+    let directory = RootHandle::open(parent).map_err(stream_error)?;
+    let file = directory
+        .directory()
+        .open_named_child(name)
+        .map_err(stream_error)?;
+    if file.metadata().kind != NodeKind::RegularFile {
+        return Err(Error::other(
+            "Cannot inspect data streams on a non-regular file",
+        ));
+    }
+    let streams = file.streams().map_err(stream_error)?;
+    if !matches!(streams.as_slice(), [only] if only.is_default_data_stream()) {
+        return Err(Error::other(
+            "Replacement could discard a named data stream; preserve attached data before editing",
+        ));
+    }
     Ok(())
 }
 
@@ -278,6 +345,55 @@ mod tests {
                 .is_empty());
             assert_eq!(fs::read(&path).unwrap(), b"x = 1\n");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unavailable_stream_inspection_is_not_a_clean_file() {
+        use std::io::{Error, ErrorKind};
+        for (source, kind) in [
+            (Error::from_raw_os_error(1), ErrorKind::Unsupported),
+            (Error::from_raw_os_error(50), ErrorKind::Unsupported),
+            (Error::from(ErrorKind::Unsupported), ErrorKind::Unsupported),
+            (Error::from_raw_os_error(5), ErrorKind::Other),
+        ] {
+            let error = stream_error(fence_windows::WindowsError::Io {
+                operation: "FileStreamInfo",
+                source,
+            });
+            assert_eq!(error.kind(), kind);
+            assert!(error.to_string().contains("stream"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn checkout_can_attach_a_stream_without_changing_source_bytes() {
+        let dir = tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let source = root.join("main.py");
+        let stream = root.join("main.py:attached");
+        fs::write(&source, "x = 1").unwrap();
+        if let Err(error) = fs::write(&stream, b"probe") {
+            assert!(
+                matches!(error.raw_os_error(), Some(1 | 50 | 123)),
+                "{error}"
+            );
+            return;
+        }
+        assert_eq!(fs::read(&stream).unwrap(), b"probe");
+        fs::remove_file(&stream).unwrap();
+        require_default_stream(&source).unwrap();
+        preview_then_apply(
+            root,
+            |_| {
+                fs::write(&stream, b"")?;
+                Ok(())
+            },
+            Some(FixReason::WriteFailed),
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"x = 1");
+        assert_eq!(fs::read(&stream).unwrap(), b"");
     }
 
     #[test]

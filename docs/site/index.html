@@ -11,11 +11,11 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header><nav aria-label="Documentation">
-  <a class="brand" href="#main"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+  <a class="brand" aria-label="Lintpile" href="#main"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
     <rect width="32" height="32" rx="8" fill="currentColor"/>
     <path d="M9 6v19h15M15 18h9M15 12h6" stroke="var(--paper)" stroke-width="3" fill="none"/>
   </svg>Lintpile</a>
-  <a href="#rules">Rules</a><a href="#cli">CLI</a><a href="#config">Config</a>
+  <a href="#guides">Guides</a><a href="#rules">Rules</a><a href="#cli">CLI</a><a href="#config">Config</a>
   <a class="github" href="{{repo}}">GitHub ↗</a>
 </nav></header>
 <main id="main">
@@ -52,20 +52,51 @@ Did you mean "jump_heavy"?</pre>
     </div>
     <p>{{setup}} Run <code>lintpile check</code> in your project. <a href="{{repo}}/blob/{{ref}}/docs/cli.md">CLI guide ↗</a></p>
   </section>
+  <section id="guides">
+    <div class="heading"><h2>Guides</h2><a href="{{repo}}/blob/{{ref}}/docs/README.md">All guides ↗</a></div>
+    <div class="examples">
+      <article><h3>Check a game</h3>
+        <p>Try a <a href="#rule-arch/forbidden-dependency">Unity assembly boundary</a> or an <a href="#rule-unreal/cpp-tick-synchronous-load">Unreal frame update</a>. Check <a href="{{repo}}/blob/{{ref}}/docs/tech-stack-coverage.md#missing-signal-handlers">Godot signals</a> or a <a href="{{repo}}/blob/{{ref}}/docs/game-dsls.md#gamemaker">GameMaker manifest</a>.</p></article>
+      <article><h3>Adopt in CI</h3>
+        <p><a href="{{repo}}/blob/{{ref}}/docs/ratcheting.md#adopt-and-enforce">Record existing findings</a> once, then gate new ones. Check <a href="{{repo}}/blob/{{ref}}/docs/cli.md#source-coverage-and-ci">source coverage</a> before trusting a clean run.</p></article>
+      <article><h3>Check a studio convention</h3>
+        <p><a href="{{repo}}/blob/{{ref}}/docs/customizing-lintpile.md#run-a-private-rule">Run a project rule</a> or <a href="{{repo}}/blob/{{ref}}/docs/customizing-lintpile.md#closed-identifier-catalogs">validate action names</a> against your own catalog.</p></article>
+    </div>
+    <h3>Troubleshooting</h3>
+    <div class="list">
+      <details id="fix-preview"><summary>Why is my fix preview empty?</summary>
+        <p>A rule can offer edits for only some findings. Start with <code>lintpile fix --diff example.txt</code>. File hygiene edits can change embedded data, so they require explicit opt-in.</p>
+        <p>For a UTF-8 BOM, try <code>lintpile fix --diff --unsafe-fixes example.txt</code>. For a UTF-16 BOM, removing the marker would leave UTF-16 bytes. Convert the file to UTF-8 instead. Both commands only preview. The second includes <em>all</em> eligible unsafe edits on the selected file.</p>
+        <a href="{{repo}}/blob/{{ref}}/docs/cli.md#previewing-and-applying-fixes">Review a patch before writing ↗</a></details>
+      <details id="policy"><summary>Why did CI pass with an error?</summary>
+        <p>Severity describes a finding. Policy decides whether it blocks. Check the advisory counts for shadow mode, excluded categories and confidence thresholds. Rule maturity describes validation, not enforcement.</p>
+        <a href="{{repo}}/blob/{{ref}}/docs/cli.md#scan-scope-and-policy">Check enforcement settings ↗</a></details>
+      <details id="missing"><summary>Why didn’t a check run?</summary>
+        <p>Run <code>lintpile rules</code> to check what is loaded and <code>lintpile context</code> to inspect project settings. Check engine targets, excluded files and source coverage. A baseline or suppression can also hide a finding after a check runs.</p>
+        <a href="{{repo}}/blob/{{ref}}/docs/cli.md#where-did-the-findings-go">Trace missing findings ↗</a></details>
+      <details id="unchanged"><summary>Why did a changed-files scan flag an unchanged file?</summary>
+        <p>Changing a catalog can break references in untouched files. Check the reference and the new catalog together before suppressing the warning.</p>
+        <a href="#rule-identifiers/unknown">Inspect the identifier check</a></details>
+    </div>
+  </section>
   <section id="rules">
     <div class="heading"><h2>Rule catalog</h2><a href="rules.json">Rules JSON ↗</a></div>
     <p>Expand a rule for its source and <a href="#techniques">analysis technique</a>. Run <code>lintpile explain &lt;rule-id&gt;</code> for more guidance. <a href="{{repo}}/blob/{{ref}}/docs/rule-authoring.md">Write a rule ↗</a></p>
     <form hidden role="search" id="filters">
-      <input type="search" id="query" placeholder="Search rules, tags or techniques" aria-label="Search rules">
-      <select id="pack" aria-label="Rule pack"><option value="">All packs</option>{{options}}</select>
+      <input type="search" id="query" placeholder="Search rules or techniques" aria-label="Search rules">
+      <select id="pack" aria-label="Rule pack"><option value="">All packs</option>{{packs}}</select>
+      <select id="category" aria-label="Rule category"><option value="">All categories</option>{{categories}}</select>
+      <select id="tag" aria-label="Rule tag"><option value="">All tags</option>{{tags}}</select>
+      <select id="show" aria-label="Rule resources"><option value="">All rules</option><option value="example">With examples</option><option value="fix">With fixes</option></select>
       <button type="reset">Reset</button>
+      <a id="share" href="#rules">Link to results</a>
     </form>
     <p id="count" aria-live="polite">{{count}} rules</p>
     <div class="list">{{rules}}</div>
   </section>
   <section id="techniques">
     <h2>Analysis techniques</h2>
-    <p>Search the <a href="#rules">rule catalog</a> by technique name, for example <code>Tarjan</code> or <code>Winnowing</code>.</p>
+    <p>Search the <a href="#rules">rule catalog</a> by technique name, for example <code>SCC</code> or <code>Winnowing</code>.</p>
     <div class="list">{{techniques}}</div>
   </section>
   <section id="cli">

@@ -61,9 +61,31 @@ lintpile:
   triggers: [FlushAsyncLoading]
 ```
 
-The [utility](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name is reserved in C++ rules.
+The [utility](../crates/lintpile-syntax/src/utilities/unreal-tick-call.yaml.inc) matches the whole call in a `Tick` or `TickComponent` body. `CALLEE` sees an identifier or template function, without the leading `::` of an explicitly global call. It can use a local `matches` utility. Keep target requirements, path filters and triggers on the calling rule. The utility is embedded even with `use_builtins = false`. Its name and the two component names below are reserved in C++ `utils`. Rename any local utility with the same name and update its references.
 
-Test `::FlushAsyncLoading()` against `Other::FlushAsyncLoading()`, a stored lambda and `sizeof(FlushAsyncLoading())`. Only the first should match. This is a syntax check: it doesn't resolve an unqualified name, prove a function overrides an engine method or measure a frame hitch. See the [scope and capture tests](../crates/lintpile-smells/src/utilities/tests.rs).
+Test `::FlushAsyncLoading()` against `Other::FlushAsyncLoading()`, a stored lambda and `sizeof(FlushAsyncLoading())`. Only the first should match. This is a syntax check: it doesn't resolve an unqualified name, prove a function overrides an engine method or measure a frame hitch. See the [scope and capture tests](../crates/lintpile-smells/src/utility_tests.rs).
+
+#### Reuse just the scope or just the call
+
+The [two project rules](../examples/cpp-matchers/rules/frame.yaml) use the pieces independently:
+
+- [lintpile-unreal-tick-site](../crates/lintpile-syntax/src/utilities/unreal-tick-site.yaml.inc) filters a node selected by your own pattern. For example, this checks a **member** call without imposing the loader rule's global-call restriction:
+
+  ```yaml
+  rule:
+    pattern: $CACHE.Rebuild()
+    matches: lintpile-unreal-tick-site
+  ```
+
+- [lintpile-cpp-direct-call](../crates/lintpile-syntax/src/utilities/cpp-direct-call.yaml.inc) accepts the same `CALLEE` matcher as `lintpile-unreal-tick-call` but imposes **no scope filter**. Use it for a bare or explicitly global call anywhere, including inside a stored lambda. It does not establish that the call runs.
+
+Run the [fixture](../examples/cpp-matchers/tests/frame.cpp) from the repository root:
+
+```sh
+lintpile --config examples/cpp-matchers/lintpile.toml test-rules tests
+```
+
+Expect `cache.Rebuild()` in Tick but not in the stored lambda or `Initialize`. Both `FlushAsyncLoading()` and `::FlushAsyncLoading()` in `Initialize` qualify; namespace and member calls do not.
 
 ### Closed identifier catalogs
 
@@ -79,8 +101,41 @@ external_ids = ["mod_jump"]
 
 Run `lintpile check --shadow --format json`. Expect one `identifiers/unknown` warning on the binding, with the similar declaration in `actions.json` as a related location. Correct the binding and rerun: both references now resolve. Rename the declaration to `dash` and run `lintpile check actions.json`: both unchanged consumers should warn, even without a similar spelling. The check never rewrites a reference.
 
+For JSON files that start with an array, select it explicitly on either side of the lookup. For example, `actions.json` containing `[{"name":"dash"}]` and `bindings.json` containing `[{"action":"fly"}]` report `fly` in the original binding file without a wrapper or export:
+
+```toml
+[linters.identifiers.actions]
+catalog = { path = "actions.json", records = { root = "array" }, field = "name" }
+references = [{ path = "bindings.json", records = { root = "array" }, field = "action" }]
+```
+
+`records = "root"` still selects a literal key named `root`. The root array form requires strict JSON (no comments or trailing commas), not TOML. Catalog fields must always be present strings.
+
+For JSON or TOML **references**, use `optional = true` to allow an absent field and `shape = "list"` to check each string in an array. These settings are independent. For example, with `skills.json` containing `[{"name":"dash"}]` and `units.json` containing `[{}, {"skill":"dash","bonuses":["fly","fly"]}]`, both `fly` tokens are reported:
+
+```toml
+[linters.identifiers.skills]
+catalog = { path = "skills.json", records = { root = "array" }, field = "name" }
+references = [
+  { path = "units.json", records = { root = "array" }, field = "skill", optional = true },
+  { path = "units.json", records = { root = "array" }, field = "bonuses", shape = "list", optional = true },
+]
+```
+
+An empty list has no references. A missing file or records collection, a present `null`, a wrong shape or a non-string element makes the whole affected selector incomplete. Other fields are checked independently. A field absent from every row is silent when optional, so verify the spelling against a populated example.
+
+To check one level of nested JSON records, select a `children` array in each parent. For example, `tech.json` contains `[{"techs":[{"name":"sailing"}]}]` and `teams.json` contains `{"teams":[{"units":[{"requires":"mining"}]}]}`. This reports `mining` in `teams.json`:
+
+```toml
+[linters.identifiers.tech]
+catalog = { path = "tech.json", records = { children = "techs" }, field = "name" }
+references = [{ path = "teams.json", records = { parents = "teams", children = "units" }, field = "requires" }]
+```
+
+Omit `parents` when the JSON document itself is the parent array. Both keys are literal. Every parent must contain the specified array, even for an optional reference field. Empty arrays are valid. A malformed parent or missing child array invalidates the whole selector. All parents share one catalog: IDs must be unique across parents.
+
 - **Inventory:** One authoritative catalog per namespace, plus exact `external_ids` for known aliases or extensions. Use a separate configuration for each active profile. A generated catalog must already be present, current and complete. Do not opt in for open or runtime-defined inventories: Lintpile cannot detect a stale but well-formed catalog. A valid empty JSON array declares no IDs.
-- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). Each record must contain the string field. Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
+- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). By default each record must contain a single string (`shape = "scalar"` for references). Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
 - **Calls:** Only direct `.py` or `.js` expression statements at module level with a plain single- or double-quoted first argument. Parentheses around a whole call, such as `(flags.get("harbor_repaired"))`, still count as a direct statement. Both catalog and state-key checks accept grouping around the literal: `flags.get(("harbor_repaired"))` passes the same key as `flags.get("harbor_repaired")`. A tuple or comma expression is not a plain key. Use ASCII identifiers for the namespace and exact function path. Nested calls, runtime expressions and strings with escapes or embedded quotes are skipped. This matches syntax, not bindings: use only where the configured name always denotes the same API. No scripts run.
 - **Evidence:** The spelling budget does not limit exact catalog membership. For suggestions, Lintpile tries letter edits on ASCII spellings of 8–64 bytes from either side. Deleting one interior letter can match a seven-byte spelling in the other set. Ties omit the hint. In contrast, [state keys](#cross-file-state-keys) must qualify on both sides.
 - **Coverage:** Without a hint the related path identifies the catalog. Missing, excluded, malformed, oversized or ambiguous catalog inputs (including duplicate or empty IDs) yield `identifiers/incomplete` instead of unknowns when a dependent is selected. An unavailable or malformed script produces one warning per namespace, even if several configured functions use it. Invalid consumer data prevents checking that selector, not other sources. A quiet run does not guarantee full coverage.
@@ -102,6 +157,8 @@ external_keys = ["imported_save"]
 
 Run `lintpile check --shadow --format json`. Expect one `state-keys/possible-typo` warning on the read with a related location at the write. Correct the spelling or add an exact writer and rerun: the warning should disappear. Use `external_keys` only for real outside providers, such as save migrations. Add another table (for example `linters.state_keys.badges`) for an independent namespace. No project code runs. Both the standard CLI and `lintpile-smells` support this with the YAML pack enabled.
 
+The stock Rust library, umbrella CLI and `lintpile-smells` reject configured `linters.state_keys` or `linters.identifiers` inventories if the YAML pack is disabled or absent from the build. Enable the pack to check those inventories. Empty tables do not require it.
+
 For methods, name the entire receiver path in the same table. For example, to check calls to `save.flags.get("harbour_repaired")` against `save.flags.set("harbor_repaired", true)`, replace the two lists:
 
 ```toml
@@ -111,7 +168,7 @@ writers = ["save.flags.set"]
 
 `get`, `other.flags.get` and `player.save.flags.get` do not match. Use separate namespaces for independent stores. The check compares parsed names, not object identity: `self.flags` in two classes has the same spelling.
 
-- **Contract:** Give the complete set of project-relative `.py` and `.js` paths using `/`, not globs. Use ASCII identifiers for namespaces and function paths (`$` is also accepted in JavaScript names). Only the first positional argument of a direct call counts. Aliases, shadowed bindings, indexed access and calls returning receivers are not resolved. Do not rely on this check if those can supply keys.
+- **Contract:** Give the complete set of project-relative `.py` and `.js` paths using `/`, not globs. Use ASCII identifiers for namespaces and function paths (`$` is also accepted in JavaScript names). Only the first positional argument of a direct call counts. Aliases, indexed access and calls returning receivers are not resolved. Shadowing does not change selection. When a Python reader starts with a known parameter or comprehension variable, the warning also links its declaration. Check what was passed in: a local name can still refer to the real store. Do not rely on this check if those can supply keys.
 - **API spelling:** Both state keys and catalog calls compare each path segment using Python identifier normalization (NFKC) or JavaScript Unicode escapes. Python `flags.ſet` and JavaScript `flags.\u0073et` match `flags.set`. JavaScript `flags.ſet` is a different method. This does not decode escapes in key strings.
 - **Evidence:** Keys are case-sensitive plain quoted strings of 8–64 ASCII letters, digits, spaces or `_:-.`. The rule suggests one unique written spelling differing by an interior letter insertion/deletion or adjacent letter swap. Each warning links the first write of that spelling in each file, so selecting any of those files includes the affected read. Repeated writes in one file do not add more links. The check never renames keys or proves a branch unreachable.
 - **Scope:** A VCS change to a declared source checks the entire state-key namespace. Removing the only exact write can expose a typo on an unchanged read. This can also show pre-existing warnings in that namespace. Explicit file paths still filter by read and suggested writer locations; use `--changed`, `--staged` or `--since` to review provider edits.
@@ -175,11 +232,63 @@ just the version advertised in rule metadata. The inventory is working-tree
 policy, not staged input. Its contents participate in the pack cache key;
 file checks read only the supplied context.
 
+#### Check inherited ability requirements
+
+From `examples/studio/`, use the downstream binary built above:
+
+```sh
+../../target/debug/studio-check check --shadow --format json tests/aerial.ability.toml
+```
+
+The [aerial dash](../examples/studio/tests/aerial.ability.toml) needs `airborne = true`.
+Its parent in [arena mode](../examples/studio/ember.toml) requires `grounded = true`.
+Both flags occur, but never together. Expect `ember/impossible-activation` on `any`,
+with links to the parent and the mode states. Change only the parent to
+`{ grounded = false }` in a copy and rerun the same file: the airborne state now
+satisfies both. Rerun all abilities after inventory changes. Cache invalidation
+does not select unchanged children.
+
+The [Ember rule](../examples/studio/host/src/ability.rs) checks one variant per
+`*.ability.toml`. It uses [finite conditions](rule-authoring.md#finite-conditions),
+not tag spelling or an assumed relationship between flags.
+
+- Choose one `mode` and its `revision` (unsigned 32-bit integer). In that mode,
+  name one resolved `parent`. Each entry of `any` is a conjunction of Boolean
+  requirements; `{}` always matches. At least one alternative must match.
+  `policy = "extend"` also requires the parent on **that same row**. `"replace"`
+  drops its requirements, not the need for a valid parent reference.
+- Export 1–256 complete legal states with identical flag names (up to 32),
+  not independent lists of possible values. Mark `complete = true` only when
+  the export covers the selected mode. Keep revisions synchronized with the
+  source; a matching revision cannot detect a stale export mislabeled as current.
+- Use 1–16 alternatives and at most 64 KiB per variant. Use UTF-8 without BOM
+  and nonblank names of at most 64 bytes without control characters. An unknown
+  flag, missing parent, incomplete mode or revision mismatch yields
+  `ember/invalid-ability`, not proof of impossibility. Malformed inventory
+  prevents host startup. A matching row does not prove runtime reachability.
+
+#### Check reachable dialogue choices
+
+From `examples/studio/`, run the downstream binary built above (use `studio-check.exe` on Windows):
+
+```sh
+../../target/debug/studio-check check --shadow --format json tests/gate.dialogue.toml
+```
+
+In the [gate conversation](../examples/studio/tests/gate.dialogue.toml), one route gives the player a badge and another gives a coin. The ordered checks at the café cover every arrival between them. Expect `ember/unreachable-choice` on the fallback, links to both earlier branches and one path into the café. Set `guest = true` in a copy of [ember.toml](../examples/studio/ember.toml) beside the copied project configuration to admit a third route with neither item. Or change `first` to `menu`: the fallback is independently selectable. Neither control should warn. Rerun all conversations after inventory changes; changing a cache key does not select files.
+
+The [native rule](../examples/studio/host/src/dialogue.rs) reads each `*.dialogue.toml` as a self-contained Ember 2 conversation. Unlike a local YAML match, it combines a build feature from `ember.toml` with [reachable states](rule-authoring.md#grounded-derivations) and checks [branch selection](rule-authoring.md#finite-conditions) across those states. This is a project convention, not a general dialogue parser.
+
+- Supply `entry`, all Boolean `initial` flags and `complete = true` only for a closed model. Do not assert completeness for external events, old saves, unknown scripts or unmodeled state.
+- A node has `mode = "menu"` (independent) or `"first"` (first match wins), and `choices` in source order. Use `choices = []` to stop. Each choice has a destination `to`. All `when` flags must match before applying the `set` assignments. Omitted tables are empty. An optional `feature` must be declared in `[ember.features]`; false disables the choice without blocking later ones.
+- Only enabled choices in visited nodes are checked. A diagnostic distinguishes a false guard from an earlier selection. Related arrival evidence is one example, capped at 16 steps, not proof by itself. There are no automatic edits.
+- Use UTF-8 without BOM, at most 64 KiB, 6 flags, 64 nodes and 128 choices. Node, feature and flag names must be nonempty, at most 64 bytes and free of control characters. Invalid, incomplete or over-budget text yields `ember/invalid-dialogue` instead of a reachability verdict. Check source coverage separately for files skipped before parsing.
+
 To rehearse promotion, the test loads Python rules locally with built-ins
 off, removes that copy and enables the same embedded rules. It compares
 full diagnostics with the private cook rule still active. Only the Python
 inputs are compared with the stock CLI; it cannot run the linked Ember pack.
 
-For an upstream YAML addition, register new embedded files in the [smells registry](../crates/lintpile-smells/src/lib.rs) or [Unreal registry](../crates/lintpile-unreal/src/cpp/patterns/lib.rs). Verify the rule with the binary outside the checkout so a local override cannot mask a missing built-in. For upstream native packs, follow the [layer boundaries](architecture.md) and [quality gates](quality-standards.md). Share only fixtures you can redistribute. A private pack can stay entirely downstream.
+For an upstream YAML addition, put `.yaml` or `.yml` files directly in the [smells](../crates/lintpile-smells/src/patterns/) or [Unreal](../crates/lintpile-unreal/src/cpp/patterns/) pattern directory for automatic embedding. Verify the rule with the binary outside the checkout so a local override cannot mask a missing built-in. For upstream native packs, follow the [layer boundaries](architecture.md) and [quality gates](quality-standards.md). Share only fixtures you can redistribute. A private pack can stay entirely downstream.
 
 See [extension options](extending-lintpile.md) for a checklist covering integration choices and validation.

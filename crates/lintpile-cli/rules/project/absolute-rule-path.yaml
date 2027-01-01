@@ -1,0 +1,37 @@
+id: project/absolute-rule-path
+language: Rust
+severity: warning
+message: An absolute path can miss the workspace snapshot or a changed-file selection.
+files:
+  - crates/lintpile-arch/src/**/*.rs
+  - crates/lintpile-files/src/**/*.rs
+  - crates/lintpile-gamemaker/src/**/*.rs
+  - crates/lintpile-godot/src/**/*.rs
+  - crates/lintpile-unity/src/**/*.rs
+  - crates/lintpile-smells/src/**/*.rs
+  - crates/lintpile-unreal/src/**/*.rs
+  - '**/tests/absolute-rule-path.rs'
+rule:
+  any:
+    - pattern: Location::file($PATH)
+    - pattern: $CTX.fs.exists($PATH)
+    - pattern: $CTX.fs.metadata($PATH)
+    - pattern: $CTX.fs.read_bytes($PATH)
+    - pattern: $CTX.fs.read_dir($PATH)
+    - pattern: $CTX.fs.read_prefix($PATH, $LIMIT)
+constraints:
+  PATH:
+    any:
+      - pattern: $FILE.abs_path
+      - pattern: '&$FILE.abs_path'
+      - pattern: $FILE.abs_path.as_path()
+      - pattern: $FILE.abs_path.as_str()
+      - pattern: $FILE.abs_path.clone()
+      - pattern: $FILE.abs_path.to_owned()
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [abs_path]
+  tags: [rust, correctness]
+  hint:
+    message: Use rel_path for snapshot lookups and file locations, or FileContext::location for a span.

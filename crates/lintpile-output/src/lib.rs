@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 
 use anyhow::Result;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     Diagnostic, FixSafety, LineCol, LineIndex, OutputFormat, RuleMetadata, Severity, TextEdit,
 };
@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
-type SourceCache = BTreeMap<String, Option<(String, LineIndex)>>;
+type SourceCache = BTreeMap<Utf8PathBuf, Option<(String, LineIndex)>>;
 
 // Mark affected files unavailable before rendering. Another diagnostic could
 // otherwise quote the same sensitive line first.
@@ -30,7 +30,7 @@ fn source_cache(rules: &[RuleMetadata], diagnostics: &[Diagnostic]) -> SourceCac
     diagnostics
         .iter()
         .filter(|diag| private.contains(diag.rule_id.as_str()))
-        .map(|diag| (diag.location.path.to_string(), None))
+        .map(|diag| (diag.location.path.clone(), None))
         .collect()
 }
 
@@ -40,6 +40,8 @@ struct JsonReport<'a> {
     version: &'static str,
     diagnostics: &'a [Diagnostic],
     metrics: &'a RunMetrics,
+    #[serde(skip_serializing_if = "lintpile_core::InputGaps::is_empty")]
+    input_gaps: &'a lintpile_core::InputGaps,
 }
 
 /// Renders diagnostics and metrics to `writer` in the requested `OutputFormat`.
@@ -76,7 +78,7 @@ fn lookup_line_text<'a>(
     rel_path: &Utf8Path,
     line: usize,
 ) -> Option<&'a str> {
-    let key = rel_path.as_str().to_string();
+    let key = rel_path.to_owned();
     let entry = cache.entry(key).or_insert_with(|| {
         let abs = root.join(rel_path);
         let text = fs::read_to_string(&abs).ok()?;
@@ -138,7 +140,7 @@ fn render_human_diagnostic<W: Write>(
             rel.message
         )?;
     }
-    if let Some(fix) = &diag.fix {
+    if let Some(fix) = diag.offered_fix() {
         let safety = match fix.safety {
             FixSafety::Safe => "safe autofix".green().to_string(),
             FixSafety::Unsafe => "unsafe autofix (--unsafe-fixes)".yellow().to_string(),
@@ -242,6 +244,9 @@ pub fn coverage_message(coverage: SourceCoverage) -> String {
             coverage.symlink
         ));
     }
+    if let Some(count) = coverage.unresolved_targets {
+        reasons.push(format!("{count} required target version(s) unresolved. Run lintpile context and correct invalid fields or set explicit targets."));
+    }
     if coverage.partial_inventories != 0 {
         reasons.push(format!(
             "{} workspace inventory check(s) incomplete. Check for missing inputs, parse failures or ambiguous declarations.",
@@ -284,7 +289,10 @@ fn render_human_summary<W: Write>(
         .iter()
         .filter(|d| d.severity == Severity::Warning)
         .count();
-    let fixable = diagnostics.iter().filter(|d| d.fix.is_some()).count();
+    let fixable = diagnostics
+        .iter()
+        .filter(|d| d.offered_fix().is_some())
+        .count();
     writeln!(
         w,
         "Found {} diagnostic(s) ({errors} error(s), {warnings} warning(s), {fixable} fixable) across {} file(s) in {}ms.",
@@ -352,13 +360,12 @@ fn render_agent<W: Write>(
         .count();
     let fixable_safe = diagnostics
         .iter()
-        .filter(|d| d.fix.as_ref().is_some_and(|f| f.safety == FixSafety::Safe))
+        .filter(|d| d.offered_fix().is_some_and(|f| f.safety == FixSafety::Safe))
         .count();
     let fixable_unsafe = diagnostics
         .iter()
         .filter(|d| {
-            d.fix
-                .as_ref()
+            d.offered_fix()
                 .is_some_and(|f| f.safety == FixSafety::Unsafe)
         })
         .count();
@@ -389,7 +396,7 @@ fn render_agent<W: Write>(
                 "span": d.location.span,
                 "snippet": snippet,
                 "message": d.message,
-                "fix": d.fix.as_ref().map(|f| json!({
+                "fix": d.offered_fix().map(|f| json!({
                     "safety": f.safety,
                     "message": f.message,
                     "edit_count": f.edits.len(),
@@ -404,7 +411,7 @@ fn render_agent<W: Write>(
         })
         .collect();
 
-    let payload = json!({
+    let mut payload = json!({
         "schema_version": "lintpile.agent.v2",
         "summary": {
             "status": if metrics.source_coverage.incomplete() { "incomplete" } else if diagnostics.is_empty() { "clean" } else { "violations" },
@@ -420,6 +427,9 @@ fn render_agent<W: Write>(
         },
         "findings": findings,
     });
+    if !metrics.input_gaps.is_empty() {
+        payload["summary"]["input_gaps"] = json!(metrics.input_gaps);
+    }
     writeln!(w, "{}", serde_json::to_string_pretty(&payload)?)?;
     Ok(())
 }
@@ -434,13 +444,15 @@ fn render_json<W: Write>(
         version: env!("CARGO_PKG_VERSION"),
         diagnostics,
         metrics,
+        input_gaps: &metrics.input_gaps,
     };
     writeln!(w, "{}", serde_json::to_string_pretty(&report)?)?;
     Ok(())
 }
 
 /// Builds an OASIS SARIF 2.1.0 log validated against `serde_sarif::sarif::Sarif`.
-/// Includes every diagnostic but only replacements classified as safe for that match.
+/// Pass engine diagnostics for source-checked offers. This renderer honors
+/// withheld actions and safety labels but cannot validate raw rules against source.
 pub fn build_sarif(
     rules: &[RuleMetadata],
     diagnostics: &[Diagnostic],
@@ -499,6 +511,9 @@ fn build_run_sarif(
             "source_coverage": metrics.source_coverage,
             "enforcement": metrics.enforcement,
         });
+        if !metrics.input_gaps.is_empty() {
+            raw["runs"][0]["properties"]["input_gaps"] = json!(metrics.input_gaps);
+        }
     }
     let sarif: serde_sarif::sarif::Sarif = serde_json::from_value(raw)?;
     Ok(sarif)
@@ -553,8 +568,7 @@ fn diagnostic_to_sarif_result(d: &Diagnostic) -> Value {
 
     // SARIF consumers may offer every replacement without reading custom properties.
     if let Some(fix) = d
-        .fix
-        .as_ref()
+        .offered_fix()
         .filter(|fix| fix.safety == FixSafety::Safe && !TextEdit::group_overlaps(&fix.edits))
     {
         let replacements: Vec<Value> = fix
@@ -649,10 +663,19 @@ fn sarif_level(sev: Severity) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
     use lintpile_core::{Hint, Location, Span};
 
     use super::*;
+
+    #[test]
+    fn snippet_keys_use_host_path_components_not_display_strings() {
+        let cache = SourceCache::from([("game/tool.py".into(), None)]);
+        assert!(cache.contains_key(Utf8Path::new("game/./tool.py")));
+        assert_eq!(
+            cache.contains_key(Utf8Path::new(r"game\tool.py")),
+            cfg!(windows)
+        );
+    }
 
     #[test]
     fn human_snippets_use_display_cells() {
@@ -670,10 +693,8 @@ mod tests {
             (long.as_str(), 1, 50, long.as_str(), 0, 40),
         ] {
             let path = "demo.txt";
-            let mut cache = SourceCache::from([(
-                path.to_owned(),
-                Some((line.to_owned(), LineIndex::new(line))),
-            )]);
+            let mut cache =
+                SourceCache::from([(path.into(), Some((line.to_owned(), LineIndex::new(line))))]);
             let lc = LineCol { line: 1, column };
             let start = line
                 .char_indices()
@@ -765,6 +786,7 @@ mod tests {
             fixable: true,
             tags: vec!["files".into()],
             requires: std::collections::BTreeMap::new(),
+            maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         };
         let diag = Diagnostic::new(

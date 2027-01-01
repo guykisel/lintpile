@@ -1,5 +1,5 @@
 //! Join real CLI diagnostics to the public catalog, not to a second list of IDs.
-use super::{fs, project, run, Path, Value};
+use super::{fs, project, run, run_json, Path, Value};
 
 pub(super) fn catalog(root: &Path) -> Vec<Value> {
     serde_json::from_str(&run(root, &["rules", "--format", "json"], 0)).expect("rules JSON")
@@ -32,12 +32,11 @@ fn bom_registration_allows_withholding_an_edit_for_utf16() {
     fs::write(root.join("utf8.cs"), b"\xef\xbb\xbfA\n").unwrap();
     fs::write(root.join("utf16.cs"), b"\xff\xfeA\0\n\0").unwrap();
     let rules = catalog(root);
-    let report: Value = serde_json::from_str(&run(
+    let report = run_json(
         root,
         &["check", "--no-cache", "--shadow", "--format", "json"],
         0,
-    ))
-    .unwrap();
+    );
     let mut paths = Vec::new();
     for hit in report["diagnostics"]
         .as_array()

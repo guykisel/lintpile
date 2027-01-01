@@ -6,6 +6,7 @@ pub use gate::{Advisories, Advisory, Gate};
 
 use anyhow::{bail, ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
+use lintpile_core::rule::RegisteredPacks;
 use lintpile_core::{Baseline, Linter, LintpileConfig, VcsSetting};
 use lintpile_engine::{Engine, RunOptions, RunResult};
 use lintpile_vcs::{detect_provider, ChangeScope};
@@ -22,28 +23,6 @@ pub fn require_yaml(
         "YAML rule options require a build with the YAML linter enabled"
     );
     Ok(())
-}
-
-/// Return the catalog for spelling suggestions and unregistered override IDs.
-/// Avoid materializing metadata when there are no overrides.
-pub fn rule_overrides<'a>(
-    cfg: &'a LintpileConfig,
-    linters: &[Box<dyn Linter>],
-) -> (std::collections::BTreeSet<String>, Vec<&'a String>) {
-    if cfg.rules.is_empty() {
-        return Default::default();
-    }
-    let registered: std::collections::BTreeSet<_> = linters
-        .iter()
-        .flat_map(|l| l.rules())
-        .map(|r| r.id)
-        .collect();
-    let missing: Vec<_> = cfg
-        .rules
-        .keys()
-        .filter(|id| !registered.contains(*id))
-        .collect();
-    (registered, missing)
 }
 
 /// An empty explicit request must never widen to the workspace.
@@ -86,6 +65,8 @@ pub struct Prepared {
     pub options: RunOptions,
     /// Working path of the active baseline, even when read from staged policy.
     pub baseline_path: Option<Utf8PathBuf>,
+    /// Working paths of files consulted for engine target detection.
+    pub target_files: Vec<Utf8PathBuf>,
     // Keep staged rules and baseline alive through rendering.
     _policy: Option<lintpile_vcs::Snapshot>,
 }
@@ -106,24 +87,56 @@ pub fn check(
     configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
     build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
 ) -> Result<Checked> {
+    check_with_preflight(
+        invocation,
+        options,
+        gate,
+        configure,
+        |root, cfg| Ok(RegisteredPacks::new(build_linters(root, cfg)?)?),
+        |_, _| Ok(()),
+    )
+}
+
+/// Check with host validation of the resolved policy and exact input selection.
+pub fn check_with_preflight(
+    invocation: Invocation<'_>,
+    options: Options,
+    gate: Gate,
+    configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
+    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
+    preflight: impl FnOnce(&Prepared, lintpile_engine::SelectedInputs<'_>) -> Result<()>,
+) -> Result<Checked> {
     let project = prepare(invocation, options, configure, build_linters)?;
-    let mut result = project.engine.run(
-        &project.root,
-        &project.cfg,
-        project.vcs.as_ref(),
-        &project.options,
-    )?;
-    let (enforcement, advisories) = gate.evaluate(
-        &project.cfg.policy,
-        &result.diagnostics,
-        result.metrics.source_coverage.incomplete(),
-    );
-    result.metrics.enforcement = enforcement;
-    Ok(Checked {
-        project,
-        result,
-        advisories,
-    })
+    project.check_with_preflight(gate, preflight)
+}
+
+impl Prepared {
+    /// Evaluate the prepared check once, with the same gate as the high-level runner.
+    pub fn check_with_preflight(
+        self,
+        gate: Gate,
+        preflight: impl FnOnce(&Prepared, lintpile_engine::SelectedInputs<'_>) -> Result<()>,
+    ) -> Result<Checked> {
+        let project = self;
+        let mut result = project.engine.run_with_preflight(
+            &project.root,
+            &project.cfg,
+            project.vcs.as_ref(),
+            &project.options,
+            |inputs| preflight(&project, inputs),
+        )?;
+        let (enforcement, advisories) = gate.evaluate(
+            &project.cfg.policy,
+            &result.diagnostics,
+            result.metrics.source_coverage.incomplete(),
+        );
+        result.metrics.enforcement = enforcement;
+        Ok(Checked {
+            project,
+            result,
+            advisories,
+        })
+    }
 }
 
 /// Lower-level preparation shared by checks and the CLI fix path.
@@ -131,7 +144,7 @@ pub fn prepare(
     invocation: Invocation<'_>,
     options: Options,
     configure: impl FnOnce(&mut LintpileConfig) -> Result<()>,
-    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<Vec<Box<dyn Linter>>>,
+    build_linters: impl FnOnce(&Utf8Path, &LintpileConfig) -> Result<RegisteredPacks>,
 ) -> Result<Prepared> {
     let Invocation {
         cwd,
@@ -159,7 +172,16 @@ pub fn prepare(
     } = discover(cwd, config, vcs, staged)?;
     let policy = proposed.as_ref().map(|view| &view.policy);
     configure(&mut cfg)?;
-    context::apply(policy.map_or(&root, |view| &view.root), &mut cfg);
+    let context = context::apply(policy.map_or(&root, |view| &view.root), &mut cfg);
+    let mut target_files = context.inputs;
+    if let Some(view) = policy {
+        // Only paths in the policy extract map back to the working project.
+        for path in &mut target_files {
+            if let Ok(relative) = path.strip_prefix(&view.root) {
+                *path = root.join(relative);
+            }
+        }
+    }
     if !paths.is_empty()
         && let Ok(relative) = root.strip_prefix(cwd)
         && relative.starts_with("..")
@@ -186,6 +208,7 @@ pub fn prepare(
     } else {
         load()
     }?;
+
     let baseline_root = if options.baseline.is_some() {
         &root
     } else {
@@ -200,6 +223,7 @@ pub fn prepare(
         .map(|p| Baseline::load(&baseline_root.join(p)))
         .transpose()?;
     let options = RunOptions {
+        unresolved_targets: context.unresolved_targets,
         paths: paths
             .iter()
             .map(|p| from_invocation_dir(cwd, p))
@@ -214,10 +238,11 @@ pub fn prepare(
     let baseline_path = baseline_path.map(|path| root.join(path));
     Ok(Prepared {
         baseline_path,
+        target_files,
         cfg,
         root,
         vcs,
-        engine: Engine::new(linters),
+        engine: Engine::registered(linters),
         options,
         _policy: policy,
     })

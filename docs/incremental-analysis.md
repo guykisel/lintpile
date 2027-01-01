@@ -14,6 +14,34 @@ For a cached CLI check, [rule loading](../crates/lintpile-runner/src/lib.rs) can
 
 For an editor launching a new process per save, compare `lintpile check --no-cache path/to/file` against a primed check of the same selection. A hit still needs executable and source fingerprints and disk cache I/O. On [small synthetic inputs](https://github.com/guykisel/lintpile/issues/639), rechecking a single file could be faster. Don't extrapolate that to an expensive rule or a whole project. Compare findings and measure untraced wall time from process launch, not just engine time: startup work now precedes the engine timer. Use [a trace](benchmarking.md) to inspect `lintpile::executable_prefetch` separately.
 
+## Reuse Python calls between checks
+
+The identifier and state-key checks share one Python call projection per distinct script text and configured API list during a scan. A catalog check uses only direct statements. A state inventory also needs nested writers and local binding sites. Neither reuses the other's verdict. JavaScript is not cached here.
+
+To reuse these observations across processes, set this in a project with a trusted, local cache:
+
+```toml
+[workspace]
+cache = true
+cache_script_calls = true
+```
+
+The second switch defaults to false. Try it when many unchanged Python scripts supply catalog calls or state keys on each edit. Compare primed and one-edit checks with just this switch off. Tiny inputs and cold runs may not benefit. A `lintpile::script_projection` trace span marks extraction, not a hit. File cache counters do not count these observations.
+
+- The existing cache file stores positions and API slots, not script text. Only the current scan's requested Python projections are eligible for the next run: at most 256 keys and 16,384 calls. If the inner JSON exceeds 2 MiB the engine omits it. A narrow check can evict unrelated observations. This is not a history.
+- Changing a script, the ordered vocabulary for that file, project root or executable invalidates reuse. A new rule can reuse a projection if its APIs are already covered. Each run still reads the selected sources and companions and recomputes membership, bindings to current file locations, writer inventories and diagnostics.
+- Staged checks, fixes, `--no-cache` and `cache = false` bypass disk reuse. Keep the cache outside untrusted inputs. The checksum detects accidental damage, not a malicious writer. Delete the cache or use `--no-cache` if its integrity is in doubt.
+
+See the [release comparison](https://github.com/guykisel/lintpile/issues/1494#issuecomment-8274593557) for the workload and the [production change](https://github.com/guykisel/lintpile/issues/1497) for results with the bounded cache.
+
+## Reuse Unreal header imports between checks
+
+To skip repeated decoding of large name and import tables, set `cache_package_imports = true` under `[workspace]` with `cache = true`. This is independent of Python caching and off by default. **Imported package names can reveal project content.** Use a trusted local cache. Staged checks, fixes, `--no-cache` and disabled caching neither consume nor refresh it. The checksum detects accidental damage, not malicious changes.
+
+- For selected assets and unchanged graph companions, checks still read and hash the exact bounded prefix. A changed prefix, executable or project root prevents reuse. A `lintpile::package_imports` trace span marks an extraction, including failed attempts. Compare primed runs with this switch on and off: small files and cold scans may not repay the extra work.
+- Only complete observations qualify: imported package names and an object redirector flag, not the raw header or full name table. Missing and incomplete inputs still go through normal coverage checks. Import budgets, package mounts, graph membership and cycle witnesses use the current inventory and policy. Serialized imports are not evidence of inclusion in a cook.
+- The next generation includes only requested prefixes. If it exceeds 1,024 distinct prefixes, 32,768 names across their import sets, 1 MiB of name bytes or 2 MiB of inner JSON, the engine omits the entire package projection. This affects reuse, never the analysis result.
+
 ## Local cache experiment
 
 On Windows with rustc 1.100.1 and Python 3.12.9, build the debug CLI with `mise exec -- cargo build --locked -p lintpile-cli`. The checkout was based on `ec5e6b3` with pending context and corpus changes. These are correctness observations from one local checkout, with no timing claims.

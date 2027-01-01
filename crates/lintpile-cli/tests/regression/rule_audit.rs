@@ -1,4 +1,4 @@
-use super::{command, fs, project, rule, run, Value};
+use super::{command, fs, project, rule, run, run_json, Value};
 
 fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
     // Close before spawn so even a one-line report hits the broken pipe.
@@ -11,6 +11,28 @@ fn closed_reader(root: &std::path::Path, args: &[&str], code: i32) -> String {
         .expect("run with closed reader");
     assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
     String::from_utf8(output.stderr).expect("UTF-8 stderr")
+}
+
+#[test]
+fn native_debugger_uses_the_enclosing_binding_only_in_the_first_iterable() {
+    // These depend on the native builtins, unlike the standalone YAML fixtures.
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(
+        root.join("tests/build.py"),
+        r"from pdb import set_trace as stop
+# ok: smells/python-debugger-call
+[[stop() for stop in (stop(),)] for stop in (int,)]
+# lintpile-exact: smells/python-debugger-call 22..28
+[[stop() for stop in (stop(),)] for other in (int,)]
+# ruleid: smells/python-debugger-call
+# lintpile-exact: smells/python-debugger-call 0..6
+stop()
+",
+    )
+    .unwrap();
+    run(root, &["test-rules", "tests"], 0);
 }
 
 #[test]
@@ -217,6 +239,49 @@ fn rule_commands_reject_orphan_companions_in_their_own_pack() {
 }
 
 #[test]
+fn negative_controls_require_a_nonblank_example_in_both_commands() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "cases"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    let path = root.join("cases/demo.py");
+    let prefix = "# ruleid: test/demo\ntrace()\n# ok: test/demo\n";
+    let audit = ["lint-rules", "cases", "--format", "json"];
+    for tail in ["\ntrace()\n", " \t\r\nother()\r\n", "\n", ""] {
+        fs::write(&path, format!("{prefix}{tail}")).unwrap();
+        let output = command(root)
+            .args(["test-rules", "cases"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let failure = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            failure.contains("demo.py:3: missing target line"),
+            "{failure}"
+        );
+        let report = run_json(root, &audit, 1);
+        assert_eq!(report["rules"]["test/demo"]["negative"], 0);
+        assert!(report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| { f["code"] == "rule-audit/dangling" && f["line"] == 3 }));
+    }
+    fs::write(path, format!("{prefix}other()\n")).unwrap();
+    run(root, &["test-rules", "cases"], 0);
+    assert_eq!(
+        run_json(root, &audit, 0)["rules"]["test/demo"]["negative"],
+        1
+    );
+}
+
+#[test]
 fn rule_commands_combine_controls_across_pack_roots() {
     let dir = project();
     let root = dir.path();
@@ -342,8 +407,7 @@ fn rule_audit_distinguishes_inactive_controls_and_unwitnessed_alternatives() {
         ),
     ] {
         fs::write(&source, format!("# ruleid: test/demo\n{example}\n")).unwrap();
-        let audit: Value =
-            serde_json::from_str(&run(root, &["lint-rules", "--format", "json"], 0)).unwrap();
+        let audit = run_json(root, &["lint-rules", "--format", "json"], 0);
         let warnings: Vec<_> = audit["findings"]
             .as_array()
             .unwrap()
@@ -390,7 +454,7 @@ fn exclusion_probes_distinguish_assertions_from_changed_matches() {
     let args = ["lint-rules", "--exclusions", "--format", "json"];
     let check = |input: &str, code: &str, detail: &str, line: Value| {
         fs::write(&fixture, input).unwrap();
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         let findings: Vec<_> = report["findings"]
             .as_array()
             .unwrap()
@@ -573,12 +637,7 @@ rule:
         "# ruleid: test/demo\ntrace(1)\n",
     )
     .unwrap();
-    let report: Value = serde_json::from_str(&run(
-        root,
-        &["lint-rules", "--exclusions", "--format", "json"],
-        0,
-    ))
-    .unwrap();
+    let report = run_json(root, &["lint-rules", "--exclusions", "--format", "json"], 0);
     assert!(
         report["findings"]
             .as_array()
@@ -663,4 +722,224 @@ fn fixture_signature_preserves_first_assertion_and_raw_spans() {
     let exact = "\u{feff}# lintpile-exact: smells/python-breakpoint 0..12\r\nbreakpoint()\r\n";
     fs::write(root.join("tests/game.unchanged.py"), exact).unwrap();
     check(exact, 0, 1);
+}
+
+#[test]
+fn exact_branch_credit_needs_a_changed_span_for_this_fixture_and_rule() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let definition = root.join("rules/menu.yaml");
+    let header = "id: test/menu\nlanguage: Python\nseverity: warning\nmessage: menu\nrule:\n";
+    let arms = ["    - pattern: trace(1)\n", "    - pattern: trace(2)\n"];
+    let install = |options: &[&str]| {
+        fs::write(&definition, format!("{header}  any:\n{}", options.concat())).unwrap();
+    };
+    let source = root.join("rules/menu.py");
+    let audit = |exit| {
+        run_json(
+            root,
+            &["lint-rules", "--no-builtin-rules", "--format", "json"],
+            exit,
+        )
+    };
+    let test = |exit| {
+        run_json(
+            root,
+            &["test-rules", "--no-builtin-rules", "--format", "json"],
+            exit,
+        )
+    };
+    let details = |audit: &Value| {
+        audit["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "rule-audit/branch-detail")
+            .map(|f| f["message"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    for (marker, warnings) in [
+        ("ruleid: test/menu", 2),
+        ("lintpile-exact: test/menu 0..8 10..18", 0),
+    ] {
+        fs::write(
+            &source,
+            format!("# {marker}\ntrace(1); trace(2)\n# ok: test/menu\ntrace(3)\n"),
+        )
+        .unwrap();
+        install(&arms);
+        let report = test(0);
+        assert_eq!(report["schema"], "lintpile.rule-tests.v1");
+        let fixture = &report["fixtures"][0];
+        assert_eq!(fixture["fixture"], "menu.py");
+        assert_eq!(fixture["observed"]["lines"]["2"]["test/menu"], "match");
+        assert_eq!(
+            fixture["verified_exact"].as_array().unwrap().len(),
+            usize::from(warnings == 0)
+        );
+        let offset = marker.len() + 3;
+        assert_eq!(
+            fixture["observed"]["spans"]["test/menu"]["2"],
+            serde_json::json!([[offset, offset + 8], [offset + 10, offset + 18]])
+        );
+        assert_eq!(details(&audit(0)).len(), warnings);
+        for arm in arms {
+            install(&[arm]);
+            test(i32::from(warnings == 0));
+        }
+    }
+    install(&arms);
+    // One exact assertion cannot protect a different fixture or ID.
+    fs::write(
+        root.join("rules/alias.yaml"),
+        header.replace("test/menu", "test/alias") + "  pattern: trace(1)\n",
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        "# ruleid: test/menu\n# lintpile-exact: test/alias 0..8\ntrace(1); trace(2)\n",
+    )
+    .unwrap();
+    assert_eq!(details(&audit(0)).len(), 2);
+    fs::write(
+        root.join("rules/other.py"),
+        "# lintpile-exact: test/menu 0..8\ntrace(1)\n",
+    )
+    .unwrap();
+    let warnings = details(&audit(0));
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("any[2]"));
+    fs::write(
+        root.join("rules/other.py"),
+        "# lintpile-exact: test/menu 0..7\ntrace(1); trace(2)\n",
+    )
+    .unwrap();
+    assert_eq!(details(&audit(1)).len(), 2);
+}
+
+#[test]
+fn structured_fixture_mismatches_distinguish_hits_from_setup_failures() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    let input = "# ruleid: test/demo\nother()\n# ok: test/demo\ntrace()\n# ok: test/unknown\ntrace()\n# ok: test/demo\n";
+    fs::write(root.join("rules/game.py"), input).unwrap();
+    for cmd in ["test-rules", "lint-rules"] {
+        let report = run_json(root, &[cmd, "--format", "json"], 1);
+        let rows = &report[if cmd == "test-rules" {
+            "failures"
+        } else {
+            "findings"
+        }];
+        let errors: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| cmd == "test-rules" || f["code"] == "rule-audit/fixture")
+            .collect();
+        assert_eq!(errors.len(), 4);
+        assert_eq!(
+            errors[0]["mismatch"],
+            serde_json::json!({"kind":"missing-hit","rule_id":"test/demo","found":[]})
+        );
+        assert_eq!(
+            errors[1]["mismatch"],
+            serde_json::json!({"kind":"unexpected-hit","rule_id":"test/demo"})
+        );
+        assert_eq!(errors[1]["fixture"], "game.py");
+        assert_eq!(errors[1]["line"], 4);
+        assert!(errors[2..].iter().all(|f| f.get("mismatch").is_none()));
+        assert_eq!(closed_reader(root, &[cmd, "--format", "json"], 1), "");
+    }
+}
+
+#[test]
+fn stacked_control_errors_follow_the_directive_not_its_example() {
+    let dir = project();
+    let root = dir.path();
+    for folder in ["rules", "cases"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("rules/demo.yaml"),
+        rule("demo", "trace()", "pass"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("rules/other.yaml"),
+        rule("other", "other()", "pass").replace("Python", "JavaScript"),
+    )
+    .unwrap();
+    let audit = ["lint-rules", "cases", "--format", "json"];
+    let path = root.join("cases/menu.py");
+    for (stack, typo, inactive) in [
+        (
+            "# ok: test/typo\n# ok: test/other\n# ruleid: test/demo",
+            1,
+            2,
+        ),
+        (
+            "# ok: test/other\n# ruleid: test/demo\n# ok: test/typo",
+            3,
+            1,
+        ),
+        (
+            "# ruleid: test/typo\n# ok: test/other\n# lintpile-exact: test/demo 0..7",
+            1,
+            2,
+        ),
+    ] {
+        fs::write(&path, format!("{stack}\ntrace()\n")).unwrap();
+        let suite = run_json(root, &["test-rules", "cases", "--format", "json"], 1);
+        assert_eq!(suite["failures"][0]["line"], typo);
+        assert!(suite["failures"][0].get("mismatch").is_none());
+        assert_eq!(suite["fixtures"][0]["expected"]["ok"]["4"][0], "test/other");
+        let report = run_json(root, &audit, 1);
+        assert_eq!(report["rules"]["test/demo"]["positive"], 1);
+        let findings = report["findings"].as_array().unwrap();
+        for (code, line) in [("unknown", typo), ("fixture", typo), ("inactive", inactive)] {
+            let finding = findings
+                .iter()
+                .find(|f| f["code"] == format!("rule-audit/{code}"))
+                .unwrap();
+            assert_eq!(finding["line"], line, "{finding}");
+        }
+    }
+    fs::write(
+        &path,
+        "# ok: test/demo\n# ok: test/demo\n# ok: test/other\n",
+    )
+    .unwrap();
+    let report = run_json(root, &audit, 1);
+    let mut lines: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "rule-audit/dangling")
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [1, 3]);
+    for example in ["trace()", "quiet()"] {
+        fs::write(
+            &path,
+            format!("# ok: test/demo\n# ruleid: test/demo\n{example}\n"),
+        )
+        .unwrap();
+        let report = run_json(root, &audit, 1);
+        let mismatch = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["code"] == "rule-audit/fixture")
+            .unwrap();
+        assert_eq!(mismatch["line"], 3);
+        assert_eq!(mismatch["mismatch"]["rule_id"], "test/demo");
+    }
 }

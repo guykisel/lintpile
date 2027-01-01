@@ -1,5 +1,5 @@
 //! Only compile and execute programs authored in this test, never external rule fixtures.
-use super::{fs, project, run, tool_command, Path, Value};
+use super::{fs, project, run, run_json, tool_command, Path};
 use std::process::Output;
 
 fn build(root: &Path) -> Output {
@@ -42,7 +42,7 @@ fn default_fix_preserves_embedded_data_for_unchanged_rust_consumers() {
     for flags in [vec![], vec![], vec!["--no-cache"]] {
         let mut args = vec!["check", "--format", "agent", "token.txt"];
         args.extend(flags);
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         let findings = report["findings"].as_array().unwrap();
         assert_eq!(findings.len(), 1);
         let finding = &findings[0];
@@ -56,7 +56,7 @@ fn default_fix_preserves_embedded_data_for_unchanged_rust_consumers() {
         &["fix", "--format", "agent", "token.txt"],
         &["fix", "--format", "agent"],
     ] {
-        let report: Value = serde_json::from_str(&run(root, args, 0)).unwrap();
+        let report = run_json(root, args, 0);
         assert_eq!(report["summary"]["edits"], 0);
         assert_eq!(report["notices"][0]["reason"], "unsafe_fix");
         assert_eq!(fs::read(&data).unwrap(), b"abc");

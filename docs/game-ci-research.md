@@ -23,7 +23,7 @@ Give an artist the asset, target, observed value, expected value and next step. 
 
 ## First cross-language contract — BuildGraph XML and C#
 
-The [current validator](../crates/lintpile-unreal/src/buildgraph.rs) parses one XML document, collects names and tagged outputs, checks literal dependencies and finds cycles. It skips references containing property substitutions. Raw traversal can count inactive branches and macro definitions as live nodes or miss producers from includes.
+The [current validator](../crates/lintpile-unreal/src/buildgraph.rs) parses one XML document, collects names and tagged outputs, checks literal dependencies and finds cycles. Outside supported macro calls it skips references containing property substitutions. It can count uncertain branches as live or miss producers from includes.
 
 ### Inactive node probe
 
@@ -47,7 +47,19 @@ Keep line 3 blank when removing Compile. The [element reference](https://dev.epi
 | false | true | Yes | Exit 0 |
 | Removed | false | No | Exit 1 at 4:1 |
 
-Both exit-1 cases reported `unreal/buildgraph-undefined-ref`. The table records the original behavior. The validator now skips subtrees with a literal false `If` (case-insensitive, ignoring surrounding whitespace), including nested tag producers. The third case now reports the missing dependency and the fourth stays quiet. Other expressions still participate in the raw graph. A clean result cannot establish coverage for a specific invocation.
+Both exit-1 cases reported `unreal/buildgraph-undefined-ref`. The table records the original behavior. The validator excludes subtrees whose `If` is provably false, including nested tag producers. The third case now reports the missing dependency and the fourth stays quiet.
+
+The [condition reader](../crates/lintpile-unreal/src/buildgraph/condition.rs) handles ASCII Boolean literals, quoted strings, identifiers, `!`, `==`, `!=`, `And`, `Or` and Boolean groups (up to 16 levels of grouping and negation). [Property substitution](../crates/lintpile-unreal/src/buildgraph/activation.rs) uses earlier definite `Property` values with simple names. It expands text **before** parsing: if `Flag` holds `true Or true`, `!$(Flag)` means `!true Or true`, not `!(true Or true)`. A bare `Flag` is a literal, not a lookup. Expansion is limited to 4096 bytes per value and 1 MiB of substituted bytes per document.
+
+An `Agent` and each `Node` body introduce local properties. Assigning an existing name updates its owner; a new name expires with the body unless `CreateInParentScope="true"` places it one scope higher. A `Do` block and selected switch arm share their enclosing scope. A conditional write whose execution is uncertain can invalidate a value but cannot establish a new one.
+
+Each `Switch` considers its direct arms in order. A false `Case` is skipped. A true `Case` or `Default` rules out later arms. For example, with an unknown first guard followed by `true`, either case can run but the default cannot. A write in the first arm cannot influence the second guard because reaching it means the first arm did not run.
+
+[Local macro expansion](../crates/lintpile-unreal/src/buildgraph/activation/macros.rs) registers definitions without counting their contents. An active `Expand` binds caller values to required and optional parameters (omitted optionals are empty). A macro name is not a file tag. Direct nodes, aggregates, simple task `Tag` attributes and nested expansions contribute to the same duplicate, dependency and cycle checks as literal declarations. Findings point to the outer call with related declaration and nested call sites.
+
+Calls are limited to 16 levels, 64 attributes per call, 1 MiB of replayed definition ranges and 2048 generated nodes plus input/output entries per document. Missing arguments, uncertain activation, unsupported bodies (including property writes), extensions or exceeded limits discard that call's contributions. `unreal/buildgraph-incomplete-expansion` identifies the first gap; missing-reference checks are withheld file-wide because even a later unresolved call might provide the missing output. This hint is not an engine error or a workspace inventory flag. Compare with preprocessed engine output before relying on the result.
+
+Outside calls, unknown conditions still participate in the raw graph. Possible writes invalidate known values. The reader does not separate all mutually exclusive paths, load includes, run functions, infer option overrides or unroll loops. A clean result cannot establish coverage for a specific invocation.
 
 ### Resolve the graph for one invocation
 

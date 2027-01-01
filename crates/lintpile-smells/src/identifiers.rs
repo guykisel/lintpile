@@ -1,14 +1,17 @@
 //! Exact membership in a project-declared closed catalog; hints are secondary.
 mod extract;
 
+use self::extract::Selector;
 use crate::literal_ids::{
     candidates, inventory_enabled, literal_extension, script_language, valid_name,
 };
 use anyhow::{ensure, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    config::IdentifierConfig, Confidence, Diagnostic, FileContext, LineCol, Linter, LintpileConfig,
-    Location, RuleCategory, RuleMetadata, Severity, WorkspaceContext, WorkspaceFileSummary,
+    config::{IdentifierConfig, IdentifierRecords},
+    Confidence, Diagnostic, FileContext, Inventory, LineCol, Linter, LintpileConfig, Location,
+    RuleCategory, RuleMetadata, Severity, WorkspaceAnalysis, WorkspaceContext,
+    WorkspaceFileSummary,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,18 +50,35 @@ impl IdentifierLinter {
                 "linters.identifiers.{name}: enable YAML and supply an ASCII namespace and at least one consumer");
             ensure!(
                 spec.calls.iter().collect::<BTreeSet<_>>().len() == spec.calls.len()
-                    && spec.references.iter().collect::<BTreeSet<_>>().len()
+                    && spec
+                        .references
+                        .iter()
+                        .map(|r| (&r.path, &r.records, &r.field))
+                        .collect::<BTreeSet<_>>()
+                        .len()
                         == spec.references.len(),
                 "linters.identifiers.{name}: duplicate consumer"
             );
-            for source in std::iter::once(&spec.catalog).chain(&spec.references) {
+            for source in std::iter::once(Selector::from(&spec.catalog))
+                .chain(spec.references.iter().map(Selector::from))
+            {
+                let extension = literal_extension(source.path);
+                let valid_records = match source.records {
+                    None => true,
+                    Some(IdentifierRecords::Named(key)) => !key.is_empty(),
+                    Some(IdentifierRecords::Root { .. }) => extension == Some("json"),
+                    Some(IdentifierRecords::Nested { parents, children }) => {
+                        extension == Some("json")
+                            && !children.is_empty()
+                            && parents.as_ref().is_none_or(|key| !key.is_empty())
+                    }
+                };
                 ensure!(
-                    !source.field.is_empty() && source.records.as_ref().is_none_or(|key| !key.is_empty())
-                        && matches!(literal_extension(&source.path), Some("toml" | "json")),
-                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field"
+                    !source.field.is_empty() && valid_records && matches!(extension, Some("toml" | "json")),
+                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root and nested arrays require JSON)"
                 );
                 if active {
-                    sources.insert(Utf8PathBuf::from(&source.path));
+                    sources.insert(Utf8PathBuf::from(source.path));
                 }
             }
             for call in &spec.calls {
@@ -81,6 +101,10 @@ impl Linter for IdentifierLinter {
         NAME
     }
 
+    fn workspace_only(&self, _: &str) -> bool {
+        true
+    }
+
     fn rules(&self) -> Vec<RuleMetadata> {
         RULES
             .iter()
@@ -96,6 +120,7 @@ impl Linter for IdentifierLinter {
                 fixable: false,
                 tags: vec!["cross-file".into()],
                 requires: BTreeMap::new(),
+                maturity: lintpile_core::RuleMaturity::Unassessed,
                 docs_url: None,
             })
             .collect()
@@ -114,8 +139,13 @@ impl Linter for IdentifierLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
+        self.analyze_workspace(ctx, cfg).diagnostics
+    }
+
+    fn analyze_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> WorkspaceAnalysis {
+        let mut analysis = WorkspaceAnalysis::default();
         if self.sources.is_empty() {
-            return Vec::new();
+            return analysis;
         }
         let files = ctx
             .files
@@ -123,16 +153,22 @@ impl Linter for IdentifierLinter {
             .filter(|f| self.is_workspace_manifest(&f.rel_path))
             .map(|f| (f.rel_path.as_path(), f))
             .collect();
-        let inputs = Inputs { ctx, cfg, files };
-        let mut out = Vec::new();
+        let inputs = Inputs {
+            ctx,
+            cfg,
+            files,
+            apis: crate::literal_ids::ScriptApis::new(cfg),
+        };
+
         for (name, spec) in &cfg.linters.identifiers {
-            inputs.check(name, spec, &mut out);
+            inputs.check(name, spec, &mut analysis);
         }
-        out
+        analysis
     }
 }
 
 struct Inputs<'a> {
+    apis: crate::literal_ids::ScriptApis<'a>,
     ctx: &'a WorkspaceContext,
     cfg: &'a LintpileConfig,
     files: BTreeMap<&'a Utf8Path, &'a WorkspaceFileSummary>,
@@ -166,7 +202,20 @@ impl Inputs<'_> {
         Some(values)
     }
 
-    fn check(&self, name: &str, spec: &IdentifierConfig, out: &mut Vec<Diagnostic>) {
+    fn incomplete(&self, out: &mut WorkspaceAnalysis, issue: Diagnostic) {
+        // The selector check succeeded in finding a problem, but an active
+        // membership check could not establish whether the IDs are known.
+        if self
+            .cfg
+            .effective_severity(UNKNOWN, Severity::Warning)
+            .is_some()
+        {
+            out.inventory = Inventory::Partial;
+        }
+        out.diagnostics.push(issue);
+    }
+
+    fn check(&self, name: &str, spec: &IdentifierConfig, out: &mut WorkspaceAnalysis) {
         let catalog = &spec.catalog;
         let inputs = spec
             .references
@@ -183,7 +232,7 @@ impl Inputs<'_> {
         }
         let mut writes = BTreeMap::new();
         // rule-source: identifiers/incomplete validate
-        let definitions = self.extract(&catalog.path, |text| extract::data(text, catalog));
+        let definitions = self.extract(&catalog.path, |text| Selector::from(catalog).data(text));
         if !definitions.is_some_and(|rows| {
             rows.into_iter()
                 .all(|(id, loc)| !id.is_empty() && writes.insert(id, loc).is_none())
@@ -196,14 +245,14 @@ impl Inputs<'_> {
             for path in inputs {
                 issue = issue.with_related(Location::file(path), "Dependent reference source");
             }
-            out.push(issue);
+            self.incomplete(out, issue);
             return;
         }
         let mut reads = BTreeMap::<String, Vec<Location>>::new();
         let data = spec.references.iter().map(|s| {
             (
                 &s.path,
-                self.extract(&s.path, |text| extract::data(text, s)),
+                self.extract(&s.path, |text| Selector::from(s).data(text)),
             )
         });
         // A script can fail as a whole, but data selectors on one file can
@@ -218,7 +267,15 @@ impl Inputs<'_> {
         let calls = scripts.into_iter().map(|(path, functions)| {
             (
                 path,
-                self.extract(path, |text| extract::calls(text, path, &functions)),
+                self.extract(path, |text| {
+                    extract::calls(
+                        text,
+                        path,
+                        &functions,
+                        &self.apis.for_path(Utf8Path::new(path)),
+                        &self.ctx.script_calls,
+                    )
+                }),
             )
         });
         for (path, result) in data.chain(calls) {
@@ -227,7 +284,8 @@ impl Inputs<'_> {
                     reads.entry(id).or_default().push(loc);
                 }
             } else {
-                out.push(
+                self.incomplete(
+                    out,
                     Diagnostic::new(
                         INCOMPLETE,
                         NAME,
@@ -259,7 +317,7 @@ impl Inputs<'_> {
                 (Location::file(&catalog.path), "Declared catalog")
             };
             for loc in locations {
-                out.push(
+                out.diagnostics.push(
                     Diagnostic::new(UNKNOWN, NAME, Severity::Warning, &message, loc.clone())
                         .with_confidence(Confidence::Medium)
                         .with_related(source.clone(), label),

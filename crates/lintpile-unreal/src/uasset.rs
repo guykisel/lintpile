@@ -1,7 +1,7 @@
 //! Pure-Rust, header-only `.uasset` / `.umap` static package analyzer (zero Unreal Editor boot).
 //!
-//! Reads only the bounded prefix (`uasset_max_header_read_bytes`, default 512 KiB) via
-//! `ReadOnlyFs::read_prefix` so multi-gigabyte texture/mesh bulk data is never loaded into RAM.
+//! Parse at most `uasset_max_header_read_bytes` (default 512 KiB) from selected
+//! bytes or a bounded workspace read. Never retain the package or name table.
 //!
 //! Parses `FPackageFileSummary` (UE4 & UE5), `NameMap`, and `ImportMap` with strictly
 //! bounds-checked arithmetic, a bounded Kani harness and property tests
@@ -10,18 +10,21 @@
 //! - Imports with an `ObjectRedirector` class
 //! - Editor-like import names for optional review (not runtime dependencies)
 //! - Excessive hard package imports (CDO / Blueprint resident-memory bloat)
-//! - Circular hard-reference cycles across workspace `.uasset` / `.umap` packages (Tarjan SCC)
+//! - Import cycles across workspace `.uasset` / `.umap` packages (Kosaraju SCC)
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use binrw::{io::Cursor, BinRead, Endian};
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
+use lintpile_core::package::{Imports, PackageImports};
 use lintpile_core::{
-    Confidence, Diagnostic, Hint, Location, RuleCategory, Severity, UnrealLinterConfig,
-    WorkspaceContext,
+    coverage::Coverage,
+    graph::{Edge, Guard},
+    Confidence, Diagnostic, Hint, Inventory, LintpileConfig, Location, RuleCategory, Severity,
+    UnrealLinterConfig, WorkspaceAnalysis, WorkspaceContext, WorkspacePass,
 };
-use petgraph::algo::tarjan_scc;
-use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::algo::kosaraju_scc;
+use petgraph::graph::DiGraph;
 
 use crate::{
     LINTER_NAME, RULE_UASSET_CIRCULAR_REF, RULE_UASSET_EDITOR_ONLY_REF,
@@ -31,12 +34,22 @@ use crate::{
 pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
 pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
+pub mod cycles;
 mod layout;
+mod mounts;
+pub use mounts::rel_path_to_game_package;
+mod registrations;
+pub mod registry;
+mod soft;
 use layout::{Legacy, PackageLayout, Ue4, Ue5};
+pub use soft::soft_package_references;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
 const MAX_NAME_COUNT: usize = 250_000;
 const MAX_IMPORT_COUNT: usize = 100_000;
+// Distinct numbers can expand one long name-map stem into thousands
+// of owned paths. Bound cumulative numbered package bytes per table.
+const MAX_NUMBERED_IMPORT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FSTRING_BYTES: usize = 65_536;
 
 /// Parsed summary of an Unreal `.uasset` / `.umap` package header.
@@ -55,7 +68,8 @@ pub struct UAssetHeader {
     pub import_count: usize,
     pub import_offset: usize,
     pub names: Vec<String>,
-    /// False if the layout is unknown or the prefix does not cover both tables.
+    /// False for unknown layouts, short tables, negative import name
+    /// numbers or numbered package expansion beyond the reader budget.
     pub import_table_complete: bool,
     pub imported_packages: BTreeSet<String>,
     pub has_object_redirector: bool,
@@ -165,9 +179,9 @@ impl<'a> PackageReader<'a> {
     }
 }
 
-/// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
-// rule-source: unreal/uasset-invalid-header header
-pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
+fn summary(
+    bytes: &[u8],
+) -> Result<(UAssetHeader, PackageReader<'_>, PackageLayout), HeaderParseError> {
     if bytes.len() < 4 {
         return Err(HeaderParseError::TooShort);
     }
@@ -229,15 +243,7 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     let import_count = read_bounded_count(&mut cur, "ImportCount", MAX_IMPORT_COUNT)?;
     let import_offset = read_nonneg_offset(&mut cur, "ImportOffset")?;
 
-    let names = parse_name_map(
-        bytes,
-        endian,
-        name_offset,
-        name_count,
-        layout.has_name_hashes(),
-    );
-
-    let mut header = UAssetHeader {
+    let header = UAssetHeader {
         legacy_file_version,
         file_version_ue4,
         file_version_ue5,
@@ -250,27 +256,38 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
         export_offset,
         import_count,
         import_offset,
-        names,
+        names: Vec::new(),
         import_table_complete: import_count == 0,
         imported_packages: BTreeSet::new(),
         has_object_redirector: false,
     };
-    if import_count > 0
-        && header.names.len() == name_count
+    Ok((header, cur, layout))
+}
+
+/// Parses an Unreal Engine 4/5 `.uasset` / `.umap` header from a bounded byte slice.
+// rule-source: unreal/uasset-invalid-header header
+pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseError> {
+    let (mut header, cur, layout) = summary(bytes)?;
+    let endian = cur.endian;
+    header.names = parse_name_map(bytes, endian, &header, layout);
+    if header.import_count > 0
+        && header.names.len() == header.name_count
         && let Some(rows) = import_rows(&header, bytes, layout)
     {
+        let mut imports = Imports::default();
+        let mut remaining = MAX_NUMBERED_IMPORT_BYTES;
         for row in rows {
             // Only the shared prefix contains the fields inspected here.
             let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
-            record_import_entry(
-                &header.names,
-                entry.class_package.index,
-                entry.class_name.index,
-                entry.object_name.index,
-                &mut header.imported_packages,
-                &mut header.has_object_redirector,
-            );
+            if entry
+                .record(&header.names, &mut imports, &mut remaining)
+                .is_none()
+            {
+                return Ok(header);
+            }
         }
+        header.imported_packages = imports.imported_packages;
+        header.has_object_redirector = imports.has_object_redirector;
         header.import_table_complete = true;
     }
     Ok(header)
@@ -315,10 +332,12 @@ fn read_nonneg_offset(
 fn parse_name_map(
     bytes: &[u8],
     endian: Endian,
-    name_offset: usize,
-    name_count: usize,
-    has_hashes: bool,
+    header: &UAssetHeader,
+    layout: PackageLayout,
 ) -> Vec<String> {
+    let name_count = header.name_count;
+    let name_offset = header.name_offset;
+    let has_hashes = layout.has_name_hashes();
     if name_count == 0 || name_offset >= bytes.len() {
         return Vec::new();
     }
@@ -360,7 +379,7 @@ fn import_rows<'a>(
 #[derive(BinRead)]
 struct NameRef {
     index: i32,
-    _number: i32,
+    number: i32,
 }
 
 #[derive(BinRead)]
@@ -371,49 +390,49 @@ struct ObjectImport {
     object_name: NameRef,
 }
 
-fn record_import_entry(
-    names: &[String],
-    class_pkg_idx: i32,
-    class_name_idx: i32,
-    obj_name_idx: i32,
-    imported_packages: &mut BTreeSet<String>,
-    has_redirector: &mut bool,
-) {
-    if lookup_name(names, class_name_idx) == Some("ObjectRedirector") {
-        *has_redirector = true;
+impl NameRef {
+    fn package(stem: &str, number: u32, remaining: &mut usize) -> Option<String> {
+        // FName stores zero for no suffix, otherwise external number + 1.
+        Some(if let Some(suffix) = number.checked_sub(1) {
+            let name = format!("{stem}_{suffix}");
+            *remaining = remaining.checked_sub(name.len())?;
+            name
+        } else {
+            stem.to_owned()
+        })
     }
-    for idx in [class_pkg_idx, obj_name_idx] {
-        if let Some(name) = lookup_name(names, idx)
-            && name.starts_with('/')
-        {
-            imported_packages.insert(name.to_string());
-        }
+
+    fn stem(self, names: &[String]) -> Option<&str> {
+        names
+            .get(usize::try_from(self.index).ok()?)
+            .map(String::as_str)
     }
 }
 
-fn lookup_name(names: &[String], idx: i32) -> Option<&str> {
-    let u = usize::try_from(idx).ok()?;
-    names.get(u).map(String::as_str)
+impl ObjectImport {
+    fn record(self, names: &[String], imports: &mut Imports, remaining: &mut usize) -> Option<()> {
+        if self.class_name.number < 0 {
+            return None;
+        }
+        if self.class_name.number == 0 && self.class_name.stem(names) == Some("ObjectRedirector") {
+            imports.has_object_redirector = true;
+        }
+        for reference in [self.class_package, self.object_name] {
+            let number = u32::try_from(reference.number).ok()?;
+            let Some(stem) = reference.stem(names).filter(|name| name.starts_with('/')) else {
+                continue;
+            };
+            let package = NameRef::package(stem, number, remaining)?;
+            imports.imported_packages.insert(package);
+        }
+        Some(())
+    }
 }
 
 pub fn is_uasset_path(rel_path: &Utf8Path) -> bool {
     rel_path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("uasset") || e.eq_ignore_ascii_case("umap"))
-}
-
-/// Converts a workspace-relative Content path (e.g. `Content/Maps/Main.umap`) into an Unreal
-/// virtual package path (`/Game/Maps/Main`).
-pub fn rel_path_to_game_package(rel_path: &Utf8Path) -> Option<String> {
-    let norm = rel_path.as_str().replace('\\', "/");
-    let after_content = norm
-        .strip_prefix("Content/")
-        .or_else(|| norm.split_once("/Content/").map(|(_, rhs)| rhs))?;
-    let without_ext = after_content
-        .strip_suffix(".uasset")
-        .or_else(|| after_content.strip_suffix(".umap"))
-        .unwrap_or(after_content);
-    Some(format!("/Game/{without_ext}"))
 }
 
 fn has_editor_package_name(pkg: &str) -> bool {
@@ -431,74 +450,242 @@ fn is_editor_content_path(rel_path: &Utf8Path) -> bool {
         || lower.contains("/test/")
 }
 
+enum Refusal {
+    Invalid(HeaderParseError),
+    Incomplete,
+}
+type Observation = Result<Imports, Refusal>;
+
+fn imports(prefix: &[u8], reuse: Option<&PackageImports>) -> Observation {
+    let extract = || extract_imports(prefix);
+    match reuse {
+        Some(cache) => cache.observe(prefix, extract),
+        None => extract(),
+    }
+}
+
+fn extract_imports(prefix: &[u8]) -> Observation {
+    let _span = tracing::info_span!("lintpile::package_imports").entered();
+    let header = match parse_uasset_header(prefix) {
+        Err(error) => return Err(Refusal::Invalid(error)),
+        Ok(header) if !header.import_table_complete => return Err(Refusal::Incomplete),
+        Ok(header) => header,
+    };
+    Ok(Imports {
+        imported_packages: header.imported_packages,
+        has_object_redirector: header.has_object_redirector,
+    })
+}
+
+pub(super) struct PackagePass<'a> {
+    config: &'a LintpileConfig,
+    reuse: Option<PackageImports>,
+    observed: std::sync::Mutex<HashMap<Utf8PathBuf, Observation>>,
+}
+
+impl<'a> PackagePass<'a> {
+    pub(super) fn new(config: &'a LintpileConfig) -> Self {
+        Self {
+            config,
+            observed: std::sync::Mutex::default(),
+            reuse: None,
+        }
+    }
+}
+
+impl WorkspacePass for PackagePass<'_> {
+    fn attach_package_imports(&mut self, imports: PackageImports) {
+        self.reuse = Some(imports);
+    }
+
+    fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
+        if is_uasset_path(path) {
+            let prefix = &bytes[..bytes
+                .len()
+                .min(self.config.linters.unreal.uasset_max_header_read_bytes)];
+            let result = imports(prefix, self.reuse.as_ref());
+            let mut observed = self
+                .observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            observed.insert(path.to_owned(), result);
+        }
+    }
+
+    fn finish(self: Box<Self>, ctx: &WorkspaceContext) -> WorkspaceAnalysis {
+        let observed = self
+            .observed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        analyze(
+            ctx,
+            self.config,
+            observed,
+            self.reuse.as_ref(),
+            |id, default| self.config.effective_severity(id, default).is_some(),
+        )
+    }
+}
+
 /// Workspace-level pure-Rust `.uasset`/`.umap` header analyzer (reads bounded prefixes only).
 pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) -> Vec<Diagnostic> {
     if !cfg.check_uasset {
         return Vec::new();
     }
+    let mut config = LintpileConfig::default();
+    config.linters.unreal = cfg.clone();
+    analyze(ctx, &config, HashMap::new(), None, |_, _| true).diagnostics
+}
 
-    let mut diagnostics = Vec::new();
-    let mut pkg_to_rel: HashMap<String, String> = HashMap::new();
-    let mut pkg_imports: HashMap<String, BTreeSet<String>> = HashMap::new();
+fn analyze(
+    ctx: &WorkspaceContext,
+    config: &LintpileConfig,
+    observed: HashMap<Utf8PathBuf, Observation>,
+    reuse: Option<&PackageImports>,
+    enabled: impl Fn(&str, Severity) -> bool,
+) -> WorkspaceAnalysis {
+    let (mut result, packages) = collect_packages(ctx, config, observed, reuse, enabled);
+    detect_uasset_cycles(&packages, &mut result.diagnostics);
+    result
+}
+
+/// Explicit query of the selected loose packages, independent of diagnostic switches.
+/// Registrations supply identities only. Keep non-self imports between known providers
+/// with complete tables, and propagate missing evidence to both traversal directions.
+pub fn package_import_graph(
+    ctx: &WorkspaceContext,
+    config: &LintpileConfig,
+) -> lintpile_core::graph::ConditionalGraph<String, cycles::Dependency, ()> {
+    let (result, packages) = collect_packages(ctx, config, HashMap::new(), None, |id, _| {
+        id == RULE_UASSET_CIRCULAR_REF
+    });
+    let edges = packages.iter().flat_map(|(from, package)| {
+        package
+            .imports
+            .iter()
+            .filter(|to| packages.contains_key(*to))
+            .map(move |to| Edge {
+                from: from.clone(),
+                to: to.clone(),
+                kind: cycles::Dependency::HeaderImport,
+                guard: Guard::Always,
+                site: Location::file(package.path),
+            })
+    });
+    lintpile_core::graph::ConditionalGraph::new(result.inventory, edges)
+}
+
+fn collect_packages<'a>(
+    ctx: &'a WorkspaceContext,
+    config: &LintpileConfig,
+    mut observed: HashMap<Utf8PathBuf, Observation>,
+    reuse: Option<&PackageImports>,
+    enabled: impl Fn(&str, Severity) -> bool,
+) -> (WorkspaceAnalysis, BTreeMap<String, Package<'a>>) {
+    let cfg = &config.linters.unreal;
+    let mut result = WorkspaceAnalysis::default();
+    let validate = enabled(RULE_UASSET_INVALID_HEADER, Severity::Error);
+    let budget = enabled(RULE_UASSET_EXCESSIVE_HARD_REFS, Severity::Warning)
+        .then_some(cfg.uasset_max_hard_imports);
+    let redirectors =
+        cfg.forbid_object_redirectors && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning);
+    let cycles = enabled(RULE_UASSET_CIRCULAR_REF, Severity::Error);
+    let editor = cfg.report_editor_imports && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint);
+    let mut identities = if cycles {
+        mounts::identities(ctx, config, &mut result)
+    } else {
+        BTreeMap::new()
+    };
+    let mut packages = BTreeMap::new();
 
     for file in &ctx.files {
         if !is_uasset_path(&file.rel_path) {
             continue;
         }
-        let Ok(prefix) = ctx
-            .fs
-            .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
-        else {
+        // An invalid header is a result, not permission to read the file again.
+        let observation = observed.remove(&file.rel_path).or_else(|| {
+            if file.metadata.is_symlink {
+                return None;
+            }
+            ctx.fs
+                .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
+                .ok()
+                .map(|prefix| imports(&prefix, reuse))
+        });
+        let package = identities.remove(file.rel_path.as_path());
+        let review_editor = editor && !is_editor_content_path(&file.rel_path);
+        let needs_imports = budget.is_some() || redirectors || package.is_some() || review_editor;
+        let observation = if validate {
+            result.require(&file.rel_path, "unreal/package-header/v1", observation)
+        } else {
+            observation
+        };
+        let imports = match observation {
+            Some(Ok(imports)) => Some(imports),
+            Some(Err(Refusal::Invalid(err))) if validate => {
+                result
+                    .diagnostics
+                    .push(invalid_header(&file.rel_path, &err));
+                None
+            }
+            _ => None,
+        };
+        if !needs_imports {
+            continue;
+        }
+        let Some(header) = result.require(&file.rel_path, "unreal/import-table/v1", imports) else {
             continue;
         };
+        inspect_single_asset(
+            &file.rel_path,
+            &header,
+            redirectors,
+            budget,
+            review_editor,
+            &mut result.diagnostics,
+        );
 
-        let header = match parse_uasset_header(&prefix) {
-            Ok(h) => h,
-            Err(err) => {
-                diagnostics.push(
-                    Diagnostic::new(
-                        RULE_UASSET_INVALID_HEADER,
-                        LINTER_NAME,
-                        Severity::Error,
-                        format!("Invalid Unreal asset header in `{}`: {err}", file.rel_path),
-                        Location::file(file.rel_path.clone()),
-                    )
-                    .with_category(RuleCategory::Correctness)
-                    .with_confidence(Confidence::High)
-                    .with_hint(Hint::new(
-                        "Verify the asset was not corrupted by Git LFS/Perforce text-mode mangling or a failed save.",
-                    )),
-                );
-                continue;
-            }
-        };
-
-        inspect_single_asset(&file.rel_path, &header, cfg, &mut diagnostics);
-
-        if let Some(game_pkg) = rel_path_to_game_package(&file.rel_path) {
-            let mut hard_deps = BTreeSet::new();
-            for dep in &header.imported_packages {
-                if dep.starts_with("/Game/") && dep != &game_pkg {
-                    hard_deps.insert(dep.clone());
-                }
-            }
-            pkg_to_rel.insert(game_pkg.clone(), file.rel_path.to_string());
-            pkg_imports.insert(game_pkg, hard_deps);
+        if let Some(name) = package {
+            let mut imports = header.imported_packages;
+            imports.remove(&name);
+            packages.insert(
+                name,
+                Package {
+                    path: &file.rel_path,
+                    imports,
+                },
+            );
         }
     }
 
-    detect_uasset_cycles(&pkg_to_rel, &pkg_imports, &mut diagnostics);
-    diagnostics
+    (result, packages)
+}
+
+fn invalid_header(path: &Utf8Path, err: &HeaderParseError) -> Diagnostic {
+    Diagnostic::new(
+        RULE_UASSET_INVALID_HEADER,
+        LINTER_NAME,
+        Severity::Error,
+        format!("Invalid Unreal asset header in `{path}`: {err}"),
+        Location::file(path.to_owned()),
+    )
+    .with_category(RuleCategory::Correctness)
+    .with_confidence(Confidence::High)
+    .with_hint(Hint::new(
+        "Verify the asset was not corrupted by Git LFS/Perforce text-mode mangling or a failed save.",
+    ))
 }
 
 fn inspect_single_asset(
     rel_path: &Utf8Path,
-    header: &UAssetHeader,
-    cfg: &UnrealLinterConfig,
+    header: &Imports,
+    redirectors: bool,
+    budget: Option<usize>,
+    review_editor: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // rule-source: unreal/uasset-object-redirector header
-    if cfg.forbid_object_redirectors && header.has_object_redirector {
+    if redirectors && header.has_object_redirector {
         diagnostics.push(
             Diagnostic::new(
                 RULE_UASSET_OBJECT_REDIRECTOR,
@@ -521,7 +708,9 @@ fn inspect_single_asset(
         .iter()
         .filter(|p| p.starts_with("/Game/"))
         .collect();
-    if game_imports.len() > cfg.uasset_max_hard_imports {
+    if let Some(limit) = budget
+        && game_imports.len() > limit
+    {
         diagnostics.push(
             Diagnostic::new(
                 RULE_UASSET_EXCESSIVE_HARD_REFS,
@@ -530,7 +719,7 @@ fn inspect_single_asset(
                 format!(
                     "Asset `{rel_path}` has {} hard `/Game/` package references (budget: {})",
                     game_imports.len(),
-                    cfg.uasset_max_hard_imports
+                    limit
                 ),
                 Location::file(rel_path.to_path_buf()),
             )
@@ -543,7 +732,7 @@ fn inspect_single_asset(
     }
 
     // rule-source: unreal/uasset-editor-only-ref header
-    if cfg.report_editor_imports && !is_editor_content_path(rel_path) {
+    if review_editor {
         let editor_deps: Vec<&str> = header
             .imported_packages
             .iter()
@@ -572,64 +761,97 @@ fn inspect_single_asset(
     }
 }
 
-// rule-source: unreal/uasset-circular-reference tarjan
+struct Package<'a> {
+    path: &'a Utf8Path,
+    imports: BTreeSet<String>,
+}
+
+// rule-source: unreal/uasset-circular-reference kosaraju
 fn detect_uasset_cycles(
-    pkg_to_rel: &HashMap<String, String>,
-    pkg_imports: &HashMap<String, BTreeSet<String>>,
+    packages: &BTreeMap<String, Package<'_>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let mut graph = DiGraph::<String, ()>::new();
-    let mut idx_map: HashMap<String, NodeIndex> = HashMap::new();
-
-    let mut sorted_pkgs: Vec<&String> = pkg_to_rel.keys().collect();
-    sorted_pkgs.sort();
-    for pkg in sorted_pkgs {
-        idx_map.insert(pkg.clone(), graph.add_node(pkg.clone()));
-    }
-
-    for (src, deps) in pkg_imports {
-        let Some(&src_idx) = idx_map.get(src) else {
-            continue;
-        };
-        for dep in deps {
-            if let Some(&dst_idx) = idx_map.get(dep) {
-                graph.add_edge(src_idx, dst_idx, ());
+    let mut graph = DiGraph::new();
+    let nodes: HashMap<_, _> = packages
+        .keys()
+        .map(|pkg| (pkg, graph.add_node(pkg.as_str())))
+        .collect();
+    for (src, package) in packages {
+        for dep in &package.imports {
+            if let Some(&dst) = nodes.get(dep) {
+                graph.add_edge(nodes[src], dst, ());
             }
         }
     }
 
-    for scc in tarjan_scc(&graph) {
-        if scc.len() <= 1 {
+    for scc in kosaraju_scc(&graph)
+        .into_iter()
+        .filter(|group| group.len() > 1)
+    {
+        let members: BTreeSet<_> = scc.iter().map(|&node| graph[node]).collect();
+        let Some(&first) = members.first() else {
             continue;
+        };
+        // Search only within this component. A witness need not visit every member.
+        let imports = members.iter().flat_map(|&from| {
+            packages[from]
+                .imports
+                .iter()
+                .map(String::as_str)
+                .filter(|to| members.contains(to))
+                .map(move |to| Edge {
+                    from,
+                    to,
+                    kind: cycles::Dependency::HeaderImport,
+                    guard: Guard::Always,
+                    site: Location::file(packages[from].path),
+                })
+        });
+        let evidence =
+            cycles::PackageGraph::new(cycles::View::HeaderImports, Inventory::Complete, imports);
+        let sorted: Vec<_> = members.iter().copied().collect();
+        // The old message identified the whole component. Keep its baseline key
+        // even when the shortest witness changes, never display it as a path.
+        let identity = format!(
+            "Circular hard-reference cycle between Unreal assets: {}",
+            sorted.join(" -> ")
+        );
+        let mut message = String::from("Package header import cycle");
+        let mut show_group = true;
+        if let Coverage::Covered(path) = evidence.cycle_through(&first) {
+            show_group = path.rest.len() + 1 < sorted.len();
+            message.push_str(": ");
+            message.push_str(first);
+            for edge in std::iter::once(path.first).chain(path.rest) {
+                message.push_str(" -> ");
+                message.push_str(edge.to);
+            }
         }
-        let mut cycle_pkgs: Vec<String> = scc
-            .iter()
-            .filter_map(|&n| graph.node_weight(n).cloned())
-            .collect();
-        cycle_pkgs.sort();
-        let Some(first_pkg) = cycle_pkgs.first() else {
-            continue;
-        };
-        let Some(first_rel) = pkg_to_rel.get(first_pkg) else {
-            continue;
-        };
-        diagnostics.push(
-            Diagnostic::new(
+        if show_group {
+            message.push_str("; group members: ");
+            message.push_str(&sorted.join(", "));
+        }
+        let mut diagnostic = Diagnostic::new(
                 RULE_UASSET_CIRCULAR_REF,
                 LINTER_NAME,
                 Severity::Error,
-                format!(
-                    "Circular hard-reference cycle between Unreal assets: {}",
-                    cycle_pkgs.join(" -> ")
-                ),
-                Location::file(first_rel.clone()),
+                message,
+                Location::file(packages[first].path),
             )
+            .with_context_fingerprint(&identity)
             .with_category(RuleCategory::Architecture)
             .with_confidence(Confidence::High)
             .with_hint(Hint::new(
-                "Break circular `.uasset` hard references using Blueprint Interfaces, Gameplay Tags, or Soft Object References to prevent cook stalls and CDO load cycles.",
-            )),
-        );
+                "Check the dependency types in the Asset Registry for the intended target. Header imports alone do not establish a hard load cycle or a cook failure.",
+            ));
+        // A shorter witness can omit members that still affect this finding.
+        for member in sorted.iter().skip(1) {
+            diagnostic = diagnostic.with_related(
+                Location::file(packages[*member].path),
+                "Member of this package import cycle group",
+            );
+        }
+        diagnostics.push(diagnostic);
     }
 }
 
@@ -645,354 +867,4 @@ mod kani_proofs {
 }
 
 #[cfg(test)]
-mod tests {
-    mod structured;
-
-    use lintpile_core::UnrealLinterConfig;
-    use lintpile_test_support::workspace;
-    use proptest::prelude::*;
-
-    use super::*;
-
-    /// Synthesizes a valid minimal UE5 `FPackageFileSummary` + `NameMap` for unit testing.
-    fn build_synthetic_ue5_uasset(
-        package_name: &str,
-        names: &[&str],
-        imports: &[(i32, i32)],
-    ) -> Vec<u8> {
-        build_asset(package_name, names, imports, 522, 1008, 40)
-    }
-
-    // Fixtures pin row widths independently of the reader's version gates.
-    fn build_asset(
-        package_name: &str,
-        names: &[&str],
-        imports: &[(i32, i32)],
-        ue4: i32,
-        ue5: i32,
-        width: usize,
-    ) -> Vec<u8> {
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&PACKAGE_FILE_TAG_LE.to_le_bytes());
-        let legacy: i32 = if ue5 == 0 { -7 } else { -8 };
-        for value in [legacy, 0, ue4] {
-            buf.extend_from_slice(&value.to_le_bytes());
-        }
-        if ue5 != 0 {
-            buf.extend_from_slice(&ue5.to_le_bytes());
-        }
-        buf.extend_from_slice(&[0; 4]); // Licensee
-        if ue5 >= 1016 {
-            buf.extend_from_slice(&[0xff; 20]); // SavedHash
-        } else {
-            buf.extend_from_slice(&[0; 4]); // Custom version count
-        }
-
-        let total_header_size_pos = buf.len();
-        buf.extend_from_slice(&0i32.to_le_bytes()); // TotalHeaderSize placeholder
-
-        if ue5 >= 1016 {
-            buf.extend_from_slice(&[0; 4]); // Custom version count
-        }
-        write_fstring(&mut buf, package_name);
-        buf.extend_from_slice(&0u32.to_le_bytes()); // PackageFlags
-
-        buf.extend_from_slice(&i32::try_from(names.len()).unwrap().to_le_bytes()); // NameCount
-        let name_offset_pos = buf.len();
-        buf.extend_from_slice(&0i32.to_le_bytes()); // NameOffset placeholder
-
-        if ue5 >= 1008 {
-            buf.extend_from_slice(&[0; 8]); // SoftObjectPathsCount/Offset
-        }
-        // LocalizationId (UE4 >= 516)
-        write_fstring(&mut buf, "");
-        // GatherableTextDataCount/Offset (UE4 >= 459)
-        buf.extend_from_slice(&0i32.to_le_bytes());
-        buf.extend_from_slice(&0i32.to_le_bytes());
-        // ExportCount/ExportOffset
-        buf.extend_from_slice(&1i32.to_le_bytes());
-        buf.extend_from_slice(&0i32.to_le_bytes());
-        // ImportCount/ImportOffset
-        buf.extend_from_slice(&i32::try_from(imports.len()).unwrap().to_le_bytes());
-        let import_offset_pos = buf.len();
-        buf.extend_from_slice(&0i32.to_le_bytes());
-
-        let name_offset = i32::try_from(buf.len()).unwrap();
-        buf[name_offset_pos..name_offset_pos + 4].copy_from_slice(&name_offset.to_le_bytes());
-
-        for name in names {
-            write_fstring(&mut buf, name);
-            buf.extend_from_slice(&0u16.to_le_bytes());
-            buf.extend_from_slice(&0u16.to_le_bytes());
-        }
-
-        let import_offset = i32::try_from(buf.len()).unwrap();
-        buf[import_offset_pos..import_offset_pos + 4].copy_from_slice(&import_offset.to_le_bytes());
-        for &(class, object) in imports {
-            let fields = [-1, 0, class, 0, 0, object, 0, 0, 0, 0];
-            for field in &fields[..width / 4] {
-                buf.extend_from_slice(&field.to_le_bytes());
-            }
-        }
-        let total_size = i32::try_from(buf.len()).unwrap();
-        buf[total_header_size_pos..total_header_size_pos + 4]
-            .copy_from_slice(&total_size.to_le_bytes());
-        buf
-    }
-
-    fn write_fstring(buf: &mut Vec<u8>, s: &str) {
-        if s.is_empty() {
-            buf.extend_from_slice(&0i32.to_le_bytes());
-            return;
-        }
-        let len = i32::try_from(s.len() + 1).unwrap();
-        buf.extend_from_slice(&len.to_le_bytes());
-        buf.extend_from_slice(s.as_bytes());
-        buf.push(0);
-    }
-
-    #[test]
-    fn swapped_ue4_summary_preserves_field_errors_and_byte_order() {
-        // Encode independently of binrw and omit the UE5 word.
-        let mut bytes = PACKAGE_FILE_TAG_LE.to_be_bytes().to_vec();
-        bytes.extend_from_slice(&(-7_i32).to_be_bytes());
-        bytes.extend_from_slice(&864_i32.to_be_bytes());
-        bytes.extend_from_slice(&522_i32.to_be_bytes());
-        assert_eq!(
-            parse_uasset_header(&bytes).unwrap_err(),
-            HeaderParseError::Truncated("FileVersionLicenseeUE4")
-        );
-        bytes.extend_from_slice(&0_i32.to_be_bytes()); // Licensee
-        bytes.extend_from_slice(&0_i32.to_be_bytes()); // Custom version count
-        bytes.extend_from_slice(&128_i32.to_be_bytes());
-        bytes.extend_from_slice(&(-2_i32).to_be_bytes()); // UTF-16 with terminator
-        bytes.extend_from_slice(&[0, b'A', 0, 0]);
-        bytes.resize(128, 0);
-        let header = parse_uasset_header(&bytes).unwrap();
-        assert_eq!(header.file_version_ue4, 522);
-        assert_eq!(header.file_version_ue5, 0);
-        assert_eq!(header.total_header_size, 128);
-        assert_eq!(header.package_name, "A");
-    }
-
-    #[derive(binrw::BinWrite)]
-    struct VersionFixture {
-        tag: u32,
-        legacy: i32,
-        ue3: i32,
-        ue4: i32,
-        ue5: i32,
-        licensee: i32,
-    }
-
-    #[test]
-    fn saved_hash_precedes_header_size_and_custom_versions() {
-        use binrw::BinWrite;
-        use Layout::{Legacy, SavedHash};
-        #[derive(Clone, Copy)]
-        enum Layout {
-            Legacy,
-            SavedHash,
-        }
-
-        // Pin wire values independently of the parser's thresholds.
-        for (ue5, layout) in [(1015, Legacy), (1016, SavedHash), (1018, SavedHash)] {
-            let mut output = Cursor::new(Vec::new());
-            VersionFixture {
-                tag: PACKAGE_FILE_TAG_LE,
-                legacy: -9,
-                ue3: 864,
-                ue4: 522,
-                ue5,
-                licensee: 0,
-            }
-            .write_le(&mut output)
-            .unwrap();
-            let mut bytes = output.into_inner();
-            let size = 512_i32.to_le_bytes();
-            if matches!(layout, SavedHash) {
-                bytes.extend_from_slice(&[0xff; 20]);
-                assert_eq!(
-                    parse_uasset_header(&bytes[..bytes.len() - 1]).unwrap_err(),
-                    HeaderParseError::Truncated("SavedHash")
-                );
-                bytes.extend_from_slice(&size);
-            }
-            bytes.extend_from_slice(&1_i32.to_le_bytes());
-            bytes.extend_from_slice(&[0xab; 20]);
-            if matches!(layout, Legacy) {
-                bytes.extend_from_slice(&size);
-            }
-            write_fstring(&mut bytes, "/Game/Maps/Sample");
-            bytes.resize(512, 0);
-            let header = parse_uasset_header(&bytes).unwrap();
-            assert_eq!(header.total_header_size, 512);
-            assert_eq!(header.package_name, "/Game/Maps/Sample");
-        }
-    }
-
-    #[test]
-    fn import_tail_is_not_the_next_row() {
-        for (ue4, ue5, width) in [(519, 0, 28), (520, 0, 36), (522, 1002, 36), (522, 1003, 40)] {
-            let raw = build_asset(
-                "/Game/A",
-                &["/Game/Decoy", "Class", "ObjectRedirector", "/Game/Real"],
-                &[(1, 1), (2, 3)],
-                ue4,
-                ue5,
-                width,
-            );
-            let header = parse_uasset_header(&raw).unwrap();
-            assert_eq!(
-                header.imported_packages,
-                BTreeSet::from(["/Game/Real".into()])
-            );
-            assert!(header.import_table_complete && header.has_object_redirector);
-            let short = parse_uasset_header(&raw[..raw.len() - 1]).unwrap();
-            assert!(!short.import_table_complete && short.imported_packages.is_empty());
-        }
-    }
-
-    #[test]
-    fn later_summary_fields_do_not_imply_a_known_import_width() {
-        for (ue5, known) in [(1018, true), (1019, false)] {
-            let bytes = build_asset(
-                "/Game/A",
-                &["ObjectRedirector", "/Game/B"],
-                &[(0, 1)],
-                522,
-                ue5,
-                40,
-            );
-            let header = parse_uasset_header(&bytes).unwrap();
-            assert_eq!(header.file_version_ue5, ue5);
-            assert_eq!(header.import_count, 1);
-            assert_eq!(header.import_table_complete, known);
-            assert_eq!(header.has_object_redirector, known);
-            assert_eq!(header.imported_packages.contains("/Game/B"), known);
-        }
-    }
-
-    #[test]
-    fn only_filter_editor_only_omits_the_localization_id() {
-        for (flags, localized) in [
-            (0_u32, true),
-            (0x40, true),
-            (0x8000_0000, false),
-            (0x8000_0040, false),
-        ] {
-            // UE4 summary without a UE5 version word. Pin a nonzero export count after the optional string.
-            let mut bytes = PACKAGE_FILE_TAG_LE.to_le_bytes().to_vec();
-            for word in [-7_i32, 0, 522, 0, 0, 512] {
-                bytes.extend_from_slice(&word.to_le_bytes());
-            }
-            write_fstring(&mut bytes, "/Game/A");
-            bytes.extend_from_slice(&flags.to_le_bytes());
-            bytes.extend_from_slice(&[0; 8]);
-            if localized {
-                write_fstring(&mut bytes, "en");
-            }
-            bytes.extend_from_slice(&[0; 8]);
-            bytes.extend_from_slice(&7_i32.to_le_bytes());
-            bytes.extend_from_slice(&[0; 12]);
-            let header = parse_uasset_header(&bytes).unwrap();
-            assert_eq!(header.package_flags, flags);
-            assert_eq!(header.file_version_ue5, 0);
-            assert_eq!(header.export_count, 7);
-            assert!(header.import_table_complete);
-        }
-    }
-
-    #[test]
-    fn incomplete_imports_do_not_publish_a_partial_graph() {
-        let mut raw =
-            build_synthetic_ue5_uasset("/Game/A", &["ObjectRedirector", "/Game/B"], &[(0, 1); 2]);
-        let full = parse_uasset_header(&raw).unwrap();
-        assert!(full.import_table_complete && full.has_object_redirector);
-        let check = |bytes: &[u8]| {
-            let header = parse_uasset_header(bytes).unwrap();
-            assert!(!header.import_table_complete);
-            assert!(!header.has_object_redirector);
-            assert!(header.imported_packages.is_empty());
-        };
-        check(&raw[..raw.len() - 1]);
-        raw[12..16].copy_from_slice(&523_i32.to_le_bytes());
-        check(&raw);
-    }
-
-    #[test]
-    fn unused_names_are_neither_imports_nor_redirectors() {
-        let raw = build_synthetic_ue5_uasset(
-            "/Game/A",
-            &["/Game/B", "/Script/UnrealEd", "ObjectRedirector"],
-            &[],
-        );
-        let header = parse_uasset_header(&raw).unwrap();
-        assert!(header.imported_packages.is_empty());
-        assert!(!header.has_object_redirector);
-    }
-
-    #[test]
-    fn parses_ue5_uasset_and_detects_redirector_editor_ref_and_cycle() {
-        let asset_a = build_synthetic_ue5_uasset(
-            "/Game/Characters/BP_Hero",
-            &[
-                "/Game/Characters/BP_Hero",
-                "/Game/Weapons/BP_Rifle",
-                "/Script/UnrealEd",
-                "ObjectRedirector",
-            ],
-            &[(3, 1), (-1, 2)],
-        );
-        let asset_b = build_synthetic_ue5_uasset(
-            "/Game/Weapons/BP_Rifle",
-            &["/Game/Weapons/BP_Rifle", "/Game/Characters/BP_Hero"],
-            &[(-1, 1)],
-        );
-        let corrupt = vec![0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00];
-
-        let ws = workspace([
-            ("Content/Characters/BP_Hero.uasset", asset_a),
-            ("Content/Weapons/BP_Rifle.uasset", asset_b),
-            ("Content/Broken.uasset", corrupt),
-        ]);
-        let diags = check_uasset_workspace(&ws, &UnrealLinterConfig::default());
-        let ids: Vec<&str> = diags.iter().map(|d| d.rule_id.as_str()).collect();
-        assert!(ids.contains(&RULE_UASSET_OBJECT_REDIRECTOR), "ids={ids:?}");
-        assert!(!ids.contains(&RULE_UASSET_EDITOR_ONLY_REF), "ids={ids:?}");
-        assert!(ids.contains(&RULE_UASSET_CIRCULAR_REF), "ids={ids:?}");
-        assert!(ids.contains(&RULE_UASSET_INVALID_HEADER), "ids={ids:?}");
-
-        let config = UnrealLinterConfig {
-            report_editor_imports: true,
-            ..UnrealLinterConfig::default()
-        };
-        let opted_in = check_uasset_workspace(&ws, &config);
-        let mut candidates = opted_in
-            .iter()
-            .filter(|d| d.rule_id == RULE_UASSET_EDITOR_ONLY_REF);
-        let candidate = candidates.next().unwrap();
-        assert!(candidates.next().is_none());
-        assert_eq!(candidate.severity, Severity::Hint);
-        assert_eq!(candidate.confidence, Confidence::Low);
-        assert!(candidate
-            .message
-            .ends_with("imports editor-like package(s): /Script/UnrealEd"));
-        assert_eq!(opted_in.len(), diags.len() + 1);
-    }
-
-    #[test]
-    fn importing_the_redirector_class_is_not_a_redirector_instance() {
-        let raw = build_synthetic_ue5_uasset("/Game/A", &["Class", "ObjectRedirector"], &[(0, 1)]);
-        let header = parse_uasset_header(&raw).unwrap();
-        assert!(header.import_table_complete);
-        assert!(!header.has_object_redirector);
-    }
-
-    proptest! {
-        #[test]
-        fn uasset_header_parser_never_panics_on_arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
-            let _ = parse_uasset_header(&bytes);
-        }
-    }
-}
+mod tests;

@@ -23,6 +23,8 @@ Test the boundary with synthetic instructions and terminal escapes in a title, c
 
 ## Start with a question
 
+Look for ideas wherever the same problem occurs. Trace an assumption through a project's architecture, source and tests. Look for where it broke in issues, discussions, review comments or reverts. Search industry reports and academic work by mechanism, even outside static analysis. Suppose a build reuses an empty asset list after someone adds the first matching file. How do databases update a materialized view when an insertion changes an empty result? Identify what could transfer and where the analogy breaks. These are leads, not required steps or independent confirmation.
+
 Start with the [research vocabulary](research/vocabulary.md) to connect a symptom to existing investigations and counterexamples. Write down what you want to learn, today's behavior and one observation that would change your mind. Search [prior art](prior-art-and-best-practices.md), [research](research-landscape-and-theory.md), [decisions](decisions.md), the [roadmap](roadmap.md), issues and recent changes by outcome. Extend the record that already asks the question. Link the parent finding and identify what is new.
 
 For historical failures, [trace an engineering account to a replay candidate](upstream-replay.md#find-a-replay-candidate). A failed hypothesis can suggest a useful control even when the original fix no longer applies.
@@ -47,16 +49,28 @@ For example, [Pylint’s walker](https://github.com/pylint-dev/pylint/blob/efec6
 
 ## Try to disprove the claim
 
-Choose the smallest test that could expose a mistake. State the expected outcome first. Include a working control, a near miss and a counterexample that would reveal a weak test. Keep untrusted projects inert. Use controlled temporary fixtures for execution.
+Choose the smallest test that could expose a mistake. State the expected outcome first. Include a working control, a near miss and a counterexample that would reveal a weak test. If both variants could agree on the wrong input, [test the verifier](quality-standards.md#test-the-verifier-with-plausible-wrong-evidence) with the same substitution in both reports. Keep untrusted projects inert. Use controlled temporary fixtures for execution.
 
 Record the revision, toolchain, platform, configuration, input, commands and observed results. Separate setup failures from negative results. For fixes, compare bytes, parse validity, behavior and a second run. For performance, compare equivalent outputs first and use the [measurement protocol](benchmarking.md). See [rule validation](rule-validation.md) and [quality standards](quality-standards.md).
 
+## From experiment to supported analysis
+
+A counterexample or a negative result can finish an investigation. If a technique looks useful, use the smallest comparison that could change the decision:
+
+- **Support an operation?** Compare with the simplest credible alternative on a real task. Include a failure, a valid neighbor and missing evidence. Measure what matters: time from edit to useful correction, expensive steps avoided or work saved on the next check. Include setup, false alarms, upkeep and any validation still needed. For a shared operation, try an independent second consumer. If a new stack needs the analysis rewritten, keep the result local and share the examples.
+- **Offer a rule?** Show how the evidence supports an actionable decision in its intended context. Follow the [quality standards](quality-standards.md). A useful operation need not become a built-in rule.
+- **Enable it by default?** Use the [rule portfolio review](rule-portfolio.md) to check reach, missed cases, noise and cost on representative projects. A successful prototype alone does not justify a new default.
+
 ## Close the loop
 
-1. State what the evidence supports, the cost, remaining uncertainty and what would reverse the conclusion. Keep failed experiments and their retry conditions. Save a minimized regression or benchmark when adopting behavior.
-2. Before finishing, record each distinct worthwhile follow-up in the project's issue tracker. Include a concrete failure or a test that could settle the question. Search closed work too. Group sources by outcome and link the parent, evidence, next experiment and pass criterion. File reproduced defects as bugs, concrete missing checks as tasks and open hypotheses as ideas. Add to an existing issue only when there is new evidence. A review may need no follow-up. If tracking is unavailable, mark pending entries there.
-3. Link reusable results from the relevant roadmap or prior-art section. Keep private identifiers and sensitive details out of shared records. A reproducible result can stand on its own. If proposing a change, describe the alternatives and acceptance tests. Update the decision log and architecture only when the choice is approved.
-4. Start the next pass with the most consequential unresolved question. Record which tests, decisions or conclusions changed. If two consecutive passes yield no new evidence, revisit the question or wait for a new trigger.
+Ask **what can the next contributor do differently?** Translate the technique into a question a rule author might ask. Check the [capability inventory](architecture.md#capability-inventory) before proposing new machinery. Sometimes the result changes only a test. If prior work already settles the question under the same conditions, cite it and stop.
+
+For example, a dependency path can stay valid while its source locations change. In the [Godot comparison](https://github.com/guykisel/lintpile/issues/1371#issuecomment-8273248028), adding an identifier left the target and line unchanged but moved the path within that line. Keep the [verification case](https://github.com/guykisel/lintpile/issues/1369#issuecomment-8273340499): check that the reported span still selects the expected bytes. This does not establish a cache bug or justify a new cache. A second check that shares only the failure mode can reuse the example without sharing code.
+
+1. Record what to reuse, change or rule out, the cost, remaining uncertainty and what would reverse the conclusion. Keep failed experiments and their retry conditions. Save a minimized regression or benchmark when adopting behavior.
+2. Search open and closed work by cause. Keep variants with the regression, PR or existing issue. Add new evidence only if it changes a decision or test. Track a separate follow-up when it warrants independent action: link the evidence, distinguish defects from hypotheses and give a next test or acceptance criterion. Note any tracking gap in the handoff. A review may need no filing.
+3. Link reusable results from the relevant roadmap or prior-art section. If the result is hard to find without its technical name, add the symptom to the [existing index](research/vocabulary.md#maintain-the-mapping). Try the search without the issue number and follow it to the evidence, not just the proposal. Keep private identifiers and sensitive details out of shared records. A reproducible result can stand on its own. If proposing a change, describe the alternatives and acceptance tests. Update the decision log and architecture only when the choice is approved.
+4. When the evidence settles the question, act within scope or hand off the decision. Repeat an experiment only if the result could change the decision, verify the implementation or resolve an outstanding challenge. Say what would reopen a deferred question.
 
 ## Short record for a PR or research note
 

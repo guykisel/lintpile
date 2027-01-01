@@ -1,4 +1,7 @@
-use super::{command, fs, init_git, project, run, Path, Value};
+use super::{
+    command, commit_fixture, fs, init_git, project, project_with, run_json, shadow_diagnostics,
+    Path, TempDir, Value,
+};
 
 const CONFIG: &str = r#"[linters.state_keys.quest]
 sources = ["quest.py", "dialogue.js", "providers.py"]
@@ -8,45 +11,27 @@ readers = ["has_flag"]
 const WRITE: &str = "set_flag('harbor_repaired', True)\n";
 const READ: &str = "// café\nhas_flag(\"harbour_repaired\");\n";
 
-fn setup(root: &Path) {
-    fs::write(root.join("lintpile.toml"), CONFIG).expect("write fixture");
-    fs::write(root.join("quest.py"), WRITE).expect("write fixture");
-    fs::write(root.join("dialogue.js"), READ).expect("write fixture");
-    fs::write(root.join("providers.py"), "# external providers\n").expect("write fixture");
+fn quest_project() -> TempDir {
+    project_with(&[
+        ("lintpile.toml", CONFIG),
+        ("quest.py", WRITE),
+        ("dialogue.js", READ),
+        ("providers.py", "# external providers\n"),
+    ])
 }
 
+#[track_caller]
 fn hits(root: &Path, args: &[&str]) -> Vec<Value> {
-    let mut cmd = vec!["check", "--shadow", "--format", "json"];
-    cmd.extend_from_slice(args);
-    let report: Value = serde_json::from_str(&run(root, &cmd, 0)).expect("JSON report");
-    report["diagnostics"]
-        .as_array()
-        .expect("diagnostics")
-        .iter()
+    shadow_diagnostics(root, args)
+        .into_iter()
         .filter(|d| d["rule_id"] == "state-keys/possible-typo")
-        .cloned()
         .collect()
-}
-
-fn commit_fixture(git: &impl Fn(&[&str])) {
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-    ]);
 }
 
 #[test]
 fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
-    let dir = project();
+    let dir = quest_project();
     let root = dir.path();
-    setup(root);
     let full = hits(root, &["--no-cache"]);
     assert_eq!(full.len(), 1);
     let d = &full[0];
@@ -74,7 +59,7 @@ fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
         "dialogue.js",
         "providers.py",
     ]);
-    commit_fixture(&git);
+    commit_fixture(&git, "fixture");
     fs::write(root.join("dialogue.js"), format!("{READ}// staged\n")).expect("write fixture");
     git(&["add", "dialogue.js"]);
     fs::write(
@@ -84,15 +69,27 @@ fn state_keys_join_the_declared_inventory_even_in_scoped_and_staged_checks() {
     .expect("write fixture");
     assert_eq!(hits(root, &["dialogue.js"]), Vec::<Value>::new());
     assert_eq!(hits(root, &["--staged"]), full);
+    // The snapshot directory inherits no selection policy from its host.
+    let scratch = super::tempdir().unwrap();
+    fs::write(scratch.path().join(".ignore"), "quest.py\n").unwrap();
+    let output = command(root)
+        .env("TMPDIR", scratch.path())
+        .env("TMP", scratch.path())
+        .env("TEMP", scratch.path())
+        .args(["check", "--staged", "--shadow", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["diagnostics"], Value::Array(full));
     git(&["add", "providers.py"]);
     assert_eq!(hits(root, &["--staged"]), Vec::<Value>::new());
 }
 
 #[test]
 fn incomplete_graph_preserves_findings_from_an_independent_namespace() {
-    let dir = project();
+    let dir = quest_project();
     let root = dir.path();
-    setup(root);
     let expected = hits(root, &[]);
     assert_eq!(expected.len(), 1);
     let extra = r#"
@@ -104,12 +101,11 @@ readers = ["has_item"]
     fs::write(root.join("lintpile.toml"), format!("{CONFIG}{extra}")).unwrap();
     fs::write(root.join("invalid.py"), b"#\xff\n").unwrap();
     fs::write(root.join("binary.py"), b"#\0\n").unwrap();
-    let report: Value = serde_json::from_str(&run(
+    let report = run_json(
         root,
         &["check", "dialogue.js", "--shadow", "--format", "json"],
         0,
-    ))
-    .unwrap();
+    );
     let metrics = &report["metrics"];
     assert_eq!(metrics["files_scanned"], 1);
     assert_eq!(metrics["source_coverage"]["binary"], 1);
@@ -119,9 +115,8 @@ readers = ["has_item"]
 
 #[test]
 fn state_keys_do_not_guess_through_ambiguity_or_incomplete_sources() {
-    let dir = project();
+    let dir = quest_project();
     let root = dir.path();
-    setup(root);
     let provider = root.join("providers.py");
     for text in [
         "set_flag(name)",
@@ -152,9 +147,8 @@ fn state_keys_do_not_guess_through_ambiguity_or_incomplete_sources() {
 
 #[test]
 fn state_keys_distinguish_namespaces_and_direct_calls() {
-    let dir = project();
+    let dir = quest_project();
     let root = dir.path();
-    setup(root);
     fs::write(
         root.join("quest.py"),
         "seen('chapter_aldro')
@@ -214,9 +208,8 @@ fn state_keys_reject_unsupported_inputs() {
 
 #[test]
 fn state_keys_require_opt_in_and_a_unique_close_spelling() {
-    let dir = project();
+    let dir = quest_project();
     let root = dir.path();
-    setup(root);
     let config = root.join("lintpile.toml");
     let reader = root.join("dialogue.js");
     let writer = root.join("quest.py");
@@ -268,7 +261,7 @@ writers = ["controls.add"]
         .unwrap();
         fs::write(&b, format!("{write}{exact}")).unwrap();
         git(&["add", "lintpile.toml", "a.py", "b.py", "r.js", "other.py"]);
-        commit_fixture(&git);
+        commit_fixture(&git, "fixture");
         fs::write(&b, write).unwrap();
         git(&["add", "b.py"]);
         let full = hits(root, &["--no-cache"]);
@@ -343,9 +336,8 @@ other.flags.set('harbour_repaired');
 
 #[test]
 fn removing_the_only_exact_provider_affects_unchanged_reads() {
-    let dir = project();
+    let dir = quest_project();
     let root = dir.path();
-    setup(root);
     let expected = hits(root, &[]);
     assert_eq!(expected.len(), 1);
     let git = init_git(root);
@@ -359,14 +351,14 @@ fn removing_the_only_exact_provider_affects_unchanged_reads() {
         "quest.py",
         "lintpile.toml",
     ]);
-    commit_fixture(&git);
+    commit_fixture(&git, "fixture");
     assert_eq!(hits(root, &[]), Vec::<Value>::new());
     fs::write(&provider, "# retired\n").unwrap();
     git(&["add", "providers.py"]);
     fs::write(&provider, exact).unwrap();
     assert_eq!(hits(root, &["--staged"]), expected);
     assert_eq!(hits(root, &[]), Vec::<Value>::new());
-    commit_fixture(&git);
+    commit_fixture(&git, "fixture");
     fs::write(&provider, "# retired\n").unwrap();
     assert_eq!(hits(root, &["--since", "HEAD~1"]), expected);
     // The same read participates in a second, unchanged namespace. Only
@@ -380,7 +372,7 @@ readers=["has_flag"]
     fs::write(root.join("lintpile.toml"), format!("{CONFIG}{second}")).unwrap();
     fs::write(&provider, exact).unwrap();
     git(&["add", "providers.py", "lintpile.toml"]);
-    commit_fixture(&git);
+    commit_fixture(&git, "fixture");
     fs::write(&provider, "# retired again\n").unwrap();
     assert_eq!(hits(root, &[]).len(), 2);
     assert_eq!(hits(root, &["--changed"]), expected);
@@ -422,9 +414,7 @@ calls=[{{path="{script}", function="flags.set"}}]
         ] {
             let source = format!("flags.set('harbor_repaired');\n{callee}('harbour_repaired')\n");
             fs::write(root.join(&script), source).unwrap();
-            let output = run(root, &["check", "--shadow", "--format", "json"], 0);
-            let result: Value = serde_json::from_str(&output).unwrap();
-            let diagnostics = result["diagnostics"].as_array().unwrap();
+            let diagnostics = shadow_diagnostics(root, &[]);
             let count = |id: &str| diagnostics.iter().filter(|d| d["rule_id"] == id).count();
             assert_eq!(
                 count("state-keys/possible-typo"),
@@ -478,13 +468,7 @@ fn equivalent_api_spellings_keep_reader_spans_and_writer_coverage() {
         ] {
             let source = format!("flags.set('harbor_repaired');\n{writer}({value});\n{reader}('harbour_repaired');\n");
             fs::write(root.join(script), &source).unwrap();
-            let report: Value = serde_json::from_str(&run(
-                root,
-                &["check", "--shadow", "--format", "json", script],
-                0,
-            ))
-            .unwrap();
-            let hits = report["diagnostics"].as_array().unwrap();
+            let hits = shadow_diagnostics(root, &[script]);
             let mut expected = vec![("identifiers/unknown", "'harbour_repaired'")];
             if missing {
                 expected.push(("state-keys/possible-typo", "harbour_repaired"));
@@ -510,11 +494,7 @@ fn python_generators_do_not_supply_game_keys() {
     let check = |read: &str, extra: &str| {
         let source = format!("flags.set('harbor_repaired')\nflags.get({read})\n{extra}\n");
         fs::write(root.join("calls.py"), source).unwrap();
-        let output = run(root, &["check", "--shadow", "--format", "json"], 0);
-        let report: Value = serde_json::from_str(&output).unwrap();
-        report["diagnostics"]
-            .as_array()
-            .unwrap()
+        shadow_diagnostics(root, &[])
             .iter()
             .filter(|d| matches!(d["linter"].as_str(), Some("identifiers" | "state-keys")))
             .map(|d| d["rule_id"].as_str().unwrap().to_owned())
@@ -550,18 +530,9 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
         configure_key_checks(root, script);
         let check = |source: &str| {
             fs::write(root.join(script), source).unwrap();
-            let report: Value = serde_json::from_str(&run(
-                root,
-                &["check", "--shadow", "--format", "json", script],
-                0,
-            ))
-            .unwrap();
-            report["diagnostics"]
-                .as_array()
-                .unwrap()
-                .iter()
+            shadow_diagnostics(root, &[script])
+                .into_iter()
                 .filter(|d| matches!(d["linter"].as_str(), Some("identifiers" | "state-keys")))
-                .cloned()
                 .collect::<Vec<_>>()
         };
         let source = format!("flags.set(('harbor_repaired'));\nflags.set(('quest_finished'));\n({trivia}flags).get((({trivia}'harbour_repaired')))\n");
@@ -605,5 +576,66 @@ fn grouped_keys_keep_catalog_tokens_and_state_content_distinct() {
         let dynamic = check(&source.replace("'quest_finished'", "key"));
         assert_eq!(dynamic.len(), 1);
         assert_eq!(dynamic[0]["rule_id"], "identifiers/unknown");
+    }
+}
+
+#[test]
+fn state_reads_show_python_bindings_without_assuming_which_store_was_passed() {
+    let config = r#"[linters.state_keys.game]
+sources = ["input.py"]
+writers = ["controls.add"]
+readers = ["controls.press"]
+"#;
+    let source = "# café\r\ncontrols.add('jump_heavy')
+controls.press('jump_haevy')
+def preview(controlſ: Store):
+    def inner():
+        (controls).press('jump_haevy')
+    inner()
+[controls.press('jump_haevy') for controls in stores]
+def changed(controls):
+    controls = other
+    controls.press('jump_haevy')
+";
+    let dir = project_with(&[("lintpile.toml", config), ("input.py", source)]);
+    let root = dir.path();
+    let path = root.join("input.py");
+    let span = |value: &str| {
+        let start = source.find(value).unwrap();
+        serde_json::json!({"start":start,"end":start+value.len()})
+    };
+    let expected = hits(root, &["--no-cache"]);
+    assert_eq!(expected.len(), 4);
+    for (hit, (offset, _)) in expected.iter().zip(source.match_indices("jump_haevy")) {
+        assert_eq!(hit["location"]["span"]["start"], offset);
+        assert_eq!(hit["related"][0]["location"]["span"], span("jump_heavy"));
+        assert_eq!(hit["confidence"], "medium");
+        assert!(hit["fix"].is_null());
+    }
+    assert_eq!(expected[0]["related"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        expected[1]["related"][1]["location"]["span"],
+        span("controlſ")
+    );
+    let start = source.find("controls in stores").unwrap();
+    assert_eq!(
+        expected[2]["related"][1]["location"]["span"],
+        serde_json::json!({"start":start,"end":start+8})
+    );
+    assert_eq!(expected[3]["related"].as_array().unwrap().len(), 1);
+
+    // The same parameter can receive an unrelated store or the actual one.
+    // The declaration stays the same. Calls are still selected by spelling.
+    for argument in ["other", "controls"] {
+        fs::write(&path, format!("{source}preview({argument})\n")).unwrap();
+        assert_eq!(hits(root, &[]), expected);
+    }
+    for key in ["'jump_haevy'", "dynamic"] {
+        fs::write(
+            &path,
+            format!("{source}def supply(controls):\n    controls.add({key})\n"),
+        )
+        .unwrap();
+        assert_eq!(hits(root, &[]), Vec::<Value>::new());
     }
 }

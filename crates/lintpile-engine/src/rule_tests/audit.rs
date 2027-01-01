@@ -1,10 +1,12 @@
 mod exclusions;
 
 use super::{
-    companion_path, parse_expectations, run_suite, BTreeMap, FileContext, Linter, LintpileConfig,
-    Result, RuleTestReport, Utf8Path,
+    companion_path,
+    evidence::{Cases, Hit},
+    run_suite, BTreeMap, Capture, Evidence, FileContext, Linter, LintpileConfig, Result,
+    RuleTestReport, Utf8Path,
 };
-use lintpile_core::{FixSafety, RuleAudit, Severity};
+use lintpile_core::{RuleAudit, Severity};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -35,9 +37,33 @@ pub struct Finding {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     protection: Option<exclusions::Protection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mismatch: Option<super::Mismatch>,
 }
 
 impl AuditReport {
+    fn empty() -> Self {
+        Self {
+            schema: "lintpile.rule-audit.v1",
+            fixtures: 0,
+            rules: BTreeMap::new(),
+            findings: Vec::new(),
+        }
+    }
+
+    /// Never credit a fixture to one of several owners of the same ID.
+    pub fn duplicate(error: &lintpile_core::rule::DuplicateRule) -> Self {
+        Self {
+            findings: vec![Finding::new(
+                Severity::Error,
+                "duplicate-id",
+                Some(&error.id),
+                &error.to_string(),
+            )],
+            ..Self::empty()
+        }
+    }
+
     pub fn failed(&self) -> bool {
         self.findings.iter().any(|f| f.severity == Severity::Error)
     }
@@ -58,6 +84,7 @@ impl Finding {
             line: None,
             message: message.into(),
             protection: None,
+            mismatch: None,
         }
     }
     fn at(mut self, path: &Utf8Path, line: Option<usize>) -> Self {
@@ -99,30 +126,53 @@ fn audit(
     config: &LintpileConfig,
     probe_exclusions: bool,
 ) -> Result<AuditReport> {
-    let mut cases = Vec::new();
-    let tests = run_suite(dirs, linters, config, Some(&mut cases))?;
-    check_unique_paths(&cases)?;
-    let mut report = AuditReport {
-        schema: "lintpile.rule-audit.v1",
-        fixtures: cases.len(),
-        rules: BTreeMap::new(),
-        findings: Vec::new(),
+    let registry = match lintpile_core::rule::rule_registrations(linters) {
+        Ok(registry) => registry,
+        Err(error) => return Ok(AuditReport::duplicate(&error)),
     };
-    let mut registry = BTreeMap::new();
+    inspect(dirs, linters, config, probe_exclusions, &registry)
+}
+
+pub fn audit_registered(
+    dirs: &[impl AsRef<Utf8Path>],
+    packs: &lintpile_core::rule::RegisteredPacks,
+    config: &LintpileConfig,
+    probe_exclusions: bool,
+) -> Result<AuditReport> {
+    inspect(
+        dirs,
+        packs.linters(),
+        config,
+        probe_exclusions,
+        packs.catalog(),
+    )
+}
+
+fn inspect(
+    dirs: &[impl AsRef<Utf8Path>],
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+    probe_exclusions: bool,
+    registry: &super::Registry,
+) -> Result<AuditReport> {
+    let mut cases = Cases::default();
+    let tests = run_suite(
+        dirs,
+        linters,
+        config,
+        registry,
+        &mut Capture::Audit {
+            cases: &mut cases,
+            exclusions: probe_exclusions,
+        },
+    )?;
+    let mut report = AuditReport {
+        fixtures: cases.inputs.len(),
+        ..AuditReport::empty()
+    };
     let mut definitions = BTreeMap::new();
     for linter in linters {
-        for meta in linter.rules() {
-            let id = meta.id.clone();
-            if registry.insert(id.clone(), meta).is_some() {
-                report.findings.push(Finding::new(
-                    Severity::Error,
-                    "duplicate-id",
-                    Some(&id),
-                    "Resolve conflicting IDs across registered rules",
-                ));
-            }
-        }
-        for info in linter.audit_rules(&cases) {
+        for info in linter.audit_rules(&cases.inputs) {
             report.rules.insert(
                 info.id.clone(),
                 Coverage {
@@ -135,11 +185,12 @@ fn audit(
     }
     for fail in &tests.failures {
         let message = fail.message.lines().next().unwrap_or("Fixture failed");
-        report.findings.push(
-            Finding::new(Severity::Error, "fixture", None, message).at(&fail.fixture, fail.line),
-        );
+        let mut finding =
+            Finding::new(Severity::Error, "fixture", None, message).at(&fail.fixture, fail.line);
+        finding.mismatch.clone_from(&fail.mismatch);
+        report.findings.push(finding);
     }
-    if cases.is_empty() {
+    if cases.inputs.is_empty() {
         report.findings.push(Finding::new(
             Severity::Error,
             "empty",
@@ -147,12 +198,11 @@ fn audit(
             "Add annotated fixtures or select the correct directory",
         ));
     }
-    for (ctx, cfg) in &cases {
+    for (ctx, _) in &cases.inputs {
         check_controls(
             ctx,
-            cfg,
-            linters,
-            &registry,
+            &cases.evidence[&ctx.rel_path],
+            registry,
             &definitions,
             &tests,
             &mut report,
@@ -162,7 +212,7 @@ fn audit(
         exclusions::inspect(&cases, linters, &definitions, &mut report);
     }
     for (id, info) in definitions {
-        report_branch_losses(&mut report, &info);
+        report_branch_losses(&mut report, &info, &cases);
         if info.changed_override {
             report.warn(
                 &id,
@@ -187,7 +237,7 @@ fn audit(
                 "Add an eligible ok example differing by one fact",
             );
         }
-        if registry.get(&id).is_some_and(|m| m.fixable) && !report.rules[&id].golden {
+        if registry.get(&id).is_some_and(|m| m.metadata.fixable) && !report.rules[&id].golden {
             report.warn(
                 &id,
                 "untested-fix",
@@ -198,24 +248,18 @@ fn audit(
     Ok(report)
 }
 
-fn check_unique_paths(cases: &[(FileContext, LintpileConfig)]) -> Result<()> {
-    // Eligibility and golden results are keyed by the pack-relative path.
-    let mut paths = std::collections::BTreeSet::new();
-    for (ctx, _) in cases {
-        anyhow::ensure!(
-            paths.insert(&ctx.rel_path),
-            "duplicate fixture path across rule directories: {}",
-            ctx.rel_path
-        );
-    }
-    Ok(())
-}
-
-fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
+fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit, cases: &Cases) {
     let id = &info.id;
     let asserted = &report.rules[id].asserted;
     for (branch, losses) in &info.branch_losses {
-        if losses.iter().any(|(path, lines)| {
+        if info.branch_span_changes.get(branch).is_some_and(|paths| {
+            paths.iter().any(|path| {
+                cases
+                    .evidence
+                    .get(path)
+                    .is_some_and(|e| e.verified_exact.contains(id))
+            })
+        }) || losses.iter().any(|(path, lines)| {
             asserted
                 .get(path)
                 .is_some_and(|targets| lines.iter().any(|line| targets.contains(line)))
@@ -239,43 +283,41 @@ fn report_branch_losses(report: &mut AuditReport, info: &RuleAudit) {
 
 fn check_controls(
     ctx: &FileContext,
-    cfg: &LintpileConfig,
-    linters: &[Box<dyn Linter>],
-    registry: &BTreeMap<String, lintpile_core::RuleMetadata>,
+    evidence: &Evidence,
+    registry: &super::Registry,
     definitions: &BTreeMap<String, RuleAudit>,
     tests: &RuleTestReport,
     report: &mut AuditReport,
 ) {
-    let text = ctx.text().unwrap_or_default();
-    let expected = parse_expectations(text);
-    let lines: Vec<_> = text.lines().collect();
+    let expected = &evidence.expected;
     let path = &ctx.rel_path;
     let golden = companion_path(&ctx.abs_path, "fixed").is_some_and(|p| p.is_file())
         && !tests.failures.iter().any(|f| f.fixture == *path);
-    let mut hits = BTreeMap::new();
-    for diag in linters.iter().flat_map(|l| l.check_file(ctx, cfg)) {
-        let line = diag.location.line_col.map_or(1, |lc| lc.line);
-        let safe = diag.fix.is_some_and(|mut fix| {
-            fix.safety == FixSafety::Safe
-                && crate::autofix::group_changes_bytes(ctx, &mut fix.edits) == Ok(true)
-        });
-        *hits.entry((line, diag.rule_id)).or_insert(false) |= safe;
-    }
-    for (positive, controls) in [(true, expected.ruleid), (false, expected.ok)] {
-        for (line, ids) in controls {
-            for id in ids {
-                if let Some(problem) = control_problem(
-                    &id,
-                    registry.contains_key(&id),
-                    definitions.get(&id),
-                    path,
-                    lines.get(line - 1).copied(),
-                ) {
-                    report.findings.push(problem.at(path, Some(line - 1)));
+    for (positive, controls) in [(true, &expected.ruleid), (false, &expected.ok)] {
+        for (&line, ids) in controls {
+            for (id, origin) in ids {
+                // The suite already reported the unsupported directive. Even
+                // a pack with audit metadata cannot earn file coverage for it.
+                if registry.get(id).is_some_and(|rule| rule.workspace_only) {
                     continue;
                 }
-                if let Some(coverage) = report.rules.get_mut(&id) {
-                    let hit = hits.get(&(line, id)).copied();
+                if let Some(problem) = control_problem(
+                    id,
+                    registry.contains_key(id),
+                    definitions.get(id),
+                    path,
+                    expected.dangling.contains(&line),
+                ) {
+                    report.findings.push(problem.at(path, Some(origin.line)));
+                    continue;
+                }
+                if let Some(coverage) = report.rules.get_mut(id) {
+                    let hit = evidence
+                        .observed
+                        .lines
+                        .get(&line)
+                        .and_then(|ids| ids.get(id))
+                        .copied();
                     if positive && hit.is_some() {
                         coverage
                             .asserted
@@ -295,7 +337,7 @@ fn control_problem(
     registered: bool,
     info: Option<&RuleAudit>,
     path: &Utf8Path,
-    example: Option<&str>,
+    dangling: bool,
 ) -> Option<Finding> {
     if !registered {
         return Some(Finding::new(
@@ -305,7 +347,7 @@ fn control_problem(
             "Use an ID from the effective rule registry",
         ));
     }
-    if example.is_none_or(|l| l.trim().is_empty()) {
+    if dangling {
         return Some(Finding::new(
             Severity::Error,
             "dangling",
@@ -325,10 +367,10 @@ fn control_problem(
 }
 
 impl Coverage {
-    // None means no diagnostic. A matching diagnostic may lack a safe edit.
-    fn record(&mut self, positive: bool, hit: Option<bool>, golden: bool) {
+    fn record(&mut self, positive: bool, hit: Option<Hit>, golden: bool) {
         match (positive, hit) {
-            (true, Some(safe_edit)) => {
+            (true, Some(hit)) => {
+                let safe_edit = hit == Hit::SafeEdit;
                 self.positive += 1;
                 self.golden |= golden && safe_edit;
             }

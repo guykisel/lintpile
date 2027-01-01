@@ -6,7 +6,7 @@ The project explores what a linter can catch before a build. Like [ESLint](https
 
 Coverage varies by language and engine. Expect false positives and missed issues. A clean scan doesn’t replace a build or tests.
 
-[Documentation](https://guykisel.github.io/lintpile/) · [Rule catalog](https://guykisel.github.io/lintpile/#rules) · [Project principles](docs/principles.md)
+[Documentation](https://guykisel.github.io/lintpile/) · [Rule catalog](https://guykisel.github.io/lintpile/#rules) · [Troubleshooting](https://guykisel.github.io/lintpile/#guides) · [Project principles](docs/principles.md)
 
 ## How Lintpile compares
 
@@ -16,7 +16,7 @@ Coverage varies by language and engine. Expect false positives and missed issues
 
 ## Quick start
 
-Run `lintpile check` from a project directory. It reports findings without editing the files it checks. If you don't have the CLI, [build it from source](#build-from-source).
+Run `lintpile check` from a project directory. It reports findings without editing the files it checks. If you don't have the CLI, [download or build it](#install-lintpile).
 
 ### Catch an editor dependency before shipping
 
@@ -47,9 +47,13 @@ error[arch/forbidden-dependency]: module `Game.Runtime` must not depend on `Game
 
 Change `"references":["Game.Editor"]` to `"references":[]` and run `lintpile check` again. It exits **0** with no findings.
 
-### Build from source
+To see what else the `arch` pack checks, open the [rule catalog](https://guykisel.github.io/lintpile/#rules), select `arch` and choose the `dependencies` tag. Expand [arch/forbidden-dependency](https://guykisel.github.io/lintpile/#rule-arch/forbidden-dependency) to see how the check works. For the rule in your local build, run `lintpile explain arch/forbidden-dependency`.
 
-The [v0.1.0 release](https://github.com/guykisel/lintpile/releases) predates the rename to Lintpile. For the current CLI, install Git, [mise](https://mise.jdx.dev/) and a native compiler toolchain (MSVC C++ build tools on Windows).
+### Install Lintpile
+
+For prebuilt binaries, choose a `lintpile-*` archive from [GitHub Releases](https://github.com/guykisel/lintpile/releases) and [verify the download](docs/vendoring-and-distribution.md#verifying-downloads). The older `vetkit-*` archives predate the rename.
+
+To build from source, install Git, [mise](https://mise.jdx.dev/) and a native compiler toolchain (MSVC C++ build tools on Windows).
 
 ```sh
 git clone https://github.com/guykisel/lintpile.git
@@ -76,9 +80,11 @@ lintpile explain arch/forbidden-dependency
 lintpile fix --diff
 ```
 
-`fix --diff` previews edits. **`lintpile fix` writes files.** See the [CLI guide](docs/cli.md) for configuration, safe previews, baselines and migration.
+`fix --diff` previews edits. An empty patch can mean the edit requires opt-in or the finding has no automatic fix. [Compare two BOM cases](docs/cli.md#previewing-and-applying-fixes). **`lintpile fix` writes files.** See the [CLI guide](docs/cli.md) for configuration, safe previews, baselines and migration.
 
 ## Source coverage and CI
+
+Adding Lintpile to an existing game? [Record a baseline and gate new findings](docs/ratcheting.md#adopt-and-enforce). If an error doesn’t block the build, [check the enforcement policy](docs/cli.md#scan-scope-and-policy).
 
 `lintpile check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. Use `lintpile check --require-source` to block when expected source files exceed the size limit, look like binary data or contain invalid UTF-8. See [coverage reporting](docs/cli.md#source-coverage-and-ci) for details.
 

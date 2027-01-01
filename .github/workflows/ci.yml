@@ -41,6 +41,8 @@ jobs:
       - name: Standalone binary builds
         run: |
           cargo check --locked -p lintpile-files --features standalone --bin lintpile-files
+          cargo check --locked -p lintpile-gamemaker --features standalone --bin lintpile-gamemaker
+          cargo check --locked -p lintpile-godot --features standalone --bin lintpile-godot
           cargo check --locked -p lintpile-arch --features standalone --bin lintpile-arch
           cargo check --locked -p lintpile-smells --features standalone --bin lintpile-smells
           cargo check --locked -p lintpile-unreal --features standalone --bin lintpile-unreal
@@ -63,11 +65,15 @@ jobs:
           uv run --locked ty check
       - name: Test Python utilities offline
         run: uv run --locked --offline python -B -m unittest discover -s scripts
+      - name: Check guide index links offline
+        run: python -B scripts/check_guide_index.py
       - name: Test release signature policy with disposable keys
         if: runner.os == 'Linux'
         run: python -B scripts/integration_release_tag.py
       - name: Check Unicode spans and snippets offline
         run: python -B scripts/check_text.py --smoke
+      - name: Check Rust write guards
+        run: cargo run --quiet --locked -p lintpile-cli --example write_guards
       - name: Dogfood lintpile on itself
         run: cargo run --quiet --locked -p lintpile-cli -- check --no-cache --require-source --stats
 

@@ -107,14 +107,32 @@ fn byte_requirements_do_not_certify_a_skipped_read_or_require_utf8() -> Result<(
         let result = engine.run(&root, &cfg, &provider, &options)?;
         assert_eq!(result.metrics.cache_hits, hits);
         assert_eq!(result.metrics.source_coverage.over_limit, 1);
-        assert!(result.provenance.is_none());
+        assert!(result.recorded_baseline().is_none());
         assert_eq!(result.diagnostics[0].rule_id, "files/max-file-size");
     }
     std::fs::write(root.join(path), [0xff, 0xfe, b'{', 0])?;
-    let result = engine.run(&root, &cfg, &provider, &options)?;
+    let mut result = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(result.diagnostics.len(), 2);
     assert!(!result.metrics.source_coverage.incomplete());
-    assert!(result.provenance.is_some());
+    let expected = lintpile_core::Baseline::from_diagnostics(&result.diagnostics);
+    let mut other = engine.run(
+        &root,
+        &cfg,
+        &provider,
+        &RunOptions {
+            paths: options.paths.clone(),
+            ..Default::default()
+        },
+    )?;
+    other.diagnostics.clear();
+    std::mem::swap(&mut result.diagnostics, &mut other.diagnostics);
+    assert!(other.recorded_baseline().is_none());
+    let recorded = result.recorded_baseline().expect("complete scoped scan");
+    assert_eq!(recorded.fingerprints, expected.fingerprints);
+    assert!(matches!(
+        recorded.provenance.as_ref().unwrap().scope,
+        lintpile_core::baseline::ScanScope::Paths
+    ));
     Ok(())
 }
 
@@ -155,6 +173,7 @@ impl Linter for Catalog {
             } else {
                 Inventory::Complete
             },
+            ..WorkspaceAnalysis::default()
         }
     }
     fn needs_workspace_manifest(&self, path: &Utf8Path, cfg: &LintpileConfig) -> bool {
@@ -180,29 +199,57 @@ fn graph_coverage_counts_shared_text_once_and_skips_metadata_only_inputs() -> Re
     let bytes = Engine::new(vec![Box::new(Catalog(FileInput::Bytes))]);
     let binary = bytes.run(&root, &cfg, &provider, &options)?;
     assert!(!binary.metrics.source_coverage.incomplete());
-    assert!(binary.provenance.is_some());
+    assert!(binary.recorded_baseline().is_some());
 
     let engine = Engine::new(vec![
         Box::new(Catalog(FileInput::Bytes)),
         Box::new(Catalog(FileInput::Text)),
         Box::new(Catalog(FileInput::Text)),
     ]);
-    let result = engine.run(&root, &cfg, &provider, &options)?;
+    std::fs::write(root.join("unrelated.txt"), "quiet")?;
+    std::fs::create_dir_all(root.join(".git/info"))?;
+    std::fs::write(root.join(".git/info/exclude"), "exported.xml\n")?;
+    std::fs::write(root.join("exported.xml"), "<Build/>")?;
+    std::fs::write(root.join(".ignore"), ".ignore\nunrelated.txt\n")?;
+    let mut protected = Vec::new();
+    let result = engine.run_with_preflight(&root, &cfg, &provider, &options, |inputs| {
+        let lintpile_engine::SelectedInputs::Working(paths) = inputs else {
+            anyhow::bail!("expected working inputs");
+        };
+        protected.extend(
+            paths
+                .filter(|path| path.starts_with(&root))
+                .map(Utf8Path::to_owned),
+        );
+        Ok(())
+    })?;
+    protected.sort();
+    assert_eq!(
+        protected,
+        [
+            ".git/info/exclude",
+            ".ignore",
+            "metadata.json",
+            "selected.xml",
+            "shared.xml"
+        ]
+        .map(|name| root.join(name))
+    );
     assert_eq!(result.metrics.files_scanned, 1);
     assert_eq!(result.metrics.source_coverage.binary, 1);
     // The selected file is readable, but the graph needs shared.xml too.
-    assert!(result.provenance.is_none());
+    assert!(result.recorded_baseline().is_none());
 
     std::fs::write(root.join("shared.xml"), "<Build/")?;
     let partial = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(partial.metrics.source_coverage.partial_inventories, 2);
-    assert!(partial.provenance.is_none());
+    assert!(partial.recorded_baseline().is_none());
 
     std::fs::write(root.join("shared.xml"), "<Build/>")?;
     let restored = engine.run(&root, &cfg, &provider, &options)?;
     assert_eq!(restored.metrics.files_scanned, 1);
     assert!(!restored.metrics.source_coverage.incomplete());
-    assert!(restored.provenance.is_some());
+    assert!(restored.recorded_baseline().is_some());
     Ok(())
 }
 
@@ -267,6 +314,117 @@ fn snapshot_only_copies_companions_of_selected_graphs() -> Result<()> {
                 assert_eq!(file.metadata()?.len(), bytes.len() as u64);
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_discovery_keeps_graph_inputs_independent() -> Result<()> {
+    // All three instances have the same pack name. A shared companion must
+    // neither activate the middle graph nor leak other paths between graphs.
+    struct Graph(&'static [&'static str]);
+    impl Linter for Graph {
+        fn name(&self) -> &'static str {
+            "graph"
+        }
+        fn rules(&self) -> Vec<RuleMetadata> {
+            vec![]
+        }
+        fn check_file(&self, _: &FileContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+            vec![]
+        }
+        fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
+            self.0.contains(&path.as_str())
+        }
+        fn check_workspace(&self, ctx: &WorkspaceContext, _: &LintpileConfig) -> Vec<Diagnostic> {
+            let paths: Vec<_> = ctx.files.iter().map(|f| f.rel_path.as_str()).collect();
+            vec![Diagnostic::new(
+                "graph/inputs",
+                self.name(),
+                Severity::Warning,
+                paths.join(","),
+                Location::file("selected"),
+            )]
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    for name in [
+        "selected", "left", "right", "shared", "inactive", "ignored", "excluded",
+    ] {
+        std::fs::write(root.join(name), "content")?;
+    }
+    std::fs::write(root.join(".ignore"), "ignored\n")?;
+    let mut cfg = LintpileConfig::default();
+    cfg.workspace.exclude = vec!["excluded".into()];
+    let provider = FsProvider::new(root.clone());
+    let engine = Engine::new(vec![
+        Box::new(Graph(&["selected", "left", "shared", "ignored"])),
+        Box::new(Graph(&["shared", "inactive"])),
+        Box::new(Graph(&["selected", "right", "shared", "excluded"])),
+    ]);
+    let result = engine.run(
+        &root,
+        &cfg,
+        &provider,
+        &RunOptions {
+            paths: vec!["selected".into()],
+            no_cache: true,
+            ..RunOptions::default()
+        },
+    )?;
+    assert_eq!(result.metrics.files_scanned, 1);
+    let mut inputs: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    inputs.sort_unstable();
+    assert_eq!(
+        inputs,
+        ["left,selected,shared", "right,selected,shared", "selected"]
+    );
+    Ok(())
+}
+
+#[test]
+fn staged_companions_reach_graphs_even_when_an_ignore_comment_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    let provider = FsProvider::new(root.clone());
+    let engine = Engine::new(vec![
+        Box::new(TaskReferences),
+        Box::new(Catalog(FileInput::Text)),
+    ]);
+    let mut cfg = LintpileConfig::default();
+    cfg.targets.insert("catalog".into(), "1".into());
+    let proposed = Manifest::from([
+        (".ignore".into(), b"*.xml\n# new\n".to_vec()),
+        ("Build.xml".into(), b"<Build/>".to_vec()),
+        ("invalid.xml".into(), vec![0xff]),
+    ]);
+    // The deletions activate both graphs. Neither companion is a file target.
+    for change_comment in [false, true] {
+        let mut base = proposed.clone();
+        base.insert("Task.cs".into(), b"class Build {}".to_vec());
+        base.insert("old.xml".into(), b"<Old/>".to_vec());
+        if change_comment {
+            base.insert(".ignore".into(), b"*.xml\n# old\n".to_vec());
+        }
+        let input = Submission::from_manifests(&root, base, proposed.clone())?;
+        let options = RunOptions {
+            change_scope: Some(ChangeScope::Staged),
+            submission: Some(Arc::new(input)),
+            ..RunOptions::default()
+        };
+        let result = engine.run(&root, &cfg, &provider, &options)?;
+        let snapshot = result.snapshot.unwrap();
+        assert!(snapshot.root.join("Build.xml").is_file());
+        assert_eq!(result.metrics.files_scanned, usize::from(change_comment));
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].rule_id, "tasks/missing");
+        assert_eq!(result.diagnostics[0].location.path, "Build.xml");
+        assert_eq!(result.metrics.source_coverage.invalid_utf8, 1);
     }
     Ok(())
 }

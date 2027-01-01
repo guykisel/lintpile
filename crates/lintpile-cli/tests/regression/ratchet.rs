@@ -1,4 +1,4 @@
-use super::{command, fs, init_git, project, rule, run, Value};
+use super::{command, fs, init_git, project, rule, run, run_json, Value};
 
 #[test]
 fn reports_cannot_replace_active_or_new_baselines() {
@@ -126,15 +126,7 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     let paths = ["Art/K.txt", "Art/\u{212a}.txt"];
     fs::write(root.join(paths[0]), "one\n").unwrap();
     git(&["add", "lintpile.toml", paths[0]]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "commit",
-        "-qm",
-        "base",
-    ]);
+    super::commit_fixture(&git, "base");
     fs::write(root.join(paths[0]), "updated\n").unwrap();
     fs::write(root.join(paths[1]), "two\n").unwrap();
     git(&["add", "Art"]);
@@ -143,9 +135,7 @@ fn nested_collision_uses_one_allowance_across_scan_modes() {
     let baseline = outside.path().join("approved.json");
     let baseline = baseline.to_str().unwrap();
     let args = ["check", "--no-cache", "--format", "json"];
-    let scan = |extra: &[&str], code| -> Value {
-        serde_json::from_str(&run(root, &[&args[..], extra].concat(), code)).unwrap()
-    };
+    let scan = |extra: &[&str], code| run_json(root, &[&args[..], extra].concat(), code);
     let full = scan(&["--write-baseline", baseline], 1);
     for scope in [&[][..], &paths, &["--staged"]] {
         let report = scan(scope, 1);
@@ -210,7 +200,7 @@ fn nfc_allowance_only_suppresses_the_reviewed_group() {
     run(root, &["check", "--write-baseline", baseline], 1);
     let filtered = ["check", "--baseline", baseline, "--format", "json"];
     let visible = |others| {
-        let report: Value = serde_json::from_str(&run(root, &filtered, 1)).unwrap();
+        let report = run_json(root, &filtered, 1);
         let hits = report["diagnostics"].as_array().unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["rule_id"], "files/cross-platform-path");
@@ -223,6 +213,71 @@ fn nfc_allowance_only_suppresses_the_reviewed_group() {
     run(root, &filtered, 0);
     fs::rename(b, c).unwrap();
     visible(1);
+}
+
+#[test]
+fn refreshing_a_hard_link_cannot_grant_new_baseline_allowances() {
+    let dir = super::project_with(&[(
+        "lintpile.toml",
+        "[workspace]\nvcs='none'\ninclude=['hero.py']\n[policy]\nfail_on_categories=[]\n",
+    )]);
+    let root = dir.path();
+    let source = root.join("hero.py");
+    fs::write(&source, "pass\n").unwrap();
+    let approved = root.join("approved.json");
+    let current = root.join("current.json");
+    run(
+        root,
+        &["check", "--shadow", "--write-baseline", "approved.json"],
+        0,
+    );
+    let original = fs::read(&approved).unwrap();
+    fs::hard_link(&approved, &current).unwrap();
+    fs::write(&source, "breakpoint()\n").unwrap();
+    let enforce = ["check", "--baseline", "approved.json", "--format", "json"];
+    let before = run_json(root, &enforce, 1);
+    assert_eq!(
+        before["diagnostics"][0]["rule_id"],
+        "smells/python-breakpoint"
+    );
+    let refresh = ["check", "--shadow", "--write-baseline", "current.json"];
+    let output = command(root).args(refresh).output().unwrap();
+    assert_eq!(fs::read(&approved).unwrap(), original);
+    assert_eq!(fs::read(&current).unwrap(), original);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hard link"));
+    assert_eq!(
+        run_json(root, &enforce, 1)["diagnostics"],
+        before["diagnostics"]
+    );
+
+    // A separate destination supports both initial creation and refresh.
+    fs::remove_file(&current).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&approved, &current).unwrap();
+        run(root, &refresh, 2);
+        assert_eq!(fs::read(&approved).unwrap(), original);
+        fs::remove_file(&current).unwrap();
+    }
+    run(root, &refresh, 0);
+    run(root, &["check", "--baseline", "current.json"], 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&current, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::write(&source, "pass\n").unwrap();
+    run(root, &refresh, 0);
+    assert_eq!(fs::read(&current).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(current).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 }
 
 #[test]
@@ -249,20 +304,25 @@ fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
         "--format",
         "json",
     ];
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let report = run_json(root, &args, 1);
     assert_eq!(report["unseen"], serde_json::json!({"a":1,"gone":1}));
     assert!(report.get("resolved").is_none());
     args.extend(["--write-ratchet", "next.json"]);
     run(root, &args, 2);
     assert!(!root.join("next.json").exists());
     args.push("--complete");
-    let report: Value = serde_json::from_str(&run(root, &args, 1)).unwrap();
+    let report = run_json(root, &args, 1);
     assert_eq!(report["resolved"], serde_json::json!({"a":1,"gone":1}));
     assert_eq!(report["introduced"], serde_json::json!({"b":1,"new":1}));
     let next: Value = serde_json::from_slice(&fs::read(root.join("next.json")).unwrap()).unwrap();
     assert_eq!(next["fingerprints"], serde_json::json!({"a":1,"b":1}));
     assert_eq!(next["fingerprints"], report["persistent"]);
+    assert_eq!(next["provenance"], data["provenance"]);
+    let sentinel = b"existing candidate\n";
+    fs::write(root.join("next.json"), sentinel).unwrap();
     run(root, &args, 2);
+    assert_eq!(fs::read(root.join("next.json")).unwrap(), sentinel);
+    fs::write(root.join("next.json"), next.to_string()).unwrap();
     assert_eq!(fs::read_to_string(root.join("old.json")).unwrap(), old);
     fs::write(
         root.join("v1.json"),
@@ -270,6 +330,105 @@ fn baseline_diff_requires_full_confirmation_and_never_grows_allowances() {
     )
     .unwrap();
     run(root, &["baseline-diff", "next.json", "v1.json"], 0);
+}
+
+#[test]
+fn clone_cutoff_is_not_a_repair_even_when_only_the_related_file_grows() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\ninclude=['*.py']\ncache_dir='.cache'\n\
+         [policy]\nfail_on_categories=[]\nmin_fail_confidence='medium'\nfail_on_severity='warning'\n\
+         [rules]\n'smells/duplicate-code-clone'='error'\n",
+    )
+    .unwrap();
+    let body = "frame = ticks / (speed if active else 1)\n".repeat(12);
+    let mut padded = format!("{body}#");
+    padded.extend(std::iter::repeat_n('x', 512 * 1024 - padded.len() - 1));
+    let related = root.join("A.py");
+    fs::write(&related, format!("{padded}\n")).unwrap();
+    fs::write(root.join("B.py"), &body).unwrap();
+    let save = |name, code| {
+        run_json(
+            root,
+            &[
+                "check",
+                "--require-source",
+                "--write-baseline",
+                name,
+                "--format",
+                "json",
+            ],
+            code,
+        )
+    };
+    let original = save("old.json", 1);
+    let hits = original["diagnostics"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["rule_id"], "smells/duplicate-code-clone");
+    assert_eq!(hits[0]["location"]["path"], "B.py");
+    let approved = fs::read(root.join("old.json")).unwrap();
+    let reduce = [
+        "baseline-diff",
+        "old.json",
+        "current.json",
+        "--complete",
+        "--write-ratchet",
+        "next.json",
+    ];
+    fs::write(&related, format!("{padded}x\n")).unwrap();
+    for hits in [1, 2] {
+        let skipped = save("current.json", 0);
+        assert_eq!(skipped["metrics"]["cache_hits"], hits);
+        assert_eq!(skipped["diagnostics"], serde_json::json!([]));
+        let preview = run(root, &reduce[..3], 0);
+        assert!(preview.contains("1 unseen"), "{preview}");
+        run(root, &reduce, 2);
+        assert!(!root.join("next.json").exists());
+        assert_eq!(fs::read(root.join("old.json")).unwrap(), approved);
+    }
+    fs::write(&related, "pass\n").unwrap();
+    save("current.json", 0);
+    run(root, &reduce, 0);
+    fs::write(&related, format!("{padded}\n")).unwrap();
+    run(root, &["check", "--baseline", "old.json"], 0);
+    run(root, &["check", "--baseline", "next.json"], 1);
+}
+
+#[test]
+fn clone_exclusions_track_which_paths_cross_the_limit_not_sizes_or_totals() {
+    for (extension, setting, expected) in [
+        ("py", "", 2),
+        ("txt", "", 0),
+        ("py", "[linters.yaml.smells]\ndetect_clones=false", 0),
+        ("py", "[rules]\n'smells/duplicate-code-clone'='off'", 0),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\nvcs='none'\ninclude=['*.{extension}']\n{setting}\n"),
+        )
+        .unwrap();
+        let save = |name, a, b| {
+            for (file, size) in [("A", a), ("B", b)] {
+                fs::write(
+                    root.join(format!("{file}.{extension}")),
+                    format!("#{}\n", "x".repeat(size)),
+                )
+                .unwrap();
+            }
+            run(root, &["check", "--shadow", "--write-baseline", name], 0);
+        };
+        let compare = ["baseline-diff", "old.json", "current.json", "--complete"];
+        let large = 512 * 1024;
+        save("old.json", large, 1);
+        save("current.json", large + 1, 2);
+        run(root, &compare, 0);
+        save("current.json", 1, large);
+        run(root, &compare, expected);
+    }
 }
 
 #[test]
@@ -472,5 +631,269 @@ fn scoped_snapshots_never_prove_full_coverage_even_with_identical_paths() {
             );
             assert!(!root.join("candidate.json").exists());
         }
+    }
+}
+
+#[test]
+fn telemetry_cannot_share_a_report_or_baseline_destination() {
+    let dir = project();
+    let root = dir.path();
+    let cwd = root.join("Source");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("hero.txt"), "hero").unwrap();
+    let config = root.join("lintpile.toml");
+    let configure = |enabled, sink: &str| {
+        fs::write(
+            &config,
+            format!("[telemetry]\nenabled={enabled}\njsonl_path='{sink}'\n"),
+        )
+        .unwrap();
+    };
+    let args = [
+        "check",
+        "hero.txt",
+        "--no-cache",
+        "--format",
+        "json",
+        "--shadow",
+        "--output",
+        "report.json",
+        "--write-baseline",
+        "new.json",
+    ];
+    let report = cwd.join("report.json");
+    let baseline = cwd.join("new.json");
+    let reject = |sink: &str, role: &str| {
+        configure(true, sink);
+        let result = command(&cwd).args(args).output().unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{sink}: {error}");
+        assert!(
+            error.contains("telemetry") && error.contains(role),
+            "{error}"
+        );
+        assert!(!error.contains("Wrote baseline"));
+    };
+    reject("./new.json", "baseline");
+    #[cfg(windows)]
+    for alias in ["REPORT.json", "report.json::$DATA", "REPORT~1.JSO"] {
+        reject(alias, "--output");
+    }
+    reject("../Source/report.json", "--output");
+    assert!(!report.exists() && !baseline.exists());
+    fs::write(&report, "old report").unwrap();
+    fs::write(&baseline, "old baseline").unwrap();
+    fs::hard_link(&report, cwd.join("metrics.jsonl")).unwrap();
+    reject("metrics.jsonl", "--output");
+    assert_eq!(fs::read(&report).unwrap(), b"old report");
+    assert_eq!(fs::read(&baseline).unwrap(), b"old baseline");
+    configure(false, "metrics.jsonl");
+    run(&cwd, &args, 0);
+    configure(true, "events.jsonl");
+    for _ in 0..2 {
+        run(&cwd, &args, 0);
+    }
+    let lines = fs::read_to_string(cwd.join("events.jsonl")).unwrap();
+    assert_eq!(lines.lines().count(), 2);
+    for line in lines.lines() {
+        assert_eq!(
+            serde_json::from_str::<Value>(line).unwrap()["files_scanned"],
+            1
+        );
+    }
+    let saved: Value = serde_json::from_slice(&fs::read(baseline).unwrap()).unwrap();
+    assert_eq!(saved["fingerprints"].as_object().unwrap().len(), 1);
+    let output: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(output["diagnostics"][0]["rule_id"], "files/final-newline");
+}
+
+#[test]
+fn staged_telemetry_preserves_the_working_baseline_and_index() {
+    let dir = project();
+    let root = dir.path();
+    let git = init_git(root);
+    let config = root.join("lintpile.toml");
+    let policy = "[workspace]\ninclude=['*.txt']\nbaseline='known.json'\n";
+    let baseline = root.join("known.json");
+    let valid = r#"{"version":1,"fingerprints":[]}"#;
+    fs::write(&baseline, valid).unwrap();
+    fs::write(root.join("hero.txt"), "hero\n").unwrap();
+    fs::write(
+        &config,
+        format!("{policy}[telemetry]\nenabled=true\njsonl_path='events.jsonl'\n"),
+    )
+    .unwrap();
+    git(&["add", "lintpile.toml", "hero.txt", "known.json"]);
+    fs::write(&config, policy).unwrap();
+    let working = format!("{valid}  \n");
+    fs::write(&baseline, &working).unwrap();
+    fs::hard_link(&baseline, root.join("events.jsonl")).unwrap();
+    let index = root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    for _ in 0..2 {
+        let result = command(root)
+            .args(["check", "--no-cache", "--staged"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(fs::read(&baseline).unwrap(), working.as_bytes());
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(fs::read(&config).unwrap(), policy.as_bytes());
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("telemetry") && error.contains("baseline"),
+            "{error}"
+        );
+    }
+    run(root, &["check", "--no-cache"], 0);
+}
+
+#[test]
+fn fix_checks_telemetry_against_the_active_baseline_only_when_writing() {
+    let dir = project();
+    let root = dir.path();
+    let baseline = root.join("approved.json");
+    let approved = br#"{"version":1,"fingerprints":[]}"#;
+    fs::write(&baseline, approved).unwrap();
+    fs::write(
+        root.join("lintpile.toml"),
+        concat!(
+            "[workspace]\nbaseline='approved.json'\n",
+            "[telemetry]\nenabled=true\njsonl_path='./approved.json'\n"
+        ),
+    )
+    .unwrap();
+    let source = root.join("hero.txt");
+    fs::write(&source, "hero").unwrap();
+    for flag in ["--diff", "--dry-run"] {
+        run(root, &["fix", flag, "--unsafe-fixes", "hero.txt"], 0);
+    }
+    let result = command(root)
+        .args(["fix", "--unsafe-fixes", "hero.txt"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(result.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains("telemetry") && error.contains("baseline"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&baseline).unwrap(), approved);
+    assert_eq!(fs::read(&source).unwrap(), b"hero");
+}
+
+#[test]
+fn check_writers_preserve_loaded_policy_even_outside_the_selection() {
+    let dir = project();
+    let root = dir.path();
+    let child = root.join("lintpile.toml");
+    let parent = root.join("base.toml");
+    let config = "extends=['middle.toml']\n[workspace]\ninclude=['*.txt']\n[telemetry]\nenabled=true\njsonl_path='events.jsonl'\n";
+    fs::write(&child, config).unwrap();
+    fs::write(root.join("middle.toml"), "extends=['./base.toml']\n").unwrap();
+    let original = b"# private sentinel\n";
+    fs::write(&parent, original).unwrap();
+    fs::hard_link(&parent, root.join("alias.json")).unwrap();
+    fs::write(root.join("hero.txt"), "hero\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(".", root.join("linked")).unwrap();
+    for (report, baseline, role) in [
+        #[cfg(unix)]
+        ("linked/base.toml", "new.json", "--output"),
+        #[cfg(windows)]
+        ("BASE.TOML", "new.json", "--output"),
+        ("./lintpile.toml", "new.json", "--output"),
+        ("alias.json", "new.json", "--output"),
+        ("report.json", "alias.json", "--write-baseline"),
+    ] {
+        let result = command(root)
+            .args([
+                "check",
+                "--output",
+                report,
+                "--write-baseline",
+                baseline,
+                "hero.txt",
+            ])
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(error.contains(role) && error.contains("config"), "{error}");
+        assert!(!error.contains("private sentinel"));
+        assert_eq!(fs::read(&child).unwrap(), config.as_bytes());
+        assert_eq!(fs::read(&parent).unwrap(), original);
+        for absent in ["new.json", "report.json", "events.jsonl"] {
+            assert!(!root.join(absent).exists());
+        }
+    }
+    for _ in 0..2 {
+        run(
+            root,
+            &[
+                "check",
+                "--format",
+                "json",
+                "--output",
+                "report.json",
+                "--write-baseline",
+                "new.json",
+                "hero.txt",
+            ],
+            0,
+        );
+    }
+    let read =
+        |name: &str| serde_json::from_slice::<Value>(&fs::read(root.join(name)).unwrap()).unwrap();
+    assert_eq!(read("report.json")["metrics"]["files_scanned"], 1);
+    assert_eq!(read("new.json")["fingerprints"], serde_json::json!({}));
+    assert_eq!(
+        fs::read_to_string(root.join("events.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn telemetry_protects_staged_parent_policy_and_refuses_before_edits() {
+    let dir = project();
+    let git = init_git(dir.path());
+    let game = dir.path().join("Game");
+    fs::create_dir(&game).unwrap();
+    let root = game.as_path();
+    let config = root.join("lintpile.toml");
+    let parent = dir.path().join("policy.toml");
+    let source = root.join("hero.txt");
+    let policy = "extends=['../policy.toml']\n[workspace]\ninclude=['*.txt']\n";
+    let active = format!("{policy}[telemetry]\nenabled=true\njsonl_path='metrics.log'\n");
+    fs::write(&config, &active).unwrap();
+    fs::write(&parent, "# staged\n").unwrap();
+    fs::write(&source, "hero").unwrap();
+    git(&["add", "Game/lintpile.toml", "policy.toml", "Game/hero.txt"]);
+    let index = dir.path().join(".git/index");
+    let before = fs::read(&index).unwrap();
+    fs::write(&parent, "# working\n").unwrap();
+    fs::hard_link(&parent, root.join("metrics.log")).unwrap();
+    fs::write(&config, policy).unwrap();
+    for args in [
+        ["check", "--staged", "--no-cache"],
+        ["fix", "--unsafe-fixes", "hero.txt"],
+    ] {
+        if args[0] == "fix" {
+            fs::write(&config, &active).unwrap();
+            run(root, &["fix", "--dry-run", "hero.txt"], 0);
+        }
+        let result = command(root).args(args).output().unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("telemetry") && error.contains("config"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&parent).unwrap(), b"# working\n");
+        assert_eq!(fs::read(&source).unwrap(), b"hero");
+        assert_eq!(fs::read(&index).unwrap(), before);
     }
 }

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
@@ -66,6 +67,36 @@ fn unique_counts<'de, D: serde::Deserializer<'de>>(
     }
 
     deserializer.deserialize_map(Counts)
+}
+
+// A sibling approval need not be named anywhere in this invocation. Inspect
+// the same handle we truncate, preserving permissions and attached streams.
+fn write_snapshot(path: &Utf8Path, bytes: &[u8]) -> Result<()> {
+    let mut file = match fs::File::create_new(path) {
+        Ok(new) => new,
+        // On platforms without a link count only fresh files are safe.
+        #[cfg(any(unix, windows))]
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            ensure!(
+                fs::symlink_metadata(path)?.is_file(),
+                "expected a regular baseline file, not a symbolic link or special file"
+            );
+            let existing = fs::OpenOptions::new().write(true).open(path)?;
+            #[cfg(unix)]
+            let links = std::os::unix::fs::MetadataExt::nlink(&existing.metadata()?);
+            #[cfg(windows)]
+            let links = winapi_util::file::information(&existing)?.number_of_links();
+            ensure!(
+                links == 1,
+                "expected a single hard link for this baseline; choose a fresh destination"
+            );
+            existing.set_len(0)?;
+            existing
+        }
+        Err(error) => return Err(error.into()),
+    };
+    file.write_all(bytes)?;
+    Ok(())
 }
 
 impl Baseline {
@@ -138,7 +169,11 @@ impl Baseline {
             ("rules", &old.rules, &new.rules),
             ("filters", &old.filters, &new.filters),
             ("configuration", &old.configuration, &new.configuration),
-            ("file inventory", &old.inventory, &new.inventory),
+            (
+                "file inventory (selected paths or rule exclusions)",
+                &old.inventory,
+                &new.inventory,
+            ),
         ] {
             ensure!(
                 before == after && blake3::Hash::from_hex(before).is_ok(),
@@ -149,8 +184,9 @@ impl Baseline {
     }
 
     pub fn save(&self, path: &Utf8Path) -> Result<()> {
-        let json = serde_json::to_string_pretty(self)?;
-        fs::write(path, format!("{json}\n"))
+        let mut bytes = serde_json::to_vec_pretty(self)?;
+        bytes.push(b'\n');
+        write_snapshot(path, &bytes)
             .with_context(|| format!("failed to write baseline file `{path}`"))
     }
 

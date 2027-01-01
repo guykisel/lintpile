@@ -17,11 +17,41 @@ The audit runs locally in memory and leaves source, definitions and golden files
 
 If a downstream reader such as `head` closes the pipe early, `lint-rules`, `rules`, `explain` and `test-rules` keep their exit status, including a failed fixture result. Other output errors return 2. Read the full stream before parsing JSON.
 
+Rule IDs must be unique across the final set of loaded packs, including
+native and YAML checks with the same linter name. Permitted replacements
+between YAML layers resolve before this check. Disabling an ID in `[rules]`
+does not remove its registration. Give a project rule a distinct ID and
+update its fixtures and overrides together.
+
+On a registration collision `lint-rules` reports the first
+`rule-audit/duplicate-id` and exits 1 without running fixtures or assigning
+coverage. Other commands that load the conflicting rules, including
+`test-rules`, exit 2 even without `--strict-rule-ids`.
+
 The JSON report uses `lintpile.rule-audit.v1`. Look up each finding's `rule_id` in `rules` to see the definition origins in load order, with the effective origin last. A differing override prompts review. Identical bundled and local copies are expected. Native IDs participate in fixture validation. Coverage counts and predicate inspection apply to YAML definitions.
 
 Positive counts require an observed match on the annotated line. Negative counts require a quiet result with language, path, severity and target gates open. A negative alone cannot prove the matcher ran through a literal trigger. Use isolated positives as well.
 
 A passing `.fixed` companion counts for a rule only when an annotated positive proposes a safe, valid edit group that changes the input bytes. For example, if one rule removes a log call and another normalizes `warn(7)` to `warn(0)`, starting with `warn(0)` earns transformation credit only for the log removal. Use `warn(7)` to test both. The audit compares each proposal with the original bytes. It cannot tell which edit won a conflict. An `.unchanged` companion checks preservation and earns no transformation credit. Test unsafe edits separately.
+
+### Check template inputs on each match
+
+If `show($FIELD)` and `legacy($OTHER)` share the fix `read($FIELD)`, only the first alternative supplies the operand. A passing golden for `show(hp)` cannot protect `legacy(hp)` from becoming `read()`. Bind the same input in each alternative or split the rule. A single capture and a variadic capture with the same name are different inputs. A bound empty argument list is valid.
+
+- `rule-audit/missing-capture` identifies the fixture, half-open byte range, template role and missing binding, not the captured text. The audit follows transform sources even when a later transform produces nonempty text.
+- `rule-audit/unverified-capture` means the binding evidence is unavailable. For example, a nested `rewrite` does not expose its individual child matches. Review those edits even if the output looks right.
+
+Either gap in a fix makes the whole group review-only. Default writes and SARIF fixes exclude it. A gap confined to a message does not veto an independent fix.
+
+### Inspect a fixture execution
+
+Run `lintpile test-rules tests --format json` for `lintpile.rule-tests.v1`. The default stays human-readable. Exit 0 means the fixtures passed, 1 means a fixture failed, and 2 means the run failed (do not interpret missing JSON as a clean suite).
+
+- Look up the pack-relative `fixture` in `fixtures`. The `expected.ruleid` and `expected.ok` maps associate one-based target lines with rule IDs. A valid exact directive also supplies a positive line expectation. `verified_exact` lists IDs whose whole-fixture span comparison passed.
+- In `observed.lines`, each line maps matching IDs to `match` or `safe-edit`. The latter means at least one safe proposal would change bytes, not that it won or was applied. For primary spans, `observed.spans` maps each ID to lines and sorted half-open UTF-8 byte ranges from the start of the fixture, preserving duplicates. Locations without a span still count for line presence. A location without a line uses line 1.
+- Check `failures` separately. An `ok` that fired has `mismatch: {"kind":"unexpected-hit","rule_id":"test/demo"}`. A missing positive has kind `missing-hit` with the requested `rule_id` and the list of IDs `found` on that line. The same optional `mismatch` appears on audit fixture errors. Check the fixture and line too. Unknown negative IDs, dangling negatives and other errors are not evidence that an `ok` fired.
+
+The engine observes the original file once per fixture and effective target configuration. Assertions, coverage and exclusion baselines use that evidence. Masked prefilter checks, golden edits and alternate matchers still run independently. An absent hit does not prove a rule was active: keep an independent production-path positive.
 
 ### Challenge a condition in the audit itself
 
@@ -59,7 +89,7 @@ The audit compares sorted primary byte spans on the original fixture text with n
 
 ### Reading branch warnings
 
-For each valid deletion, check whether a passing `ruleid` assertion would lose its last match for that rule on the target line in that fixture. One such assertion protects the alternative. Otherwise the audit gives one of these advisories.
+For each valid deletion, check whether a passing `ruleid` assertion would lose its last match for that rule on the target line in that fixture. One such assertion protects the alternative. A passing whole-fixture `lintpile-exact` also protects it when deletion changes the primary span multiset for that fixture and rule. A message-only change does not qualify. Otherwise the audit gives one of these advisories.
 
 | Code under `rule-audit/` | What changed after deletion | Next step |
 | --- | --- | --- |
@@ -67,7 +97,7 @@ For each valid deletion, check whether a passing `ruleid` assertion would lose i
 | `branch-detail` | Diagnostics changed but every matching line still has a hit. | Put calls on separate lines or check the exact diagnostics in a regression test. |
 | `branch-witness` | Diagnostics stayed identical. | Try a distinguishing example and check for overlapping alternatives. |
 
-For example, if `first(); second()` matches two alternatives of one rule, a single `ruleid` above the line still passes after either call loses its match. Splitting the calls and labeling each one makes both losses observable. These warnings leave the exit status unchanged.
+For example, if `first(); second()` matches two alternatives of one rule, a single `ruleid` above the line still passes after either call loses its match. Splitting the calls and labeling each one makes both losses observable. So does keeping the single line and asserting both spans with `# lintpile-exact: test/demo 0..7 9..17` in a Python fixture for `test/demo`. These warnings leave the exit status unchanged.
 
 The audit checks direct duplicate predicates and exact predicate/negation pairs inside `all` and `any`. A complement can indicate a contradiction or universal condition. Review captures and enclosing constraints before changing the rule.
 
@@ -134,10 +164,10 @@ The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_E
 ## Review a proposed rule
 
 1. Show an actionable failure and its closest valid neighbor. Change one fact. If the decision stays the same, check reachability, tautologies and whether the rule claims more than the evidence supports.
-2. Compare existing tools on both examples. Prefer integrating an equivalent diagnostic. Check the [reuse decision](rule-authoring.md#decide-what-to-reuse). Which other rule needs this evidence? Try a case where both see the same fact but should report different things. Share policy only when the contracts match.
+2. Compare existing tools on both examples. Prefer integration when it gives [comparable feedback and reuse](principles.md#prioritize-gaps-in-coverage). If reimplementing, explain the [tradeoff](rule-authoring.md#decide-what-to-reuse). Which other rule needs this evidence? Try a case where both see the same fact but should report different things. Share policy only when the contracts match.
 3. Try YAML for local syntax. Document the missing fact or deployment constraint that justifies Rust. Isolate policy from expensive integrations so the decision can run on tiny fixtures.
 4. Count candidate files and matcher calls. Compare diagnostics with filtering bypassed. Measure scaling on representative data before claiming a speedup.
-5. Record ownership, likely harm and evidence of frequency. Keep speculative checks advisory. Review counterexamples, maintenance cost and overlap before promotion or retirement.
+5. Declare [maturity and scope](rule-authoring.md#rule-maturity) for each new first-party rule. Record ownership, likely harm and evidence of frequency. Keep speculative checks advisory. Review counterexamples, maintenance cost and overlap before promotion or retirement.
 
 ## Review policy
 
@@ -149,6 +179,35 @@ The same call-versus-name probe on `a8271db` matched both cases in C++ `EXPECT_E
 | Review | Side effects, behavior changes, edition differences and real-world usefulness | Require a reasoned counterexample or labeled corpus. A structural lint cannot prove semantics |
 
 Use the [testing strategy](rule-testing-strategy.md) for native Rust checks, performance measurements and independent behavioral tests. Utility, maintenance cost and the choice of implementation remain review decisions.
+
+### Does a native rule read the snapshot or the working tree?
+
+`std::fs` is not the only way to consult the host. The repository's
+[import policy](../lintpile.toml) also rejects `std::env::current_dir` and
+`std::env::temp_dir` in rule crates. In the native packs,
+[project/snapshot-path](../crates/lintpile-cli/rules/project/snapshot-path.yaml)
+flags direct probes like `file.abs_path.exists()`. For a staged deletion,
+that can still see an untracked copy. Query `ctx.fs.exists(&file.rel_path)`
+from a workspace check instead. The matcher recognizes field names, not
+Rust types, and does not follow aliases or paths built with `join`.
+
+Use relative keys even when the disk backend accepts absolute paths.
+[project/absolute-rule-path](../crates/lintpile-cli/rules/project/absolute-rule-path.yaml)
+flags `ctx.fs.exists(&file.abs_path)` and `Location::file(file.abs_path.clone())`
+in the same packs. An in-memory snapshot keyed by `rel_path` can miss the
+file, and a change-scoped workspace check compares primary and related
+locations against relative paths. The rule checks direct arguments, not
+variables assigned earlier or paths derived with `strip_prefix`.
+
+### Who writes the report?
+
+Return diagnostics from native packs. Even a single `println!` can invalidate
+JSON output or a patch preview. [project/rule-stdout](../crates/lintpile-cli/rules/project/rule-stdout.yaml)
+checks bare `print!` and `println!` calls. The [import policy](../lintpile.toml)
+checks `std`-qualified forms and access to `std::io::stdout` or `io::stdout`.
+Use `format!` to construct a message or `write!` into a buffer. The checks
+match written names, not macro expansions or resolved aliases. The host
+remains responsible for writing the report.
 
 ### Does formatting change what a native rule sees?
 
@@ -175,12 +234,13 @@ Test the public entry point with otherwise unmarked files, not just a helper:
 ### Does the rule reparse an expression it already has?
 
 `project/expression-text-split` is a repository-only hint in the same three
-packs. It looks for `.text().split_once("==")` (also `"==="`) and the loop
-shape in `extract_eq_string`: a local initialized from `.text()` immediately
-before a `for` over an array containing an equality operator, with that local
-and loop variable used in `split_once`. This matches syntax, not Rust types
-or binding identity. Other `.text()` APIs and shadowed names can look alike;
-wrappers and nonadjacent declarations can escape review.
+packs. It recognizes `.text().split_once("==")` (also `"==="`), a local
+receiver with the same literal separator, and the operator loop from
+`extract_eq_string`. For the loop it compares both the receiver and separator
+spellings. The [Rust local matcher](architecture.md#compose-and-test-a-local-fact)
+looks back from the literal call's statement or the loop, not through its
+body. This is a syntax hint: other `.text()` APIs and shadowing inside the
+loop can look alike. Wrappers and intervening declarations can hide a call.
 
 For `"mode===attack" === kind`, splitting at the first `===` selects text
 inside the literal. Inspect the comparison's operator and operand nodes first.
@@ -203,7 +263,9 @@ The repository-only [Git fixture hint](../crates/lintpile-cli/rules/project/git-
 checks adjacent temporary directory and path bindings under `tests/`. It
 recognizes a direct `.arg("init")` invocation or a local argument-forwarding
 closure immediately called with `init` and optional quiet flag. Both reuse
-the same temporary path check. An earlier statement containing a possible
+the same temporary path check. Between the path declaration and the direct
+command or closure definition, the shared matcher skips comments and bare
+zero-argument calls like `checkpoint();`. An earlier statement containing a possible
 self-relaunch and return makes isolation uncertain, so the hint abstains.
 It doesn't resolve imports, analyze arbitrary helpers or prove a hook will
 run the test. A quiet result is not proof of isolation.

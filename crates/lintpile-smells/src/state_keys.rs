@@ -1,15 +1,12 @@
 //! Project-defined literal state APIs. Names are contracts, not inferred bindings.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::literal_ids::{
-    candidates, inventory_enabled, script_language, valid_name, FirstArgument, ScriptCall,
-};
+use crate::literal_ids::{candidates, inventory_enabled, script_language, valid_name};
 use anyhow::{ensure, Result};
-use ast_grep_language::LanguageExt;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
-    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, WorkspaceContext,
+    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
 };
 
 const NAME: &str = "state-keys";
@@ -56,6 +53,10 @@ impl Linter for StateKeysLinter {
         NAME
     }
 
+    fn workspace_only(&self, _: &str) -> bool {
+        true
+    }
+
     fn rules(&self) -> Vec<RuleMetadata> {
         vec![RuleMetadata {
             id: ID.into(),
@@ -68,6 +69,7 @@ impl Linter for StateKeysLinter {
             fixable: false,
             tags: vec!["state".into(), "cross-file".into()],
             requires: BTreeMap::new(),
+            maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         }]
     }
@@ -119,6 +121,7 @@ impl StateKeysLinter {
             .filter(|f| self.is_workspace_manifest(&f.rel_path))
             .map(|f| (f.rel_path.as_path(), f))
             .collect();
+        let apis = crate::literal_ids::ScriptApis::new(cfg);
         let mut out = Vec::new();
         for (name, spec) in &cfg.linters.state_keys {
             if !include(spec) {
@@ -130,7 +133,15 @@ impl StateKeysLinter {
                 files
                     .get(Utf8Path::new(p))
                     .and_then(|f| ctx.read_text(f, cfg))
-                    .is_some_and(|text| facts.collect(spec, Utf8Path::new(p), &text))
+                    .is_some_and(|text| {
+                        facts.collect(
+                            spec,
+                            Utf8Path::new(p),
+                            &text,
+                            &apis.for_path(Utf8Path::new(p)),
+                            &ctx.script_calls,
+                        )
+                    })
             });
             if complete {
                 facts.report(name, spec, &mut out);
@@ -150,33 +161,41 @@ fn eligible_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_:-. ".contains(&b))
 }
 
+struct Read {
+    location: Location,
+    local_binding: Option<Location>,
+}
+
 #[derive(Default)]
 struct Facts {
-    reads: BTreeMap<String, Vec<Location>>,
+    reads: BTreeMap<String, Vec<Read>>,
     // Match spellings once, but keep every writer file for scoped checks.
     writes: BTreeMap<String, BTreeMap<Utf8PathBuf, Location>>,
 }
 
 impl Facts {
-    fn collect(&mut self, spec: &StateKeysConfig, path: &Utf8Path, text: &str) -> bool {
+    fn collect(
+        &mut self,
+        spec: &StateKeysConfig,
+        path: &Utf8Path,
+        text: &str,
+        apis: &[&str],
+        cache: &lintpile_core::script::ScriptCalls,
+    ) -> bool {
         let Some(lang) = script_language(path.as_str()) else {
             return false;
         };
-        let tree = lang.ast_grep(text);
+        let Some(rows) = lintpile_syntax::script::project(cache, lang, text, apis) else {
+            return false;
+        };
         let index = LineIndex::new(text);
-        for node in tree.root().dfs() {
-            if node.is_error() || node.is_missing() {
-                return false;
-            }
-            let Some(call) = ScriptCall::from_node(node) else {
-                continue;
-            };
-            let writer = spec.writers.iter().any(|w| call.matches_api(w));
-            let reader = spec.readers.iter().any(|r| call.matches_api(r));
-            if !writer && !reader {
-                continue;
-            }
-            let FirstArgument::Plain { content: span, .. } = call.first_argument() else {
+        let at = |span: Span| {
+            Location::file(path.to_owned()).with_span(span, Some(index.line_col(text, span.start)))
+        };
+        for row in rows.iter() {
+            let api = apis[row.api];
+            let writer = spec.writers.iter().any(|w| w == api);
+            let Some((_, span)) = row.literal else {
                 if writer {
                     return false;
                 }
@@ -186,39 +205,48 @@ impl Facts {
             if !eligible_key(key) {
                 continue;
             }
-            let location = Location::file(path.to_owned())
-                .with_span(span, Some(index.line_col(text, span.start)));
-            if reader {
-                self.reads
-                    .entry(key.to_owned())
-                    .or_default()
-                    .push(location.clone());
+            if spec.readers.iter().any(|r| r == api) {
+                self.reads.entry(key.to_owned()).or_default().push(Read {
+                    location: at(span),
+                    local_binding: row.binding.map(at),
+                });
             }
             if writer {
                 self.writes
                     .entry(key.to_owned())
                     .or_default()
                     .entry(path.to_owned())
-                    .or_insert(location);
+                    .or_insert_with(|| at(span));
             }
         }
         true
     }
 
     // rule-source: state-keys/possible-typo edits
-    fn report(self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
-        let candidates = candidates(&self.reads, &self.writes);
-        for (read, matches) in candidates {
-            if matches.len() != 1
-                || self.writes.contains_key(read)
-                || spec.external_keys.iter().any(|key| key == read)
-            {
+    fn report(mut self, name: &str, spec: &StateKeysConfig, out: &mut Vec<Diagnostic>) {
+        if self.writes.is_empty() {
+            return;
+        }
+        // An exact writer may still explain another, unresolved read.
+        self.reads.retain(|key, _| !self.writes.contains_key(key));
+        for key in &spec.external_keys {
+            self.reads.remove(key);
+        }
+        if self.reads.is_empty() {
+            return;
+        }
+        for (read, matches) in candidates(&self.reads, &self.writes) {
+            if matches.len() != 1 {
                 continue;
             }
             let Some(write) = matches.first() else {
                 continue;
             };
-            for location in &self.reads[read] {
+            for Read {
+                location,
+                local_binding,
+            } in &self.reads[read]
+            {
                 let mut issue = Diagnostic::new(
                     ID,
                     NAME,
@@ -229,6 +257,12 @@ impl Facts {
                 .with_confidence(Confidence::Medium);
                 for source in self.writes[*write].values() {
                     issue = issue.with_related(source.clone(), "Similar key written here");
+                }
+                if let Some(binding) = local_binding {
+                    issue = issue.with_related(
+                        binding.clone(),
+                        "Local binding for this API name; verify it refers to the intended store",
+                    );
                 }
                 out.push(issue);
             }
@@ -249,6 +283,32 @@ mod tests {
         assert!(eligible_key("aZ0_:-. "));
         assert!(!eligible_key("éabcdef"));
         assert!(!eligible_key("item/123"));
+    }
+
+    #[test]
+    fn resolved_reads_do_not_remove_writers_needed_by_other_reads() {
+        let spec = StateKeysConfig {
+            sources: vec!["quest.py".into()],
+            readers: vec!["read".into()],
+            writers: vec!["write".into()],
+            external_keys: vec!["harbour_flag".into()],
+        };
+        let mut facts = Facts::default();
+        let script = "write('harbor_flag')\nread('harbor_flag')\nread('harbour_flag')\nread('harobr_flag')\n";
+        assert!(facts.collect(
+            &spec,
+            Utf8Path::new("quest.py"),
+            script,
+            &["read", "write"],
+            &lintpile_core::script::ScriptCalls::default()
+        ));
+        let mut hits = Vec::new();
+        facts.report("quest", &spec, &mut hits);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].message,
+            "No declared writer for `harobr_flag` in `quest`. Did you mean `harbor_flag`?"
+        );
     }
 
     #[test]

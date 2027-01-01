@@ -12,12 +12,13 @@
 //! # Ok::<(), lintpile::Error>(())
 //! ```
 mod stock;
-pub use stock::stock_linters;
+pub use lintpile_core::observation::{Observation, Skip};
+pub use stock::{stock_linters, stock_registry};
 
 pub use anyhow::Error;
 use anyhow::{ensure, Result};
 use camino::Utf8PathBuf;
-pub use lintpile_core::{Diagnostic, Severity, VcsSetting};
+pub use lintpile_core::{Diagnostic, FixWithheld, Severity, VcsSetting};
 pub use lintpile_runner::{Advisories, Advisory, Gate};
 use lintpile_runner::{Invocation, Options, Selection};
 pub use lintpile_telemetry::{Enforcement, RuleOccurrences, RunMetrics, SourceCoverage};
@@ -105,8 +106,30 @@ impl Check {
     }
 
     pub fn run(self) -> Result<Report> {
+        Ok(self.execute(None)?.0)
+    }
+
+    /// Watch one file-local rule without changing scope. Use a project-relative path.
+    /// Currently YAML rules report decisions. Cannot be combined with `allow_cache`.
+    pub fn observe(
+        self,
+        path: impl Into<Utf8PathBuf>,
+        rule: impl Into<String>,
+    ) -> Result<(Report, Observation)> {
+        ensure!(
+            !self.options.allow_cache,
+            "rule observation requires an uncached check"
+        );
+        let (report, observation) = self.execute(Some((path.into(), rule.into())))?;
+        Ok((report, observation.unwrap_or(Observation::Unavailable)))
+    }
+
+    fn execute(
+        self,
+        watch: Option<(Utf8PathBuf, String)>,
+    ) -> Result<(Report, Option<Observation>)> {
         let mut unregistered_overrides = Vec::new();
-        let checked = lintpile_runner::check(
+        let mut project = lintpile_runner::prepare(
             Invocation {
                 cwd: &self.cwd,
                 config: self.config.as_deref(),
@@ -114,24 +137,27 @@ impl Check {
                 vcs: Some(self.vcs),
             },
             self.options,
-            self.gate,
             |_| Ok(()),
             |root, cfg| {
-                let packs = stock_linters(root, cfg)?;
-                lintpile_runner::require_yaml(cfg, &packs, false)?;
-                unregistered_overrides = lintpile_runner::rule_overrides(cfg, &packs)
-                    .1
-                    .into_iter()
-                    .cloned()
-                    .collect();
+                let packs = stock_registry(root, cfg)?;
+                lintpile_runner::require_yaml(cfg, packs.linters(), false)?;
+                unregistered_overrides =
+                    packs.missing_overrides(cfg).into_iter().cloned().collect();
                 Ok(packs)
             },
         )?;
-        Ok(Report {
-            diagnostics: checked.result.diagnostics,
-            metrics: checked.result.metrics,
-            advisories: checked.advisories,
-            unregistered_overrides,
-        })
+        if let Some((path, id)) = watch {
+            project.engine.watch_rule(path, id);
+        }
+        let checked = project.check_with_preflight(self.gate, |_, _| Ok(()))?;
+        Ok((
+            Report {
+                diagnostics: checked.result.diagnostics,
+                metrics: checked.result.metrics,
+                advisories: checked.advisories,
+                unregistered_overrides,
+            },
+            checked.result.observation,
+        ))
     }
 }

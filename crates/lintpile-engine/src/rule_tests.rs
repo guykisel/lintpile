@@ -7,20 +7,48 @@ use lintpile_core::{collect_files_recursive, FileContext, FileMetadata, Linter, 
 
 use crate::autofix::{converge_file_fixes, DEFAULT_MAX_FIX_PASSES};
 
+type Registry = BTreeMap<String, lintpile_core::rule::RuleRegistration>;
+
 mod audit;
+mod evidence;
 mod exact;
-pub use audit::{audit_rule_dirs, audit_rules, audit_with_exclusions};
+#[cfg(test)]
+mod target_tests;
+mod targets;
+pub use audit::{
+    audit_registered, audit_rule_dirs, audit_rules, audit_with_exclusions, AuditReport,
+};
+pub use evidence::{registered_details, run_inline_rule_dirs_detailed, DetailedReport};
+use evidence::{Capture, Evidence, Lines, Observed};
+use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Mismatch {
+    UnexpectedHit { rule_id: String },
+    MissingHit { rule_id: String, found: Vec<String> },
+}
 
 /// A single assertion failure discovered while running inline `ruleid:` / `ok:` or `.fixed` tests.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RuleTestFailure {
+    #[serde(serialize_with = "serialize_fixture")]
     pub fixture: Utf8PathBuf,
     pub line: Option<usize>,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mismatch: Option<Mismatch>,
+}
+
+fn serialize_fixture<S: serde::Serializer>(
+    path: &Utf8Path,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.as_str().replace('\\', "/"))
 }
 
 /// Summary report produced by `run_inline_rule_tests`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct RuleTestReport {
     pub files_tested: usize,
     pub assertions_checked: usize,
@@ -51,7 +79,13 @@ pub fn run_inline_rule_tests(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
 ) -> Result<RuleTestReport> {
-    run_suite(&[test_dir], linters, config, None)
+    run_suite(
+        &[test_dir],
+        linters,
+        config,
+        &lintpile_core::rule::rule_registrations(linters)?,
+        &mut Capture::Summary,
+    )
 }
 
 /// Check multiple packs, keeping each fixture path relative to its own pack root.
@@ -60,21 +94,38 @@ pub fn run_inline_rule_dirs(
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
 ) -> Result<RuleTestReport> {
-    run_suite(dirs, linters, config, None)
+    run_suite(
+        dirs,
+        linters,
+        config,
+        &lintpile_core::rule::rule_registrations(linters)?,
+        &mut Capture::Summary,
+    )
+}
+
+/// Test the same scope and owners used by the configured command.
+pub fn test_registered(
+    dirs: &[Utf8PathBuf],
+    packs: &lintpile_core::rule::RegisteredPacks,
+    config: &LintpileConfig,
+) -> Result<RuleTestReport> {
+    run_suite(
+        dirs,
+        packs.linters(),
+        config,
+        packs.catalog(),
+        &mut Capture::Summary,
+    )
 }
 
 fn run_suite(
     dirs: &[impl AsRef<Utf8Path>],
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
-    mut cases: Option<&mut Vec<(FileContext, LintpileConfig)>>,
+    registered: &Registry,
+    capture: &mut Capture<'_>,
 ) -> Result<RuleTestReport> {
     let mut report = RuleTestReport::default();
-    let registered: BTreeSet<_> = linters
-        .iter()
-        .flat_map(|linter| linter.rules())
-        .map(|rule| rule.id)
-        .collect();
 
     for dir in dirs {
         let test_dir = dir.as_ref();
@@ -87,15 +138,11 @@ fn run_suite(
         let failures_before = report.failures.len();
         let fixtures = fixture_inventory(test_dir)?;
         for abs_path in &fixtures {
-            if let Some(input) = companion_input(abs_path) {
-                if fixtures.binary_search(&input).is_err() || companion_input(&input).is_some() {
-                    let input = input.strip_prefix(test_dir)?;
-                    report.failures.push(RuleTestFailure {
-                        fixture: abs_path.strip_prefix(test_dir)?.to_owned(),
-                        line: None,
-                        message: format!("Missing input fixture `{input}` for companion"),
-                    });
-                }
+            // Paired companions are checked with their input. Inspect orphan
+            // candidates too: a rule file can itself be named *.fixed.yaml.
+            if companion_input(abs_path).is_some_and(|input| {
+                fixtures.binary_search(&input).is_ok() && companion_input(&input).is_none()
+            }) {
                 continue;
             }
             run_single_fixture(
@@ -103,14 +150,14 @@ fn run_suite(
                 abs_path,
                 linters,
                 config,
-                &registered,
+                registered,
                 &mut report,
-                cases.as_deref_mut(),
+                capture,
             )?;
         }
 
         anyhow::ensure!(
-            cases.is_some()
+            matches!(capture, Capture::Audit { .. })
                 || report.files_tested > before
                 || report.failures.len() > failures_before,
             "no rule fixtures found in {test_dir}"
@@ -124,9 +171,9 @@ fn run_single_fixture(
     abs_path: &Utf8Path,
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
-    registered: &BTreeSet<String>,
+    registered: &Registry,
     report: &mut RuleTestReport,
-    cases: Option<&mut Vec<(FileContext, LintpileConfig)>>,
+    capture: &mut Capture<'_>,
 ) -> Result<()> {
     let rel_path = abs_path
         .strip_prefix(test_dir)
@@ -137,6 +184,21 @@ fn run_single_fixture(
     let text = String::from_utf8(bytes.clone())
         .with_context(|| format!("fixture `{abs_path}` is not valid UTF-8"))?;
 
+    if linters
+        .iter()
+        .any(|pack| pack.is_rule_definition(&rel_path, &text))
+    {
+        return Ok(());
+    }
+    if let Some(input) = companion_input(&rel_path) {
+        report.failures.push(RuleTestFailure {
+            mismatch: None,
+            fixture: rel_path,
+            line: None,
+            message: format!("Missing input fixture `{input}` for companion"),
+        });
+        return Ok(());
+    }
     let mut expectations = parse_expectations(&text);
     let fixed = companion_path(abs_path, "fixed").filter(|p| p.is_file());
     let unchanged = companion_path(abs_path, "unchanged").filter(|p| p.is_file());
@@ -152,6 +214,7 @@ fn run_single_fixture(
     let golden = match (fixed, unchanged) {
         (Some(_), Some(_)) => {
             report.failures.push(RuleTestFailure {
+                mismatch: None,
                 fixture: rel_path,
                 line: None,
                 message: "Choose either .fixed or .unchanged for a fixture".into(),
@@ -163,35 +226,56 @@ fn run_single_fixture(
         _ => None,
     };
 
-    let effective_cfg = apply_fixture_targets(config, &text);
+    let effective_cfg = expectations.targets.apply(config);
     let ctx = FileContext::from_bytes(abs_path.to_path_buf(), rel_path.clone(), bytes);
-    let actual_by_line = collect_actual_rules_by_line(
+    let observed = observe(
         &ctx,
         linters,
         &effective_cfg,
         report,
         &mut expectations.exact,
+        capture,
     );
-    expectations.exact.verify(&rel_path, report);
-    verify_prefilters(&ctx, &text, linters, &effective_cfg, report);
+    let verified_exact = std::mem::take(&mut expectations.exact).verify(&rel_path, report);
+    verify_prefilters(
+        &ctx,
+        &text,
+        &expectations.targets,
+        linters,
+        &effective_cfg,
+        report,
+    );
 
-    verify_ruleid_assertions(&rel_path, &expectations.ruleid, &actual_by_line, report);
+    verify_ruleid_assertions(
+        &rel_path,
+        &expectations,
+        &observed.lines,
+        registered,
+        report,
+    );
     verify_ok_assertions(
         &rel_path,
-        &expectations.ok,
-        &actual_by_line,
+        &expectations,
+        &observed.lines,
         registered,
-        text.lines().count(),
         report,
     );
 
     if let Some((path, expect_change)) = golden {
         verify_golden(&ctx, &path, expect_change, linters, &effective_cfg, report)?;
     }
-    if let Some(cases) = cases {
-        cases.push((ctx, effective_cfg));
+    if !report.passed() {
+        capture.discard_exclusions();
     }
-    Ok(())
+    capture.finish(
+        ctx,
+        effective_cfg,
+        Evidence {
+            expected: expectations,
+            verified_exact,
+            observed,
+        },
+    )
 }
 
 // Ignore one UTF-8 signature only for directive recognition. Keep the original
@@ -204,24 +288,17 @@ fn directive_line(index: usize, line: &str) -> &str {
     }
 }
 
-/// Compare identical inputs in both modes. Mask annotation text so a rule ID
-/// cannot supply its own literal trigger. Keep byte offsets and line endings.
-fn verify_prefilters(
-    ctx: &FileContext,
-    text: &str,
-    linters: &[Box<dyn Linter>],
-    config: &LintpileConfig,
-    report: &mut RuleTestReport,
-) {
+fn mask_annotations(text: &str, targets: &targets::Header) -> Vec<u8> {
     let mut masked = Vec::with_capacity(text.len());
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let trimmed = directive_line(index, line).trim_start();
         let annotation = ["//", "#", "--", "/*"].iter().find_map(|prefix| {
             let body = trimmed.strip_prefix(prefix)?.trim_start();
-            ["ruleid:", "ok:", "lintpile-target:", exact::MARKER]
-                .iter()
-                .any(|marker| body.contains(marker))
-                .then_some(body)
+            (targets.is_target(index)
+                || ["ruleid:", "ok:", exact::MARKER]
+                    .iter()
+                    .any(|marker| body.contains(marker)))
+            .then_some(body)
         });
         let mut bytes = line.as_bytes().to_vec();
         if let Some(body) = annotation {
@@ -231,6 +308,20 @@ fn verify_prefilters(
         }
         masked.extend(bytes);
     }
+    masked
+}
+
+/// Compare identical inputs in both modes. Mask annotation text so a rule ID
+/// cannot supply its own literal trigger. Keep byte offsets and line endings.
+fn verify_prefilters(
+    ctx: &FileContext,
+    text: &str,
+    targets: &targets::Header,
+    linters: &[Box<dyn Linter>],
+    config: &LintpileConfig,
+    report: &mut RuleTestReport,
+) {
+    let masked = mask_annotations(text, targets);
     let input = FileContext::from_bytes(ctx.abs_path.clone(), ctx.rel_path.clone(), masked);
     for linter in linters {
         let Some(reference) = linter.check_file_unfiltered(&input, config) else {
@@ -247,40 +338,13 @@ fn verify_prefilters(
             .count();
         if let Some(diag) = reference.get(mismatch).or_else(|| optimized.get(mismatch)) {
             report.failures.push(RuleTestFailure {
+                mismatch: None,
                 fixture: ctx.rel_path.clone(),
                 line: diag.location.line_col.map(|lc| lc.line),
                 message: format!("prefilter changed diagnostics for {} with fixture annotations masked. Check literal triggers.", diag.rule_id),
             });
         }
     }
-}
-
-/// Applies optional `lintpile-target: key=version` directives declared inside a fixture file
-/// so engine- or version-gated rule fixtures can test cleanly regardless of workspace `[targets]`.
-fn apply_fixture_targets(base: &LintpileConfig, text: &str) -> LintpileConfig {
-    let mut overrides = Vec::new();
-    for line in text.lines().take(20) {
-        if let Some(pos) = line.find("lintpile-target:") {
-            let rest = &line[pos + "lintpile-target:".len()..];
-            for entry in rest.split(',') {
-                if let Some((k, v)) = entry.split_once('=') {
-                    let key = k.trim();
-                    let val = v.trim();
-                    if !key.is_empty() && !val.is_empty() {
-                        overrides.push((key.to_string(), val.to_string()));
-                    }
-                }
-            }
-        }
-    }
-    if overrides.is_empty() {
-        return base.clone();
-    }
-    let mut cfg = base.clone();
-    for (k, v) in overrides {
-        cfg.targets.insert(k, v);
-    }
-    cfg
 }
 
 fn invalid_text_span(
@@ -292,14 +356,15 @@ fn invalid_text_span(
     (location.path == ctx.rel_path && text.get(span.start..span.end).is_none()).then_some(span)
 }
 
-fn collect_actual_rules_by_line(
+fn observe(
     ctx: &FileContext,
     linters: &[Box<dyn Linter>],
     config: &LintpileConfig,
     report: &mut RuleTestReport,
     exact: &mut exact::Exact,
-) -> BTreeMap<usize, BTreeSet<String>> {
-    let mut actual_by_line: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    capture: &Capture<'_>,
+) -> Observed {
+    let mut observed = Observed::default();
     for linter in linters {
         for diag in linter.check_file(ctx, config) {
             exact.record(&ctx.rel_path, &diag);
@@ -310,6 +375,7 @@ fn collect_actual_rules_by_line(
                 let suffix =
                     related.map_or_else(String::new, |n| format!(" at related location {n}"));
                 report.failures.push(RuleTestFailure {
+                    mismatch: None,
                     fixture: ctx.rel_path.clone(),
                     line: location.line_col.map(|lc| lc.line),
                     message: format!(
@@ -322,30 +388,41 @@ fn collect_actual_rules_by_line(
             for (index, related) in diag.related.iter().enumerate() {
                 check_span(&related.location, Some(index + 1));
             }
-            let line = diag.location.line_col.map_or(1, |lc| lc.line);
-            actual_by_line.entry(line).or_default().insert(diag.rule_id);
+            observed.record(ctx, diag, capture);
         }
     }
-    actual_by_line
+    observed
 }
 
 fn verify_ruleid_assertions(
     rel_path: &Utf8Path,
-    expected: &BTreeMap<usize, BTreeSet<String>>,
-    actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
+    expected: &FixtureExpectations,
+    actual_by_line: &Lines,
+    registered: &Registry,
     report: &mut RuleTestReport,
 ) {
-    for (line, expected_rules) in expected {
-        for rule_id in expected_rules {
+    for (line, expected_rules) in &expected.ruleid {
+        for (rule_id, origin) in expected_rules {
             report.assertions_checked += 1;
             let matched = actual_by_line
                 .get(line)
-                .is_some_and(|set| set.contains(rule_id));
-            if !matched {
+                .is_some_and(|set| set.contains_key(rule_id));
+            if let Some(message) = expected.control_error(*line, "ruleid", rule_id, registered) {
+                report.failures.push(RuleTestFailure {
+                    mismatch: None,
+                    fixture: rel_path.to_path_buf(),
+                    line: Some(origin.line),
+                    message,
+                });
+            } else if !matched {
                 let found: Vec<String> = actual_by_line
                     .get(line)
-                    .map_or_default(|s| s.iter().cloned().collect());
+                    .map_or_default(|s| s.keys().cloned().collect());
                 report.failures.push(RuleTestFailure {
+                    mismatch: Some(Mismatch::MissingHit {
+                        rule_id: rule_id.clone(),
+                        found: found.clone(),
+                    }),
                     fixture: rel_path.to_path_buf(),
                     line: Some(*line),
                     message: format!(
@@ -359,36 +436,38 @@ fn verify_ruleid_assertions(
 
 fn verify_ok_assertions(
     rel_path: &Utf8Path,
-    forbidden: &BTreeMap<usize, BTreeSet<String>>,
-    actual_by_line: &BTreeMap<usize, BTreeSet<String>>,
-    registered: &BTreeSet<String>,
-    line_count: usize,
+    expected: &FixtureExpectations,
+    actual_by_line: &Lines,
+    registered: &Registry,
     report: &mut RuleTestReport,
 ) {
-    for (line, forbidden_rules) in forbidden {
-        for rule_id in forbidden_rules {
+    for (line, forbidden_rules) in &expected.ok {
+        for (rule_id, origin) in forbidden_rules {
             report.assertions_checked += 1;
             let triggered = actual_by_line
                 .get(line)
-                .is_some_and(|set| set.contains(rule_id));
-            let failure = if !registered.contains(rule_id) {
-                Some(format!("unknown rule in `ok: {rule_id}`"))
-            } else if *line > line_count {
-                Some(format!("missing target line after `ok: {rule_id}`"))
+                .is_some_and(|set| set.contains_key(rule_id));
+            let (failure_line, message, mismatch) = if let Some(message) =
+                expected.control_error(*line, "ok", rule_id, registered)
+            {
+                (origin.line, message, None)
             } else if triggered {
-                Some(format!(
-                    "expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"
-                ))
+                (
+                    *line,
+                    format!("expected `ok: {rule_id}` on line {line}, but rule `{rule_id}` fired"),
+                    Some(Mismatch::UnexpectedHit {
+                        rule_id: rule_id.clone(),
+                    }),
+                )
             } else {
-                None
+                continue;
             };
-            if let Some(message) = failure {
-                report.failures.push(RuleTestFailure {
-                    fixture: rel_path.to_path_buf(),
-                    line: Some((*line).min(line_count)),
-                    message,
-                });
-            }
+            report.failures.push(RuleTestFailure {
+                mismatch,
+                fixture: rel_path.to_path_buf(),
+                line: Some(failure_line),
+                message,
+            });
         }
     }
 }
@@ -416,6 +495,7 @@ fn verify_golden(
             "An .unchanged companion must match the input exactly"
         };
         report.failures.push(RuleTestFailure {
+            mismatch: None,
             fixture: rel_path.clone(),
             line: None,
             message: message.into(),
@@ -451,6 +531,7 @@ fn verify_golden(
             format!("{value} ({} bytes)", bytes.len())
         };
         report.failures.push(RuleTestFailure {
+            mismatch: None,
             fixture: rel_path.to_path_buf(),
             line: None,
             message: format!(
@@ -462,16 +543,80 @@ fn verify_golden(
     Ok(())
 }
 
-#[derive(Default)]
+// One assertion per example, polarity and ID. Keep the first directive on repeats.
+#[derive(Clone, Copy)]
+struct Directive {
+    line: usize,
+}
+
+impl Directive {
+    fn record(
+        self,
+        controls: &mut Controls,
+        example: usize,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        let by_id = controls.entry(example).or_default();
+        for id in ids {
+            by_id.entry(id).or_insert(self);
+        }
+    }
+}
+
+type Controls = BTreeMap<usize, BTreeMap<String, Directive>>;
+
+// The v1 report exposes sorted ID lists, not internal directive positions.
+fn serialize_controls<S: serde::Serializer>(
+    controls: &Controls,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(
+        controls
+            .iter()
+            .map(|(line, ids)| (line, ids.keys().collect::<Vec<_>>())),
+    )
+}
+
+#[derive(Default, Serialize)]
 struct FixtureExpectations {
+    #[serde(skip)]
+    targets: targets::Header,
+    #[serde(skip)]
     exact: exact::Exact,
-    ruleid: BTreeMap<usize, BTreeSet<String>>,
-    ok: BTreeMap<usize, BTreeSet<String>>,
+    #[serde(serialize_with = "serialize_controls")]
+    ruleid: Controls,
+    #[serde(serialize_with = "serialize_controls")]
+    ok: Controls,
+    dangling: BTreeSet<usize>,
+}
+
+impl FixtureExpectations {
+    fn control_error(
+        &self,
+        line: usize,
+        marker: &str,
+        id: &str,
+        registered: &Registry,
+    ) -> Option<String> {
+        let Some(rule) = registered.get(id) else {
+            return Some(format!("unknown rule in `{marker}: {id}`"));
+        };
+        if rule.workspace_only {
+            Some(format!("workspace-only rule in `{marker}: {id}`: use a workspace test or run `lintpile check` on the project"))
+        } else if self.dangling.contains(&line) {
+            Some(format!("missing target line after `{marker}: {id}`: put a nonblank example immediately below"))
+        } else {
+            None
+        }
+    }
 }
 
 fn parse_expectations(text: &str) -> FixtureExpectations {
     let lines: Vec<&str> = text.lines().collect();
-    let mut out = FixtureExpectations::default();
+    let mut out = FixtureExpectations {
+        targets: targets::Header::parse(&lines),
+        ..Default::default()
+    };
     let offsets: Vec<_> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(i, _)| i + 1))
         .collect();
@@ -481,7 +626,8 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
                                        // Advance past stacked directive comments so multiple annotations can precede one line
         while target_line <= lines.len() {
             let candidate = lines[target_line - 1].trim();
-            if extract_rule_list(candidate, "ruleid:").is_some()
+            if out.targets.is_target(target_line - 1)
+                || extract_rule_list(candidate, "ruleid:").is_some()
                 || extract_rule_list(candidate, "ok:").is_some()
                 || exact::directive(candidate).is_some()
             {
@@ -491,24 +637,30 @@ fn parse_expectations(text: &str) -> FixtureExpectations {
             }
         }
 
+        let directive = Directive { line: idx + 1 };
         let line = directive_line(idx, line);
         if let Some(body) = exact::directive(line) {
             let target = lines
                 .get(target_line - 1)
                 .map(|l| (*l, offsets[target_line - 1]));
-            if let Some(id) = out.exact.add(idx + 1, body, target) {
-                out.ruleid.entry(target_line).or_default().insert(id);
+            if let Some(id) = out.exact.add(directive.line, body, target) {
+                directive.record(&mut out.ruleid, target_line, [id]);
             }
             continue;
         }
         if let Some(rules) = extract_rule_list(line, "ruleid:") {
-            out.ruleid.entry(target_line).or_default().extend(rules);
+            directive.record(&mut out.ruleid, target_line, rules);
         }
         if let Some(rules) = extract_rule_list(line, "ok:") {
-            out.ok.entry(target_line).or_default().extend(rules);
+            directive.record(&mut out.ok, target_line, rules);
         }
     }
 
+    for &line in out.ruleid.keys().chain(out.ok.keys()) {
+        if lines.get(line - 1).is_none_or(|s| s.trim().is_empty()) {
+            out.dangling.insert(line);
+        }
+    }
     out
 }
 
@@ -561,11 +713,7 @@ fn companion_path(fixture: &Utf8Path, kind: &str) -> Option<Utf8PathBuf> {
 // inputs from a partial listing.
 fn fixture_inventory(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
     let mut files = Vec::new();
-    collect_files_recursive(
-        dir.as_std_path(),
-        &|p| !lintpile_core::rule_sources::is_yaml(p),
-        &mut files,
-    )?;
+    collect_files_recursive(dir.as_std_path(), &|_| true, &mut files)?;
     files
         .into_iter()
         .map(|path| {
@@ -661,16 +809,20 @@ fn exact_primary_does_not_hide_invalid_related_spans() {
         let mut report = RuleTestReport::default();
         let mut exact = exact::Exact::default();
         exact.add(1, "sample/x 3..4", Some((text, 0)));
-        let actual = collect_actual_rules_by_line(
+        let actual = observe(
             &ctx,
             &[Box::new(Sample(diag))],
             &LintpileConfig::default(),
             &mut report,
             &mut exact,
+            &Capture::Summary,
         );
         assert_eq!(
-            actual,
-            BTreeMap::from([(1, BTreeSet::from(["sample/x".into()]))])
+            actual.lines,
+            BTreeMap::from([(
+                1,
+                BTreeMap::from([("sample/x".into(), evidence::Hit::Match)])
+            )])
         );
         exact.verify(&ctx.rel_path, &mut report);
         report.failures

@@ -4,6 +4,8 @@
 pub(super) enum FileKind {
     Text,
     Script,
+    /// Shader source needs text coverage but does not opt into executable advice.
+    Shader,
     Asset,
 }
 
@@ -16,6 +18,7 @@ impl FileKind {
         const SCRIPTS: &[&str] = &[
             "py", "gd", "gml", "bff", "sh", "ps1", "lua", "mjs", "cjs", "mts", "cts",
         ];
+        const SHADERS: &[&str] = &["hlsl", "ush", "usf", "shader"];
         const ASSETS: &[&str] = &[
             "uasset", "umap", "unity", "prefab", "meta", "png", "jpg", "jpeg", "tga", "dds", "wav",
             "ogg",
@@ -26,6 +29,7 @@ impl FileKind {
         [
             (Self::Text, TEXT),
             (Self::Script, SCRIPTS),
+            (Self::Shader, SHADERS),
             (Self::Asset, ASSETS),
         ]
         .into_iter()

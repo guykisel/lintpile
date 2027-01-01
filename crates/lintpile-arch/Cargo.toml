@@ -30,9 +30,11 @@ serde_json.workspace = true
 toml.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
-tree-sitter-c-sharp.workspace = true
+lintpile-unity = { path = "../lintpile-unity" }
+lintpile-unreal-inputs = { path = "../lintpile-unreal/src/inputs", features = ["build"] }
 lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
+lintpile-resolution.workspace = true
 
 [dev-dependencies]
 lintpile-test-support.workspace = true

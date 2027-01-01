@@ -1,28 +1,36 @@
 //! Expand graph dependencies without changing the selected paths for file checks.
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     Diagnostic, FileContext, FileInput, FileMetadata, Inventory, Linter, LintpileConfig,
-    OsReadOnlyFs, PathFilter, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
+    PathFilter, ReadOnlyFs, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
+    WorkspacePass,
 };
 use tracing::info_span;
 
-use crate::{cache::TextState, discover_walk_target, Engine, SourceInput};
+use crate::{cache::TextState, discover_targets, SelectedInputs, SourceInput};
 
 #[derive(Clone, Copy)]
 pub(super) enum GraphScope<'a> {
     Paths,
     Changes(&'a [Utf8PathBuf]),
+    Snapshot(&'a lintpile_vcs::Snapshot),
 }
 
 #[derive(Default)]
 pub(super) struct WorkspaceEvidence {
-    sources: BTreeMap<Utf8PathBuf, Companion>,
+    // Absolute paths, including metadata-only companions with no byte observation.
+    sources: BTreeMap<Utf8PathBuf, Option<Companion>>,
+    ignore_candidates: BTreeSet<Utf8PathBuf>,
     partial_inventories: usize,
+    input_gaps: lintpile_core::InputGaps,
 }
 
 struct Companion {
@@ -30,46 +38,204 @@ struct Companion {
     missing: bool,
 }
 
+// The ignore walker can run without Git. Mirror the bounded config
+// candidates in ignore::gitignore::gitconfig_excludes_path, including
+// fallbacks if a higher-priority file does not specify an excludes file.
+fn walk_policy() -> Result<Vec<Utf8PathBuf>> {
+    use std::{env, path::PathBuf};
+
+    let home = env::home_dir();
+    let xdg = env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|dir| dir.join(".config")));
+    let system = env::var_os("GIT_CONFIG_SYSTEM")
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from);
+    [
+        ignore::gitignore::gitconfig_excludes_path(),
+        env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from),
+        home.map(|dir| dir.join(".gitconfig")),
+        xdg.map(|dir| dir.join("git/config")),
+        Some(system),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|path| path.is_file())
+    .map(|path| Ok(Utf8PathBuf::try_from(std::path::absolute(path)?)?))
+    .collect()
+}
+
 impl WorkspaceEvidence {
-    pub(super) fn record(self, coverage: &mut lintpile_telemetry::SourceCoverage) {
-        for source in self.sources.into_values().filter(|s| s.missing) {
+    // Ignore files may hide themselves, or every source below this directory.
+    // Record their locations before selection, not from surviving file names.
+    pub(super) fn walked(&mut self, dir: &Utf8Path) {
+        self.ignore_candidates.insert(dir.join(".ignore"));
+        self.ignore_candidates.insert(dir.join(".gitignore"));
+        let marker = dir.join(".git");
+        if marker.is_file() {
+            self.ignore_candidates.insert(marker.clone());
+            if let Some(common) = crate::scope::linked_common_dir(&marker) {
+                self.ignore_candidates.insert(common.join("info/exclude"));
+            }
+        } else {
+            self.ignore_candidates.insert(marker.join("info/exclude"));
+        }
+    }
+
+    pub(super) fn preflight(
+        &self,
+        files: &[(Utf8PathBuf, Utf8PathBuf)],
+        snapshot: Option<&lintpile_vcs::Snapshot>,
+        validate: impl FnOnce(SelectedInputs<'_>) -> Result<()>,
+    ) -> Result<()> {
+        if let Some(view) = snapshot {
+            return validate(SelectedInputs::Staged(view));
+        }
+        // WalkBuilder uses this resolver, not necessarily Git's repository
+        // configuration. Relative paths are opened from the host's cwd.
+        let global = if self.ignore_candidates.is_empty() {
+            Vec::new()
+        } else {
+            walk_policy()?
+        };
+        let mut paths = files
+            .iter()
+            .map(|(absolute, _)| absolute)
+            .chain(self.sources.keys())
+            .chain(global.iter())
+            // Only probe candidates if the host consumes working inputs.
+            .chain(self.ignore_candidates.iter().filter(|path| path.is_file()))
+            .map(Utf8PathBuf::as_path);
+        validate(SelectedInputs::Working(&mut paths))
+    }
+
+    pub(super) fn record(self, metrics: &mut lintpile_telemetry::RunMetrics) {
+        metrics.input_gaps = self.input_gaps;
+        let coverage = &mut metrics.source_coverage;
+        for source in self.sources.into_values().flatten().filter(|s| s.missing) {
             source.observed.record(coverage);
         }
         coverage.partial_inventories = self.partial_inventories;
     }
 }
 
-impl Engine {
-    pub(super) fn run_workspace_checks(
-        &self,
-        root: &Utf8Path,
-        ws_summaries: Vec<WorkspaceFileSummary>,
+struct Check<'a> {
+    linter: &'a dyn Linter,
+    pass: Option<Box<dyn WorkspacePass + 'a>>,
+    expand: bool,
+}
+
+pub(super) struct Checks<'a> {
+    packs: Vec<Check<'a>>,
+    config: &'a LintpileConfig,
+    targets: Vec<(&'a str, AtomicBool)>,
+}
+
+impl<'a> Checks<'a> {
+    pub(super) fn new(
+        linters: &'a [Box<dyn Linter>],
+        config: &'a LintpileConfig,
+        unresolved: &'a BTreeSet<String>,
+        packages: Option<&lintpile_core::package::PackageImports>,
+    ) -> Self {
+        let packs = linters
+            .iter()
+            .map(|linter| Check {
+                linter: linter.as_ref(),
+                pass: linter.workspace_pass(config).map(|mut pass| {
+                    if let Some(packages) = packages {
+                        pass.attach_package_imports(packages.clone());
+                    }
+                    pass
+                }),
+                expand: false,
+            })
+            .collect();
+        let targets = unresolved
+            .iter()
+            .map(|target| (target.as_str(), AtomicBool::new(false)))
+            .collect();
+        Self {
+            packs,
+            config,
+            targets,
+        }
+    }
+
+    pub(super) fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
+        for pass in self.packs.iter().filter_map(|check| check.pass.as_ref()) {
+            pass.observe(path, bytes);
+        }
+        // A diagnostic cache hit doesn't establish why a rule didn't run.
+        // Check each failed target until one selected consumer needs it.
+        self.observe_targets(|target| {
+            !FileContext::is_binary_content(bytes)
+                && std::str::from_utf8(bytes).is_ok_and(|text| {
+                    self.packs
+                        .iter()
+                        .any(|c| c.linter.needs_target(path, text, target, self.config))
+                })
+        });
+    }
+
+    fn observe_targets(&self, needs: impl Fn(&str) -> bool) {
+        for (target, needed) in &self.targets {
+            if !needed.load(Ordering::Relaxed) && needs(target) {
+                needed.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn unresolved_targets(&self) -> Option<std::num::NonZeroUsize> {
+        std::num::NonZeroUsize::new(
+            self.targets
+                .iter()
+                .filter(|(_, needed)| needed.load(Ordering::Relaxed))
+                .count(),
+        )
+    }
+
+    pub(super) fn finish(
+        mut self,
+        ws_ctx: &WorkspaceContext,
+        evidence: &mut WorkspaceEvidence,
         scope: Option<GraphScope<'_>>,
-        config: &LintpileConfig,
         linter_timings: &Mutex<BTreeMap<String, Duration>>,
         all_diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<WorkspaceEvidence> {
-        let mut evidence = WorkspaceEvidence::default();
+    ) -> Result<Option<std::num::NonZeroUsize>> {
+        let config = self.config;
         let _ws_span = info_span!("lintpile::workspace").entered();
-        let ws_ctx = WorkspaceContext {
-            root: root.to_path_buf(),
-            files: ws_summaries,
-            fs: Arc::new(OsReadOnlyFs::new(root.to_path_buf())),
+        let mut packs = std::mem::take(&mut self.packs);
+        let companions = match scope {
+            Some(scope) => scope.discover(ws_ctx, config, &mut packs, evidence)?,
+            None => None,
         };
-        for linter in &self.linters {
+        for Check {
+            linter,
+            pass,
+            expand,
+        } in packs
+        {
+            let observe = |ctx: &WorkspaceContext| {
+                self.observe_targets(|target| linter.needs_workspace_target(ctx, target, config));
+            };
+            let analyze = |ctx: &WorkspaceContext| match pass {
+                Some(pass) => pass.finish(ctx),
+                None => linter.analyze_workspace(ctx, config),
+            };
             let _lspan = info_span!("lintpile::workspace_linter", linter = linter.name()).entered();
             let t0 = Instant::now();
-            let analysis = if let Some(scope) = &scope {
-                scoped_graph_checks(
-                    &ws_ctx,
-                    config,
-                    linter.as_ref(),
-                    scope,
-                    &mut evidence.sources,
-                )?
-            } else {
-                linter.analyze_workspace(&ws_ctx, config)
+            let analysis = match &companions {
+                Some(shared) if expand => {
+                    scoped_graph_checks(ws_ctx, config, linter, observe, analyze, shared, evidence)?
+                }
+                _ => {
+                    observe(ws_ctx);
+                    analyze(ws_ctx)
+                }
             };
+            evidence.input_gaps.merge(analysis.input_gaps);
             evidence.partial_inventories += usize::from(analysis.inventory == Inventory::Partial);
             if let Ok(mut guard) = linter_timings.lock() {
                 *guard.entry(linter.name().to_string()).or_default() += t0.elapsed();
@@ -81,8 +247,89 @@ impl Engine {
                 }
             }
         }
-        Ok(evidence)
+        Ok(self.unresolved_targets())
     }
+}
+
+impl<'a> GraphScope<'a> {
+    fn deleted(self) -> &'a [Utf8PathBuf] {
+        match self {
+            Self::Paths => &[],
+            Self::Changes(paths) => paths,
+            Self::Snapshot(view) => &view.deleted,
+        }
+    }
+
+    fn selected(self, ctx: &'a WorkspaceContext) -> impl Iterator<Item = &'a Utf8Path> {
+        ctx.files
+            .iter()
+            .map(|file| file.rel_path.as_path())
+            .chain(self.deleted().iter().map(Utf8PathBuf::as_path))
+    }
+
+    fn discover(
+        self,
+        ctx: &'a WorkspaceContext,
+        config: &LintpileConfig,
+        packs: &mut [Check<'_>],
+        evidence: &mut WorkspaceEvidence,
+    ) -> Result<Option<Companions<'a>>> {
+        // Only selected or deleted paths can activate a graph, never another
+        // graph's companions. Decide once before visiting the workspace.
+        let mut active = Vec::new();
+        for pack in packs {
+            if self.selected(ctx).any(|path| {
+                pack.linter
+                    .graph_input(path, config)
+                    .is_some_and(lintpile_core::GraphInput::activates)
+            }) {
+                pack.expand = true;
+                active.push(pack.linter);
+            }
+        }
+        if active.is_empty() {
+            return Ok(None);
+        }
+        // A range deletion may have been restored on disk. Keep its key
+        // selected, but let the normal companion walk supply current bytes
+        // unless the file pass already observed them.
+        let mut selected: BTreeSet<_> = ctx
+            .files
+            .iter()
+            .map(|file| file.rel_path.as_path())
+            .collect();
+        let paths = match self {
+            // Extraction already applied workspace filters and graph selection.
+            // Walking the temporary copy would apply unrelated ignore files.
+            Self::Snapshot(view) => view
+                .companion_paths()
+                .map(|path| (view.root.join(path), path.to_owned()))
+                .collect(),
+            Self::Paths | Self::Changes(_) => {
+                let filter =
+                    PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
+                discover_targets(&ctx.root, &[], &filter, evidence, |path| {
+                    active
+                        .iter()
+                        .any(|linter| linter.graph_input(path, config).is_some())
+                        && !selected.contains(path)
+                })?
+            }
+        };
+        selected.extend(self.deleted().iter().map(Utf8PathBuf::as_path));
+        Ok(Some(Companions {
+            selected,
+            paths,
+            scope: self,
+        }))
+    }
+}
+
+/// Only candidate paths are shared. Each pack still controls its own inputs.
+struct Companions<'a> {
+    selected: BTreeSet<&'a Utf8Path>,
+    paths: Vec<(Utf8PathBuf, Utf8PathBuf)>,
+    scope: GraphScope<'a>,
 }
 
 /// Keep graph inputs separate from files counted, cached or offered to the fixer.
@@ -90,57 +337,40 @@ fn scoped_graph_checks(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     linter: &dyn Linter,
-    scope: &GraphScope<'_>,
-    sources: &mut BTreeMap<Utf8PathBuf, Companion>,
+    observe: impl FnOnce(&WorkspaceContext),
+    analyze: impl FnOnce(&WorkspaceContext) -> WorkspaceAnalysis,
+    companions: &Companions<'_>,
+    evidence: &mut WorkspaceEvidence,
 ) -> Result<WorkspaceAnalysis> {
-    let deleted = match scope {
-        GraphScope::Paths => &[][..],
-        GraphScope::Changes(paths) => *paths,
-    };
-    if !ctx
-        .files
-        .iter()
-        .any(|file| linter.needs_workspace_manifest(&file.rel_path, config))
-        && !deleted
-            .iter()
-            .any(|path| linter.needs_workspace_manifest(path, config))
-    {
-        return Ok(linter.analyze_workspace(ctx, config));
-    }
-    let selected: BTreeSet<_> = ctx
-        .files
-        .iter()
-        .map(|file| file.rel_path.as_path())
-        .chain(deleted.iter().map(Utf8PathBuf::as_path))
-        .collect();
-    let filter = PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
-    let mut paths = Vec::new();
-    discover_walk_target(&ctx.root, &ctx.root, &filter, &mut paths)?;
+    let selected = &companions.selected;
     let mut files = ctx.files.clone();
-    for (abs_path, rel_path) in paths {
-        if !linter.needs_workspace_manifest(&rel_path, config)
-            || selected.contains(rel_path.as_path())
-        {
+    let mut fs = GraphFs::new(Arc::clone(&ctx.fs));
+    for (abs_path, rel_path) in &companions.paths {
+        if linter.graph_input(rel_path, config).is_none() {
             continue;
         }
-        let metadata = FileMetadata::from_path(&abs_path)?;
+        let metadata = FileMetadata::from_path(abs_path)?;
         let mut file = WorkspaceFileSummary {
-            abs_path,
-            rel_path,
+            abs_path: abs_path.clone(),
+            rel_path: rel_path.clone(),
             size: usize::try_from(metadata.size)?,
             metadata,
             is_binary: false,
         };
         // Selected files were counted earlier. Several packs can need the same companion.
         let required = linter.file_input(&file.rel_path, config);
+        let observation = evidence.sources.entry(file.abs_path.clone()).or_default();
         if required != FileInput::Metadata {
-            let source = match sources.entry(file.rel_path.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(Companion {
+            let source = match observation {
+                Some(source) => source,
+                None => observation.insert(Companion {
                     observed: companion_state(ctx, &file, config)?,
                     missing: false,
                 }),
             };
+            if let SourceInput::Bytes(state) = source.observed {
+                fs.observe(rel_path, state);
+            }
             source.missing |= source.observed.missing(required, || true);
             file.is_binary = matches!(
                 source.observed,
@@ -151,16 +381,20 @@ fn scoped_graph_checks(
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let graph = WorkspaceContext {
+        script_calls: ctx.script_calls.clone(),
         root: ctx.root.clone(),
         files,
-        fs: Arc::clone(&ctx.fs),
+        fs: fs.finish(),
     };
-    if matches!(scope, GraphScope::Changes(_))
-        && let Some(results) = linter.analyze_workspace_changes(&graph, config, &selected)
+    observe(&graph);
+    if matches!(
+        companions.scope,
+        GraphScope::Changes(_) | GraphScope::Snapshot(_)
+    ) && let Some(results) = linter.analyze_workspace_changes(&graph, config, selected)
     {
         return Ok(results);
     }
-    let mut analysis = linter.analyze_workspace(&graph, config);
+    let mut analysis = analyze(&graph);
     analysis.diagnostics.retain(|diag| {
         diag.location.path == "."
             || selected.contains(diag.location.path.as_path())
@@ -194,3 +428,57 @@ fn companion_state(
         },
     ))
 }
+
+// Sparse, immutable overlay on this run's reader. A scoped graph inherits the
+// selected files' evidence and adds only its own classified companions.
+pub(super) struct GraphFs {
+    inner: Arc<dyn ReadOnlyFs>,
+    unavailable: BTreeSet<Utf8PathBuf>,
+}
+
+impl GraphFs {
+    pub(super) fn new(inner: Arc<dyn ReadOnlyFs>) -> Self {
+        Self {
+            inner,
+            unavailable: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn observe(&mut self, path: &Utf8Path, state: TextState) {
+        if matches!(state, TextState::InvalidUtf8 | TextState::Utf8WithNul) {
+            self.unavailable.insert(path.to_owned());
+        }
+    }
+
+    pub(super) fn finish(self) -> Arc<dyn ReadOnlyFs> {
+        if self.unavailable.is_empty() {
+            self.inner
+        } else {
+            Arc::new(self)
+        }
+    }
+}
+
+impl ReadOnlyFs for GraphFs {
+    fn graph_text_unavailable(&self, path: &Utf8Path) -> bool {
+        self.unavailable.contains(path) || self.inner.graph_text_unavailable(path)
+    }
+    fn exists(&self, path: &Utf8Path) -> bool {
+        self.inner.exists(path)
+    }
+    fn metadata(&self, path: &Utf8Path) -> Result<FileMetadata> {
+        self.inner.metadata(path)
+    }
+    fn read_bytes(&self, path: &Utf8Path) -> Result<Vec<u8>> {
+        self.inner.read_bytes(path)
+    }
+    fn read_prefix(&self, path: &Utf8Path, limit: usize) -> Result<Vec<u8>> {
+        self.inner.read_prefix(path, limit)
+    }
+    fn read_dir(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+        self.inner.read_dir(path)
+    }
+}
+
+#[cfg(test)]
+mod text_tests;

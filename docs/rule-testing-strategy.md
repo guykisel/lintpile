@@ -2,6 +2,16 @@
 
 Use the simplest implementation that can express the evidence needed for a correct decision. A test should show where a rule applies, how it can be wrong and what the developer should do about it.
 
+## Should this test be a rule?
+
+Suppose a test scans every `Cargo.toml` to keep `game` from depending directly on `editor`. Searching the game manifest for `editor` misses a workspace dependency inherited under the alias `tools`. Banning `tools` instead rejects a real tools library. The question is which package the dependency names in the selected snapshot.
+
+- **Enforce the boundary with existing configuration.** For this case, set `from = "game"` and `forbid = ["editor"]` in a `[[linters.arch.boundaries]]` entry. The [workspace policy](../lintpile.toml) uses the same mechanism to keep rule packs independent. Don't add a parallel scanner. An unresolved alias doesn't prove a dependency on a package with the same name. An unreadable manifest limits what a clean result can establish.
+- **Reuse the parts that fit.** The [Cargo reader](../crates/lintpile-arch/src/cargo.rs) uses the existing `toml` crate to parse the selected bytes and standard library maps to look up names. It resolves inherited paths relative to the workspace manifest. Parsing TOML alone doesn't decide which manifest owns a path. Check the [capability inventory](architecture.md#capability-inventory) before writing that logic again.
+- **Keep an independent test of the rule.** The [alias regression](../crates/lintpile-cli/tests/regression/cargo_alias.rs) stages a workspace alias that points to `editor`, then changes the working copy to point to `tools`. The staged scan must report `arch/forbidden-dependency` in the game manifest and identify the editor manifest. The working copy must stay quiet. A scan of today's clean checkout wouldn't catch a reader that always uses disk.
+
+If the requirement is that the game builds without editor features, build that configuration. A declared edge and a successful build answer different questions. Keep both checks when both promises matter. Before retiring a scanner, compare coverage, including skipped inputs. For example, the Cargo reader skips optional dependencies. If your policy includes those, this rule alone isn't enough.
+
 ## Experiments on existing rules
 
 Reproduce from the project root with Python 3.10 or later. The [experiment](../experiments/rule_quality.py) runs the debug CLI on a temporary copy of the rules with embedded rules disabled, VCS disabled and Unreal 5.5 selected. It makes no changes to project rules. The probes are specific to the current rule definitions. Update the probes when those definitions change.
@@ -89,7 +99,26 @@ Each mutation changed one requirement. An independent control file produced zero
 
 Inspect survivors individually. An equivalent mutant, a rule that failed to load and a real missed behavioral difference need different treatment. For native code use [cargo-mutants outcomes](https://mutants.rs/using-results.html) as a guide. Avoid a global mutation percentage as a promotion gate.
 
-The permanent fixtures now catch all four mutations. Each probe first verifies that the original accepts the control and the mutant reports it exactly once. It then requires a fixture failure naming that rule. A loading error or a failure for an unrelated rule cannot satisfy the probe.
+The permanent fixtures now catch all four mutations. Applying the operand mutation to Rust found another gap: changing only `assert_ne!($X, $X)` to `assert_ne!($X, $Y)` let different operands match while all 349 assertions passed at `104643f`. An `assert_eq!` negative did not protect the other macro. The [Rust fixture](../crates/lintpile-smells/src/patterns/tests/rust-smells.rs) now distinguishes both.
+
+### Challenge a new rule
+
+Build the default CLI once, then run just one rule's [seeded challenges](../experiments/rule_challenges.py):
+
+```sh
+mise exec -- cargo build --locked -p lintpile-cli
+mise exec -- python -B experiments/rule_quality.py --challenge project/expression-text-split
+```
+
+This checks Lintpile's own Rust analyzer policy. Relaxing the receiver should expose `source.split_once(op)`; relaxing the separator should expose `text.split_once(separator)`. Both failures have the same rule ID. The runner checks structured assertion failures at the different fixture locations in **both** `test-rules` and `lint-rules`. It also checks the rule on a production path, not just a specially named fixture.
+
+To try another requirement, add a local `Challenge` row to `CASES`:
+
+1. Name the rule and copied fixture, e.g. `ai-smells/tests/rust-smells.rs` for `ai-smells/rust-smells.yaml`. Give the exact original and weakened single-line `pattern:` values. If the original occurs twice, use `preceding` to require an exact preceding line. Ambiguous edits stop the probe.
+2. Supply separate, unannotated inputs: one hit on line one and a near miss. Use `probe_dir` for a path gate. The positive must keep firing and only the weakened matcher should fire on the near miss. Inactive, incomplete or unchanged controls are inconclusive.
+3. Identify the expected negative by a unique source fragment starting on its target line, without indentation. If both fixture commands still pass, the runner prints the unprotected contrast. Review it, add the missing assertion and update any golden companion. Rerun to prove the intended assertion catches the change. Keep only verified cases in the default suite.
+
+The probe restores the copied definition in a `finally` block. It never edits the source pack or infers semantic correctness from a surviving mutation. Use `mise run test-rule-quality` for all probes.
 
 ### Does the rule belong in YAML or Rust?
 
@@ -128,6 +157,8 @@ mise exec -- cargo build --release --locked -p lintpile-cli
 $env:RAYON_NUM_THREADS = "4"
 mise exec -- python experiments/rule_quality.py --release-comparison
 ```
+
+The comparison requires a complete agent report for every scan, the expected file count and identical findings across runs. Both macro findings must occur on the sentinel itself. Outside the timer it rechecks staged Rust paths and bytes after each scan, including files with no findings. This checks input stability, not the scanner's internal file selection.
 
 Windows 11, Ryzen 7 7840U, rustc 1.100.1, cd985d9 with working changes. The probe copied all 35 Rust files under crates (SHA-256 of paths and bytes `1dd8f007b815e21c3ba47096367d151563cb349444dbc45a458155ecacfc160e`) and added one file containing both macros. The source alone produced zero findings. All runs with the extra file returned the same two findings.
 
@@ -238,7 +269,7 @@ mise exec -- python experiments/reduce_fixture.py "$scratch/case.ts" 3 smells/ts
 
 The output keeps the shadowing declaration, inserts `// ok: smells/ts-console-log` and keeps the call. Without the declaration both rules fire. For the seed, each proposed deletion and the final replay, the reducer also runs an uncached `check` on the unannotated source. Both modes must agree on which side fires at the selected line. Otherwise an inserted `// ok:` comment could create a difference or replace a necessary comment. A skipped or incomplete scan stops the experiment. `mise run test-rule-quality` exercises both directions. Use a new output path with the original filename. `--budget 0` just annotates and replays; the default allows 32 deletion attempts, not a guarantee of minimality.
 
-Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the current `test-rules` summary and failure format. Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
+Use unannotated UTF-8 files up to 64 KiB (`.ts`, `.js`, `.py`, `.cpp`, `.hpp`). The temporary project tests the basename with YAML built-ins off and Unreal 5.5 selected. Both CLIs must support the [structured fixture report](rule-audit.md#inspect-a-fixture-execution) (`test-rules --format json`). Unexpected failures stop the experiment. The comparison checks rule presence on the anchored line, **not** the full diagnostic, syntax validity or the reason for the difference. Review the reduced source, verify both rules are applicable with an independent positive control and replay in the intended pack before keeping it. Don't use this for path-sensitive or multi-file behavior.
 
 ### Compare clone checks across scopes
 
@@ -259,6 +290,18 @@ lintpile check --no-cache --format agent b.rs
 On Windows with Rust 1.100.1 and Lintpile `a7bfa68`, the full and paired checks each reported `smells/duplicate-code-clone`. Selecting only `b.rs` left the other half of the pair outside the [workspace check](architecture.md#execution). All three runs exited 0 with `summary.source_coverage.over_limit` equal to zero.
 
 Replace the contents of `b.rs` with `fn main() {}` and repeat. The clone disappeared from the full and paired reports and returned in both after restoring the original line. The single-file report stayed empty throughout. If scoped checks gain access to unchanged clone candidates, require the single-file run to detect the original and restored pair and stay quiet after the replacement.
+
+### Check the scanned paths before comparing findings
+
+Run `mise exec -- cargo test --locked -p lintpile-cli --test regression scoped_comparison`. The [shared check](../crates/lintpile-cli/tests/regression/scoped_comparison.rs) takes the expected paths separately from the CLI arguments. Reuse the same Git setup, blob checks and report comparison for another reader and provider. A deleted provider can affect the graph without contributing a scanned file. A rename adds the destination, not the old path.
+
+Keep these snapshots small. The engine records a timing for each scanned path but retains only five. Compare all paths including duplicates, ignoring durations and order. The comparison fails if the list is truncated. To see why counts alone are insufficient, request `read.py` instead of the provider in the explicit repair check without changing the expected path. Both scans pass with one file and no findings, but only one tested the provider as a selected file.
+
+### Check a package partner outside the cycle witness
+
+Run `mise exec -- cargo test --locked -p lintpile-cli --test regression scoped_comparison::packages`. The [package fixture](../crates/lintpile-cli/tests/regression/scoped_comparison/packages.rs) uses the same independent full scan and report comparison as the quest and catalog tests. A imports B and C, B imports A. Redirecting C from D to A enlarges the cyclic group without changing the primary path, shortest witness, count or blocking exit. Require the new fingerprint and complete record, then restore C on disk and compare staged bytes separately.
+
+Select only A and B on the warm run. Both must hit the cache, but the group must still include C. Then select each member separately. Only C changes in the Git comparisons. Check its staged, working and committed versions against the same complete group. To challenge the test, omit companions or report related locations only for the displayed witness: each loses evidence even though the full scan still blocks.
 
 ## Check execution modes
 

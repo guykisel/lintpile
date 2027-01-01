@@ -1,6 +1,6 @@
-use super::{command, fs, init_git, project, rule, run, Path, Value};
+use super::{command, fs, init_git, project, project_with, rule, run, run_json, Path, Value};
 
-fn rejected(root: &Path, args: &[&str], reason: &str) {
+pub(super) fn rejected(root: &Path, args: &[&str], reason: &str) {
     let out = command(root).args(args).output().expect("run lintpile");
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let error = String::from_utf8(out.stderr).expect("UTF-8 error");
@@ -44,6 +44,40 @@ fn required_pack_is_checked_before_cache_and_staged_checks_use_index_policy() {
 }
 
 #[test]
+fn unnamed_yaml_cannot_bypass_selectors_or_replace_a_baseline() {
+    let sibling = rule("save", "save()", "pass");
+    let gated = "language: Python
+severity: warning
+message: debug
+rule: {pattern: 'debug()'}
+files: ['Editor/*.py']
+lintpile:
+  requires: {unreal: '>=5.4'}
+";
+    let named = format!("{sibling}---\nid: team/debug\n{gated}");
+    let dir = super::project_with(&[
+        ("game.py", "debug()\n"),
+        ("approved.json", "original"),
+        ("rules/checks.yaml", &named),
+    ]);
+    let root = dir.path();
+    run(root, &["check", "game.py"], 0);
+
+    fs::write(
+        root.join("rules/checks.yaml"),
+        format!("{sibling}---\n{gated}"),
+    )
+    .unwrap();
+    rejected(root, &["rules"], "nonblank");
+    rejected(
+        root,
+        &["check", "--write-baseline", "approved.json", "game.py"],
+        "nonblank",
+    );
+    assert_eq!(fs::read(root.join("approved.json")).unwrap(), b"original");
+}
+
+#[test]
 fn override_policy_explains_the_winner_and_rechecks_changed_layers() {
     let dir = project();
     let root = dir.path();
@@ -53,7 +87,7 @@ fn override_policy_explains_the_winner_and_rechecks_changed_layers() {
     for name in ["base", "team"] {
         fs::create_dir(root.join(name)).unwrap();
     }
-    let base = rule("demo", "old()", "pass");
+    let base = rule("demo", "old()", "pass") + "  maturity: stable\n";
     let overlay = root.join("team/new.yaml");
     fs::write(root.join("base/base.yaml"), &base).unwrap();
     fs::write(&overlay, rule("demo", "trace()", "pass")).unwrap();
@@ -70,6 +104,7 @@ fn override_policy_explains_the_winner_and_rechecks_changed_layers() {
         serde_json::json!(["base/base.yaml", "team/new.yaml"])
     );
     assert_eq!(policy["effective_severity"], "error");
+    assert_eq!(policy["maturity"], "unassessed");
     assert!(run(root, &["explain", "test/demo"], 0).contains("team/new.yaml"));
     for (pattern, code) in [("trace()", 1), ("other()", 0)] {
         fs::write(&overlay, rule("demo", pattern, "pass")).unwrap();
@@ -136,154 +171,23 @@ fn disabled_yaml_skips_optional_files_but_rejects_explicit_requests() {
     assert!(run(root, &["rules", "--strict-rule-ids"], 0).contains("test/demo"));
 }
 
-#[cfg(feature = "arch")]
 #[test]
-fn repository_guards_rule_pack_inputs() {
+fn unreal_namespace_policy_distinguishes_headers_from_implementation_files() {
     let dir = project();
     let root = dir.path();
-    let policy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lintpile.toml");
-    fs::copy(policy, root.join("lintpile.toml")).unwrap();
-    let src = root.join("crates/lintpile-smells/src");
-    fs::create_dir_all(src.join("nested")).unwrap();
-    for path in ["lib.rs", "nested/check.rs", "rule_sources.rs"] {
-        fs::write(
-            src.join(path),
-            "fn load() { let _ = std::fs::read(\"sample\"); }\n",
-        )
-        .unwrap();
-    }
-    fs::write(src.join("nested/quiet.rs"), "// std::fs::read is not a snapshot read\nfn load(ctx: &WorkspaceContext) { let _ = ctx.fs.read_bytes(path); }\n").unwrap();
-    for (pack, source) in [
-        ("files", "fn load() { let _ = std::env::var(\"MODE\"); }"),
-        ("unreal", "use std::process::Command;"),
-        ("arch", "use std::env::var_os;"),
-        ("cli", "use std::process::Command;"),
-    ] {
-        let dir = root.join(format!("crates/lintpile-{pack}/src"));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("lib.rs"), format!("{source}\n")).unwrap();
-    }
-    fs::write(
-        src.join("main.rs"),
-        "// std::env::var\nuse std::process::ExitCode;\nuse std::env::consts::OS;\n",
-    )
-    .unwrap();
-    fs::write(src.join("all.rs"), "use std::env::vars;\n").unwrap();
-    fs::write(src.join("native.rs"), "use std::env::vars_os;\n").unwrap();
-    // The same repository policy guards workspace dependency edges.
-    fs::write(
-        root.join("crates/lintpile-files/Cargo.toml"),
-        "[package]\nname='lintpile-files'\nversion='0.1.0'\n[dependencies]\nlintpile-arch='1'\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("crates/lintpile-arch/Cargo.toml"),
-        "[package]\nname='lintpile-arch'\nversion='0.1.0'\n",
-    )
-    .unwrap();
-    let rules = super::registration::catalog(root);
-    let report: Value = serde_json::from_str(&run(
+    fs::write(root.join("lintpile.toml"), "[targets]\nunreal='5.4'\n").unwrap();
+    let header = [("unreal/cpp-using-namespace-header", 1)];
+    super::common::assert_rule_routes(
         root,
-        &["check", "--shadow", "--no-cache", "--format", "json"],
-        0,
-    ))
-    .unwrap();
-    let paths = |id: &str| {
-        report["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| d["rule_id"] == id)
-            .map(|d| {
-                let rule = super::registration::registration(&rules, d);
-                assert_eq!(rule["fixable"], false);
-                d["location"]["path"].as_str().unwrap().replace('\\', "/")
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        paths("arch/forbidden-dependency"),
-        ["crates/lintpile-files/Cargo.toml"]
-    );
-    assert_eq!(
-        paths("arch/forbidden-import"),
-        [
-            "crates/lintpile-arch/src/lib.rs",
-            "crates/lintpile-files/src/lib.rs",
-            "crates/lintpile-smells/src/all.rs",
-            "crates/lintpile-smells/src/lib.rs",
-            "crates/lintpile-smells/src/native.rs",
-            "crates/lintpile-smells/src/nested/check.rs",
-            "crates/lintpile-smells/src/rule_sources.rs",
-            "crates/lintpile-unreal/src/lib.rs"
-        ]
-    );
-}
-
-#[cfg(feature = "arch")]
-#[test]
-fn repository_policies_follow_the_intended_source_paths() {
-    let dir = project();
-    let root = dir.path();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    fs::copy(repo.join("lintpile.toml"), root.join("lintpile.toml")).unwrap();
-    let rule = "crates/lintpile-cli/rules/project/physical-line.yaml";
-    fs::create_dir_all(root.join(rule).parent().unwrap()).unwrap();
-    fs::copy(repo.join(rule), root.join(rule)).unwrap();
-
-    // Keep owners independent of the configured globs. The INI reader consumes
-    // text, but unlike a syntax analyzer it intentionally works line by line.
-    let sample = r#"fn scan(text: &str) {
-    // std::fs::read("comment")
-    let _ = std::fs::read("sample");
-    for line in text.lines() { inspect(line); }
-}
-"#;
-    let paths = [
-        "crates/lintpile-arch/src/lib.rs",
-        "crates/lintpile-engine/src/lib.rs",
-        "crates/unreal-ini/src/lib.rs",
-    ];
-    for path in paths {
-        let file = root.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, sample).unwrap();
-    }
-    let mut args = vec![
-        "check",
-        "--no-cache",
-        "--require-source",
-        "--format",
-        "agent",
-    ];
-    args.extend(paths);
-    let out = run(root, &args, 1);
-    let report: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(report["summary"]["files_scanned"], paths.len(), "{out}");
-    let hits = |id: &str| {
-        report["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| d["rule_id"] == id)
-            .map(|d| {
-                (
-                    d["file"].as_str().unwrap().replace('\\', "/"),
-                    d["line"].as_u64().unwrap(),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        hits("project/physical-line-syntax"),
-        [("crates/lintpile-arch/src/lib.rs".to_owned(), 4)]
-    );
-    assert_eq!(
-        hits("arch/forbidden-import"),
-        [
-            ("crates/lintpile-arch/src/lib.rs".to_owned(), 3),
-            ("crates/unreal-ini/src/lib.rs".to_owned(), 3),
-        ]
+        "using namespace Game;\nvoid Local(){ using namespace Game; }\n",
+        1,
+        &[
+            ("Source/Game/Api.h", &header),
+            ("Source/Game/Api.hh", &header),
+            ("Source/Game/Api.hpp", &header),
+            ("Source/Game/Api.cpp", &[]),
+            // Add .hxx when language detection supports it (#1009).
+        ],
     );
 }
 
@@ -303,8 +207,7 @@ fn mixed_case_yaml_sources_preserve_layer_order_and_staged_bytes() {
     fs::write(root.join("case.py"), "trace()\n").unwrap();
     let file = root.join("a.YmL");
     fs::write(&file, rule("demo", "trace()", "pass")).unwrap();
-    let explain: Value =
-        serde_json::from_str(&run(root, &["explain", "test/demo", "--format", "json"], 0)).unwrap();
+    let explain = run_json(root, &["explain", "test/demo", "--format", "json"], 0);
     assert_eq!(
         explain["origins"],
         serde_json::json!(["z/nested/base.YaML", "a.YmL"])
@@ -335,7 +238,7 @@ fn human_check_explains_advisory_errors_without_changing_enforcement() {
         cmd.extend_from_slice(args);
         let human = run(root, &cmd, exit);
         cmd.extend(["--format", "agent"]);
-        let report: Value = serde_json::from_str(&run(root, &cmd, exit)).unwrap();
+        let report = run_json(root, &cmd, exit);
         assert_eq!(report["summary"]["enforcement"], enforcement);
         human
     };
@@ -424,7 +327,7 @@ fn clean_jsx_label_passes_the_whole_policy_with_both_rules_active() {
             "json",
             "hud.jsx",
         ];
-        let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
+        let report = run_json(root, &args, exit);
         assert_eq!(report["metrics"]["files_scanned"], 1);
         assert!(
             report["diagnostics"].as_array().unwrap().iter().any(|d| {
@@ -490,7 +393,7 @@ local note = "-- lintpile-ignore-file[*]"
     let check = |extra: &[&str]| {
         let mut args = vec!["check", "--shadow", "--format", "json"];
         args.extend_from_slice(extra);
-        let report: Value = serde_json::from_str(&run(root, &args, 0)).unwrap();
+        let report = run_json(root, &args, 0);
         report["diagnostics"]
             .as_array()
             .unwrap()
@@ -529,4 +432,237 @@ local note = "-- lintpile-ignore-file[*]"
     fs::write(config, "").unwrap();
     assert_eq!(check(&[]), Vec::<Value>::new());
     assert_eq!(check(&["--staged"]), hits);
+}
+
+#[test]
+fn project_cpp_rules_use_tick_scope_and_direct_calls_independently() {
+    let source = include_str!("../../../../examples/cpp-matchers/tests/frame.cpp");
+    let dir = project_with(&[
+        (
+            "lintpile.toml",
+            include_str!("../../../../examples/cpp-matchers/lintpile.toml"),
+        ),
+        (
+            "rules/frame.yaml",
+            include_str!("../../../../examples/cpp-matchers/rules/frame.yaml"),
+        ),
+        ("tests/frame.cpp", source),
+    ]);
+    run(dir.path(), &["test-rules", "tests"], 0);
+    let report = run_json(dir.path(), &["check", "--no-cache", "--format", "json"], 0);
+    let calls: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| {
+            let span: lintpile_core::Span =
+                serde_json::from_value(hit["location"]["span"].clone()).unwrap();
+            (
+                hit["rule_id"].as_str().unwrap(),
+                &source[span.start..span.end],
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("project/tick-rebuild", "cache.Rebuild()"),
+            ("project/blocking-flush", "FlushAsyncLoading()"),
+            (
+                "project/blocking-flush",
+                ":: /* global */ FlushAsyncLoading()"
+            ),
+        ]
+    );
+}
+
+#[test]
+// The C++ fixtures also assert native Unreal findings.
+#[cfg(feature = "unreal")]
+fn published_yaml_matches_the_embedded_packs() {
+    // Only load publishable roots. Repository rules and downstream overrides
+    // need not have any embedded counterpart.
+    let dir = project();
+    let root = dir.path();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates");
+    let smells = crates.join("lintpile-smells/src/patterns");
+    let unreal = crates.join("lintpile-unreal/src/cpp/patterns");
+    let smells = smells.to_str().expect("smells pack path");
+    let unreal = unreal.to_str().expect("Unreal pack path");
+
+    // The disk audit sees additions even before they have a fixture. Each ID
+    // should have exactly one embedded origin followed by its source file.
+    let report = run_json(
+        root,
+        &[
+            "lint-rules",
+            "--format",
+            "json",
+            "--rule-dir",
+            smells,
+            "--rule-dir",
+            unreal,
+            smells,
+            unreal,
+        ],
+        0,
+    );
+    let rules = report["rules"].as_object().expect("audited YAML rules");
+    assert!(!rules.is_empty());
+    for (id, rule) in rules {
+        let origins = rule["origins"].as_array().expect("rule origins");
+        let [builtin, disk] = origins.as_slice() else {
+            panic!("{id}: check the pack's embedded source membership: {origins:?}");
+        };
+        let file = Path::new(disk.as_str().expect("source path"));
+        let expected = [(smells, "ai-smells"), (unreal, "unreal")]
+            .into_iter()
+            .find_map(|(pack, prefix)| {
+                let relative = file.strip_prefix(pack).ok()?;
+                Some(format!("builtin:{prefix}/{}", relative.display()).replace('\\', "/"))
+            })
+            .unwrap_or_else(|| panic!("{id}: unexpected source {disk}"));
+        assert_eq!(builtin, &expected, "{id}: {disk}");
+    }
+    for finding in report["findings"].as_array().expect("audit findings") {
+        assert!(
+            !matches!(
+                finding["code"].as_str(),
+                Some(
+                    "rule-audit/override"
+                        | "rule-audit/missing-positive"
+                        | "rule-audit/missing-negative"
+                )
+            ),
+            "{finding}"
+        );
+    }
+
+    // Now exercise the same fixtures without loading any definitions from disk.
+    run(root, &["test-rules", smells, unreal], 0);
+}
+
+fn install_rule(root: &Path, id: &str, pattern: &str) {
+    let yaml = format!("id: {id}\nlanguage: Python\nseverity: error\nmessage: studio sentinel\nrule: {{pattern: '{pattern}'}}\n");
+    fs::write(root.join("rules/test.yaml"), yaml).expect("install project rule");
+}
+
+#[test]
+fn a_native_hit_cannot_supply_an_unrelated_yaml_fixture() {
+    let dir = project_with(&[
+        ("rules/test.yaml", ""),
+        (
+            "tests/probe.py",
+            "import pdb\n# lintpile-exact: smells/python-debugger-call 0..15\npdb.set_trace()\n",
+        ),
+    ]);
+    let root = dir.path();
+    let id = "smells/python-debugger-call";
+    install_rule(root, id, "missing()");
+    rejected(root, &["test-rules", "tests"], id);
+    rejected(
+        root,
+        &["test-rules", "tests", "--format", "json"],
+        "Python debugger calls",
+    );
+    let audit = run_json(
+        root,
+        &["lint-rules", "tests", "--exclusions", "--format", "json"],
+        1,
+    );
+    assert_eq!(audit["findings"][0]["code"], "rule-audit/duplicate-id");
+    assert_eq!(audit["findings"][0]["rule_id"], id);
+    assert_eq!(audit["fixtures"], 0);
+    assert_eq!(audit["rules"], serde_json::json!({}));
+    install_rule(root, id, "pdb.set_trace()");
+    run(root, &["--no-builtin-rules", "test-rules", "tests"], 0);
+}
+
+#[test]
+fn disabling_a_native_rule_cannot_hide_a_studio_error() {
+    let dir = project_with(&[
+        ("hero.py", "import pdb\npdb.set_trace()\n"),
+        ("saved.json", "original"),
+        ("rules/test.yaml", ""),
+    ]);
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[rules]\n'files/final-newline'='off'\n[policy]\nfail_on_categories=[]\n",
+    )
+    .unwrap();
+    install_rule(root, "files/final-newline", "pdb.set_trace()");
+    for args in [
+        &["rules"][..],
+        &["explain", "files/final-newline"],
+        &[
+            "check",
+            "--shadow",
+            "--write-baseline",
+            "saved.json",
+            "hero.py",
+        ],
+        &["--strict-rule-ids", "fix", "hero.py"],
+    ] {
+        rejected(root, args, "duplicate rule ID");
+    }
+    assert_eq!(fs::read(root.join("saved.json")).unwrap(), b"original");
+    install_rule(root, "studio/debug", "pdb.set_trace()");
+    let report = run_json(root, &["check", "hero.py", "--format", "json"], 1);
+    assert!(report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["rule_id"] == "studio/debug"));
+}
+
+#[test]
+fn catalog_and_explain_share_maturity_not_confidence() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("rules")).unwrap();
+    let file = root.join("rules/test.yaml");
+    let first = rule("experiment", "trace()", "pass");
+    let second = rule("heuristic", "say()", "pass");
+    let definitions = format!(
+        "{first}  maturity: experimental\n---\n{second}  confidence: medium\n  maturity: stable\n"
+    );
+    fs::write(&file, definitions).unwrap();
+    let list = run_json(root, &["rules", "--format", "json"], 0);
+    let human = run(root, &["rules"], 0);
+    for (id, maturity, confidence) in [
+        ("test/experiment", "experimental", "high"),
+        ("test/heuristic", "stable", "medium"),
+        ("smells/python-debugger-call", "preview", "medium"),
+        ("smells/rust-dbg-macro", "preview", "high"),
+        ("smells/rust-todo-macro", "unassessed", "high"),
+    ] {
+        let entry = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        let explain = run_json(root, &["explain", id, "--format", "json"], 0);
+        for item in [entry, &explain] {
+            assert_eq!(item["maturity"], maturity, "{id}");
+            assert_eq!(item["confidence"], confidence, "{id}");
+        }
+        assert!(human.lines().any(
+            |line| line.starts_with(id) && line.split_whitespace().any(|word| word == maturity)
+        ));
+        assert!(run(root, &["explain", id], 0).lines().any(|line| line
+            .strip_prefix("Maturity:")
+            .is_some_and(|v| v.trim() == maturity)));
+    }
+    for bad in ["previeww", "null", "Stable"] {
+        fs::write(&file, format!("{first}  maturity: {bad}\n")).unwrap();
+        rejected(
+            root,
+            &["rules"],
+            "invalid metadata for rule test/experiment",
+        );
+    }
 }

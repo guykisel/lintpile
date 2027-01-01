@@ -1,0 +1,38 @@
+id: project/snapshot-path
+language: Rust
+severity: warning
+message: Probing a context path on disk can disagree with the scanned snapshot.
+files:
+  - crates/lintpile-arch/src/**/*.rs
+  - crates/lintpile-files/src/**/*.rs
+  - crates/lintpile-gamemaker/src/**/*.rs
+  - crates/lintpile-godot/src/**/*.rs
+  - crates/lintpile-unity/src/**/*.rs
+  - crates/lintpile-smells/src/**/*.rs
+  - crates/lintpile-unreal/src/**/*.rs
+  - '**/snapshot-path.rs'
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    all:
+      - has:
+          field: value
+          matches: context-path
+      - has:
+          field: field
+          regex: '^((try_)?exists|is_(file|dir|symlink)|(symlink_)?metadata|(canonicalize|read_dir|read_link)(_utf8)?)$'
+utils:
+  context-path:
+    kind: field_expression
+    has:
+      field: field
+      regex: '^(abs|rel)_path$'
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [abs_path, rel_path]
+  tags: [rust, correctness]
+  hint:
+    message: Use the supplied file data or query WorkspaceContext.fs with a relative path.

@@ -16,11 +16,17 @@ Treat the rule as the unit of authorship and testing. Let a pack run many rules 
 
 ## Use Lintpile as a research platform
 
-A useful check can start with a problem someone needs to fix today. An investigation can start with curiosity about how a program works or an idea borrowed from another field. You don't need to propose a feature. A counterexample, a smaller test case or a result that rules out an approach can answer the [research question](research-workflow.md#start-with-a-question).
+Explore new static analysis techniques even before you know which rule might use them. Start with a failure, a question about how a program works or an idea borrowed from another field. A counterexample, a smaller test case or a result that rules out an approach can answer the [research question](research-workflow.md#start-with-a-question).
 
 For example, a line can contain both `LoadObject<UTexture>(nullptr, TEXT("/Engine/A"))` and `Log("/Game/A")`. Which path is the loader argument? The [experiment](rule-testing-strategy.md#does-the-rule-belong-in-yaml-or-rust) compares a YAML pattern with the native check. Both correctly ignore the logged path. The pattern is useful as a comparison without becoming a second built-in rule.
 
-Keep exploratory tools and their dependencies out of ordinary scans. To propose a [supported change](quality-standards.md), show what someone can catch, understand or fix more easily than before. Test that benefit on representative inputs, including cases that should stay quiet, and weigh it against false alarms, runtime and maintenance.
+Keep exploratory tools and their dependencies out of ordinary scans. Use the [experiment results](research-workflow.md#from-experiment-to-supported-analysis) to decide whether to support a technique, offer a rule or enable it by default. Each decision needs its own evidence.
+
+## Choose where to enforce a requirement
+
+First ask whether a type, schema or [single source of truth](#eliminate-recurring-work) can prevent the mistake. When either a rule or a test could reliably catch it, **prefer a static check for a property the available inputs establish**. It can point to the offending change even in code a test never executes. Start with the compiler, existing diagnostics and project configuration before adding a rule.
+
+A test that walks the repository looking for forbidden dependencies is a candidate for [static enforcement](rule-testing-strategy.md#should-this-test-be-a-rule). Keep tests for behavior the inputs don't establish, such as whether a packaged game loads an asset. If proving the claim would require guessing runtime state, narrow the rule or test the behavior directly. Test the rule itself, including what happens when an input is unavailable.
 
 ## Learn from prior work
 
@@ -28,7 +34,9 @@ Before relying on a past result, [recheck it against the target revision](resear
 
 For any meaningful change, including configuration, diagnostics and infrastructure, look for comparable tools, packages and standards when practical. Try the closest alternatives on the same representative task. Compare results, setup effort, failure behavior and cost. For example, [actionlint](https://github.com/rhysd/actionlint) integrates ShellCheck for shell scripts embedded in workflows. Consider whether Lintpile can supply the project context and reuse a specialist analyzer.
 
-Decide whether to reuse a package, integrate a tool, adapt an approach or build something specific. Consider maintenance, licensing, portability and offline use. Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
+Prefer an existing implementation when it preserves the distinctions the check needs. Compare the cost of adapting, shipping and updating it with maintaining the smallest correct alternative. Check [licensing and dependency risks](quality-standards.md#supply-chain-review), portability and offline use. For example, a resolver that reads only the working tree can't answer a question about a different staged manifest. You can still reuse a TOML parser and keep [snapshot-specific resolution](rule-testing-strategy.md#should-this-test-be-a-rule) in the project.
+
+Keep the evidence proportional to the decision. A short PR note can link the sources, describe what you tried and explain the choice. Save a reproducible test or benchmark for behavior the project will rely on. If comparison is impractical, say what remains unverified.
 
 ## Prioritize gaps in coverage
 
@@ -36,9 +44,13 @@ Start with a failure someone can act on. Compare the closest existing tools agai
 
 Expand language, domain-specific language (DSL) and domain coverage gradually. Start with a real project and a task someone needs to complete. Reduce the case to a shareable fixture, then check representative projects for missed failures, false positives and the effort needed to act on a finding. Use that evidence to decide where broader support is worthwhile.
 
-Give priority to missed failures and to proven checks that can reach an underserved stack or domain. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
+A reproducible gap is not necessarily the [next priority](roadmap.md#which-change-to-pick-next). Weigh likely harm, evidence of reach and the cost of leaving it open against the work it would displace. A rare unsafe edit can matter more than a frequent inconvenience. Group variants when the same correction and proof cover them.
 
-Equivalent coverage is a low priority today. Consider consuming an existing diagnostic where practical. Revisit implementation as user needs, deployment constraints or the cost of integration change. Record the reason in the [rule review](rule-audit.md#review-a-proposed-rule).
+Give priority to missed failures and to proven checks that can reach an underserved stack or domain when the alternatives offer similar benefit. A check for a missing build artifact might transfer from one CI system to another. Reuse the rule's intent and verify how the second system actually passes artifacts between jobs.
+
+**The same finding can have different value.** If a saved scene names a missing asset, a designer might be able to fix the reference before waiting for a cook. A shared lookup can let rules for several languages resolve references without each author building a resolver. Reimplement a technique when the earlier feedback or work saved justifies maintaining it. Judge a novel technique by the same practical benefits when proposing it for use.
+
+Porting rules just to match another linter's catalog is a low priority today. Revisit that tradeoff as authoring and upkeep get cheaper. In the [rule review](rule-audit.md#review-a-proposed-rule), show who benefits now, especially when a rule generalizes to another context or connects evidence that separate tools miss.
 
 ## Prefer broadly useful foundations
 
@@ -76,7 +88,7 @@ Before adding a check for drift, ask whether both sources need to exist. If a ru
 
 Look for repeated vocabulary as well as repeated code. If several places branch on the same closed set of strings, consider parsing once into an existing enum or defining a local one. Use a constant for a single shared spelling. Keep open-ended project names as data and preserve the distinction between unknown values and missing input.
 
-Look for magic numbers, repeated patterns and other literals. Name a meaningful limit even if used once, give its units and explain why it applies. Share a value when its uses should change together: the [Tick matcher](../crates/lintpile-smells/src/utilities/unreal-tick-call.yaml.inc) uses one name pattern for qualified and unqualified callbacks. Equal values alone aren't enough. The clone scanner's byte limit and the Unreal asset header budget can change independently.
+Look for magic numbers, repeated patterns and other literals. Name a meaningful limit even if used once, give its units and explain why it applies. Share a value when its uses should change together: the [Tick matcher](../crates/lintpile-syntax/src/utilities/unreal-tick-site.yaml.inc) uses one name pattern for qualified and unqualified callbacks. Equal values alone aren't enough. The clone scanner's byte limit and the Unreal asset header budget can change independently.
 
 ## Keep project context composable
 

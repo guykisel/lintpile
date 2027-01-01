@@ -1,9 +1,59 @@
 //! Stream raw Git blobs in request order. Paths stay out of the line protocol.
-use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::process::Stdio;
 
 use anyhow::{ensure, Context, Result};
 use camino::Utf8Path;
+use lintpile_core::GraphInput;
+
+fn validate_id(oid: &str) -> Result<()> {
+    ensure!(
+        matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid Git object ID"
+    );
+    Ok(())
+}
+
+fn blob_size(header: &str, oid: &str) -> Result<u64> {
+    let size = header
+        .strip_suffix('\n')
+        .and_then(|s| s.strip_prefix(oid))
+        .and_then(|s| s.strip_prefix(" blob "))
+        .with_context(|| format!("missing or unexpected staged blob {oid}"))?
+        .parse::<u64>()?;
+    Ok(size)
+}
+
+/// Validate every header, including objects whose bodies won't be requested.
+pub(super) fn large_blobs<'a>(
+    root: &Utf8Path,
+    ids: &[&'a str],
+    limit: u64,
+) -> Result<Vec<&'a str>> {
+    let mut large = Vec::new();
+    for chunk in ids.chunks(1024) {
+        for id in chunk {
+            validate_id(id)?;
+        }
+        let out = super::input::exchange(chunk.iter().copied(), b'\n', |input| {
+            let out = super::staged_git(root)
+                .args(["cat-file", "--batch-check"])
+                .stdin(input)
+                .output()
+                .context("run git cat-file --batch-check")?;
+            ensure!(out.status.success(), "cannot check staged object sizes");
+            Ok(out)
+        })?;
+        let mut headers = std::str::from_utf8(&out.stdout)?.split_inclusive('\n');
+        for &oid in chunk {
+            if blob_size(headers.next().context("missing object size")?, oid)? >= limit {
+                large.push(oid);
+            }
+        }
+        ensure!(headers.next().is_none(), "extra Git object size");
+    }
+    Ok(large)
+}
 
 pub(super) fn read<T>(
     root: &Utf8Path,
@@ -13,20 +63,26 @@ pub(super) fn read<T>(
     if requests.is_empty() {
         return Ok(());
     }
-    // Spool IDs only: writing requests into a pipe before draining stdout
-    // can deadlock when both pipe buffers fill.
-    let mut input = io::BufWriter::new(tempfile::tempfile().context("create Git batch input")?);
+    let mut ids = Vec::with_capacity(requests.len());
     for (oid, _) in &requests {
-        ensure!(
-            matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
-            "invalid Git object ID"
-        );
-        writeln!(input, "{oid}").context("write Git batch input")?;
+        validate_id(oid)?;
+        ids.push(*oid);
     }
-    input.rewind().context("flush and rewind Git batch input")?;
+    super::input::exchange(ids.into_iter(), b'\n', |input| {
+        stream(root, input, requests, consume)
+    })
+    .context("git cat-file batch")
+}
+
+fn stream<T>(
+    root: &Utf8Path,
+    input: io::PipeReader,
+    requests: Vec<(&str, T)>,
+    consume: impl FnMut(T, &mut dyn Read) -> Result<()>,
+) -> Result<()> {
     let mut child = super::staged_git(root)
         .args(["cat-file", "--batch", "--buffer"])
-        .stdin(input.into_inner()?)
+        .stdin(input)
         .stdout(Stdio::piped())
         .spawn()
         .context("start git cat-file batch")?;
@@ -55,12 +111,7 @@ fn decode<T>(
         header.clear();
         // At most a 64-character ID, type, decimal u64 and newline.
         stream.by_ref().take(96).read_line(&mut header)?;
-        let size = header
-            .strip_suffix('\n')
-            .and_then(|s| s.strip_prefix(oid))
-            .and_then(|s| s.strip_prefix(" blob "))
-            .with_context(|| format!("missing or unexpected staged blob {oid}"))?
-            .parse::<u64>()?;
+        let size = blob_size(&header, oid)?;
         let mut blob = stream.by_ref().take(size);
         consume(item, &mut blob)?;
         // Prefix-only consumers still need to advance to the next record.
@@ -77,17 +128,17 @@ fn decode<T>(
 pub(super) fn copy(
     root: &Utf8Path,
     work: &Utf8Path,
-    requests: Vec<(&str, (&Utf8Path, &str))>,
+    requests: Vec<(&str, (&Utf8Path, &str, GraphInput))>,
 ) -> Result<()> {
-    for (_, (path, mode)) in &requests {
+    for (_, (path, mode, _)) in &requests {
         ensure!(
             matches!(*mode, "100644" | "100755"),
             "unsupported staged file mode {mode} for {path}"
         );
     }
     // No process to amortize for one file. Redirect directly rather than
-    // spooling a request and piping the entire response through Lintpile.
-    if let [(oid, (path, mode))] = requests.as_slice() {
+    // starting a request writer and piping the response through Lintpile.
+    if let [(oid, (path, mode, GraphInput::Complete))] = requests.as_slice() {
         return write_file(&work.join(path), mode, |output| {
             let status = super::staged_git(root)
                 .args(["cat-file", "blob", oid])
@@ -98,9 +149,14 @@ pub(super) fn copy(
             Ok(())
         });
     }
-    read(root, requests, |(path, mode), blob| {
+    read(root, requests, |(path, mode, input), blob| {
         write_file(&work.join(path), mode, |mut output| {
-            io::copy(blob, &mut output).context("copy staged blob to snapshot")?;
+            // The batch decoder drains the remainder before the next response.
+            let limit = match input {
+                GraphInput::Complete | GraphInput::Companion => u64::MAX,
+                GraphInput::Prefix(cap) => cap as u64,
+            };
+            io::copy(&mut blob.take(limit), &mut output).context("copy staged blob to snapshot")?;
             Ok(())
         })
     })
@@ -125,6 +181,7 @@ fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn prefixes_do_not_desynchronize_binary_empty_or_repeated_objects() -> Result<()> {

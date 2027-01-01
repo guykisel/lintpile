@@ -1,4 +1,6 @@
 //! Resolve dependencies using only the manifests in the selected snapshot.
+pub(super) mod default_run;
+
 use super::{
     BTreeMap, BTreeSet, Domain, ModuleDepInfo, ModuleInventory, Utf8PathBuf, WorkspaceContext,
 };
@@ -82,30 +84,19 @@ pub(super) fn collect(
             if value.get("optional").and_then(toml::Value::as_bool) == Some(true) {
                 continue;
             }
-            let (spec, source) =
-                if value.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
-                    // An unresolved alias is not evidence of an edge to a namesake crate.
-                    let Some(owner) = root else { continue };
-                    let Some(entry) = roots[owner].dependencies.get(&key) else {
-                        continue;
-                    };
-                    (entry, Some(owner))
-                } else {
-                    (&value, None)
+            let (spec, source) = if value.get("workspace").and_then(toml::Value::as_bool)
+                == Some(true)
+            {
+                // An unresolved alias is not evidence of an edge to a namesake crate.
+                let Some(entry) = root.and_then(|owner| roots[owner].dependencies.get(&key)) else {
+                    inventory.partial = true;
+                    continue;
                 };
-            let name = spec
-                .get("package")
-                .and_then(toml::Value::as_str)
-                .map_or(key, str::to_owned);
-            if let Some(relative) = spec.get("path").and_then(toml::Value::as_str) {
-                // Inherited paths are relative to the workspace manifest, not the member.
-                let paths = info.paths.entry(name.clone()).or_default();
-                paths.extend(relative_manifest(source.unwrap_or(path), relative));
-            }
-            if let Some(owner) = source.filter(|p| *p != path) {
-                info.inherited.insert(name.clone(), owner.clone());
-            }
-            info.deps.insert(name);
+                (entry, root)
+            } else {
+                (&value, None)
+            };
+            record_dependency(&mut info, path, key, spec, source);
         }
         inventory
             .domains
@@ -113,6 +104,30 @@ pub(super) fn collect(
             .or_default()
             .insert(package.name, path, info);
     }
+}
+
+fn record_dependency(
+    info: &mut ModuleDepInfo,
+    path: &Utf8PathBuf,
+    key: String,
+    spec: &toml::Value,
+    source: Option<&Utf8PathBuf>,
+) {
+    let name = spec
+        .get("package")
+        .and_then(toml::Value::as_str)
+        .map_or(key, str::to_owned);
+    if let Some(relative) = spec.get("path").and_then(toml::Value::as_str) {
+        // Inherited paths are relative to the workspace manifest, not the member.
+        let paths = info.paths.entry(name.clone()).or_default();
+        if let Some(target) = relative_manifest(source.unwrap_or(path), relative) {
+            *paths.entry(target).or_default() |= source.is_some();
+        }
+    }
+    if let Some(owner) = source.filter(|p| *p != path) {
+        info.inherited.insert(name.clone(), owner.clone());
+    }
+    info.deps.insert(name);
 }
 
 fn relative_manifest(path: &Utf8Path, relative: &str) -> Option<Utf8PathBuf> {

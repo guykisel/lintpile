@@ -43,6 +43,9 @@ pub struct SourceCoverage {
     /// Workspace analyses missing required facts, independent of findings or file gaps.
     #[serde(default)]
     pub partial_inventories: usize,
+    /// Distinct unresolved targets needed by selected checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_targets: Option<std::num::NonZeroUsize>,
     pub max_text_read_bytes: u64,
 }
 
@@ -53,6 +56,7 @@ impl SourceCoverage {
             || self.invalid_utf8 != 0
             || self.symlink != 0
             || self.partial_inventories != 0
+            || self.unresolved_targets.is_some()
     }
 }
 
@@ -71,6 +75,9 @@ pub struct RuleOccurrences {
 pub struct RunMetrics {
     #[serde(default)]
     pub source_coverage: SourceCoverage,
+    /// Local report detail only. Do not persist input paths to JSONL telemetry.
+    #[serde(skip)]
+    pub input_gaps: lintpile_core::InputGaps,
     #[serde(default)]
     pub enforcement: Enforcement,
     pub timestamp_unix_secs: u64,
@@ -167,10 +174,7 @@ impl RunMetrics {
 
     /// Persists metrics if telemetry is enabled and a sink path is configured.
     pub fn flush_if_enabled(&self, cfg: &TelemetryConfig) -> Result<()> {
-        if !cfg.enabled {
-            return Ok(());
-        }
-        if let Some(path) = &cfg.jsonl_path {
+        if let Some(path) = cfg.enabled_sink() {
             self.write_jsonl(path)?;
         }
         Ok(())
@@ -184,9 +188,9 @@ pub struct TelemetryGuard {
 
 /// Initializes structured tracing output and optional Chrome/Perfetto performance trace export.
 ///
-/// When `trace_perf_path` is `Some`, a `tracing-chrome` JSON trace is written that can be opened
-/// directly in `https://ui.perfetto.dev` or `chrome://tracing` to inspect multi-threaded spans.
-/// Explicit tracing opens the destination (truncating an existing file) before attempting
+/// An explicit trace requires a new file. Open the resulting Chrome trace
+/// in `https://ui.perfetto.dev` or `chrome://tracing` to inspect worker spans.
+/// The file is created before attempting
 /// to install the global subscriber. Without a trace request, an embedding application
 /// can keep its own subscriber.
 pub fn init_tracing(verbose: bool, trace_perf_path: Option<&Utf8Path>) -> Result<TelemetryGuard> {
@@ -213,8 +217,9 @@ pub fn init_tracing(verbose: bool, trace_perf_path: Option<&Utf8Path>) -> Result
                 .with_context(|| format!("failed to create parent directory for trace `{path}`"))?;
         }
         // ChromeLayerBuilder::file panics if the destination cannot be created.
-        let file = std::fs::File::create(path)
-            .with_context(|| format!("failed to create trace file `{path}`"))?;
+        let file = std::fs::File::create_new(path).with_context(|| {
+            format!("failed to create a new trace at `{path}`; choose an unused file name")
+        })?;
         let (chrome_layer, guard) = ChromeLayerBuilder::new()
             .writer(file)
             .include_args(true)
