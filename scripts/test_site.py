@@ -9,12 +9,69 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 site = runpy.run_path(str(ROOT / "docs/site/build.py"))
 description = site["description"]
 rule_card = site["rule_card"]
+
+
+class Page(HTMLParser):
+    """Keep duplicate declarations. Lintpile checks the closed catalogs."""
+
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+        self.anchors = []
+        self.links = []
+        self.cards = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "script":
+            self.scripts.append(fields.get("src"))
+        anchor = fields.get("id")
+        if anchor is not None:
+            self.anchors.append({"id": anchor, "tag": tag})
+        href = fields.get("href", "")
+        if tag == "a" and href.startswith("#"):
+            self.links.append({"target": href[1:].partition("?")[0]})
+        if tag == "details" and "rule" in fields.get("class", "").split():
+            if not anchor or not anchor.startswith("rule-"):
+                raise ValueError(f"Expected a rule permalink: {anchor}")
+            self.cards.append({"id": anchor.removeprefix("rule-")})
+
+
+def check_references(binary, root, markup):
+    page = Page()
+    page.feed(markup)
+    page.close()
+    if "search.js" not in page.scripts:
+        raise ValueError("Page does not load search.js")
+    data = {
+        "anchors": page.anchors,
+        "links": page.links,
+        "cards": page.cards,
+        "rules": [{"id": rule["id"]} for rule in json.loads((root / "rules.json").read_bytes())],
+    }
+    (root / "page.json").write_text(
+        json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    result = subprocess.run(
+        [binary, "check", "--format", "json", "--no-cache", "--no-telemetry", "page.json"],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        timeout=30,
+        check=True,
+    )
+    # Generated JSON also attracts unrelated file-size and formatting advice.
+    return [
+        (d["rule_id"], d["message"])
+        for d in json.loads(result.stdout)["diagnostics"]
+        if d["rule_id"].startswith("identifiers/")
+    ]
 
 
 class CommandTests(unittest.TestCase):
@@ -111,6 +168,7 @@ class RuleCardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             site["build"](binary, "preview", Path(tmp), ROOT)
             page = (Path(tmp) / "index.html").read_text(encoding="utf-8")
+            self.check_navigation(binary, Path(tmp), page)
             examples = tomllib.loads((ROOT / "docs/site/examples.toml").read_text(encoding="utf-8"))
             for rule_id, example in examples.items():
                 with self.subTest(rule=rule_id):
@@ -126,6 +184,30 @@ class RuleCardTests(unittest.TestCase):
                 re.findall(r'<details id="cmd-([^"]+)">', page),
                 [path.replace(" ", "/") for path in commands],
             )
+
+    def check_navigation(self, binary, root, page):
+        (root / "lintpile.toml").write_bytes((ROOT / "scripts/site-references.toml").read_bytes())
+        self.assertEqual(check_references(binary, root, page), [])
+        subprocess.run(
+            ["node", "--test", ROOT / "scripts/site-navigation.test.mjs"],
+            cwd=root,
+            check=True,
+            timeout=30,
+        )
+
+        # Drop just the card designation, leaving the anchor and links intact.
+        missing = page.replace('class="rule"', 'class="other"', 1)
+        self.assertEqual(
+            [rule for rule, _ in check_references(binary, root, missing)], ["identifiers/unknown"]
+        )
+        for broken, expected in [
+            ('<a href="#missing-anchor">test</a>', "identifiers/unknown"),
+            ('<div id="rules"></div>', "identifiers/incomplete"),
+            ('<details class="rule" id="rule-demo/unknown"></details>', "identifiers/unknown"),
+        ]:
+            with self.subTest(broken=broken):
+                findings = check_references(binary, root, page + broken)
+                self.assertEqual([rule for rule, _ in findings], [expected], findings)
 
     def check_example(self, binary, rule_id, example):
         with tempfile.TemporaryDirectory() as tmp:

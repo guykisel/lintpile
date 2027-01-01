@@ -8,8 +8,11 @@ use lintpile_core::{
     Span,
 };
 
-use crate::{literal_ids::script_language, node_has_error, schema_paths::object};
-use lintpile_syntax::script::{top_level_calls, StringArgument};
+use crate::{
+    literal_ids::script_language,
+    node_has_error,
+    schema_paths::{object, Json},
+};
 
 pub(super) type Values = Vec<(String, Span)>;
 
@@ -45,6 +48,37 @@ impl<'a> From<&'a IdentifierReference> for Selector<'a> {
     }
 }
 
+fn elements<'a, 'tree: 'a>(
+    node: &'a Json<'tree>,
+) -> Option<impl Iterator<Item = Json<'tree>> + 'a> {
+    (node.kind() == "array").then(|| node.children().filter(ast_grep_core::Node::is_named))
+}
+
+fn json_rows<'a>(top: Json<'a>, records: Option<&IdentifierRecords>) -> Option<Vec<Json<'a>>> {
+    let (parents, children) = match records {
+        None => return Some(vec![top]),
+        Some(IdentifierRecords::Named(key)) => (Some(key), None),
+        Some(IdentifierRecords::Root {
+            root: IdentifierRoot::Array,
+        }) => (None, None),
+        Some(IdentifierRecords::Nested { parents, children }) => (parents.as_ref(), Some(children)),
+    };
+    let array = match parents {
+        Some(key) => object(&top)?.remove(key)?,
+        None => top,
+    };
+    let parents = elements(&array)?;
+    let Some(key) = children else {
+        return Some(parents.collect());
+    };
+    let mut rows = Vec::new();
+    for parent in parents {
+        let child = object(&parent)?.remove(key)?;
+        rows.extend(elements(&child)?);
+    }
+    Some(rows)
+}
+
 impl Selector<'_> {
     pub fn data(&self, text: &str) -> Option<Values> {
         match Utf8Path::new(self.path).extension()? {
@@ -62,24 +96,7 @@ impl Selector<'_> {
         if node_has_error(&root) {
             return None;
         }
-        let top = root.child(0)?;
-        let rows = if let Some(records) = self.records {
-            let array = match records {
-                IdentifierRecords::Named(key) => object(&top)?.remove(key)?,
-                IdentifierRecords::Root {
-                    root: IdentifierRoot::Array,
-                } => top,
-            };
-            if array.kind() != "array" {
-                return None;
-            }
-            array
-                .children()
-                .filter(ast_grep_core::Node::is_named)
-                .collect::<Vec<_>>()
-        } else {
-            vec![top]
-        };
+        let rows = json_rows(root.child(0)?, self.records)?;
         let mut values = Values::new();
         for row in &rows {
             let Some(value) = object(row)?.remove(self.field) else {
@@ -88,7 +105,7 @@ impl Selector<'_> {
                 }
                 return None;
             };
-            let mut push = |node: &crate::schema_paths::Json<'_>| {
+            let mut push = |node: &Json<'_>| {
                 let range = node.range();
                 values.push((
                     serde_json::from_str::<String>(&node.text()).ok()?,
@@ -99,10 +116,7 @@ impl Selector<'_> {
             match self.shape {
                 ReferenceShape::Scalar => push(&value)?,
                 ReferenceShape::List => {
-                    if value.kind() != "array" {
-                        return None;
-                    }
-                    for item in value.children().filter(ast_grep_core::Node::is_named) {
+                    for item in elements(&value)? {
                         push(&item)?;
                     }
                 }
@@ -138,23 +152,27 @@ impl Selector<'_> {
                 .as_array_of_tables()?
                 .iter()
                 .try_for_each(field)?,
-            Some(IdentifierRecords::Root { .. }) => return None,
+            Some(IdentifierRecords::Root { .. } | IdentifierRecords::Nested { .. }) => return None,
             None => field(doc.as_table())?,
         }
         Some(values)
     }
 }
 
-pub(super) fn calls(text: &str, path: &str, functions: &[&str]) -> Option<Values> {
-    let lang = script_language(path)?;
-    let tree = lang.ast_grep(text);
-    let root = tree.root();
+pub(super) fn calls(
+    text: &str,
+    path: &str,
+    functions: &[&str],
+    apis: &[&str],
+    cache: &lintpile_core::script::ScriptCalls,
+) -> Option<Values> {
+    let rows = lintpile_syntax::script::project(cache, script_language(path)?, text, apis)?;
     let mut values = Vec::new();
-    for call in top_level_calls(&root)? {
-        if !functions.iter().any(|function| call.matches_api(function)) {
-            continue;
-        }
-        if let StringArgument::Plain { token, content } = call.string_argument(0) {
+    for row in rows
+        .iter()
+        .filter(|r| r.statement && functions.contains(&apis[r.api]))
+    {
+        if let Some((token, content)) = row.literal {
             values.push((text[content.start..content.end].to_owned(), token));
         }
     }
@@ -168,7 +186,15 @@ mod tests {
     #[test]
     fn grouped_statements_keep_only_direct_catalog_calls() {
         for (path, comment) in [("menu.py", "# café\n"), ("menu.js", "/* café */")] {
-            let extract = |source: &str| calls(source, path, &["flags.get"]);
+            let extract = |source: &str| {
+                calls(
+                    source,
+                    path,
+                    &["flags.get"],
+                    &["flags.get"],
+                    &lintpile_core::script::ScriptCalls::default(),
+                )
+            };
             let call = "flags.get('missing')";
             for source in [format!("({call});"), format!("(({comment}{call}));")] {
                 let start = source.find("'missing'").unwrap();

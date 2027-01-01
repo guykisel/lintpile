@@ -197,6 +197,10 @@ fn identifiers_reject_unsafe_paths_and_undeclared_consumer_shapes() {
         ARRAY_CFG.replace("bindings.json", "bindings.toml"),
         ARRAY_CFG.replace("root =", "extra = true, root ="),
         ARRAY_CFG.replace("array", "unknown"),
+        TECH_CFG.replace("tech.json", "tech.toml"),
+        TECH_CFG.replace("unit.rows", ""),
+        TECH_CFG.replace(r#"parents="teams""#, r#"parents="""#),
+        TECH_CFG.replace("children=", r#"root="array", children="#),
         UNIT_CFG.replace("list", "automatic"),
         UNIT_CFG.replace("bonuses", "skill"),
         UNIT_CFG.replace("catalog = {", "catalog = { optional = true,"),
@@ -423,4 +427,89 @@ references = [{path="units.toml", records="units", field="bonuses", shape="list"
     assert_eq!(ds[0]["location"]["span"]["end"], start + 5);
     fs::write(&path, "other=[]").unwrap();
     assert_eq!(hits(root, &[])[0]["rule_id"], "identifiers/incomplete");
+}
+
+const TECH_CFG: &str = r#"[linters.identifiers.tech]
+catalog = { path="tech.json", records={children="techs"}, field="name" }
+references = [{path="teams.json", records={parents="teams", children="unit.rows"}, field="needs", shape="list", optional=true}]
+"#;
+
+#[test]
+fn identifiers_nested_arrays_keep_original_tokens_across_staged_parent_changes() {
+    let catalog = r#"[{"techs":[{"name":"mining"}]},{"techs":[{"name":"navigation"}]}]"#;
+    let changed =
+        r#"[{"techs":[{"name":"mining"}]},{"note":"é","te\u0063hs":[{"name":"navgiati\u006fn"}]}]"#;
+    let teams = r#"{"teams":[{"unit.rows":[{}, {"needs":["mining","navigation"]}]},{"unit.rows":[]},{"unit":{"rows":[{"needs":["decoy"]}]},"unit.rows":[{"needs":["navigation"]}]}]}"#;
+    let dir = project_with(&[
+        ("lintpile.toml", TECH_CFG),
+        ("tech.json", catalog),
+        ("teams.json", teams),
+    ]);
+    let root = dir.path();
+    let git = init_git(root);
+    git(&["add", "."]);
+    commit_fixture(&git, "base");
+    let path = root.join("tech.json");
+    fs::write(&path, changed).unwrap();
+    let ds = hits(root, &[]);
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    let mut tokens = teams.match_indices(r#""navigation""#);
+    let declaration = r#""navgiati\u006fn""#;
+    let offset = changed.find(declaration).unwrap();
+    for d in &ds {
+        let (start, token) = tokens.next().unwrap();
+        assert_eq!(d["rule_id"], "identifiers/unknown");
+        assert_eq!(d["location"]["path"], "teams.json");
+        assert_eq!(d["location"]["span"]["start"], start);
+        assert_eq!(d["location"]["span"]["end"], start + token.len());
+        let related = &d["related"][0]["location"];
+        assert_eq!(related["path"], "tech.json");
+        assert_eq!(related["span"]["start"], offset);
+        assert_eq!(related["span"]["end"], offset + declaration.len());
+    }
+    assert_eq!(hits(root, &["tech.json"]), ds);
+    git(&["add", "tech.json"]);
+    fs::write(path, catalog).unwrap();
+    assert_eq!(hits(root, &[]), Vec::<Value>::new());
+    assert_eq!(hits(root, &["--staged"]), ds);
+}
+
+#[test]
+fn identifiers_nested_arrays_distinguish_empty_from_incomplete_inventories() {
+    let teams = r#"{"teams":[{"unit.rows":[{"needs":["mining"]}]}]}"#;
+    let dir = project_with(&[("lintpile.toml", TECH_CFG), ("teams.json", teams)]);
+    let root = dir.path();
+    let path = root.join("tech.json");
+    for bad in [
+        "null",
+        "{}",
+        r#"{"techs":null}"#,
+        r#"{"techs":{}}"#,
+        r#"{"techs":[{}]}"#,
+        r#"{"techs":[],"te\u0063hs":[]}"#,
+        r#"{"techs":[{"name":"sailing"}]}"#,
+    ] {
+        let text = format!(r#"[{{"techs":[{{"name":"sailing"}}]}},{bad}]"#);
+        fs::write(&path, text).unwrap();
+        let ds = hits(root, &[]);
+        assert_eq!(ds.len(), 1, "{bad}: {ds:?}");
+        assert_eq!(ds[0]["rule_id"], "identifiers/incomplete", "{bad}");
+        assert_eq!(ds[0]["location"]["path"], "tech.json");
+    }
+    for empty in ["[]", r#"[{"techs":[]}]"#] {
+        fs::write(&path, empty).unwrap();
+        let ds = hits(root, &[]);
+        assert_eq!(ds.len(), 1);
+        assert_eq!(ds[0]["rule_id"], "identifiers/unknown");
+    }
+    for bad in [
+        r#"{"teams":[{"unit.rows":[{"needs":["mining"]}]},{}]}"#,
+        r#"{"units":[]}"#,
+    ] {
+        fs::write(root.join("teams.json"), bad).unwrap();
+        let ds = hits(root, &[]);
+        assert_eq!(ds.len(), 1);
+        assert_eq!(ds[0]["rule_id"], "identifiers/incomplete");
+        assert_eq!(ds[0]["location"]["path"], "teams.json");
+    }
 }

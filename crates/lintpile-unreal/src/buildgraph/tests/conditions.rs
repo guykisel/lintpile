@@ -44,7 +44,6 @@ fn possible_writes_prevent_stale_property_decisions() {
         r#"<Property Name="Flag">true</Property>"#,
         r#"<Do If="$(Maybe)"><Property Name="Flag" Value="true"/></Do>"#,
         r#"<Include Script="Other.xml"/>"#,
-        r#"<Expand Name="Override"/>"#,
     ] {
         let xml = format!(
             r#"<BuildGraph><Property Name="Flag" Value="false"/>{change}

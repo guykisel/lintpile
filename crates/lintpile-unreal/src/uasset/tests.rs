@@ -273,8 +273,26 @@ fn observed_packages_and_bounded_workspace_reads_build_one_graph() {
         ]
     );
 
+    let mut linked = workspace([(a, to_b.clone()), (b, to_a.clone())]);
+    linked
+        .files
+        .iter_mut()
+        .find(|f| f.rel_path == b)
+        .unwrap()
+        .metadata
+        .is_symlink = true;
+    let result = linter.analyze_workspace(&linked, &cfg);
+    assert_eq!(result.inventory, Inventory::Partial);
+    assert_eq!(result.diagnostics, [] as [Diagnostic; 0]);
+
     // The same short cap applies to loaded A and independently read B.
     cfg.linters.unreal.uasset_max_header_read_bytes = 3;
+    assert_eq!(
+        linter.graph_input(Utf8Path::new("Other/B.umap"), &cfg),
+        None
+    );
+    let graph = |cfg: &LintpileConfig| linter.graph_input(Utf8Path::new(b), cfg);
+    assert_eq!(graph(&cfg), Some(lintpile_core::GraphInput::Prefix(3)));
     let ctx = workspace([(a, to_b.clone()), (b, to_a)]);
     let pass = linter.workspace_pass(&cfg).unwrap();
     pass.observe(Utf8Path::new(a), &to_b);
@@ -284,10 +302,18 @@ fn observed_packages_and_bounded_workspace_reads_build_one_graph() {
         .iter()
         .all(|d| d.rule_id == RULE_UASSET_INVALID_HEADER
             && d.message.contains("shorter than 4-byte")));
+    cfg.rules.insert(
+        RULE_UASSET_CIRCULAR_REF.into(),
+        lintpile_core::RuleSeverityOverride::Off,
+    );
+    assert_eq!(graph(&cfg), None);
+    cfg.rules.clear();
     cfg.linters.unreal.check_uasset = false;
+    assert_eq!(graph(&cfg), None);
     assert!(linter.workspace_pass(&cfg).is_none());
     cfg.linters.unreal.check_uasset = true;
     cfg.linters.unreal.enabled = false;
+    assert_eq!(graph(&cfg), None);
     assert!(linter.workspace_pass(&cfg).is_none());
 }
 
