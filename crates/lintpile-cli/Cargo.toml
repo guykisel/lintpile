@@ -12,8 +12,9 @@ path = "src/main.rs"
 workspace = true
 
 [features]
-default = ["files", "yaml", "arch", "unreal"]
+default = ["gamemaker", "files", "yaml", "arch", "unreal"]
 files = ["lintpile/files"]
+gamemaker = ["lintpile/gamemaker"]
 yaml = ["lintpile/yaml"]
 arch = ["lintpile/arch"]
 unreal = ["lintpile/unreal"]

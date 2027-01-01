@@ -9,8 +9,9 @@ publish = false
 workspace = true
 
 [features]
-default = ["files", "yaml", "arch", "unreal"]
+default = ["gamemaker", "files", "yaml", "arch", "unreal"]
 files = ["dep:lintpile-files"]
+gamemaker = ["dep:lintpile-gamemaker"]
 yaml = ["dep:lintpile-smells"]
 arch = ["dep:lintpile-arch"]
 unreal = ["dep:lintpile-unreal"]
@@ -24,6 +25,7 @@ lintpile-telemetry.workspace = true
 lintpile-arch = { workspace = true, optional = true }
 lintpile-core.workspace = true
 lintpile-files = { workspace = true, optional = true }
+lintpile-gamemaker = { path = "../lintpile-gamemaker", optional = true }
 lintpile-unreal = { workspace = true, optional = true }
 lintpile-smells = { workspace = true, optional = true }
 

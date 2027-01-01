@@ -306,7 +306,14 @@ fn resolve(
                 .context("invalid attributes path")?,
         )
         .context("create Git attributes parent directories")?;
-        requests.push((oid.as_str(), (path.as_path(), mode.as_str())));
+        requests.push((
+            oid.as_str(),
+            (
+                path.as_path(),
+                mode.as_str(),
+                lintpile_core::GraphInput::Complete,
+            ),
+        ));
     }
     super::batch::copy(root, work, requests)?;
     // Bound the repeated path/value output of one check-attr invocation.

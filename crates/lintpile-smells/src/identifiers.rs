@@ -48,10 +48,15 @@ impl IdentifierLinter {
                     None => true,
                     Some(IdentifierRecords::Named(key)) => !key.is_empty(),
                     Some(IdentifierRecords::Root { .. }) => extension == Some("json"),
+                    Some(IdentifierRecords::Nested { parents, children }) => {
+                        extension == Some("json")
+                            && !children.is_empty()
+                            && parents.as_ref().is_none_or(|key| !key.is_empty())
+                    }
                 };
                 ensure!(
                     !source.field.is_empty() && valid_records && matches!(extension, Some("toml" | "json")),
-                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root arrays require JSON)"
+                    "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root and nested arrays require JSON)"
                 );
                 sources.insert(Utf8PathBuf::from(source.path));
             }

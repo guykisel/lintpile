@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +100,115 @@ class StudioTest(unittest.TestCase):
         )
         return target / "debug" / ("studio-check.exe" if os.name == "nt" else "studio-check")
 
+    def scan(self, binary: Path, game: Path, *files: Path, hits: int = 0, fresh: bool = False):
+        flags = ["--no-cache"] if fresh else []
+        run = subprocess.run(
+            [binary, "check", "--shadow", "--format", "json", *flags, *(p.name for p in files)],
+            cwd=game,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["metrics"]["files_scanned"], len(files))
+        self.assertEqual(report["metrics"]["cache_hits"], hits)
+        return report["diagnostics"]
+
+    def abilities(self, binary: Path, game: Path) -> None:
+        scan = partial(self.scan, binary, game)
+        inventory = game / "ember.toml"
+        original = inventory.read_bytes()
+        # A legal state from another mode must never satisfy an arena ability.
+        export = (
+            original + b"\n[ember.modes.flight]\nrevision = 7\ncomplete = true\n"
+            b"parents = { Dash = { grounded = true } }\n"
+            b"states = [{ grounded = true, airborne = true }]\n"
+        )
+        inventory.write_bytes(export)
+        child = game / "aerial.ability.toml"
+        source = (STUDIO / "tests" / child.name).read_bytes()
+        child.write_bytes(source)
+        cold = scan(child)
+        self.assertEqual(scan(child, hits=1), cold)
+        self.assertEqual(scan(child, fresh=True), cold)
+        (hit,) = cold
+        self.assertEqual(hit["rule_id"], "ember/impossible-activation")
+        self.assertIn("parent excludes 1", hit["message"])
+
+        def excerpt(location):
+            span = location["span"]
+            return (game / location["path"]).read_bytes()[span["start"] : span["end"]]
+
+        self.assertEqual(excerpt(hit["location"]), b"[{ airborne = true }]")
+        parent, mode = [r["location"] for r in hit["related"]]
+        self.assertEqual(parent["path"], "ember.toml")
+        self.assertEqual(excerpt(parent), b"{ grounded = true }")
+        self.assertEqual(parent["span"]["start"], export.index(b"{ grounded = true }"))
+        self.assertIn(b"airborne = false", excerpt(mode))
+
+        inventory.write_bytes(export.replace(b"grounded = true", b"grounded = false", 1))
+        self.assertEqual(scan(child), [])
+        self.assertEqual(scan(child, fresh=True), [])
+        inventory.write_bytes(export)
+        for quiet in (
+            source.replace(b"arena", b"flight"),
+            source.replace(b"extend", b"replace"),
+            source.replace(b"}]", b"}, { grounded = true }]"),
+        ):
+            child.write_bytes(quiet)
+            self.assertEqual(scan(child), [])
+
+        for invalid, model in (
+            (source.replace(b"airborne", b"typo"), export),
+            (source.replace(b"Dash", b"Other"), export),
+            (source.replace(b"arena", b"other"), export),
+            (source.replace(b"{ airborne = true }", b""), export),
+            (source.replace(b"{ airborne = true }", b"{}," * 17), export),
+            (source, export.replace(b"{ grounded = true }", b"{ typo = true }", 1)),
+            (source.replace(b"extend", b"merge"), export),
+            (source.replace(b"revision = 7", b"revision = 6"), export),
+            (source, export.replace(b"complete = true", b"complete = false", 1)),
+            (source, export.replace(excerpt(mode), b"[]", 1)),
+            (source, export.replace(b", airborne = false", b"", 1)),
+        ):
+            child.write_bytes(invalid)
+            inventory.write_bytes(model)
+            self.assertEqual([d["rule_id"] for d in scan(child)], ["ember/invalid-ability"])
+
+        # All pairs coexist; the triple never does. Test all 8 × 8 requirement subsets.
+        def guard(mask: int) -> str:
+            return (
+                "{ "
+                + ", ".join(f"{k} = true" for i, k in enumerate("abc") if mask & (1 << i))
+                + " }"
+            )
+
+        parents = ", ".join(f"P{i} = {guard(i)}" for i in range(8))
+        inventory.write_text(
+            "[ember]\nschema = 1\nretired_maps = []\n[ember.modes.arena]\n"
+            f"revision = 7\ncomplete = true\nparents = {{ {parents} }}\n"
+            "states = [{a=false,b=true,c=true},{a=true,b=false,c=true},{a=true,b=true,c=false}]\n",
+            encoding="utf-8",
+        )
+        files = []
+        expected = []
+        for a in range(8):
+            for b in range(8):
+                path = game / f"{a}-{b}.ability.toml"
+                path.write_bytes(
+                    source.replace(b"Dash", f"P{a}".encode()).replace(
+                        b"{ airborne = true }", guard(b).encode()
+                    )
+                )
+                files.append(path)
+                if a | b == 7:
+                    expected.append((path.name, "ember/impossible-activation"))
+        self.assertCountEqual(
+            [(d["location"]["path"], d["rule_id"]) for d in scan(*files)], expected
+        )
+        inventory.write_bytes(original)
+
     def dialogue(self, binary: Path, game: Path) -> None:
         inventory = game / "ember.toml"
         base = inventory.read_bytes()
@@ -106,21 +216,7 @@ class StudioTest(unittest.TestCase):
         original = (STUDIO / "tests" / story.name).read_bytes()
         story.write_bytes(original)
 
-        def scan(*files: Path, hits: int = 0, fresh: bool = False):
-            flags = ["--no-cache"] if fresh else []
-            run = subprocess.run(
-                [binary, "check", "--shadow", "--format", "json", *flags, *(p.name for p in files)],
-                cwd=game,
-                capture_output=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            self.assertEqual(run.returncode, 0, run.stderr)
-            report = json.loads(run.stdout)
-            self.assertEqual(report["metrics"]["files_scanned"], len(files))
-            self.assertEqual(report["metrics"]["cache_hits"], hits)
-            return report["diagnostics"]
-
+        scan = partial(self.scan, binary, game)
         metadata = json.loads(
             subprocess.check_output(
                 [binary, "explain", "ember/unreachable-choice", "--format", "json"],
@@ -330,6 +426,7 @@ choices = []
             )
             self.assertEqual(stock.returncode, 1, stock.stderr)
             self.assertEqual(json.loads(stock.stdout)["diagnostics"], local[1:])
+            self.abilities(binary, game)
             self.dialogue(binary, game)
             shutil.rmtree(game / "studio-rules")
             check(error="missing required YAML rule directory")

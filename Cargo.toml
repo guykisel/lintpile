@@ -9,6 +9,7 @@ members = [
     "crates/lintpile-telemetry",
     "crates/lintpile-output",
     "crates/lintpile-files",
+    "crates/lintpile-gamemaker",
     "crates/lintpile-smells",
     "crates/lintpile-resolution",
     "crates/lintpile-arch",

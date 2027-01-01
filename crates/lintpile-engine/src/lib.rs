@@ -236,8 +236,8 @@ impl Engine {
             let graphs = self
                 .linters
                 .iter()
-                .map(|linter| move |path: &Utf8Path| linter.needs_workspace_manifest(path, config));
-            let view = submission.prepare_graphs(root, &filter, graphs)?;
+                .map(|linter| move |path: &Utf8Path| linter.graph_input(path, config));
+            let view = submission.prepare_graph_inputs(root, &filter, graphs)?;
             staged_diagnostics = self.staged_checks(&view, config)?;
             Some(view.into_snapshot())
         } else {
@@ -489,7 +489,7 @@ impl Engine {
             };
             if self.linters.iter().any(|linter| {
                 source.missing(linter.file_input(path, config), || {
-                    linter.needs_workspace_manifest(path, config)
+                    linter.graph_input(path, config).is_some()
                 })
             }) {
                 source.record(&mut coverage);
