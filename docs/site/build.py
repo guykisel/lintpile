@@ -55,7 +55,8 @@ def rule_card(rule, sources, methods):
     labels.append(rule.get("maturity", "unassessed") + " maturity")
     if rule["fixable"]:
         labels.append("fix available")
-    return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}">
+    return f"""<details class="rule" id="rule-{name}" data-pack="{esc(rule['linter'])}"
+    data-category="{esc(rule['category'])}" data-tags="{esc(json.dumps(rule['tags']))}">
     <summary><span><code>{name}</code><strong>{esc(rule['name'])}</strong></span>
     <small class="{severity}">{severity}</small></summary>
     <p>{description(rule['description'])}</p>
@@ -139,7 +140,10 @@ def build(binary, tag, out, checkout):
         for key, method in sorted(methods.items(), key=lambda item: item[1]["name"])
         if key in used
     ]
-    packs = sorted({r["linter"] for r in rules})
+
+    def options(values):
+        return "".join(f'<option value="{esc(v)}">{esc(v)}</option>' for v in sorted(set(values)))
+
     values = {
         "tag": "source preview" if preview else tag, "repo": REPO, "count": str(len(rules)),
         "ref": "main" if preview else tag,
@@ -147,7 +151,9 @@ def build(binary, tag, out, checkout):
         "action": "Build from source" if preview else f"Download {tag} ↓",
         "setup": ("Build the current CLI from source. The v0.1.0 binaries predate the rename." if preview
                   else "Extract the archive for Windows, Linux or macOS and add the executable to your PATH."),
-        "options": "".join(f'<option>{esc(p)}</option>' for p in packs),
+        "packs": options(r["linter"] for r in rules),
+        "categories": options(r["category"] for r in rules),
+        "tags": options(tag for r in rules for tag in r["tags"]),
         "rules": "\n".join(cards), "techniques": "\n".join(glossary),
         "config": "\n".join(config_sections(schema)), "commands": "\n".join(help_blocks),
     }

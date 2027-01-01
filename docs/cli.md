@@ -42,6 +42,10 @@ The same parser-enabled build treats JSON `description` strings as examples at r
 
 ### Rules and command examples
 
+The [online catalog](https://guykisel.github.io/lintpile/#rules) describes the version shown on the site. Search matches words anywhere on a rule card. The pack, category and tag menus require exact matches. For example, select `arch`, `architecture` and `boundaries`, then type `Unity` to narrow the results. **Reset** clears all four filters. **Permalink** links to the rule, not the filtered list.
+
+Use `lintpile rules --format json` to see the rules loaded locally and `lintpile explain arch/forbidden-dependency` to inspect one. [Maturity](rule-authoring.md#rule-maturity) describes how far the rule has been validated. `unassessed` means no assessment is recorded. Maturity does not decide whether a finding blocks CI.
+
 Load [extra YAML rules](rule-authoring.md#loading-extra-rules) with `lintpile check --rule-dir team-rules --rule custom.yaml`. Set `LINTPILE_RULE_DIRS` for shared directories or `LINTPILE_CONFIG` to select a project configuration.
 
 From a checkout run `mise exec -- cargo run --locked -q -p lintpile-cli -- check --no-cache --format agent`. With the built executable on PATH use the shorter form.
