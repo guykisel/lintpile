@@ -141,6 +141,7 @@ pub struct FileContext {
     pub is_binary: bool,
     pub text: Option<String>,
     pub line_index: Option<LineIndex>,
+    pub(crate) probe: Option<Box<crate::observation::Probe>>,
     pub(crate) syntax: crate::syntax::Slot,
 }
 
@@ -185,6 +186,7 @@ impl FileContext {
             is_binary,
             text,
             line_index,
+            probe: None,
             syntax: crate::syntax::Slot::default(),
         }
     }
