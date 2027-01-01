@@ -11,7 +11,7 @@ pub use lintpile_resolution::{references, resolution};
 pub mod rust_methods;
 mod rust_path;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -21,7 +21,7 @@ use lintpile_core::{
 };
 use petgraph::algo::kosaraju_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
-use petgraph::visit::EdgeRef;
+use petgraph::visit::{Bfs, EdgeRef, VisitMap, Visitable, Walker};
 use serde::Deserialize;
 
 pub const LINTER_NAME: &str = "arch";
@@ -549,22 +549,15 @@ pub fn compute_lakos_nccd(graph: &DiGraph<String, ()>) -> (usize, f64) {
 }
 
 fn cumulative_dependencies<N, E>(graph: &DiGraph<N, E>) -> usize {
-    let mut ccd = 0usize;
+    let mut bfs = Bfs::default();
+    let mut ccd = 0;
     for start in graph.node_indices() {
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        visited.insert(start);
-        queue.push_back(start);
-        while let Some(curr) = queue.pop_front() {
-            for next in graph.neighbors(curr) {
-                if visited.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        ccd += visited.len();
+        // Reuse the queue and visit map, not the previous root's discoveries.
+        graph.reset_map(&mut bfs.discovered);
+        bfs.discovered.visit(start);
+        bfs.stack.push_back(start);
+        ccd += (&mut bfs).iter(graph).count();
     }
-
     ccd
 }
 
@@ -967,6 +960,15 @@ public class MyGameRuntime : ModuleRules {
             Some(Span::new(start, start + "std::fs".len()))
         );
         assert_eq!(diags[0].location.line_col.map(|l| l.line), Some(2));
+    }
+
+    #[test]
+    fn coupling_counts_each_dependency_once_per_root() {
+        let mut graph = DiGraph::<(), ()>::new();
+        let [a, b, c, d, _isolated] = [(); 5].map(|()| graph.add_node(()));
+        // Diamond with a repeated edge, a cycle and a self-loop.
+        graph.extend_with_edges([(a, b), (a, b), (a, c), (b, d), (c, d), (d, b), (d, d)]);
+        assert_eq!(cumulative_dependencies(&graph), 4 + 2 + 3 + 2 + 1);
     }
 
     #[test]
