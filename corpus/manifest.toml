@@ -43,6 +43,7 @@ optional = true
 
 [[targets]]
 name = "unity-bossroom"
+expect = { require_source = true, files = 222, rules = { "arch/no-circular-dependencies" = 0 } }
 kind = "local"
 path = "${HOME}/.lintpile-corpus/source-v1/unity-bossroom"
 optional = true
