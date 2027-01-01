@@ -553,6 +553,10 @@ fn c_header_route_ignores_qualification_inside_a_comment() {
 }
 
 fn script_scan(root: &Path, args: &[&str], parses: usize) -> Value {
+    projection_scan(root, args, parses, "lintpile::script_projection")
+}
+
+fn projection_scan(root: &Path, args: &[&str], parses: usize, span: &str) -> Value {
     let dir = tempdir().expect("trace directory");
     let trace = dir.path().join("trace.json");
     let result = command(root)
@@ -570,7 +574,7 @@ fn script_scan(root: &Path, args: &[&str], parses: usize) -> Value {
     assert_eq!(
         events
             .iter()
-            .filter(|e| e["ph"] == "B" && e["name"] == "lintpile::script_projection")
+            .filter(|e| e["ph"] == "B" && e["name"] == span)
             .count(),
         parses
     );
@@ -697,4 +701,77 @@ fn script_calls_follow_companions_but_not_staged_or_corrupt_cache_data() {
         let disk: Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
         assert!(disk.get("script_calls").is_none());
     }
+}
+
+#[test]
+fn package_projection_reuses_imports_not_edges_or_policy() {
+    use lintpile_test_support::unreal::build_synthetic_ue5_uasset as asset;
+    const A: &str = "Content/A.uasset";
+    const B: &str = "Content/B.umap";
+    const CYCLE: &str = "unreal/uasset-circular-reference";
+    const BUDGET: &str = "unreal/uasset-excessive-hard-refs";
+    let dir = super::project();
+    let root = dir.path();
+    let git = super::init_git(root);
+    let policy = root.join("lintpile.toml");
+    let config = "[workspace]\ncache_dir='.cache'\ncache_package_imports=true\n[targets]\nunreal='5.5'\n[linters.unreal]\nuasset_max_hard_imports=1\n";
+    fs::write(&policy, config).unwrap();
+    fs::create_dir(root.join("Content")).unwrap();
+    let a = asset("/Game/A", &["/Game/B", "PrivateUnusedName"], &[(-1, 0)]);
+    let b = asset("/Game/B", &["/Game/A"], &[(-1, 0)]);
+    let other = asset("/Game/B", &["/Game/C"], &[(-1, 0)]);
+    assert_eq!(b.len(), other.len());
+    fs::write(root.join(A), &a).unwrap();
+    let companion = root.join(B);
+    fs::write(&companion, &b).unwrap();
+    git(&["add", "lintpile.toml", A, B]);
+    let scan =
+        |args: &[&str], parses| projection_scan(root, args, parses, "lintpile::package_imports");
+    let compare = |parses, files| {
+        let warm = scan(&[A], parses);
+        let fresh = scan(&[A, "--no-cache"], files);
+        assert_eq!(warm["diagnostics"], fresh["diagnostics"]);
+        assert_eq!(
+            warm["metrics"]["source_coverage"],
+            fresh["metrics"]["source_coverage"]
+        );
+        warm["metrics"]["diagnostics_by_rule"].clone()
+    };
+    assert_eq!(compare(2, 2)[CYCLE], 1);
+    assert_eq!(compare(0, 2)[CYCLE], 1);
+    fs::write(&policy, config.replace("imports=1", "imports=0")).unwrap();
+    assert_eq!(compare(0, 2)[BUDGET], 1);
+    let file = fs::read_dir(root.join(".cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut disk: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let blob = disk["package_imports"].as_str().unwrap();
+    assert!(blob.contains("/Game/A") && !blob.contains("PrivateUnusedName"));
+    disk["package_imports"] = json!(blob.replace("/Game/A", "/Game/C"));
+    fs::write(&file, serde_json::to_vec(&disk).unwrap()).unwrap();
+    assert_eq!(compare(2, 2)[CYCLE], 1);
+
+    fs::write(&companion, other).unwrap();
+    assert!(compare(1, 2)[CYCLE].is_null());
+    let before = fs::read(&file).unwrap();
+    assert_eq!(
+        scan(&["--staged"], 2)["metrics"]["diagnostics_by_rule"][CYCLE],
+        1
+    );
+    assert_eq!(before, fs::read(&file).unwrap());
+    fs::remove_file(&companion).unwrap();
+    assert!(compare(0, 1)[CYCLE].is_null());
+    fs::write(&companion, &b).unwrap();
+    assert_eq!(compare(1, 2)[CYCLE], 1);
+    fs::write(&companion, &b[..b.len() - 1]).unwrap();
+    for _ in 0..2 {
+        assert!(compare(1, 2)[CYCLE].is_null());
+    }
+    fs::write(&policy, config.replace("cache_package_imports=true", "")).unwrap();
+    compare(2, 2);
+    let disk: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert!(disk.get("package_imports").is_none());
 }

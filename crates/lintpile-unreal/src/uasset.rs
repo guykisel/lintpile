@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use binrw::{io::Cursor, BinRead, Endian};
 use camino::{Utf8Path, Utf8PathBuf};
+use lintpile_core::package::{Imports, PackageImports};
 use lintpile_core::{
     coverage::Coverage,
     graph::{Edge, Guard},
@@ -448,26 +449,28 @@ fn is_editor_content_path(rel_path: &Utf8Path) -> bool {
         || lower.contains("/test/")
 }
 
-// Keep only what asset checks and the dependency graph consume, not the name map.
-#[derive(Default)]
-struct Imports {
-    imported_packages: BTreeSet<String>,
-    has_object_redirector: bool,
-}
-
-enum Observation {
+enum Refusal {
     Invalid(HeaderParseError),
     Incomplete,
-    Complete(Imports),
+}
+type Observation = Result<Imports, Refusal>;
+
+fn imports(prefix: &[u8], reuse: Option<&PackageImports>) -> Observation {
+    let extract = || extract_imports(prefix);
+    match reuse {
+        Some(cache) => cache.observe(prefix, extract),
+        None => extract(),
+    }
 }
 
-fn imports(prefix: &[u8]) -> Observation {
+fn extract_imports(prefix: &[u8]) -> Observation {
+    let _span = tracing::info_span!("lintpile::package_imports").entered();
     let header = match parse_uasset_header(prefix) {
-        Err(error) => return Observation::Invalid(error),
-        Ok(header) if !header.import_table_complete => return Observation::Incomplete,
+        Err(error) => return Err(Refusal::Invalid(error)),
+        Ok(header) if !header.import_table_complete => return Err(Refusal::Incomplete),
         Ok(header) => header,
     };
-    Observation::Complete(Imports {
+    Ok(Imports {
         imported_packages: header.imported_packages,
         has_object_redirector: header.has_object_redirector,
     })
@@ -475,6 +478,7 @@ fn imports(prefix: &[u8]) -> Observation {
 
 pub(super) struct PackagePass<'a> {
     config: &'a LintpileConfig,
+    reuse: Option<PackageImports>,
     observed: std::sync::Mutex<HashMap<Utf8PathBuf, Observation>>,
 }
 
@@ -483,17 +487,22 @@ impl<'a> PackagePass<'a> {
         Self {
             config,
             observed: std::sync::Mutex::default(),
+            reuse: None,
         }
     }
 }
 
 impl WorkspacePass for PackagePass<'_> {
+    fn attach_package_imports(&mut self, imports: PackageImports) {
+        self.reuse = Some(imports);
+    }
+
     fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
         if is_uasset_path(path) {
             let prefix = &bytes[..bytes
                 .len()
                 .min(self.config.linters.unreal.uasset_max_header_read_bytes)];
-            let result = imports(prefix);
+            let result = imports(prefix, self.reuse.as_ref());
             let mut observed = self
                 .observed
                 .lock()
@@ -507,9 +516,13 @@ impl WorkspacePass for PackagePass<'_> {
             .observed
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        analyze(ctx, self.config, observed, |id, default| {
-            self.config.effective_severity(id, default).is_some()
-        })
+        analyze(
+            ctx,
+            self.config,
+            observed,
+            self.reuse.as_ref(),
+            |id, default| self.config.effective_severity(id, default).is_some(),
+        )
     }
 }
 
@@ -520,13 +533,14 @@ pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) 
     }
     let mut config = LintpileConfig::default();
     config.linters.unreal = cfg.clone();
-    analyze(ctx, &config, HashMap::new(), |_, _| true).diagnostics
+    analyze(ctx, &config, HashMap::new(), None, |_, _| true).diagnostics
 }
 
 fn analyze(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     mut observed: HashMap<Utf8PathBuf, Observation>,
+    reuse: Option<&PackageImports>,
     enabled: impl Fn(&str, Severity) -> bool,
 ) -> WorkspaceAnalysis {
     let cfg = &config.linters.unreal;
@@ -557,7 +571,7 @@ fn analyze(
             ctx.fs
                 .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
                 .ok()
-                .map(|prefix| imports(&prefix))
+                .map(|prefix| imports(&prefix, reuse))
         });
         let package = identities.remove(file.rel_path.as_path());
         let review_editor = editor && !is_editor_content_path(&file.rel_path);
@@ -568,8 +582,8 @@ fn analyze(
             observation
         };
         let imports = match observation {
-            Some(Observation::Complete(imports)) => Some(imports),
-            Some(Observation::Invalid(err)) if validate => {
+            Some(Ok(imports)) => Some(imports),
+            Some(Err(Refusal::Invalid(err))) if validate => {
                 result
                     .diagnostics
                     .push(invalid_header(&file.rel_path, &err));
