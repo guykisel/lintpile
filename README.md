@@ -6,7 +6,7 @@ The project explores what a linter can catch before a build. Like [ESLint](https
 
 Coverage varies by language and engine. Expect false positives and missed issues. A clean scan doesn’t replace a build or tests.
 
-[Documentation](https://guykisel.github.io/lintpile/) · [Rule catalog](https://guykisel.github.io/lintpile/#rules) · [Project principles](docs/principles.md)
+[Documentation](https://guykisel.github.io/lintpile/) · [Rule catalog](https://guykisel.github.io/lintpile/#rules) · [Troubleshooting](https://guykisel.github.io/lintpile/#guides) · [Project principles](docs/principles.md)
 
 ## How Lintpile compares
 
@@ -78,9 +78,11 @@ lintpile explain arch/forbidden-dependency
 lintpile fix --diff
 ```
 
-`fix --diff` previews edits. **`lintpile fix` writes files.** See the [CLI guide](docs/cli.md) for configuration, safe previews, baselines and migration.
+`fix --diff` previews edits. An empty patch can mean the edit requires opt-in or the finding has no automatic fix. [Compare two BOM cases](docs/cli.md#previewing-and-applying-fixes). **`lintpile fix` writes files.** See the [CLI guide](docs/cli.md) for configuration, safe previews, baselines and migration.
 
 ## Source coverage and CI
+
+Adding Lintpile to an existing game? [Record a baseline and gate new findings](docs/ratcheting.md#adopt-and-enforce). If an error doesn’t block the build, [check the enforcement policy](docs/cli.md#scan-scope-and-policy).
 
 `lintpile check` exits 0 when policy permits, 1 for blocking findings and 2 for execution errors. Use `lintpile check --require-source` to block when expected source files exceed the size limit, look like binary data or contain invalid UTF-8. See [coverage reporting](docs/cli.md#source-coverage-and-ci) for details.
 
