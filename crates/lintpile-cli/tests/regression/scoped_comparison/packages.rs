@@ -48,7 +48,7 @@ fn unchanged_imports_determine_the_group_beyond_the_shortest_witness() {
     let smaller = full_scan(&repo, &base);
     assert_eq!(cycle(&smaller)["message"], WITNESS);
     let scope = [A, B, C];
-    let selected = || check(repo.root(), &scope, scope.len(), true);
+    let selected = || check(repo.root(), &scope, &[A, B, C], true);
     compare(&smaller, &selected(), Scope::Provider);
 
     // Only C changes. Unchanged A and B remain warm, but A's group grows.
@@ -75,7 +75,7 @@ fn unchanged_imports_determine_the_group_beyond_the_shortest_witness() {
     assert_eq!(records(rows(&proposed).iter()), records(rows(&full).iter()));
     repo.write_files(&[(C, &outside)]);
     compare(&smaller, &selected(), Scope::Provider);
-    let mut staged = check(repo.root(), &["--staged", "--no-cache"], 3, true);
+    let mut staged = check(repo.root(), &["--staged", "--no-cache"], &[A, B, C], true);
     // Git uses slashes; the full walk uses native separators. Check the path
     // before aligning that one field. Never rewrite messages or fingerprints.
     let path = &mut staged["diagnostics"][0]["location"]["path"];
