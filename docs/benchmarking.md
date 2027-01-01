@@ -109,7 +109,7 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | --- | --- | --- |
 | unreal-lyra-source | Epic Lyra, UE 5.9 | C++, module graph and INI. Asset Registry comparison requires content and an export. |
 | unreal-lyra-ue6 | [Epic Lyra, ue6-main](https://github.com/EpicGames/UnrealEngine/tree/86bc26025a81900c4492223b5ddb0d51cb4a2a79/Samples/Games/Lyra) | 6.0.0 development snapshot, 825 files. Source checks only. No UE6 package coverage. |
-| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) | Editor version, C# and assembly definitions. GUID-only edges need a separate resolver. |
+| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop/tree/1299ba4fc97d83b634e7d32a86c438ba668d7f9c) | 222 files. [Check the 30 local assembly references](#replay-a-unity-assembly-cycle). |
 | godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/2d/platformer) | 35 files, including ten script UID sidecars. [Replay a stale button connection](#replay-a-stale-button-connection). |
 | python-flask | [Flask tutorial](https://github.com/pallets/flask/tree/main/examples/tutorial) | Python, templates and project files |
 | cpp-catch2 | [Catch2](https://github.com/catchorg/Catch2) | C++ outside Unreal, useful for detecting accidental engine rule activation |
@@ -118,6 +118,24 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | lua-socket | [LuaSocket](https://github.com/lunarmodules/luasocket) | Lua modules |
 
 The [source manifest](../corpus/sources.toml) records full commit IDs and sparse patterns. Review both when upgrading. Keep licensed files outside this repository and retain only aggregate metrics here.
+
+### Replay a Unity assembly cycle
+
+`mise run corpus-samples` expects complete source coverage and no assembly cycle when `unity-bossroom` is installed. To check which edges the scanner actually saw, copy only the 15 `Assets/**/*.asmdef` files and `ProjectSettings/ProjectVersion.txt` from `~/.lintpile-corpus/source-v1/unity-bossroom` into an empty temporary directory, preserving paths. Add this `lintpile.toml` there to expose each reference as a diagnostic, not as a recommendation to remove it:
+
+```toml
+[linters.arch]
+enabled = true
+check_circular_dependencies = true
+
+[[linters.arch.boundaries]]
+from = "*"
+forbid = ["*"]
+```
+
+Run a trusted `lintpile check --shadow --no-cache --no-telemetry --vcs none --format json` in the copy. For each `arch/forbidden-dependency`, pair `location.path` with each `related[].location.path`. Compare these directed pairs, including multiplicity, with the paths obtained by joining each JSON `references` entry to an assembly `name`. Normalize path separators. Of 82 references, 30 resolve locally and touch all 15 assemblies. The other 52 have no target in this selection. This pin does not test GUID resolution or Unity compilation conditions.
+
+Add `Unity.BossRoom.Audio` to the `references` of `Unity.BossRoom.Utils` and rerun. Expect one `arch/no-circular-dependencies` group containing only those two manifests. Replacing the added name with `Outside.Sample` or restoring the original clears the cycle. Replacing the Utils manifest with just `{` also clears it, but `metrics.source_coverage.partial_inventories` rises from zero to one. That is lost evidence, not a repair.
 
 ### Replay a stale button connection
 
@@ -159,7 +177,9 @@ Each UE5 minor below has a matching `.uproject` EngineAssociation and at least o
 
 For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and no editor-import hints by default. The UE 5.2 and Bomber maps import the `ObjectRedirector` class, not an instance of that class. Both should stay quiet.
 
-`unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. The CLI uses the existing `/Game/` mapping, not resolved plugin mounts.
+`unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. For a single project, the CLI maps `Content/X.UMAP` to `/Game/X`. Only the `.umap` or `.uasset` extension ignores case. With `Plugins/Folder/P.uplugin` declaring content, `Plugins/Folder/Content/X.uasset` is `/P/X`. The descriptor filename, not the folder, supplies the conventional mount. Include the descriptor and all cycle partners in the scan.
+
+The check accepts a unique JSON [plugin descriptor](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Projects/FPluginDescriptor) with `FileVersion` 1–3, `CanContainContent: true` and `ExplicitlyLoaded` absent or false. Missing descriptors under `Plugins`, unsupported or ambiguous mounts and duplicate package identities leave coverage incomplete. Independent cycles can still report. This models loose files in the selected snapshot, not plugin activation, custom mounts or registry results. The comparison examples below still take a single project `Content` tree.
 
 For a separate check with supplied registry facts, build a [`PackageGraph`](../crates/lintpile-unreal/src/uasset/cycles.rs) for **one** revision, target and view. `EditorHard` includes game and editor-only hard package links. `EditorHardGame` excludes editor-only links. `CookedHard` requires independent evidence from the selected cook. Neither soft nor header edges complete a hard cycle. Pass `Inventory::Partial` when sources, properties or the export are missing. `cycle_through` then retains known paths but returns `Unknown` instead of proving absence. The CLI does not read registry exports.
 

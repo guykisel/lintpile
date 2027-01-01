@@ -84,3 +84,55 @@ fn unchanged_imports_determine_the_group_beyond_the_shortest_witness() {
     compare(&proposed, &staged, Scope::Provider);
     assert_eq!(repo.git(&["write-tree"]), tree);
 }
+
+#[test]
+fn staged_descriptor_and_mixed_case_packages_form_one_snapshot() {
+    const MAP: &str = "Content/X.UMAP";
+    const PLUGIN: &str = "Plugins/Folder/Content/X.UaSsEt";
+    const MANIFEST: &str = "Plugins/Folder/P.uplugin";
+    let policy = config("[targets]\nunreal='5.5'");
+    let repo = TestRepo::new(&[("lintpile.toml", policy.as_bytes())]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("empty project");
+    let map = asset("/Game/X", &["/P/X"], &[(-1, 0)]);
+    let plugin = asset("/P/X", &["/Game/X"], &[(-1, 0)]);
+    repo.write_files(&[
+        (MAP, &map),
+        (PLUGIN, &plugin),
+        (
+            MANIFEST,
+            br#"{"FileVersion":3,"CanContainContent":true}
+"#,
+        ),
+    ]);
+    repo.git(&["add", "."]);
+    let paths = [MAP, PLUGIN, MANIFEST];
+    let full = check(
+        repo.root(),
+        &["--no-cache"],
+        &["lintpile.toml", MAP, PLUGIN, MANIFEST],
+        true,
+    );
+    let [hit] = rows(&full) else {
+        panic!("expected one cycle: {}", full["diagnostics"])
+    };
+    assert_eq!(hit["rule_id"], RULE);
+    assert_eq!(
+        hit["message"],
+        "Package header import cycle: /Game/X -> /P/X -> /Game/X"
+    );
+    let selected = check(repo.root(), &paths, &paths, true);
+    assert_eq!(records(rows(&selected).iter()), records(rows(&full).iter()));
+    repo.write_files(&[(
+        MANIFEST,
+        br#"{"FileVersion":3,"CanContainContent":false}
+"#,
+    )]);
+    let staged = check(repo.root(), &["--staged", "--no-cache"], &paths, true);
+    let [saved] = rows(&staged) else {
+        panic!("expected staged cycle")
+    };
+    assert_eq!(saved["location"]["path"], MAP);
+    assert_eq!(saved["message"], hit["message"]);
+    assert_eq!(saved["fingerprint"], hit["fingerprint"]);
+}

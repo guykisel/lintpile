@@ -682,6 +682,7 @@ dependencies = [
  "lintpile-arch",
  "lintpile-core",
  "lintpile-files",
+ "lintpile-gamemaker",
  "lintpile-runner",
  "lintpile-smells",
  "lintpile-telemetry",
@@ -793,7 +794,6 @@ dependencies = [
  "lintpile-core",
  "lintpile-formats",
  "lintpile-test-support",
- "serde",
  "serde_json",
  "typed-path",
  "unicode-normalization",
@@ -803,6 +803,17 @@ dependencies = [
 name = "lintpile-formats"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lintpile-gamemaker"
+version = "0.1.0"
+dependencies = [
+ "camino",
+ "lintpile-app",
+ "lintpile-core",
  "serde",
  "serde_json",
 ]
