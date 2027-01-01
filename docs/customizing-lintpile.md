@@ -222,6 +222,41 @@ just the version advertised in rule metadata. The inventory is working-tree
 policy, not staged input. Its contents participate in the pack cache key;
 file checks read only the supplied context.
 
+#### Check inherited ability requirements
+
+From `examples/studio/`, use the downstream binary built above:
+
+```sh
+../../target/debug/studio-check check --shadow --format json tests/aerial.ability.toml
+```
+
+The [aerial dash](../examples/studio/tests/aerial.ability.toml) needs `airborne = true`.
+Its parent in [arena mode](../examples/studio/ember.toml) requires `grounded = true`.
+Both flags occur, but never together. Expect `ember/impossible-activation` on `any`,
+with links to the parent and the mode states. Change only the parent to
+`{ grounded = false }` in a copy and rerun the same file: the airborne state now
+satisfies both. Rerun all abilities after inventory changes. Cache invalidation
+does not select unchanged children.
+
+The [Ember rule](../examples/studio/host/src/ability.rs) checks one variant per
+`*.ability.toml`. It uses [finite conditions](rule-authoring.md#finite-conditions),
+not tag spelling or an assumed relationship between flags.
+
+- Choose one `mode` and its `revision` (unsigned 32-bit integer). In that mode,
+  name one resolved `parent`. Each entry of `any` is a conjunction of Boolean
+  requirements; `{}` always matches. At least one alternative must match.
+  `policy = "extend"` also requires the parent on **that same row**. `"replace"`
+  drops its requirements, not the need for a valid parent reference.
+- Export 1–256 complete legal states with identical flag names (up to 32),
+  not independent lists of possible values. Mark `complete = true` only when
+  the export covers the selected mode. Keep revisions synchronized with the
+  source; a matching revision cannot detect a stale export mislabeled as current.
+- Use 1–16 alternatives and at most 64 KiB per variant. Use UTF-8 without BOM
+  and nonblank names of at most 64 bytes without control characters. An unknown
+  flag, missing parent, incomplete mode or revision mismatch yields
+  `ember/invalid-ability`, not proof of impossibility. Malformed inventory
+  prevents host startup. A matching row does not prove runtime reachability.
+
 #### Check reachable dialogue choices
 
 From `examples/studio/`, run the downstream binary built above (use `studio-check.exe` on Windows):
