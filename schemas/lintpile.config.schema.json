@@ -159,6 +159,7 @@
         "baseline": null,
         "cache": true,
         "cache_dir": null,
+        "cache_package_imports": false,
         "cache_script_calls": false,
         "detect_targets": true,
         "exclude": [
@@ -1123,6 +1124,11 @@
             "string",
             "null"
           ]
+        },
+        "cache_package_imports": {
+          "description": "Store complete Unreal header import names in the trusted workspace disk cache.",
+          "default": false,
+          "type": "boolean"
         },
         "cache_script_calls": {
           "description": "Reuse bounded Python call observations in the trusted workspace disk cache.",

@@ -104,6 +104,10 @@ pub enum VcsSetting {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "target inference, cache eligibility and each observation opt-in are independent"
+)]
 pub struct WorkspaceConfig {
     pub vcs: VcsSetting,
     /// Infer missing game engine targets from local project descriptors.
@@ -116,6 +120,8 @@ pub struct WorkspaceConfig {
     pub cache: bool,
     /// Reuse bounded Python call observations in the trusted workspace disk cache.
     pub cache_script_calls: bool,
+    /// Store complete Unreal header import names in the trusted workspace disk cache.
+    pub cache_package_imports: bool,
     /// Optional custom cache directory (defaults to `~/.lintpile-cache`, outside `OneDrive`).
     #[schemars(with = "Option<String>")]
     pub cache_dir: Option<Utf8PathBuf>,
@@ -137,6 +143,7 @@ impl Default for WorkspaceConfig {
             baseline: None,
             cache: true,
             cache_script_calls: false,
+            cache_package_imports: false,
             cache_dir: None,
             max_text_read_bytes: 8 * 1024 * 1024,
         }

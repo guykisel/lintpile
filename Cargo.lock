@@ -980,6 +980,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "tracing",
  "tree-sitter",
  "tree-sitter-cpp",
  "unreal-ini",

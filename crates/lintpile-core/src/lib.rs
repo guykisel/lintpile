@@ -16,6 +16,7 @@ pub mod grounded;
 mod input_gaps;
 pub mod json;
 pub mod observation;
+pub mod package;
 pub mod projection;
 pub mod protocol;
 pub mod provider;
