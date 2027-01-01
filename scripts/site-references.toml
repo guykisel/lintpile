@@ -1,0 +1,13 @@
+# The site test projects the rendered HTML and rules.json into page.json.
+[linters.identifiers.fragments]
+catalog = { path = "page.json", records = "anchors", field = "id" }
+references = [{ path = "page.json", records = "links", field = "target" }]
+
+# Check both directions: no invented cards and no missing rules.
+[linters.identifiers.rules]
+catalog = { path = "page.json", records = "rules", field = "id" }
+references = [{ path = "page.json", records = "cards", field = "id" }]
+
+[linters.identifiers.cards]
+catalog = { path = "page.json", records = "cards", field = "id" }
+references = [{ path = "page.json", records = "rules", field = "id" }]

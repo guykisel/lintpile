@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 
 #[test]
 fn last_entry_preserves_precedence_but_not_provider_uniqueness() {
-    // Distinct supplied providers, not a claim about either runtime mount.
+    // A map and an asset can claim the same package on one mount.
     let project = "Content/X.uasset";
-    let plugin = "Plugins/P/Content/X.uasset";
-    let cases = BTreeMap::from([("both", vec![plugin, project]), ("project", vec![project])]);
+    let map = "Content/X.umap";
+    let cases = BTreeMap::from([("both", vec![map, project]), ("project", vec![project])]);
     let providers = |paths: &[&'static str]| {
         paths
             .iter()

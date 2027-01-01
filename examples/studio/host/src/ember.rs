@@ -1,4 +1,4 @@
-use crate::dialogue;
+use crate::{ability, dialogue};
 use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
@@ -22,13 +22,16 @@ struct Export {
     schema: u32,
     #[serde(default)]
     features: BTreeMap<String, bool>,
+    #[serde(default)]
+    modes: BTreeMap<String, ability::Mode>,
     retired_maps: BTreeSet<String>,
 }
 
 pub struct Pack {
     features: BTreeMap<String, bool>,
     retired: BTreeSet<String>,
-    input: String,
+    abilities: ability::Catalog,
+    key: String,
 }
 
 impl Pack {
@@ -47,7 +50,8 @@ impl Pack {
         Ok(Self {
             features: ember.features,
             retired: ember.retired_maps,
-            input,
+            abilities: ability::Catalog::new(ember.modes, &input)?,
+            key: format!("ember-abilities-v1:{input}"),
         })
     }
 }
@@ -58,7 +62,7 @@ impl Linter for Pack {
     }
 
     fn cache_key(&self) -> &str {
-        &self.input
+        &self.key
     }
 
     fn rules(&self) -> Vec<RuleMetadata> {
@@ -68,6 +72,18 @@ impl Linter for Pack {
                 "Retired map",
                 "The selected start map was retired in Ember 2.",
                 Severity::Error,
+            ),
+            (
+                ability::INVALID,
+                "Invalid ability",
+                "The ability needs a matching, complete Ember 2 mode inventory.",
+                Severity::Error,
+            ),
+            (
+                ability::IMPOSSIBLE,
+                "Impossible activation",
+                "No declared state in this mode satisfies the effective ability requirements.",
+                Severity::Warning,
             ),
             (
                 dialogue::INVALID,
@@ -105,13 +121,18 @@ impl Linter for Pack {
     }
 
     fn expects_source(&self, path: &Utf8Path, _: &LintpileConfig) -> bool {
-        path.extension() == Some("startmap") || path.as_str().ends_with(".dialogue.toml")
+        path.extension() == Some("startmap")
+            || path.as_str().ends_with(".dialogue.toml")
+            || path.as_str().ends_with(".ability.toml")
     }
 
     fn check_file(&self, ctx: &FileContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
         let Some(text) = ctx.text.as_deref() else {
             return vec![];
         };
+        if ctx.rel_path.as_str().ends_with(".ability.toml") {
+            return self.abilities.check(ctx, text);
+        }
         if ctx.rel_path.as_str().ends_with(".dialogue.toml") {
             return dialogue::check(ctx, text, &self.features);
         }
