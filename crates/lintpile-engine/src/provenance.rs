@@ -78,16 +78,22 @@ pub(super) fn capture(
                 .update(file.content_hash.as_bytes());
         }
     }
+    let configuration = (
+        &config.policy,
+        &config.linters,
+        &config.rules,
+        provider,
+        workspace.detect_targets,
+        workspace.max_text_read_bytes,
+    );
     Ok(Some(Provenance {
         scope,
-        configuration: digest(&(
-            &config.policy,
-            &config.linters,
-            &config.rules,
-            provider,
-            workspace.detect_targets,
-            workspace.max_text_read_bytes,
-        ))?,
+        // Preserve existing provenance when no tag policy is configured.
+        configuration: if config.rule_tags.is_empty() {
+            digest(&configuration)?
+        } else {
+            digest(&(configuration, &config.rule_tags))?
+        },
         targets: digest(&(
             std::env::consts::OS,
             std::env::consts::ARCH,

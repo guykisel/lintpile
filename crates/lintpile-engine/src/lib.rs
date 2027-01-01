@@ -213,6 +213,8 @@ impl Engine {
             self.watch.is_none() || (options.no_cache && !options.apply_fixes),
             "rule observation requires an uncached check"
         );
+        let policy = self.scan_policy(config)?;
+        let config = policy.as_ref();
         let staged = matches!(options.change_scope, Some(ChangeScope::Staged));
         let mut staged_diagnostics = Vec::new();
         let snapshot = if staged

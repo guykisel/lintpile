@@ -55,7 +55,7 @@ struct RuleOptions {
     #[arg(long, global = true)]
     no_builtin_rules: bool,
 
-    /// Reject unregistered [rules] overrides instead of warning when loading a rule catalog.
+    /// Reject unregistered rule IDs and tags instead of warning.
     #[arg(long, global = true)]
     strict_rule_ids: bool,
 }
@@ -126,6 +126,9 @@ enum Commands {
     Fix(FixArgs),
     /// List all registered rules (optionally as JSON for agents).
     Rules {
+        /// Only list rules carrying this exact metadata tag, across all loaded packs.
+        #[arg(long)]
+        tag: Option<String>,
         #[arg(short, long, default_value = "human")]
         format: SimpleFormat,
     },
@@ -408,7 +411,9 @@ where
         }
         Commands::Init { force } => cmd_init(&cwd, force),
         Commands::Schema { output } => cmd_schema(output.as_deref()),
-        Commands::Rules { format } => cmd_rules(&cwd, cfg_arg, format, build_linters),
+        Commands::Rules { format, tag } => {
+            cmd_rules(&cwd, cfg_arg, format, tag.as_deref(), build_linters)
+        }
         Commands::Explain { rule_id, format } => {
             cmd_explain(&cwd, cfg_arg, &rule_id, format, build_linters)
         }
@@ -530,6 +535,7 @@ fn cmd_rules<F>(
     cwd: &Utf8Path,
     options: &RuleOptions,
     format: SimpleFormat,
+    tag: Option<&str>,
     build_linters: &F,
 ) -> Result<ExitCode>
 where
@@ -537,7 +543,12 @@ where
 {
     let (cfg, root) = load_config_and_root(cwd, options)?;
     let packs = build_linters(&root, &cfg)?;
-    let rules: Vec<_> = packs.catalog().values().map(|r| &r.metadata).collect();
+    let rules: Vec<_> = packs
+        .catalog()
+        .values()
+        .map(|r| &r.metadata)
+        .filter(|rule| tag.is_none_or(|name| rule.tags.iter().any(|t| t == name)))
+        .collect();
     write_rule_report("rule list", |out| {
         match format {
             SimpleFormat::Json => writeln!(out, "{}", serde_json::to_string_pretty(&rules)?)?,
@@ -582,7 +593,8 @@ where
         let hint = suggestion::hint(rule_id, rules.keys().map(String::as_str));
         bail!("unknown rule `{rule_id}`{hint} (run `rules` to list registered rule IDs)");
     };
-    let effective = cfg
+    let policy = cfg.for_rules([rule])?;
+    let effective = policy
         .effective_severity(&rule.id, rule.default_severity)
         .map_or("off", Severity::as_str);
     let origins = packs
