@@ -10,7 +10,7 @@ use lintpile_core::{Inventory, Location};
 use lintpile_unreal::uasset::parse_uasset_header;
 use serde::Serialize;
 
-use support::Result;
+use support::{Result, View};
 
 type Imports<'a> = BTreeSet<(&'a str, &'a str)>;
 type Tree = BTreeMap<String, String>;
@@ -23,19 +23,26 @@ struct Package {
 
 type Snapshot = BTreeMap<String, Package>;
 
-fn read_snapshot(root: &Utf8Path) -> Result<Snapshot> {
+fn read_snapshot(root: &Utf8Path, view: View) -> Result<Snapshot> {
     let mut packages = Snapshot::new();
     support::visit(root, |name, relative, bytes| {
         let path = root.join(relative);
-        let header = parse_uasset_header(bytes).map_err(|e| format!("{path:?}: {e}"))?;
-        if !header.import_table_complete {
-            return Err(format!("incomplete import table: {path:?}").into());
-        }
+        let imports = match view {
+            View::Soft => lintpile_unreal::uasset::soft_package_references(bytes)
+                .map_err(|gap| format!("{gap:?} soft package table: {path:?}"))?,
+            View::Imports => {
+                let header = parse_uasset_header(bytes).map_err(|e| format!("{path:?}: {e}"))?;
+                if !header.import_table_complete {
+                    return Err(format!("incomplete import table: {path:?}").into());
+                }
+                header.imported_packages
+            }
+        };
         packages.insert(
             name,
             Package {
                 path: relative.to_owned(),
-                imports: header.imported_packages,
+                imports,
             },
         );
         Ok(())
@@ -111,12 +118,26 @@ fn impact<'a>(snapshot: &Snapshot, imports: &Imports<'a>, root: &str, changed: &
 }
 
 #[derive(Serialize)]
+#[serde(tag = "evidence")]
+enum Changes<'a> {
+    #[serde(rename = "observed /Game/ header imports only; not verified hard dependencies")]
+    Imports {
+        added_imports: Imports<'a>,
+        removed_imports: Imports<'a>,
+    },
+    #[serde(rename = "soft_package_references")]
+    Soft {
+        added_soft: Imports<'a>,
+        removed_soft: Imports<'a>,
+    },
+}
+
+#[derive(Serialize)]
 struct Comparison<'a> {
-    evidence: &'static str,
+    #[serde(flatten)]
+    changes: Changes<'a>,
     root: &'a str,
     changed: &'a str,
-    added_imports: Imports<'a>,
-    removed_imports: Imports<'a>,
     newly_reachable: Vec<String>,
     no_longer_reachable: Vec<String>,
     base: Impact<'a>,
@@ -131,6 +152,7 @@ fn difference(left: &Tree, right: &Tree) -> Vec<String> {
 }
 
 fn compare<'a>(
+    view: View,
     base: &'a Snapshot,
     head: &'a Snapshot,
     root: &'a str,
@@ -146,12 +168,22 @@ fn compare<'a>(
     let after = imports(head);
     let base = impact(base, &before, root, changed);
     let head = impact(head, &after, root, changed);
+    let added = after.difference(&before).copied().collect();
+    let removed = before.difference(&after).copied().collect();
+    let edges = match view {
+        View::Imports => Changes::Imports {
+            added_imports: added,
+            removed_imports: removed,
+        },
+        View::Soft => Changes::Soft {
+            added_soft: added,
+            removed_soft: removed,
+        },
+    };
     Ok(Comparison {
-        evidence: "observed /Game/ header imports only; not verified hard dependencies",
+        changes: edges,
         root,
         changed,
-        added_imports: after.difference(&before).copied().collect(),
-        removed_imports: before.difference(&after).copied().collect(),
         newly_reachable: difference(&head.dependency_parent, &base.dependency_parent),
         no_longer_reachable: difference(&base.dependency_parent, &head.dependency_parent),
         base,
@@ -160,13 +192,18 @@ fn compare<'a>(
 }
 
 fn main() -> Result<()> {
-    let args = support::arguments()?;
+    let (view, args) = support::arguments()?;
     let [base, head, root, changed] = args.as_slice() else {
-        return Err("expected BASE_CONTENT HEAD_CONTENT ROOT_PACKAGE CHANGED_PACKAGE".into());
+        return Err(
+            "expected [--soft] BASE_CONTENT HEAD_CONTENT ROOT_PACKAGE CHANGED_PACKAGE".into(),
+        );
     };
-    let base = read_snapshot(Utf8Path::new(base))?;
-    let head = read_snapshot(Utf8Path::new(head))?;
-    serde_json::to_writer_pretty(io::stdout().lock(), &compare(&base, &head, root, changed)?)?;
+    let base = read_snapshot(Utf8Path::new(base), view)?;
+    let head = read_snapshot(Utf8Path::new(head), view)?;
+    serde_json::to_writer_pretty(
+        io::stdout().lock(),
+        &compare(view, &base, &head, root, changed)?,
+    )?;
     Ok(())
 }
 
@@ -194,6 +231,24 @@ mod tests {
     }
 
     #[test]
+    fn soft_changes_have_distinct_keys_and_reach_unchanged_maps() -> Result<()> {
+        let base = snapshot(&[("Map", &["Label"]), ("Label", &[]), ("Leaf", &[])]);
+        let mut head = base.clone();
+        head.extend(snapshot(&[("Label", &["Leaf"])]));
+        let delta = compare(View::Soft, &base, &head, "/Game/Map", "/Game/Leaf")?;
+        assert_eq!(delta.newly_reachable, ["/Game/Leaf"]);
+        assert_eq!(delta.head.referring_maps, ["/Game/Map".to_owned()].into());
+        let json = serde_json::to_value(delta)?;
+        assert_eq!(json["evidence"], "soft_package_references");
+        assert_eq!(
+            json["added_soft"],
+            serde_json::json!([["/Game/Label", "/Game/Leaf"]])
+        );
+        assert!(json.get("added_imports").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn replacing_one_route_keeps_the_shared_leaf_and_explains_both_directions() -> Result<()> {
         let base = snapshot(&[
             ("Map", &["B", "A"]),
@@ -209,13 +264,20 @@ mod tests {
             ("New", &["Leaf"]),
             ("Leaf", &[]),
         ]));
-        let delta = compare(&base, &head, "/Game/Map", "/Game/New")?;
+        let delta = compare(View::Imports, &base, &head, "/Game/Map", "/Game/New")?;
+        let Changes::Imports {
+            added_imports,
+            removed_imports,
+        } = delta.changes
+        else {
+            return Err("wrong view".into());
+        };
         assert_eq!(
-            delta.added_imports,
+            added_imports,
             [("/Game/A", "/Game/New"), ("/Game/New", "/Game/Leaf")].into()
         );
         assert_eq!(
-            delta.removed_imports,
+            removed_imports,
             [("/Game/A", "/Game/Old"), ("/Game/A", "/Game/Shared")].into()
         );
         assert_eq!(delta.newly_reachable, ["/Game/Leaf", "/Game/New"]);
@@ -228,7 +290,7 @@ mod tests {
         assert_eq!(delta.head.referring_maps, ["/Game/Map".to_owned()].into());
         assert_eq!(delta.head.referencer_next["/Game/Map"], "/Game/A");
         assert_eq!(delta.head.referencer_next["/Game/A"], "/Game/New");
-        let reverse = compare(&head, &base, "/Game/Map", "/Game/New")?;
+        let reverse = compare(View::Imports, &head, &base, "/Game/Map", "/Game/New")?;
         assert_eq!(reverse.base.referencer_next, delta.head.referencer_next);
         assert_eq!(reverse.no_longer_reachable, delta.newly_reachable);
         Ok(())
@@ -237,13 +299,22 @@ mod tests {
     #[test]
     fn unchanged_edges_still_explain_a_leaf_edit_but_missing_queries_fail() -> Result<()> {
         let tree = snapshot(&[("Map", &["Asset"]), ("Asset", &[])]);
-        let delta = compare(&tree, &tree, "/Game/Map", "/Game/Asset")?;
+        let delta = compare(View::Imports, &tree, &tree, "/Game/Map", "/Game/Asset")?;
         assert_eq!(delta.newly_reachable, Vec::<String>::new());
-        assert!(delta.removed_imports.is_empty());
+        assert!(
+            matches!(delta.changes, Changes::Imports {ref removed_imports, ..} if removed_imports.is_empty())
+        );
         assert_eq!(delta.base.referencer_next, delta.head.referencer_next);
         assert_eq!(delta.head.referencer_next["/Game/Map"], "/Game/Asset");
-        assert!(compare(&tree, &tree, "/Game/Map", "/Game/Missing").is_err());
-        assert!(compare(&tree, &Snapshot::new(), "/Game/Map", "/Game/Asset").is_err());
+        assert!(compare(View::Imports, &tree, &tree, "/Game/Map", "/Game/Missing").is_err());
+        assert!(compare(
+            View::Imports,
+            &tree,
+            &Snapshot::new(),
+            "/Game/Map",
+            "/Game/Asset"
+        )
+        .is_err());
         Ok(())
     }
 }

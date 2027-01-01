@@ -21,6 +21,8 @@ pub(super) fn assemble(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<
             );
             Box::new(files)
         },
+        #[cfg(feature = "gamemaker")]
+        Box::new(lintpile_gamemaker::GameMakerLinter),
         #[cfg(feature = "arch")]
         Box::new(lintpile_arch::ArchLinter::new()),
         #[cfg(feature = "unreal")]

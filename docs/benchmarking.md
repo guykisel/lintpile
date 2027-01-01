@@ -109,7 +109,7 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | --- | --- | --- |
 | unreal-lyra-source | Epic Lyra, UE 5.9 | C++, module graph and INI. Asset Registry comparison requires content and an export. |
 | unreal-lyra-ue6 | [Epic Lyra, ue6-main](https://github.com/EpicGames/UnrealEngine/tree/86bc26025a81900c4492223b5ddb0d51cb4a2a79/Samples/Games/Lyra) | 6.0.0 development snapshot, 825 files. Source checks only. No UE6 package coverage. |
-| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop) | Editor version, C# and assembly definitions. GUID-only edges need a separate resolver. |
+| unity-bossroom | [Unity Boss Room](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop/tree/1299ba4fc97d83b634e7d32a86c438ba668d7f9c) | 222 files. [Check the 30 local assembly references](#replay-a-unity-assembly-cycle). |
 | godot-platformer | [Godot Platformer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd1495acf1dfa1461d632b9b18abeab0e/2d/platformer) | 35 files, including ten script UID sidecars. [Replay a stale button connection](#replay-a-stale-button-connection). |
 | python-flask | [Flask tutorial](https://github.com/pallets/flask/tree/main/examples/tutorial) | Python, templates and project files |
 | cpp-catch2 | [Catch2](https://github.com/catchorg/Catch2) | C++ outside Unreal, useful for detecting accidental engine rule activation |
@@ -118,6 +118,24 @@ The optional second command requires access to Epic's Unreal Engine repository. 
 | lua-socket | [LuaSocket](https://github.com/lunarmodules/luasocket) | Lua modules |
 
 The [source manifest](../corpus/sources.toml) records full commit IDs and sparse patterns. Review both when upgrading. Keep licensed files outside this repository and retain only aggregate metrics here.
+
+### Replay a Unity assembly cycle
+
+`mise run corpus-samples` expects complete source coverage and no assembly cycle when `unity-bossroom` is installed. To check which edges the scanner actually saw, copy only the 15 `Assets/**/*.asmdef` files and `ProjectSettings/ProjectVersion.txt` from `~/.lintpile-corpus/source-v1/unity-bossroom` into an empty temporary directory, preserving paths. Add this `lintpile.toml` there to expose each reference as a diagnostic, not as a recommendation to remove it:
+
+```toml
+[linters.arch]
+enabled = true
+check_circular_dependencies = true
+
+[[linters.arch.boundaries]]
+from = "*"
+forbid = ["*"]
+```
+
+Run a trusted `lintpile check --shadow --no-cache --no-telemetry --vcs none --format json` in the copy. For each `arch/forbidden-dependency`, pair `location.path` with each `related[].location.path`. Compare these directed pairs, including multiplicity, with the paths obtained by joining each JSON `references` entry to an assembly `name`. Normalize path separators. Of 82 references, 30 resolve locally and touch all 15 assemblies. The other 52 have no target in this selection. This pin does not test GUID resolution or Unity compilation conditions.
+
+Add `Unity.BossRoom.Audio` to the `references` of `Unity.BossRoom.Utils` and rerun. Expect one `arch/no-circular-dependencies` group containing only those two manifests. Replacing the added name with `Outside.Sample` or restoring the original clears the cycle. Replacing the Utils manifest with just `{` also clears it, but `metrics.source_coverage.partial_inventories` rises from zero to one. That is lost evidence, not a repair.
 
 ### Replay a stale button connection
 
@@ -159,7 +177,9 @@ Each UE5 minor below has a matching `.uproject` EngineAssociation and at least o
 
 For one version, run `mise run corpus-games --only unreal-5-9`. The manifest expects zero invalid headers and no editor-import hints by default. The UE 5.2 and Bomber maps import the `ObjectRedirector` class, not an instance of that class. Both should stay quiet.
 
-`unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. The CLI uses the existing `/Game/` mapping, not resolved plugin mounts.
+`unreal/uasset-circular-reference` reports a cycle of observed package header imports, not a proven hard load or cook failure. Each arrow follows an import. When the cycle omits members of the group, a separate sorted list names the whole group. The baseline fingerprint still identifies the full group. For a single project, the CLI maps `Content/X.UMAP` to `/Game/X`. Only the `.umap` or `.uasset` extension ignores case. With `Plugins/Folder/P.uplugin` declaring content, `Plugins/Folder/Content/X.uasset` is `/P/X`. The descriptor filename, not the folder, supplies the conventional mount. Include the descriptor and all cycle partners in the scan.
+
+The check accepts a unique JSON [plugin descriptor](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Projects/FPluginDescriptor) with `FileVersion` 1–3, `CanContainContent: true` and `ExplicitlyLoaded` absent or false. Missing descriptors under `Plugins`, unsupported or ambiguous mounts and duplicate package identities leave coverage incomplete. Independent cycles can still report. This models loose files in the selected snapshot, not plugin activation, custom mounts or registry results. The comparison examples below still take a single project `Content` tree.
 
 For a separate check with supplied registry facts, build a [`PackageGraph`](../crates/lintpile-unreal/src/uasset/cycles.rs) for **one** revision, target and view. `EditorHard` includes game and editor-only hard package links. `EditorHardGame` excludes editor-only links. `CookedHard` requires independent evidence from the selected cook. Neither soft nor header edges complete a hard cycle. Pass `Inventory::Partial` when sources, properties or the export are missing. `cycle_through` then retains known paths but returns `Unknown` instead of proving absence. The CLI does not read registry exports.
 
@@ -184,10 +204,20 @@ mise exec -- cargo run --locked -p lintpile-unreal --example package_registry --
 
 The pins must match exactly. They don't authenticate the files. Use the same project, case and `/Game/` mount on both sides. The reader visits ordinary `.uasset` and `.umap` files without workspace filters, refuses links below the root and ambiguous file identities, and reads at most the default header prefix per file. Use UTF-8 JSON up to 64 MiB. An export never supplies a filesystem path.
 
-1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_` or `-` in each segment. Keep numbered names distinct.
+1. In a trusted editor project, wait for registry discovery to finish. For each source package, query [package dependencies](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/AssetRegistry/IAssetRegistry/GetDependencies) with management and searchable names disabled. Exclude self and other mounts. Use exact long package names with letters, digits, `_`, `+` or `-` in each segment. Keep numbered names distinct.
 2. Capture `all`, `hard`, `soft`, and each combination of hard or soft with game or editor-only. Explicitly select both sides of an unrestricted dimension. Do not infer missing dimensions from defaults. Use `queries: null` if a query is unavailable; `[]` means a successful empty query. The comparison checks all three unions by target identity. The same target can appear in multiple sets.
 3. Inspect `header_gaps` and `registry_gaps` before interpreting `score`. Missing, unsupported, incomplete and invalid headers are not empty tables. Only paired sources contribute. The example prints the gaps and exits unsuccessfully if none pair. Invalid schema, contradictory sets and mismatched pins fail without a score.
 4. Record results separately per engine and revision. Precision against the registry is `confirmed / candidates` (undefined at zero); use `confirmed_hard` or `confirmed_soft` for the respective subset. `missed` counts distinct registry pairs absent from the headers. Don't add overlapping classes. `compared` lists exact targets per source, including unconfirmed and missed pairs. These are editor observations, not load or cook guarantees.
+
+To score **saved soft package references instead of imports**, run the same example with `--soft`:
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example package_registry -- --soft ../game/Content ../editor.json 5.9 sample
+```
+
+`evidence: soft_package_references` identifies this view. The [reader](../crates/lintpile-unreal/src/uasset/soft.rs) decodes numbered names in `SoftPackageReferences`, not the separate soft object path list. It supports versioned loose headers with UE4 wire versions 514–522 (UE5 field absent or zero), or 520–522 with UE5 1000–1018. Older string tables and unknown layouts are unsupported. A nonempty list requires its names and rows within the prefix. Limits are 100,000 rows and 8 MiB of expanded names including repeats. An observed zero count needs no import rows. Neither table fills gaps in the other.
+
+A saved soft entry can correspond to a hard-only registry pair. Check `confirmed_soft` and `missed_soft` per source for soft coverage; `score.missed` still compares against **all** registry pairs. For combined coverage intersect the two runs' `compared` source keys first, then union exact pairs, never totals. Keep default import checks separate.
 
 The [synthetic control](../crates/lintpile-unreal/src/uasset/tests/registry.rs) pairs `/Game/Ramp_0` and `/Game/Extra` with the sample export. It confirms one of two candidates, both hard and soft, and misses `/Game/Ramp` once. This tests the comparison, not engine accuracy.
 
