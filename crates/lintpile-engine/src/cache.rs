@@ -67,12 +67,13 @@ fn key_for_image(
 
 pub(super) struct AnalysisCache {
     pub loaded: DiskCache,
+    script_calls: Option<String>,
     pub next: Mutex<DiskCache>,
 }
 
 impl AnalysisCache {
     pub fn open(path: &Utf8Path, key: String, scoped: bool) -> Self {
-        let loaded = DiskCache::load(path, &key);
+        let (loaded, script_calls) = DiskCache::read(path, &key);
         // Scoped checks must retain entries for files not in the selection.
         let next = if scoped {
             loaded.clone()
@@ -81,6 +82,7 @@ impl AnalysisCache {
         };
         Self {
             loaded,
+            script_calls,
             next: Mutex::new(next),
         }
     }
@@ -117,6 +119,8 @@ pub struct DiskCache {
     pub tool_version: String,
     pub config_hash: String,
     pub entries: BTreeMap<String, CachedFileEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script_calls: Option<String>,
 }
 
 // Only an absent entry or a writable regular file is ours to replace.
@@ -134,6 +138,7 @@ impl DiskCache {
             tool_version: env!("CARGO_PKG_VERSION").to_string(),
             config_hash,
             entries: BTreeMap::new(),
+            script_calls: None,
         }
     }
 
@@ -144,19 +149,51 @@ impl DiskCache {
     }
 
     pub fn load(path: &Utf8Path, expected_config_hash: &str) -> Self {
+        Self::read(path, expected_config_hash).0
+    }
+
+    fn read(path: &Utf8Path, expected_config_hash: &str) -> (Self, Option<String>) {
+        let empty = || Self::empty(expected_config_hash.to_string());
         let Ok(raw) = fs::read_to_string(path) else {
-            return Self::empty(expected_config_hash.to_string());
+            return (empty(), None);
         };
-        match serde_json::from_str::<Self>(&raw) {
-            Ok(cache)
-                if cache.version == CACHE_SCHEMA_VERSION
-                    && cache.tool_version == env!("CARGO_PKG_VERSION")
-                    && cache.config_hash == expected_config_hash =>
-            {
-                debug!(path = %path, entries = cache.entries.len(), "loaded incremental disk cache");
-                cache
-            }
-            _ => Self::empty(expected_config_hash.to_string()),
+        let Ok(mut cache) = serde_json::from_str::<Self>(&raw) else {
+            return (empty(), None);
+        };
+        if cache.version != CACHE_SCHEMA_VERSION || cache.tool_version != env!("CARGO_PKG_VERSION")
+        {
+            return (empty(), None);
+        }
+        // Observation keys cover the exact vocabulary, independently of policy.
+        let scripts = cache.script_calls.take();
+        if cache.config_hash != expected_config_hash {
+            return (empty(), scripts);
+        }
+        debug!(path=%path,entries=cache.entries.len(),"loaded incremental disk cache");
+        (cache, scripts)
+    }
+
+    pub(super) fn publish(
+        mut self,
+        path: &Utf8Path,
+        root: &Utf8Path,
+        config: &LintpileConfig,
+        calls: &lintpile_core::script::ScriptCalls,
+    ) {
+        if config.workspace.cache_script_calls {
+            self.retain_calls(root, calls);
+        }
+        self.save(path);
+    }
+
+    fn retain_calls(&mut self, root: &Utf8Path, calls: &lintpile_core::script::ScriptCalls) {
+        let entries = calls.snapshot();
+        if !entries.is_empty()
+            && let Ok(json) = serde_json::to_string(&entries)
+            && json.len() <= MAX_CALL_BYTES
+            && let Some(digest) = call_digest(root, &json)
+        {
+            self.script_calls = Some(format!("{digest}{json}"));
         }
     }
 
@@ -230,6 +267,45 @@ impl DiskCache {
     }
 }
 
+// Same trusted local cache, publication, preflight and exclusions as diagnostics.
+// Bind the payload to root and executable even when rule settings changed.
+// The digest detects accidental corruption; it is not authentication.
+const MAX_CALL_BYTES: usize = 2 * 1024 * 1024;
+
+fn call_digest(root: &Utf8Path, json: &str) -> Option<blake3::Hash> {
+    let image = IMAGE.get()?.as_ref().ok()?;
+    let mut hash = blake3::Hasher::new_derive_key("lintpile.script-cache.v1");
+    Some(
+        hash.update(image.as_bytes())
+            .update(root.as_str().as_bytes())
+            .update(&[0])
+            .update(json.as_bytes())
+            .finalize(),
+    )
+}
+
+impl AnalysisCache {
+    pub fn finish_files(
+        self,
+        root: &Utf8Path,
+        config: &LintpileConfig,
+        calls: &lintpile_core::script::ScriptCalls,
+    ) -> Option<DiskCache> {
+        if config.workspace.cache_script_calls
+            && let Some((digest, json)) = self
+                .script_calls
+                .as_deref()
+                .and_then(|s| s.split_at_checked(64))
+            && json.len() <= MAX_CALL_BYTES
+            && call_digest(root, json).is_some_and(|h| h.to_hex().as_str() == digest)
+            && let Ok(entries) = serde_json::from_str(json)
+        {
+            calls.restore(entries);
+        }
+        self.next.into_inner().ok()
+    }
+}
+
 fn default_cache_dir() -> Utf8PathBuf {
     let base = env::var("USERPROFILE")
         .or_else(|_| env::var("HOME"))
@@ -240,6 +316,47 @@ fn default_cache_dir() -> Utf8PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_engine_rechecks_writers_and_rejects_another_root() -> anyhow::Result<()> {
+        use lintpile_core::config::StateKeysConfig;
+        use lintpile_smells::StateKeysLinter;
+        use lintpile_vcs::FsProvider;
+        let dir = tempfile::tempdir()?;
+        let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+        let vcs = FsProvider::new(root.clone());
+        let mut cfg = LintpileConfig::default();
+        cfg.workspace.cache_dir = Some(".cache".into());
+        cfg.workspace.cache_script_calls = true;
+        cfg.linters.state_keys.insert(
+            "game".into(),
+            StateKeysConfig {
+                readers: vec!["read".into()],
+                writers: vec!["write".into()],
+                sources: vec!["game.py".into()],
+                external_keys: vec![],
+            },
+        );
+        let engine = crate::Engine::new(vec![Box::new(StateKeysLinter::new(&cfg)?)]);
+        let opts = crate::RunOptions::default();
+        let path = root.join("game.py");
+        fs::write(&path, "read('jump_heavy')\nwrite('jump_heavy')\n")?;
+        assert_eq!(engine.run(&root, &cfg, &vcs, &opts)?.diagnostics.len(), 0);
+        let cache = DiskCache::cache_file_path(&root, cfg.workspace.cache_dir.as_deref());
+        let source = "read('jump_heavy')\nwrite('jump_heavy')\n";
+        for (project, reuse) in [(&root, true), (&root.join("other"), false)] {
+            let calls = lintpile_core::script::ScriptCalls::default();
+            let loaded = AnalysisCache::open(&cache, "new-policy".into(), false);
+            assert!(loaded.finish_files(project, &cfg, &calls).is_some());
+            assert_eq!(
+                calls.python(source, &["read", "write"], || None).is_some(),
+                reuse
+            );
+        }
+        fs::write(path, "read('jump_heavy')\nwrite('jump_haevy')\n")?;
+        assert_eq!(engine.run(&root, &cfg, &vcs, &opts)?.diagnostics.len(), 1);
+        Ok(())
+    }
 
     #[test]
     fn prefetch_joins_before_return_and_preserves_loader_errors() {

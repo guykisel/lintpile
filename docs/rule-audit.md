@@ -184,7 +184,7 @@ Use the [testing strategy](rule-testing-strategy.md) for native Rust checks, per
 
 `std::fs` is not the only way to consult the host. The repository's
 [import policy](../lintpile.toml) also rejects `std::env::current_dir` and
-`std::env::temp_dir` in rule crates. In the four native packs,
+`std::env::temp_dir` in rule crates. In the native packs,
 [project/snapshot-path](../crates/lintpile-cli/rules/project/snapshot-path.yaml)
 flags direct probes like `file.abs_path.exists()`. For a staged deletion,
 that can still see an untracked copy. Query `ctx.fs.exists(&file.rel_path)`
