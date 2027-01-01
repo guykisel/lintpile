@@ -513,3 +513,39 @@ fn identifiers_nested_arrays_distinguish_empty_from_incomplete_inventories() {
         assert_eq!(ds[0]["location"]["path"], "teams.json");
     }
 }
+
+#[test]
+fn identifiers_require_the_catalog_if_either_output_is_active() {
+    let dir = catalog_project();
+    let root = dir.path();
+    let git = init_git(root);
+    fs::write(root.join("actions.json"), b"\x81\n").unwrap();
+    git(&["add", "."]);
+    commit_fixture(&git, "base");
+    fs::write(root.join("player.py"), "input.press('jump')\n").unwrap();
+    git(&["add", "player.py"]);
+    for (unknown, incomplete, required) in [
+        ("off", "off", false),
+        ("hint", "off", true),
+        ("off", "warning", true),
+    ] {
+        let config = format!(
+            r#"[rules]
+"identifiers/unknown" = "{unknown}"
+"identifiers/incomplete" = "{incomplete}"
+{CFG}
+"#
+        );
+        fs::write(root.join("lintpile.toml"), config).unwrap();
+        git(&["add", "lintpile.toml"]);
+        for scope in ["player.py", "--staged"] {
+            let args = ["check", "--require-source", "--format", "json", scope];
+            let output = run(root, &args, i32::from(required));
+            let report: Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(
+                report["metrics"]["source_coverage"]["invalid_utf8"],
+                usize::from(required)
+            );
+        }
+    }
+}

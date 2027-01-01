@@ -1,12 +1,14 @@
 //! Manifest-local `GameMaker` checks. Never infer disk presence from a scoped scan.
+use jsonc_parser::{errors::ParseError, parse_to_serde_value, ParseOptions};
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, Linter, LintpileConfig, Location, RuleCategory,
-    RuleMaturity, RuleMetadata, Severity,
+    RuleMaturity, RuleMetadata, Severity, Span,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 const LINTER_NAME: &str = "gamemaker";
+const INVALID: &str = "gamemaker/invalid-descriptor";
 const COLLISION: &str = "gamemaker/resource-collision";
 const ROOM: &str = "gamemaker/room-order";
 
@@ -26,13 +28,33 @@ impl Linter for GameMakerLinter {
     }
     fn check_file(&self, ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
         let mut diags = Vec::new();
-        if !ctx.is_binary && self.expects_source(&ctx.rel_path, config) {
-            check(ctx, &mut diags);
+        if !ctx.is_binary
+            && self.expects_source(&ctx.rel_path, config)
+            && let Some(text) = ctx.text()
+            && let Err(error) = check(ctx, text, &mut diags)
+        {
+            // rule-source: gamemaker/invalid-descriptor scan
+            let range = error.range();
+            let location = ctx.location(Span::new(range.start, range.end));
+            let message = format!("Cannot read GameMaker descriptor: {}", error.kind());
+            diags.push(
+                Diagnostic::new(INVALID, LINTER_NAME, Severity::Warning, message, location)
+                    .with_category(RuleCategory::Correctness)
+                    .with_confidence(Confidence::High)
+                    .with_hint(Hint::new(
+                        "Check the syntax and required fields before reviewing references.",
+                    )),
+            );
         }
         diags
     }
     fn rules(&self) -> Vec<RuleMetadata> {
         let rules = [
+            (
+                INVALID,
+                "Unreadable GameMaker descriptor",
+                "Reports invalid JSONC or unreadable fields in supported GameMaker descriptors.",
+            ),
             (
                 COLLISION,
                 "GameMaker resource path collision",
@@ -110,33 +132,53 @@ struct Asset {
     path: String,
 }
 
-// YY permits trailing commas. Only erase one after a possible value, never
-// inside a string or after an opening delimiter (e.g. the invalid `[,]`).
-fn parse<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
-    let mut bytes = text.trim_start_matches('\u{feff}').as_bytes().to_vec();
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut comma = None;
-    let mut after_value = false;
-    for i in 0..bytes.len() {
-        let byte = bytes[i];
-        if quoted {
-            if !escaped && byte == b'"' {
-                quoted = false;
-            }
-            escaped = !escaped && byte == b'\\';
-        } else if !byte.is_ascii_whitespace() {
-            if matches!(byte, b']' | b'}')
-                && let Some(index) = comma
+// JSONC, not the parser's permissive JSON5 defaults. Deserialize directly so
+// repeated schema keys cannot collapse to the last value in a map.
+const YY: ParseOptions = ParseOptions {
+    allow_comments: true,
+    allow_trailing_commas: true,
+    allow_loose_object_property_names: false,
+    allow_missing_commas: false,
+    allow_single_quoted_strings: false,
+    allow_hexadecimal_numbers: false,
+    allow_unary_plus_numbers: false,
+    allow_bare_decimal_point_numbers: false,
+    allow_non_finite_numbers: false,
+    allow_extended_string_escapes: false,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Header {
+    resource_type: Option<String>,
+    resource_version: Option<String>,
+}
+
+// A failed typed read can also be a perfectly good sprite, room or newer
+// format. Only retry on error; prefer a syntax error over a schema mismatch.
+fn parse<T: serde::de::DeserializeOwned>(
+    text: &str,
+    expected: &str,
+) -> Result<Option<T>, ParseError> {
+    match parse_to_serde_value(text, &YY) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            let header: Header = parse_to_serde_value(text, &YY)?;
+            if header
+                .resource_type
+                .as_deref()
+                .is_some_and(|kind| kind != expected)
+                || header
+                    .resource_version
+                    .as_deref()
+                    .is_some_and(|version| version != "2.0")
             {
-                bytes[index] = b' ';
+                Ok(None)
+            } else {
+                Err(error)
             }
-            quoted = byte == b'"';
-            comma = (after_value && byte == b',').then_some(i);
-            after_value = !matches!(byte, b'[' | b'{' | b',' | b':');
         }
     }
-    serde_json::from_slice(&bytes).ok()
 }
 
 #[derive(Deserialize)]
@@ -160,7 +202,7 @@ struct Handler {
     collision_object_id: Option<Asset>,
 }
 
-fn check(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
+fn check(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) -> Result<(), ParseError> {
     let mut report = |id, message, hint| {
         diags.push(
             Diagnostic::new(
@@ -179,11 +221,19 @@ fn check(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("yy"))
     {
-        let Some(object) = ctx.text().and_then(parse::<Object>) else {
-            return;
+        // Bison grammars also use .yy. Avoid diagnosing non-JSON sources.
+        if !text
+            .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .starts_with(['{', '/'])
+            || !text.contains("\"resourceType\"") && !text.contains("\"$GM")
+        {
+            return Ok(());
+        }
+        let Some(object) = parse::<Object>(text, "GMObject")? else {
+            return Ok(());
         };
         if object.resource_type != "GMObject" || object.resource_version != "2.0" {
-            return;
+            return Ok(());
         }
         // rule-source: gamemaker/self-parent scan
         if let Some(parent) = object.parent_object_id
@@ -199,13 +249,13 @@ fn check(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
             );
         }
         check_events(&object.event_list, report);
-        return;
+        return Ok(());
     }
-    let Some(project) = ctx.text().and_then(parse::<Project>) else {
-        return;
+    let Some(project) = parse::<Project>(text, "GMProject")? else {
+        return Ok(());
     };
     if project.kind != "GMProject" || project.version != "2.0" {
-        return;
+        return Ok(());
     }
     let mut paths = BTreeMap::new();
     let mut assets = BTreeSet::new();
@@ -235,6 +285,7 @@ fn check(ctx: &FileContext, diags: &mut Vec<Diagnostic>) {
             );
         }
     }
+    Ok(())
 }
 
 fn check_events(events: &[Handler], mut report: impl FnMut(&'static str, String, &'static str)) {
@@ -367,16 +418,55 @@ mod tests {
     }
 
     #[test]
-    fn gamemaker_skip_unknown_or_incomplete_manifests() {
+    fn gamemaker_skip_unknown_formats() {
         let conflict = GAME.replace("rooms/End.yy", "rooms/start.yy");
         for text in [
             conflict.replace("2.0", "3.0"),
             conflict.replace("GMProject", "GMObject"),
-            conflict.replace("\"resources\":", "\"resources\":[],\"resources\":"),
-            conflict.replace("\"note\":", "\"bad\":[,],\"note\":"),
-            conflict.replace("\"id\":", "\"missing\":"),
         ] {
             assert_eq!(findings("demo.yyp", &text), Vec::new());
         }
+    }
+
+    #[test]
+    fn invalid_descriptors_do_not_emit_partial_semantic_findings() {
+        let conflict = GAME.replace("rooms/End.yy", "rooms/start.yy");
+        for text in [
+            conflict.replace("\"resources\":", "\"resources\":[],\"resources\":"),
+            conflict.replace("\"note\":", "\"bad\":[,],\"note\":"),
+            conflict.replace("\"note\":", "'note':"),
+            conflict.replace("\"note\":", "\"bad\":0x1,\"note\":"),
+            conflict.replace("\"note\":", "\"bad\":1 \"note\":"),
+            conflict.replace("\"id\":", "\"missing\":"),
+        ] {
+            let result = findings("demo.yyp", &text);
+            assert_eq!(result.len(), 1, "{result:?}");
+            assert_eq!(result[0].rule_id, INVALID);
+            assert!(result[0].location.span.is_some());
+        }
+    }
+
+    #[test]
+    fn jsonc_preserves_source_coordinates_and_skips_other_formats() {
+        let prefix = "\u{feff}/* café ,} */\r\n";
+        let valid = format!("{prefix}{}", GAME.replace("rooms/End.yy", "rooms/start.yy"));
+        assert_eq!(findings("demo.yyp", &valid)[0].rule_id, COLLISION);
+        let invalid = format!("{prefix}{{unquoted:1}}");
+        let result = findings("demo.yyp", &invalid);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].rule_id, INVALID);
+        let loc = &result[0].location;
+        assert_eq!(loc.span.unwrap().start, prefix.len() + 1);
+        assert_eq!(loc.line_col.unwrap().line, 2);
+        assert_eq!(
+            findings(
+                "other.yy",
+                r#"{"resourceType":"GMSprite","resourceVersion":"2.0"}"#
+            ),
+            Vec::new()
+        );
+        assert_eq!(findings("grammar.yy", "%token NUMBER\n%%"), Vec::new());
+        let broken = r#"{"resourceType":"GMObject","resourceVersion":"2.0","name":"O","eventList":[],"bad":,}"#;
+        assert_eq!(findings("O.yy", broken)[0].rule_id, INVALID);
     }
 }

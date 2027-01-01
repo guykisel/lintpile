@@ -166,6 +166,7 @@
         "baseline": null,
         "cache": true,
         "cache_dir": null,
+        "cache_package_imports": false,
         "cache_script_calls": false,
         "detect_targets": true,
         "exclude": [
@@ -744,6 +745,30 @@
         "github"
       ]
     },
+    "PackageRegistrations": {
+      "description": "Expected provenance and selected workspace file for editor package registrations.",
+      "type": "object",
+      "required": [
+        "engine",
+        "path",
+        "revision"
+      ],
+      "properties": {
+        "engine": {
+          "description": "Exact editor build, not just a compatible release range.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Workspace-relative path using forward slashes.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Content revision independently supplied by the caller.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "PolicyConfig": {
       "description": "CI gating & advisory rollout policy separating hard failures from agent hints.",
       "type": "object",
@@ -1042,6 +1067,17 @@
             "type": "string"
           }
         },
+        "package_registrations": {
+          "description": "Optional registrations for explicitly loaded plugins in the package import graph.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PackageRegistrations"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "report_editor_imports": {
           "description": "Report editor-like package names in asset imports as hints, not evidence of runtime use.",
           "default": false,
@@ -1095,6 +1131,11 @@
             "string",
             "null"
           ]
+        },
+        "cache_package_imports": {
+          "description": "Store complete Unreal header import names in the trusted workspace disk cache.",
+          "default": false,
+          "type": "boolean"
         },
         "cache_script_calls": {
           "description": "Reuse bounded Python call observations in the trusted workspace disk cache.",

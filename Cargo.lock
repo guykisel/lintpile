@@ -662,6 +662,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jsonc-parser"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6acd8814253b75f9e4bf41ce7d0900a1c44fd34407fe13db33949cfb8366480"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -824,10 +833,10 @@ name = "lintpile-gamemaker"
 version = "0.2.0"
 dependencies = [
  "camino",
+ "jsonc-parser",
  "lintpile-app",
  "lintpile-core",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -971,6 +980,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "tracing",
  "tree-sitter",
  "tree-sitter-cpp",
  "unreal-ini",

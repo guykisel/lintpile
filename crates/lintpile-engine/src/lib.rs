@@ -275,7 +275,16 @@ impl Engine {
                 None
             };
 
-        let workspace = workspace::Checks::new(&self.linters, config, &options.unresolved_targets);
+        let packages = cache
+            .as_ref()
+            .filter(|_| config.workspace.cache_package_imports)
+            .map(|cache| cache.packages(root));
+        let workspace = workspace::Checks::new(
+            &self.linters,
+            config,
+            &options.unresolved_targets,
+            packages.as_ref(),
+        );
         let file_outputs: Vec<FileAnalysisOutput> = files
             .par_iter()
             .map(|(abs_path, rel_path)| {
@@ -337,7 +346,7 @@ impl Engine {
         evidence.preflight(&files, snapshot.as_ref(), preflight)?;
 
         if let Some(updated_cache) = pending_cache {
-            updated_cache.publish(&cache_path, root, config, &calls);
+            updated_cache.publish(&cache_path, root, config, &calls, packages);
         }
 
         evidence.record(&mut metrics);

@@ -93,6 +93,7 @@ fn incomplete_or_contradictory_evidence_never_proves_expansion() {
         ("/actual/roots/0/package", json!("/Unknown/Other")),
         ("/allowed/selected/1", json!("/Game/Arena")),
         ("/allowed/selected/1", json!("/Game/X.X")),
+        ("/allowed/selected/1", json!("/Game/Example++")),
         ("/instigators/0/from", json!("/Tools/Grid")),
         ("/instigators/0/to", json!("/Game/Absent")),
         ("/instigators/0/reason", json!("")),
