@@ -295,3 +295,59 @@ fn staged_external_dependencies_use_index_directory_evidence() {
         assert_eq!(matches[0]["line"], line);
     }
 }
+
+#[test]
+fn cargo_default_run_checks_all_gates_and_preserves_their_sites() {
+    let dir = project();
+    let root = dir.path();
+    let path = root.join("Cargo.toml");
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\ncache_dir = '.cache'\n[linters.files]\nline_ending = 'crlf'\n",
+    )
+    .unwrap();
+    let text = r#"# café
+[package]
+name = "tools"
+"default\u002drun" = "cook"
+[[bin]]
+name = "cook"
+required-features = ["core", "editor", "gpu"]
+[features]
+default = ["core"]
+core = []
+editor = ["gpu"]
+gpu = []
+"#
+    .replace('\n', "\r\n");
+    fs::write(&path, &text).unwrap();
+    let check = |fresh| {
+        let mut args = vec!["check", "--shadow", "--format", "json", "Cargo.toml"];
+        if fresh {
+            args.insert(1, "--no-cache");
+        }
+        let report = super::run_json(root, &args, 0);
+        assert_eq!(report["metrics"]["files_scanned"], 1);
+        report
+    };
+    let cold = check(false);
+    let hits = &cold["diagnostics"];
+    assert_eq!(hits.as_array().unwrap().len(), 1, "{cold}");
+    let hit = &hits[0];
+    assert_eq!(hit["rule_id"], "arch/cargo-default-run-features");
+    assert_eq!(hit["severity"], "hint");
+    assert!(hit["fix"].is_null());
+    let span = |token: &str| {
+        let start = text.find(token).unwrap();
+        json!({"start":start,"end":start+token.len()})
+    };
+    assert_eq!(hit["location"]["span"], span("\"editor\""));
+    assert_eq!(hit["related"][0]["location"]["span"], span("\"cook\""));
+    assert_eq!(hit["related"][1]["location"]["span"], span("\"gpu\""));
+    let warm = check(false);
+    assert_eq!(warm["metrics"]["cache_hits"], 1);
+    assert_eq!(warm["diagnostics"], *hits);
+    assert_eq!(check(true)["diagnostics"], *hits);
+    fs::write(&path, text.replace("[\"core\"]", "[\"core\", \"editor\"]")).unwrap();
+    assert_eq!(check(false)["diagnostics"], json!([]));
+}
