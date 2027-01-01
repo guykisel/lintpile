@@ -1,0 +1,22 @@
+["arch/forbidden-dependency"]
+why = "A runtime assembly that depends on editor code can break a player build. This project forbids that dependency."
+config = '''[[linters.arch.boundaries]]
+from = 'Game.Runtime'
+forbid = ['Game.Editor']'''
+file = "Game.Runtime.asmdef"
+before = '''{"name":"Game.Runtime","references":["Game.Editor"]}'''
+after = '''{"name":"Game.Runtime","references":[]}'''
+advice = "Move editor-only uses into an editor assembly before removing the reference. The check reads manifests, not compiled code. Build the player to verify the change."
+
+["unreal/cpp-tick-synchronous-load"]
+why = "A synchronous load can stall the game thread during a frame. The check finds calls, not measured stalls."
+config = '''[targets]
+unreal = "5.5"'''
+file = "Enemy.cpp"
+before = '''void AEnemy::Tick(float DeltaTime) {
+    UseMesh(LoadObject<UStaticMesh>(nullptr, MeshPath));
+}'''
+after = '''void AEnemy::Tick(float DeltaTime) {
+    if (CachedMesh) UseMesh(CachedMesh);
+}'''
+advice = "Preload the mesh or stream it asynchronously outside Tick. This snippet assumes the asset stays alive and skipping work until it arrives is acceptable. Profile a cold load to check frame time."

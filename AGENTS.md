@@ -15,9 +15,9 @@ skill loader is required to read them.
 - When a defect or new analysis exposes a [rule opportunity](docs/rule-validation.md#when-a-change-reveals-a-rule-opportunity), implement and verify improvements that fit the authorized outcome. Track worthwhile independent work separately.
 - Before adding an abstraction or algorithm, check the [capability inventory](docs/architecture.md#capability-inventory) for reusable code and test support.
 - For substantive recommendations and design choices, follow the
-  [research and evaluation workflow](docs/research-workflow.md). Check prior
-  work, challenge the proposed approach with a counterexample and record
-  worthwhile follow-ups before handing off.
+  [research and evaluation workflow](docs/research-workflow.md). Find prior work
+  by symptom, challenge the approach with a counterexample and leave the next
+  contributor a decision or test they can use.
 - Follow the [verification table](docs/quality-standards.md) from the checkout root. Run `mise run quick` while iterating and `mise run verify` before submitting, plus applicable change-specific checks. Report gaps.
 - Respect [crate boundaries](docs/architecture.md). Rule packs read through the
   provided contexts. Keep filesystem access and writes out of rule logic.
