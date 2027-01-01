@@ -1,10 +1,10 @@
 use lintpile_core::{LineCol, LintpileConfig, Span};
-use lintpile_resolution::{
+use lintpile_resolution::resolution::Resolution;
+use lintpile_test_support::workspace;
+use lintpile_unity::{
     references::unity_script,
-    resolution::Resolution,
     unity_scripts::{MembershipError, PlayerScripts},
 };
-use lintpile_test_support::workspace;
 use serde_json::json;
 
 const GUID: &str = "abababababababababababababababab";

@@ -39,6 +39,10 @@ flowchart TD
 
 Group checks by subject, not implementation language. Engine rules belong in the corresponding engine crate, such as [GameMaker](../crates/lintpile-gamemaker/src/lib.rs). Keep `lintpile-files` for general file hygiene, not engine descriptor validation. [Smells](../crates/lintpile-smells/src) owns cross-language patterns, clone detection and structural checks. [Unreal C++](../crates/lintpile-unreal/src/cpp) owns its Rust checks and its adjacent patterns and fixtures. The patterns form a dependency-free Cargo package so the standalone smells binary can embed them without linking native Unreal analysis. Repository-only policy stays in the CLI.
 
+The `godot` feature selects `lintpile-godot` independently of `yaml`. Use the Godot binary instead of `lintpile-smells` for standalone scene checks. Disable `godot/missing-signal-handler` explicitly if a project previously relied on disabling YAML. The bundled CLI includes both features by default.
+
+Engine adapters can supply generic checks without linking one rule pack to another. [Unity](../crates/lintpile-unity/src/lib.rs) owns the assembly and script readers; architecture checks consume assembly dependencies. [Unreal inputs](../crates/lintpile-unreal/src/inputs/src/lib.rs) owns the localization encoding exception and, with its `build` feature, plugin and module readers and the external dependency directory check. The architecture pack registers that check under its existing ID and shares a single module parse with the graph. A files-only build does not need the C# parser. The runner still owns host discovery and target configuration.
+
 The Cargo package is now `lintpile-smells`. The `yaml` CLI feature, linter key and `[linters.yaml]` settings still select the same checks and project overrides. Built-in origin names are logical pack paths, not checkout paths. `smells/unreal-unimplemented-macro` now originates in `unreal/unimplemented.yaml` and requires an Unreal target. Its category is `smell` and its tags include `unreal`: a single finding can belong to both groups. The category and tags describe the check; `requires` determines where it runs.
 
 ### Rule registration
@@ -151,7 +155,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Must a fact hold at a use or exit? | [Control-flow queries](rule-authoring.md#check-every-arrival-at-a-use-or-exit) | Run `ConditionalGraph::flow_from` on resolved operations. Distinguish a bypass, a guarantee, an unreachable point and missing information. |
 | Conditional paths | [Target-specific witnesses](architecture-checks.md#target-specific-witnesses-for-native-rules) | Use `lintpile_core::graph::ConditionalGraph` on resolved occurrences. Keep source locations, edge kinds and activation per configuration. Unknown is not unreachable. |
 | Which operations share facts or disagree? | [Footprints](../crates/lintpile-resolution/src/footprint.rs) group members by selected keys or compare two key sets. [Rust callers](../crates/lintpile-arch/src/rust_methods.rs) use fields and signed guard terms. | A logging field can connect unrelated methods. Inspect the sites and retry without incidental keys before suggesting a split. |
-| Dependency graphs | [`is_workspace_manifest` and architecture extraction](../crates/lintpile-arch/src/lib.rs), [C# module declarations](../crates/lintpile-arch/src/build_cs.rs) | Reuse the approach, not an assumed shared graph. Verify edge direction and unresolved names before cycle detection |
+| Dependency graphs | [`is_workspace_manifest` and architecture extraction](../crates/lintpile-arch/src/lib.rs), [C# module declarations](../crates/lintpile-unreal/src/inputs/src/build_cs.rs) | Reuse the approach, not an assumed shared graph. Verify edge direction and unresolved names before cycle detection |
 | Engine formats | [INI reader](../crates/unreal-ini/README.md), [INI rules](../crates/lintpile-unreal/src/ini.rs), [BuildGraph](../crates/lintpile-unreal/src/buildgraph.rs), [package reader](../crates/lintpile-unreal/src/uasset.rs) | Extend the owning reader. Keep version, activation and partial-read limits visible |
 | One native check or several over shared input | [`Rule<I>` and `RuleContext`](rule-authoring.md#native-rules-over-typed-inputs) | Bind the catalog and findings once. `Rule::evaluate_all` requests evidence once for the active group, not once per ID. Packs still own path selection and scheduling. |
 | Rule identity, confidence and suggestions | [`RuleMetadata` and `Linter`](../crates/lintpile-core/src/rule.rs), [diagnostics](../crates/lintpile-core/src/diagnostic.rs) | Keep stable IDs. Distinguish a human hint from an executable edit. Verify report and suppression behavior |
@@ -179,11 +183,11 @@ A task named `Cook` has no visible registration. Was its provider removed from t
 
 1. For one snapshot, target and namespace, get the active provider IDs independently of the records you could read. If membership is unknown, don't assume an empty target. Choose IDs at the unit that must be unique, such as a script sidecar or a task registration, not a whole assembly containing several registrations.
 2. Build [`ProviderIndex::for_target`](../crates/lintpile-resolution/src/resolution.rs) once. Supply declarations with original locations. An inspected provider with no definitions returns `Some(vec![])`; unavailable evidence returns `None`. Rebuild when membership, records or coverage change.
-3. Keep the use location. The [script and task adapters](../crates/lintpile-resolution/src/references.rs) reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
+3. Keep the use location. The [script](../crates/lintpile-unity/src/references.rs) and [task](../crates/lintpile-resolution/src/references.rs) adapters reject unsupported forms before lookup. A single visible provider is unique only with complete coverage. Two distinct providers already prove ambiguity. The caller decides what to report.
 
-The [paired examples](../crates/lintpile-resolution/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
+The [paired examples](../crates/lintpile-unity/tests/resolution.rs) use supplied records, not an engine import or CLI scan. Don't use this contract for ordered overrides. The [module graph](../crates/lintpile-arch/src/lib.rs) also has explicit path edges and the [identifier check](../crates/lintpile-smells/src/identifiers.rs) rejects an invalid catalog as a whole. Keep those policies separate.
 
-For new rules depend on `lintpile-resolution` directly. The architecture pack re-exports the existing `references` and `resolution` modules for compatibility. No pack is required for either adapter.
+For new rules use `lintpile-resolution` for generic lookup and XML tasks. Unity GUIDs, `unity_script`, `unity_scripts` and `unity_assemblies` moved to `lintpile-unity`. The architecture pack re-exports the existing `references` and `resolution` modules for compatibility. No pack is required for either adapter.
 
 #### Unity player scripts
 
@@ -193,9 +197,9 @@ After successful compilation, export the active build target and flatten every a
 {"target":"StandaloneWindows64","selection":"PlayerWithoutTestAssemblies","complete":true,"sourceFiles":["Assets/Player.cs"]}
 ```
 
-Pass that JSON to [`PlayerScripts::from_export`](../crates/lintpile-resolution/src/unity_scripts.rs). A partial export, unsupported target, package or malformed path prevents lookup for the entire target. On success, call `scripts.index(workspace, config)` once and pass the index and each prefab's extracted `fileID`, GUID and type to `references::unity_script`. Keep the prefab's use location separately. A scoped query needs the same provider coverage as a full query.
+Pass that JSON to [`PlayerScripts::from_export`](../crates/lintpile-unity/src/unity_scripts.rs). A partial export, unsupported target, package or malformed path prevents lookup for the entire target. On success, call `scripts.index(workspace, config)` once and pass the index and each prefab's extracted `fileID`, GUID and type to `references::unity_script`. Keep the prefab's use location separately. A scoped query needs the same provider coverage as a full query.
 
-A move with the sidecar preserves the GUID. A new GUID can leave the old one missing. An omitted active sidecar instead leaves inspection incomplete. The [snapshot tests](../crates/lintpile-resolution/tests/unity_scripts.rs) exercise these distinctions. Only the script summary and bounded version-2 metadata header are needed, not C# contents or a full importer parse. This is evidence of a declaration in one compilation, not a verdict on asset validity, runtime loadability or all Unity dependencies.
+A move with the sidecar preserves the GUID. A new GUID can leave the old one missing. An omitted active sidecar instead leaves inspection incomplete. The [snapshot tests](../crates/lintpile-unity/tests/unity_scripts.rs) exercise these distinctions. Only the script summary and bounded version-2 metadata header are needed, not C# contents or a full importer parse. This is evidence of a declaration in one compilation, not a verdict on asset validity, runtime loadability or all Unity dependencies.
 
 ### Compare responsibilities and guard conditions
 
@@ -208,12 +212,12 @@ For another language, build one `Footprint` per operation, recording each stable
 
 ### Resolve Unity assembly selectors
 
-Build one [`Assemblies`](../crates/lintpile-resolution/src/unity_assemblies.rs) per project, target and snapshot. Pass `Assemblies::new` the complete set of active `.asmdef` and `.asmref` paths, even those unavailable to the reader. Never combine inventories from independent games or assume a filtered checkout is complete. Rebuild after a sidecar-only change too.
+Build one [`Assemblies`](../crates/lintpile-unity/src/unity_assemblies.rs) per project, target and snapshot. Pass `Assemblies::new` the complete set of active `.asmdef` and `.asmref` paths, even those unavailable to the reader. Never combine inventories from independent games or assume a filtered checkout is complete. Rebuild after a sidecar-only change too.
 
 - `dependencies(path)` returns one result per `.asmdef` reference. Keep the path and array index as the use site. For a unique match, `name(hit.provider)` gives the declared assembly name even after a GUID-preserving rename.
 - `owner(path)` resolves the `.asmref` selector for that folder. This is not a dependency edge. Both calls return `None` for an inactive or unreadable input, not an empty dependency list.
 
-The [paired tests](../crates/lintpile-resolution/tests/unity_assemblies.rs) show why exact names and `GUID:` references need separate coverage. A missing version-2 sidecar leaves GUID lookup incomplete but need not obscure a name. This library operation does not select packages, evaluate platform constraints, walk child folders or change CLI graph checks.
+The [paired tests](../crates/lintpile-unity/tests/unity_assemblies.rs) show why exact names and `GUID:` references need separate coverage. A missing version-2 sidecar leaves GUID lookup incomplete but need not obscure a name. This library operation does not select packages, evaluate platform constraints, walk child folders or change CLI graph checks.
 
 ### Compose and test a local fact
 

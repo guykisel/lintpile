@@ -17,14 +17,19 @@ pub struct UnityAsmdef {
     pub references: Vec<String>,
 }
 
+impl UnityAsmdef {
+    pub fn parse(text: &str) -> Option<Self> {
+        parse(text)
+    }
+}
+
 #[derive(Deserialize)]
 struct Folder {
     reference: String,
 }
 
-fn parse<T: serde::de::DeserializeOwned>(files: &SnapshotFiles<'_>, path: &Utf8Path) -> Option<T> {
-    let text = files.text(path).ok()?;
-    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+fn parse<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
+    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()
 }
 
 pub struct Assemblies {
@@ -51,7 +56,9 @@ impl Assemblies {
                     providers.insert(path.clone());
                 }
                 "asmref" => {
-                    if let Some(folder) = parse(&files, path) {
+                    if let Ok(text) = files.text(path)
+                        && let Some(folder) = parse(&text)
+                    {
                         folders.insert(path.clone(), folder);
                     }
                 }
@@ -60,7 +67,7 @@ impl Assemblies {
         }
         let mut definitions = BTreeMap::new();
         let names = ProviderIndex::for_target(&providers, |path| {
-            let definition: UnityAsmdef = parse(&files, path)?;
+            let definition = UnityAsmdef::parse(&files.text(path).ok()?)?;
             if definition.name.trim().is_empty() {
                 return None;
             }

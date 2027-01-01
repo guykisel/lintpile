@@ -8,15 +8,36 @@ use lintpile_core::{
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
-pub(crate) const RULE: &str = "arch/unreal-external-dependency-directory";
+pub const RULE: &str = "arch/unreal-external-dependency-directory";
 
-pub(crate) struct Registration {
+pub fn metadata(linter: &str) -> lintpile_core::RuleMetadata {
+    lintpile_core::RuleMetadata {
+        id: RULE.into(),
+        linter: linter.into(),
+        name: "Directory registered as an Unreal build dependency file".into(),
+        description: "Checks ModuleRules external dependencies against directories witnessed by files in the scan.".into(),
+        default_severity: Severity::Warning,
+        category: RuleCategory::Architecture,
+        confidence: Confidence::Medium,
+        fixable: false,
+        tags: vec!["unreal".into(), "build".into(), "dependencies".into()],
+        requires: BTreeMap::new(),
+        maturity: lintpile_core::RuleMaturity::Unassessed,
+        docs_url: None,
+    }
+}
+
+pub struct Registration {
     path: Utf8PathBuf,
     site: Location,
 }
 
 // rule-source: arch/unreal-external-dependency-directory lookup
-pub(crate) fn check(ctx: &WorkspaceContext, registrations: Vec<Registration>) -> Vec<Diagnostic> {
+pub fn check(
+    linter: &str,
+    ctx: &WorkspaceContext,
+    registrations: Vec<Registration>,
+) -> Vec<Diagnostic> {
     if registrations.is_empty() {
         return Vec::new();
     }
@@ -37,11 +58,11 @@ pub(crate) fn check(ctx: &WorkspaceContext, registrations: Vec<Registration>) ->
     registrations
         .into_iter()
         .filter(|r| directories.contains(r.path.as_path()))
-        .map(diagnostic)
+        .map(|r| diagnostic(linter, r))
         .collect()
 }
 
-fn diagnostic(r: Registration) -> Diagnostic {
+fn diagnostic(linter: &str, r: Registration) -> Diagnostic {
     let name = if r.path.as_str().is_empty() {
         "."
     } else {
@@ -49,7 +70,7 @@ fn diagnostic(r: Registration) -> Diagnostic {
     };
     Diagnostic::new(
         RULE,
-        crate::LINTER_NAME,
+        linter,
         Severity::Warning,
             format!("`{name}` is a directory. UnrealBuildTool expects an external dependency file and may repeatedly refresh its makefile."),
         r.site,

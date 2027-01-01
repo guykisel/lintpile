@@ -31,6 +31,8 @@ fn assemble(root: &Utf8Path, cfg: &LintpileConfig) -> Result<Vec<Box<dyn Linter>
         },
         #[cfg(feature = "gamemaker")]
         Box::new(lintpile_gamemaker::GameMakerLinter),
+        #[cfg(feature = "godot")]
+        Box::new(lintpile_godot::GodotLinter::new(cfg)),
         #[cfg(feature = "arch")]
         Box::new(lintpile_arch::ArchLinter::new()),
         #[cfg(feature = "unreal")]
