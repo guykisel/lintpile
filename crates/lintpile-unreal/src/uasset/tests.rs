@@ -1,4 +1,5 @@
 mod mounts;
+mod registrations;
 mod registry;
 mod soft;
 mod structured;

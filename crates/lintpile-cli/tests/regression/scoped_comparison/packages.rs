@@ -136,3 +136,48 @@ fn staged_descriptor_and_mixed_case_packages_form_one_snapshot() {
     assert_eq!(saved["message"], hit["message"]);
     assert_eq!(saved["fingerprint"], hit["fingerprint"]);
 }
+
+#[test]
+fn staged_editor_registrations_do_not_use_working_copy_evidence() {
+    const X: &str = "Plugins/Folder/Content/X.uasset";
+    const Y: &str = "Plugins/Folder/Content/Y.umap";
+    const DESCRIPTOR: &str = "Plugins/Folder/P.uplugin";
+    const EXPORT: &str = "Evidence/packages.json";
+    let policy=config("[targets]\nunreal='5.9'\n[linters.unreal.package_registrations]\npath='Evidence/packages.json'\nengine='5.9-cl1'\nrevision='abc'");
+    let repo = TestRepo::new(&[("lintpile.toml", policy.as_bytes())]);
+    repo.git(&["add", "."]);
+    repo.commit_fixture("expect editor registrations");
+    let x = asset("/P/X", &["/P/Y"], &[(-1, 0)]);
+    let y = asset("/P/Y", &["/P/X"], &[(-1, 0)]);
+    let export = format!(
+        "{}\n",
+        serde_json::json!({"version":1,"engine":"5.9-cl1","revision":"abc","bindings":[{"path":X,"package":"/P/X"},{"path":Y,"package":"/P/Y"}]})
+    );
+    repo.write_files(&[
+        (X, &x),
+        (Y, &y),
+        (
+            DESCRIPTOR,
+            b"{\"FileVersion\":3,\"CanContainContent\":true,\"ExplicitlyLoaded\":true}\n",
+        ),
+        (EXPORT, export.as_bytes()),
+    ]);
+    repo.git(&["add", "."]);
+    let paths = [X, Y, DESCRIPTOR, EXPORT];
+    let selected = check(repo.root(), &paths, &paths, true);
+    let [hit] = rows(&selected) else {
+        panic!("expected registered cycle")
+    };
+    assert_eq!(hit["rule_id"], RULE);
+    assert_eq!(
+        hit["message"],
+        "Package header import cycle: /P/X -> /P/Y -> /P/X"
+    );
+    repo.write_files(&[(EXPORT, export.replace("abc", "old").as_bytes())]);
+    let staged = check(repo.root(), &["--staged", "--no-cache"], &paths, true);
+    let [saved] = rows(&staged) else {
+        panic!("expected registered staged cycle")
+    };
+    assert_eq!(saved["location"]["path"], X);
+    assert_eq!(saved["fingerprint"], hit["fingerprint"]);
+}

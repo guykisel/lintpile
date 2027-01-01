@@ -3,7 +3,7 @@
 use camino::Utf8Path;
 use lintpile_core::{LintpileConfig, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -45,13 +45,21 @@ pub fn rel_path_to_game_package(path: &Utf8Path) -> Option<String> {
     project_tree(owner).then(|| format!("/Game/{stem}"))
 }
 
+#[derive(Clone, Copy)]
+enum Mount<'a> {
+    Conventional(&'a str),
+    Explicit(&'a str),
+}
+
 fn plugin_mount<'a>(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
     file: &'a WorkspaceFileSummary,
-) -> Option<&'a str> {
+    counts: &BTreeMap<String, usize>,
+) -> Option<Mount<'a>> {
     let name = file.rel_path.file_stem()?;
-    if !crate::cook_list::component(name)
+    if counts.get(&name.to_lowercase()) != Some(&1)
+        || !crate::cook_list::component(name)
         || ["Game", "Engine", "Script", "Temp", "Memory"]
             .iter()
             .any(|reserved| reserved.eq_ignore_ascii_case(name))
@@ -64,10 +72,14 @@ fn plugin_mount<'a>(
         return None;
     }
     let descriptor: Descriptor = serde_json::from_str(text).ok()?;
-    (matches!(descriptor.file_version, 1..=3)
-        && descriptor.can_contain_content
-        && !descriptor.explicitly_loaded)
-        .then_some(name)
+    if !matches!(descriptor.file_version, 1..=3) || !descriptor.can_contain_content {
+        return None;
+    }
+    Some(if descriptor.explicitly_loaded {
+        Mount::Explicit(name)
+    } else {
+        Mount::Conventional(name)
+    })
 }
 
 /// Resolve providers before parsing headers so a bad duplicate cannot make
@@ -78,8 +90,7 @@ pub(super) fn identities<'a>(
     result: &mut WorkspaceAnalysis,
 ) -> BTreeMap<&'a Utf8Path, String> {
     let mut descriptors = BTreeMap::<_, Vec<_>>::new();
-    let mut names = BTreeSet::new();
-    let mut ambiguous = BTreeSet::new();
+    let mut counts = BTreeMap::new();
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for file in &ctx.files {
         let path = &file.rel_path;
@@ -94,9 +105,7 @@ pub(super) fn identities<'a>(
                 .replace('\\', "/");
             descriptors.entry(owner).or_default().push(file);
             let key = path.file_stem().unwrap_or_default().to_lowercase();
-            if !names.insert(key.clone()) {
-                ambiguous.insert(key);
-            }
+            *counts.entry(key).or_default() += 1;
         } else if super::is_uasset_path(path) {
             let normal = path.as_str().replace('\\', "/");
             if let Some((owner, stem)) = content(&normal) {
@@ -108,23 +117,30 @@ pub(super) fn identities<'a>(
         }
     }
     let mut providers = BTreeMap::<String, Vec<_>>::new();
+    let mut explicit = BTreeMap::<String, Vec<_>>::new();
     for (owner, files) in groups {
         let mount = match descriptors.get(&owner).map(Vec::as_slice) {
-            None if project_tree(&owner) => Some("Game"),
-            Some([file]) => plugin_mount(ctx, config, file)
-                .filter(|name| !ambiguous.contains(&name.to_lowercase())),
+            None if project_tree(&owner) => Some(Mount::Conventional("Game")),
+            Some([file]) => plugin_mount(ctx, config, file, &counts),
             _ => None,
         };
         for (path, stem) in files {
-            if let Some(root) = result.require(path, "unreal/package-mount/v1", mount) {
-                providers
+            if let Some(mount) = result.require(path, "unreal/package-mount/v1", mount) {
+                let (index, root) = match mount {
+                    Mount::Conventional(root) => (&mut providers, root),
+                    Mount::Explicit(root) => (&mut explicit, root),
+                };
+                index
                     .entry(format!("/{root}/{stem}"))
                     .or_default()
                     .push(path);
             }
         }
     }
-    unique_providers(providers, result)
+    let mut resolved = unique_providers(providers, result);
+    let candidates = unique_providers(explicit, result);
+    super::registrations::extend(ctx, config, result, candidates, &mut resolved);
+    resolved
 }
 
 fn unique_providers<'a>(
