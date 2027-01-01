@@ -5,6 +5,8 @@ use super::{project_with, run_json, Path, TestRepo, Value};
 #[cfg(feature = "unreal")]
 #[path = "scoped_comparison/packages.rs"]
 mod packages;
+#[path = "scoped_comparison/types.rs"]
+mod types;
 
 struct Pair {
     policy: &'static str,
