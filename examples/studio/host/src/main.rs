@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use lintpile_app::{run_app, AppSpec};
 
+mod dialogue;
 mod ember;
 
 fn main() -> ExitCode {

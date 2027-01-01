@@ -738,6 +738,7 @@ dependencies = [
  "lintpile-app",
  "lintpile-core",
  "lintpile-syntax",
+ "lintpile-test-support",
  "serde_json",
  "tempfile",
 ]
@@ -792,6 +793,7 @@ dependencies = [
  "lintpile-core",
  "lintpile-formats",
  "lintpile-test-support",
+ "serde",
  "serde_json",
  "typed-path",
  "unicode-normalization",

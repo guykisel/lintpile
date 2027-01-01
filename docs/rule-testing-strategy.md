@@ -291,6 +291,12 @@ On Windows with Rust 1.100.1 and Lintpile `a7bfa68`, the full and paired checks 
 
 Replace the contents of `b.rs` with `fn main() {}` and repeat. The clone disappeared from the full and paired reports and returned in both after restoring the original line. The single-file report stayed empty throughout. If scoped checks gain access to unchanged clone candidates, require the single-file run to detect the original and restored pair and stay quiet after the replacement.
 
+### Check a package partner outside the cycle witness
+
+Run `mise exec -- cargo test --locked -p lintpile-cli --test regression scoped_comparison::packages`. The [package fixture](../crates/lintpile-cli/tests/regression/scoped_comparison/packages.rs) uses the same independent full scan and report comparison as the quest and catalog tests. A imports B and C, B imports A. Redirecting C from D to A enlarges the cyclic group without changing the primary path, shortest witness, count or blocking exit. Require the new fingerprint and complete record, then restore C on disk and compare staged bytes separately.
+
+To challenge the comparison in a disposable checkout, replace `let warm = selected();` with `let warm = check(repo.root(), &[A, B], 2, true);`. Both selected files still hit the cache. A report that loses C looks like the genuine smaller group before the edit and must fail comparison. For the [staged partner case](https://github.com/guykisel/lintpile/issues/865), instead remove both `let` statements that append a zero byte and expect one staged file, not three. Only C changes. The expected group still includes A and B. Keep these as probes until scoped analysis can supply unselected partners; do not bless a missing group as expected output.
+
 ## Check execution modes
 
 First establish that the same binary gives repeatable results. On Windows with Rust 1.100.1 and Lintpile revision `328cadd`, the following control produced identical ordered findings and source coverage across six runs per state. It extends the [CLI coverage cases](../crates/lintpile-cli/tests/regression.rs) with a same-size edit and a restore.

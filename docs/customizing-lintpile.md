@@ -109,10 +109,23 @@ catalog = { path = "actions.json", records = { root = "array" }, field = "name" 
 references = [{ path = "bindings.json", records = { root = "array" }, field = "action" }]
 ```
 
-`records = "root"` still selects a literal key named `root`. The root array form requires strict JSON (no comments or trailing commas), not TOML. A missing field or non-string value in any row makes that selector incomplete. Nested fields and lists of strings are not traversed.
+`records = "root"` still selects a literal key named `root`. The root array form requires strict JSON (no comments or trailing commas), not TOML. Catalog fields must always be present strings.
+
+For JSON or TOML **references**, use `optional = true` to allow an absent field and `shape = "list"` to check each string in an array. These settings are independent. For example, with `skills.json` containing `[{"name":"dash"}]` and `units.json` containing `[{}, {"skill":"dash","bonuses":["fly","fly"]}]`, both `fly` tokens are reported:
+
+```toml
+[linters.identifiers.skills]
+catalog = { path = "skills.json", records = { root = "array" }, field = "name" }
+references = [
+  { path = "units.json", records = { root = "array" }, field = "skill", optional = true },
+  { path = "units.json", records = { root = "array" }, field = "bonuses", shape = "list", optional = true },
+]
+```
+
+An empty list has no references. A missing file or records collection, a present `null`, a wrong shape or a non-string element makes the whole affected selector incomplete. Other fields are checked independently. A field absent from every row is silent when optional, so verify the spelling against a populated example.
 
 - **Inventory:** One authoritative catalog per namespace, plus exact `external_ids` for known aliases or extensions. Use a separate configuration for each active profile. A generated catalog must already be present, current and complete. Do not opt in for open or runtime-defined inventories: Lintpile cannot detect a stale but well-formed catalog. A valid empty JSON array declares no IDs.
-- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). Each record must contain the string field. Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
+- **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). By default each record must contain a single string (`shape = "scalar"` for references). Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
 - **Calls:** Only direct `.py` or `.js` expression statements at module level with a plain single- or double-quoted first argument. Parentheses around a whole call, such as `(flags.get("harbor_repaired"))`, still count as a direct statement. Both catalog and state-key checks accept grouping around the literal: `flags.get(("harbor_repaired"))` passes the same key as `flags.get("harbor_repaired")`. A tuple or comma expression is not a plain key. Use ASCII identifiers for the namespace and exact function path. Nested calls, runtime expressions and strings with escapes or embedded quotes are skipped. This matches syntax, not bindings: use only where the configured name always denotes the same API. No scripts run.
 - **Evidence:** The spelling budget does not limit exact catalog membership. For suggestions, Lintpile tries letter edits on ASCII spellings of 8–64 bytes from either side. Deleting one interior letter can match a seven-byte spelling in the other set. Ties omit the hint. In contrast, [state keys](#cross-file-state-keys) must qualify on both sides.
 - **Coverage:** Without a hint the related path identifies the catalog. Missing, excluded, malformed, oversized or ambiguous catalog inputs (including duplicate or empty IDs) yield `identifiers/incomplete` instead of unknowns when a dependent is selected. An unavailable or malformed script produces one warning per namespace, even if several configured functions use it. Invalid consumer data prevents checking that selector, not other sources. A quiet run does not guarantee full coverage.
@@ -208,6 +221,23 @@ The host checks the exact `targets.ember` value and inventory schema, not
 just the version advertised in rule metadata. The inventory is working-tree
 policy, not staged input. Its contents participate in the pack cache key;
 file checks read only the supplied context.
+
+#### Check reachable dialogue choices
+
+From `examples/studio/`, run the downstream binary built above (use `studio-check.exe` on Windows):
+
+```sh
+../../target/debug/studio-check check --shadow --format json tests/gate.dialogue.toml
+```
+
+In the [gate conversation](../examples/studio/tests/gate.dialogue.toml), one route gives the player a badge and another gives a coin. The ordered checks at the café cover every arrival between them. Expect `ember/unreachable-choice` on the fallback, links to both earlier branches and one path into the café. Set `guest = true` in a copy of [ember.toml](../examples/studio/ember.toml) beside the copied project configuration to admit a third route with neither item. Or change `first` to `menu`: the fallback is independently selectable. Neither control should warn. Rerun all conversations after inventory changes; changing a cache key does not select files.
+
+The [native rule](../examples/studio/host/src/dialogue.rs) reads each `*.dialogue.toml` as a self-contained Ember 2 conversation. Unlike a local YAML match, it combines a build feature from `ember.toml` with [reachable states](rule-authoring.md#grounded-derivations) and checks [branch selection](rule-authoring.md#finite-conditions) across those states. This is a project convention, not a general dialogue parser.
+
+- Supply `entry`, all Boolean `initial` flags and `complete = true` only for a closed model. Do not assert completeness for external events, old saves, unknown scripts or unmodeled state.
+- A node has `mode = "menu"` (independent) or `"first"` (first match wins), and `choices` in source order. Use `choices = []` to stop. Each choice has a destination `to`. All `when` flags must match before applying the `set` assignments. Omitted tables are empty. An optional `feature` must be declared in `[ember.features]`; false disables the choice without blocking later ones.
+- Only enabled choices in visited nodes are checked. A diagnostic distinguishes a false guard from an earlier selection. Related arrival evidence is one example, capped at 16 steps, not proof by itself. There are no automatic edits.
+- Use UTF-8 without BOM, at most 64 KiB, 6 flags, 64 nodes and 128 choices. Node, feature and flag names must be nonempty, at most 64 bytes and free of control characters. Invalid, incomplete or over-budget text yields `ember/invalid-dialogue` instead of a reachability verdict. Check source coverage separately for files skipped before parsing.
 
 To rehearse promotion, the test loads Python rules locally with built-ins
 off, removes that copy and enables the same embedded rules. It compares
