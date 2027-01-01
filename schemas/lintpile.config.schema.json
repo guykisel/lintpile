@@ -482,7 +482,7 @@
       "additionalProperties": false
     },
     "IdentifierRecords": {
-      "description": "A literal array key, or an explicit JSON root selection.",
+      "description": "Select a named array, a JSON root array or a child array in each JSON parent.",
       "anyOf": [
         {
           "type": "string"
@@ -495,6 +495,26 @@
           "properties": {
             "root": {
               "$ref": "#/definitions/IdentifierRoot"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "children"
+          ],
+          "properties": {
+            "children": {
+              "description": "Literal key of the required array in every parent object.",
+              "type": "string"
+            },
+            "parents": {
+              "description": "Literal key of the parent array. Omit for a root array.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "additionalProperties": false

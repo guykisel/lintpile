@@ -124,6 +124,16 @@ references = [
 
 An empty list has no references. A missing file or records collection, a present `null`, a wrong shape or a non-string element makes the whole affected selector incomplete. Other fields are checked independently. A field absent from every row is silent when optional, so verify the spelling against a populated example.
 
+To check one level of nested JSON records, select a `children` array in each parent. For example, `tech.json` contains `[{"techs":[{"name":"sailing"}]}]` and `teams.json` contains `{"teams":[{"units":[{"requires":"mining"}]}]}`. This reports `mining` in `teams.json`:
+
+```toml
+[linters.identifiers.tech]
+catalog = { path = "tech.json", records = { children = "techs" }, field = "name" }
+references = [{ path = "teams.json", records = { parents = "teams", children = "units" }, field = "requires" }]
+```
+
+Omit `parents` when the JSON document itself is the parent array. Both keys are literal. Every parent must contain the specified array, even for an optional reference field. Empty arrays are valid. A malformed parent or missing child array invalidates the whole selector. All parents share one catalog: IDs must be unique across parents.
+
 - **Inventory:** One authoritative catalog per namespace, plus exact `external_ids` for known aliases or extensions. Use a separate configuration for each active profile. A generated catalog must already be present, current and complete. Do not opt in for open or runtime-defined inventories: Lintpile cannot detect a stale but well-formed catalog. A valid empty JSON array declares no IDs.
 - **Data:** Use literal project-relative paths with `/`. Select a top-level string field or set `records` to a top-level JSON array of objects or TOML array of tables (`[[messages]]`). By default each record must contain a single string (`shape = "scalar"` for references). Names are literal, not dotted queries. Data strings are decoded and compared case-sensitively without normalization. Spans include the quotes.
 - **Calls:** Only direct `.py` or `.js` expression statements at module level with a plain single- or double-quoted first argument. Parentheses around a whole call, such as `(flags.get("harbor_repaired"))`, still count as a direct statement. Both catalog and state-key checks accept grouping around the literal: `flags.get(("harbor_repaired"))` passes the same key as `flags.get("harbor_repaired")`. A tuple or comma expression is not a plain key. Use ASCII identifiers for the namespace and exact function path. Nested calls, runtime expressions and strings with escapes or embedded quotes are skipped. This matches syntax, not bindings: use only where the configured name always denotes the same API. No scripts run.

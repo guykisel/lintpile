@@ -184,12 +184,20 @@ pub struct IdentifierConfig {
     pub external_ids: Vec<String>,
 }
 
-/// A literal array key, or an explicit JSON root selection.
+/// Select a named array, a JSON root array or a child array in each JSON parent.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum IdentifierRecords {
     Named(String),
-    Root { root: IdentifierRoot },
+    Root {
+        root: IdentifierRoot,
+    },
+    Nested {
+        /// Literal key of the parent array. Omit for a root array.
+        parents: Option<String>,
+        /// Literal key of the required array in every parent object.
+        children: String,
+    },
 }
 
 #[derive(
