@@ -1,0 +1,24 @@
+# Two ways to reach the café. A third route depends on the build.
+complete = true
+entry = "road"
+initial = { badge = false, coin = false }
+
+[nodes.road]
+mode = "menu"
+choices = [
+  { to = "café", set = { badge = true } },
+  { to = "café", set = { coin = true } },
+  { to = "café", feature = "guest" },
+]
+
+[nodes."café"]
+mode = "first"
+choices = [
+  { to = "end", when = { badge = true } },
+  { to = "end", when = { coin = true } },
+  { to = "end" },
+]
+
+[nodes.end]
+mode = "menu"
+choices = []
