@@ -127,21 +127,30 @@ pub(super) fn discover_changes(
     // Filter before refusal: a conflict outside this workspace or its
     // include/exclude policy must not block unrelated edits.
     let mut files = Vec::new();
+    let mut read_only = |(abs, rel): (Utf8PathBuf, Utf8PathBuf), kind: &str| -> Result<()> {
+        let targets = working_targets(root, std::slice::from_ref(&rel))
+            .with_context(|| format!("cannot inspect {kind} path {rel}"))?;
+        ensure!(
+            matches!(targets.first(), Some(WorkingTarget::Entry(_)))
+                && std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_file()),
+            "{kind} path {rel} is not a regular working file"
+        );
+        files.push((abs, rel));
+        Ok(())
+    };
     for (abs, rel) in changes.unmerged.into_iter().filter_map(select) {
         ensure!(
             !apply_fixes,
             "unmerged path {rel}; resolve and stage before fix --changed"
         );
-        let targets = working_targets(root, std::slice::from_ref(&rel))
-            .with_context(|| format!("cannot inspect unmerged path {rel}"))?;
-        ensure!(
-            matches!(targets.first(), Some(WorkingTarget::Entry(_)))
-                && std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_file()),
-            "unmerged path {rel} is not a regular working file"
-        );
-        files.push((abs, rel));
+        read_only((abs, rel), "unmerged")?;
     }
-    let has_conflicts = !files.is_empty();
+    if !apply_fixes {
+        for entry in changes.type_changed.into_iter().filter_map(select) {
+            read_only(entry, "type-changed")?;
+        }
+    }
+    let has_read_only = !files.is_empty();
     files.extend(
         changes
             .files
@@ -149,7 +158,7 @@ pub(super) fn discover_changes(
             .filter_map(select)
             .filter(|(abs, _)| abs.is_file()),
     );
-    if has_conflicts {
+    if has_read_only {
         files.sort_unstable();
         files.dedup();
     }
