@@ -167,6 +167,8 @@ The [game manifest](../corpus/games.toml) requires all 20 public [pinned selecti
 
 ### Unreal package versions
 
+If an older asset reports an invalid `CustomVersionCount`, check the signed legacy version just after the magic. Only `-4` omits the UE3 compatibility word. Custom versions use tag/version pairs at `-2`, GUID/version pairs with individual names at `-3` through `-5`, and GUID/version pairs without names from `-6` onward. The [legacy fixtures](../crates/lintpile-unreal/src/uasset/tests/legacy.rs) check the import after these records in both byte orders.
+
 Each UE5 minor below has a matching `.uproject` EngineAssociation and at least one map with the corresponding `++UE5+Release-5.x` branch in its package summary. Check both when refreshing pins. Upgrading a project can leave assets unchanged. For example, the ActionRoguelike material still records UE 4.25.
 
 | Project | UE minor → map object version | Targets |
