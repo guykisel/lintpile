@@ -217,6 +217,7 @@ impl Engine {
         let config = policy.as_ref();
         let staged = matches!(options.change_scope, Some(ChangeScope::Staged));
         let mut staged_diagnostics = Vec::new();
+        let mut packs = None;
         let snapshot = if staged
             && (options.submission.is_some()
                 || vcs.staged_source() != lintpile_vcs::StagedSource::LocalPaths)
@@ -229,11 +230,13 @@ impl Engine {
                 owned = vcs.submission()?;
                 &owned
             };
-            let graphs = self
-                .linters
+            let selected =
+                workspace::select(&self.linters, submission.selected_paths(root, &filter)?);
+            let graphs = selected
                 .iter()
-                .map(|linter| move |path: &Utf8Path| linter.graph_input(path, config));
+                .map(|pack| move |path: &Utf8Path| pack.linter().graph_input(path, config));
             let view = submission.prepare_graph_inputs(root, &filter, graphs)?;
+            packs = Some(selected);
             staged_diagnostics = self.staged_checks(&view, config)?;
             Some(view.into_snapshot())
         } else {
@@ -279,8 +282,10 @@ impl Engine {
             .as_ref()
             .filter(|_| config.workspace.cache_package_imports)
             .map(|cache| cache.packages(root));
+        let packs =
+            packs.unwrap_or_else(|| workspace::working_packs(&self.linters, graph_scope, &files));
         let workspace = workspace::Checks::new(
-            &self.linters,
+            &packs,
             config,
             &options.unresolved_targets,
             packages.as_ref(),

@@ -138,18 +138,21 @@ impl FileContext {
         }
         lintpile_formats::identify(Some(&self.bytes), Some(self.metadata.size))
     }
+}
 
-    /// Called only for supplied bytes that failed the UTF-8 requirement.
-    pub fn encoding_hint(&self) -> Option<EncodingHint> {
-        if self.text().is_some() || self.bytes.is_empty() || self.metadata.is_symlink {
+impl EncodingHint {
+    /// For a complete, nonempty file which failed the UTF-8 requirement.
+    /// Never guess from an unavailable or truncated sample.
+    pub fn for_undecoded(bytes: &[u8]) -> Option<Self> {
+        if bytes.is_empty() {
             return None;
         }
-        if let Ok(format) = self.format_hint() {
-            return Some(EncodingHint::Format(format));
+        if let Ok(format) = lintpile_formats::identify(Some(bytes), Some(bytes.len() as u64)) {
+            return Some(Self::Format(format));
         }
         let mut detector = chardetng::EncodingDetector::new();
-        detector.feed(&self.bytes, true);
-        Some(EncodingHint::Guess(detector.guess(None, true).name()))
+        detector.feed(bytes, true);
+        Some(Self::Guess(detector.guess(None, true).name()))
     }
 }
 

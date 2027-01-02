@@ -6,7 +6,7 @@ use crate::literal_ids::{
     candidates, inventory_enabled, literal_extension, script_language, valid_name,
 };
 use anyhow::{ensure, Result};
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use lintpile_core::{
     config::{IdentifierConfig, IdentifierRecords},
     Confidence, Diagnostic, FileContext, Inventory, LineCol, Linter, LintpileConfig, Location,
@@ -34,14 +34,14 @@ const RULES: &[(&str, &str, &str, Confidence)] = &[
 ];
 
 pub struct IdentifierLinter {
-    sources: BTreeSet<Utf8PathBuf>,
+    sources: crate::literal_ids::Inventories,
 }
 
 impl IdentifierLinter {
     pub fn new(cfg: &LintpileConfig) -> Result<Self> {
         // Validate even disabled declarations, but only request active companions.
         let active = inventory_enabled(cfg, RULES.iter().map(|rule| rule.0));
-        let mut sources = BTreeSet::new();
+        let mut sources = crate::literal_ids::Inventories::default();
         for (name, spec) in &cfg.linters.identifiers {
             ensure!(
                 cfg.linters.yaml.enabled && valid_name(name, false)
@@ -77,7 +77,7 @@ impl IdentifierLinter {
                     "linters.identifiers.{name}: expected a literal project-relative JSON or TOML file and field (root and nested arrays require JSON)"
                 );
                 if active {
-                    sources.insert(Utf8PathBuf::from(source.path));
+                    sources.insert(name, source.path);
                 }
             }
             for call in &spec.calls {
@@ -87,7 +87,7 @@ impl IdentifierLinter {
                     "linters.identifiers.{name}: expected a project-relative .py or .js file and dotted or bare API name"
                 );
                 if active {
-                    sources.insert(Utf8PathBuf::from(&call.path));
+                    sources.insert(name, &call.path);
                 }
             }
         }
@@ -125,6 +125,12 @@ impl Linter for IdentifierLinter {
             .collect()
     }
 
+    fn scope_workspace(&self, selected: &dyn Fn(&Utf8Path) -> bool) -> Option<Box<dyn Linter>> {
+        Some(Box::new(Self {
+            sources: self.sources.select(selected)?,
+        }))
+    }
+
     fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
         self.sources.contains(path)
     }
@@ -154,7 +160,9 @@ impl Linter for IdentifierLinter {
         };
 
         for (name, spec) in &cfg.linters.identifiers {
-            inputs.check(name, spec, &mut analysis);
+            if self.sources.includes(name) {
+                inputs.check(name, spec, &mut analysis);
+            }
         }
         analysis
     }

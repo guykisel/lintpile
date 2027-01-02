@@ -322,6 +322,10 @@ pub struct UnrealLinterConfig {
     pub aliases: UnrealAliasesConfig,
 }
 
+impl UnrealLinterConfig {
+    pub const DEFAULT_HEADER_BYTES: usize = 512 * 1024;
+}
+
 impl Default for UnrealLinterConfig {
     fn default() -> Self {
         Self {
@@ -333,7 +337,7 @@ impl Default for UnrealLinterConfig {
             package_registrations: None,
             report_editor_imports: false,
             forbid_object_redirectors: true,
-            uasset_max_header_read_bytes: 512 * 1024,
+            uasset_max_header_read_bytes: Self::DEFAULT_HEADER_BYTES,
             uasset_max_hard_imports: 150,
             forbid_shipping_cvars: vec![
                 "r.ForceDebugViewModes".to_string(),

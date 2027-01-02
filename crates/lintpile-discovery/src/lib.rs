@@ -36,11 +36,11 @@ fn sources(dir: &str, extensions: &[&str]) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-fn write(dir: &str, source: &[u8]) -> io::Result<()> {
+fn write(dir: &str, output: &str, source: &[u8]) -> io::Result<()> {
     // Watch membership, not just the files that existed on the previous build.
     println!("cargo::rerun-if-changed={dir}");
     let out = env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("expected Cargo OUT_DIR"))?;
-    fs::write(PathBuf::from(out).join("rules.rs"), source)
+    fs::write(PathBuf::from(out).join(output), source)
 }
 
 /// Only direct children are published. Fixtures and helper directories are not packs.
@@ -55,11 +55,12 @@ pub fn yaml(dir: &str, prefix: &str) -> io::Result<()> {
         )?;
     }
     source.push(b']');
-    write(dir, &source)
+    write(dir, "rules.rs", &source)
 }
 
 /// Emit ordinary modules and an ordered expression. The owning pass supplies
 /// the type of `RULE`; a missing declaration or wrong input fails compilation.
+/// Each sibling pass gets its own `native-<directory>.rs` in `OUT_DIR`.
 pub fn native(dir: &str) -> io::Result<()> {
     let root = env::current_dir()?.join(dir);
     let mut source = Vec::new();
@@ -77,7 +78,11 @@ pub fn native(dir: &str) -> io::Result<()> {
         "const RULES: &[Declaration] = &[{}];",
         rules.join(",")
     )?;
-    write(dir, &source)
+    let pass = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| io::Error::other("expected a named native pass directory"))?;
+    write(dir, &format!("native-{pass}.rs"), &source)
 }
 
 #[cfg(test)]

@@ -532,25 +532,8 @@ pub trait WorkspacePass: Sync {
     fn finish(self: Box<Self>, ctx: &WorkspaceContext) -> WorkspaceAnalysis;
 }
 
-/// Bytes to materialize for an unchanged graph companion. Selected files
-/// always remain complete. The largest request wins across active graphs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum GraphInput {
-    /// Only use bounded prefix reads; snapshot metadata may describe a prefix.
-    Prefix(usize),
-    /// Complete context for an active graph, not a trigger on its own.
-    Companion,
-    Complete,
-}
-
-impl GraphInput {
-    pub fn activates(self) -> bool {
-        match self {
-            Self::Companion => false,
-            Self::Prefix(_) | Self::Complete => true,
-        }
-    }
-}
+mod graph_input;
+pub use graph_input::GraphInput;
 
 /// Core trait implemented by every native Rust linter and declarative rule engine.
 pub trait Linter: Send + Sync {
@@ -651,6 +634,14 @@ pub trait Linter: Send + Sync {
     /// Manifests needed to build the dependency graph even in a scoped run.
     fn is_workspace_manifest(&self, _path: &camino::Utf8Path) -> bool {
         false
+    }
+
+    /// Optionally narrow this pack's workspace checks to independent inventories
+    /// touched by original, filtered inputs (including deletions). Never expand
+    /// from companions. The returned view serves both snapshot extraction and
+    /// workspace analysis, not registration or file checks. None keeps this pack.
+    fn scope_workspace(&self, _selected: &dyn Fn(&Utf8Path) -> bool) -> Option<Box<dyn Linter>> {
+        None
     }
 
     /// Configuration-aware graph selection. Metadata-only graphs need not
