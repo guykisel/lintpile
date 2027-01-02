@@ -120,6 +120,54 @@ impl WorkspaceEvidence {
     }
 }
 
+/// Keep a pack's direct selection alive from proposed extraction through analysis.
+pub(super) enum Pack<'a> {
+    All(&'a dyn Linter),
+    Scoped(Box<dyn Linter>),
+}
+
+impl Pack<'_> {
+    pub(super) fn linter(&self) -> &dyn Linter {
+        match self {
+            Self::All(pack) => *pack,
+            Self::Scoped(pack) => pack.as_ref(),
+        }
+    }
+}
+
+pub(super) fn working_packs<'a>(
+    linters: &'a [Box<dyn Linter>],
+    scope: Option<GraphScope<'_>>,
+    files: &[(Utf8PathBuf, Utf8PathBuf)],
+) -> Vec<Pack<'a>> {
+    let Some(scope) = scope else {
+        return linters
+            .iter()
+            .map(|pack| Pack::All(pack.as_ref()))
+            .collect();
+    };
+    let selected = files
+        .iter()
+        .map(|(_, path)| path.as_path())
+        .chain(scope.deleted().iter().map(Utf8PathBuf::as_path));
+    select(linters, selected)
+}
+
+pub(super) fn select<'a, 'p>(
+    linters: &'a [Box<dyn Linter>],
+    paths: impl Iterator<Item = &'p Utf8Path>,
+) -> Vec<Pack<'a>> {
+    // Avoid a second selection index unless a pack needs it.
+    let keys = std::cell::LazyCell::new(|| paths.collect::<BTreeSet<_>>());
+    linters
+        .iter()
+        .map(|pack| {
+            pack.scope_workspace(&|path| keys.contains(path))
+                .map_or(Pack::All(pack.as_ref()), Pack::Scoped)
+        })
+        .collect()
+}
+
 struct Check<'a> {
     linter: &'a dyn Linter,
     pass: Option<Box<dyn WorkspacePass + 'a>>,
@@ -134,15 +182,16 @@ pub(super) struct Checks<'a> {
 
 impl<'a> Checks<'a> {
     pub(super) fn new(
-        linters: &'a [Box<dyn Linter>],
+        linters: &'a [Pack<'_>],
         config: &'a LintpileConfig,
         unresolved: &'a BTreeSet<String>,
         packages: Option<&lintpile_core::package::PackageImports>,
     ) -> Self {
         let packs = linters
             .iter()
+            .map(Pack::linter)
             .map(|linter| Check {
-                linter: linter.as_ref(),
+                linter,
                 pass: linter.workspace_pass(config).map(|mut pass| {
                     if let Some(packages) = packages {
                         pass.attach_package_imports(packages.clone());

@@ -2,6 +2,8 @@
 //! The fixture, not the selector under test, identifies the affected diagnostics.
 use super::{project_with, run_json, Path, TestRepo, Value};
 
+#[path = "scoped_comparison/inventories.rs"]
+mod inventories;
 #[cfg(feature = "unreal")]
 #[path = "scoped_comparison/packages.rs"]
 mod packages;
