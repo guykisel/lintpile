@@ -182,11 +182,28 @@ This is not a compiler or a guarantee of unchanged behavior.
 Human and agent reports also omit withheld actions from fix counts, including
 byte-identical proposals of either safety level. JSON keeps the raw `fix` and
 adds `fix_withheld` when applicable: `unchanged`, `invalid_group`, `missing_source`,
-`syntax_regression` or `validation_limit`. Rust consumers can use
+`syntax_regression`, `byte_sensitive` or `validation_limit`. Rust consumers can use
 `Diagnostic::offered_fix()` and inspect its safety. For each file the engine
 checks at most eight changing safe text proposals within 16 MiB total (source plus
 replacement bytes per attempt), before baseline filtering. The limit does not
 restrict batch fixes. Use `fix --diff --unsafe-fixes` to review opt-in edits.
+
+### Pixel and buffer data
+
+`--unsafe-fixes` cannot authorize text edits on known raw pixels or external
+buffer data, even if every byte decodes as UTF-8. A raw PPM (`P6`) header in
+the first 8 KiB keeps the files pack from treating pixels as dialogue. Path and
+size checks still run. Plain PPM (`P3`) is text. For glTF 2.0, `buffers` entries
+with a positive `byteLength` and a local relative URI identify byte-sensitive
+paths regardless of extension or actual length. The check retains findings and
+marks the raw JSON proposals `byte_sensitive`; preview and apply skip the file.
+
+This is positive evidence, not validation. Include the `.gltf` model in the
+workspace. Scoped working checks with edit proposals look for unchanged models
+using the workspace filters and ignore rules. Staged analysis takes model inputs
+from the submission, not the checkout. Links, excluded or over-limit models,
+malformed declarations and embedded or remote data are not evidence. No URI is
+opened or fetched. Exclude other byte-sensitive assets from fixes.
 
 ## Source coverage and CI
 

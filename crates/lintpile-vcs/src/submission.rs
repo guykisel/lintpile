@@ -13,6 +13,7 @@ use std::sync::Arc;
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{GraphInput, PathFilter};
+type ContextInput<'a> = dyn Fn(&Utf8Path) -> Option<GraphInput> + 'a;
 
 // Replacement refs can substitute both the base tree and blob bytes, even
 // when cat-file --batch echoes the requested object ID in its header.
@@ -315,11 +316,23 @@ impl Submission {
         filter: &'a PathFilter,
         graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> Option<GraphInput>>,
     ) -> Result<PreparedSnapshot<'a>> {
+        self.prepare_with_context(project, filter, graphs, None)
+    }
+
+    /// Additional bounded inputs needed whenever there are non-deleted
+    /// targets. As with graph companions these never trigger file checks.
+    pub fn prepare_with_context<'a>(
+        &'a self,
+        project: &'a Utf8Path,
+        filter: &'a PathFilter,
+        graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> Option<GraphInput>>,
+        context: Option<&ContextInput<'_>>,
+    ) -> Result<PreparedSnapshot<'a>> {
         Ok(PreparedSnapshot {
             submission: self,
             project,
             filter,
-            view: self.materialize_inputs(project, filter, graphs)?,
+            view: self.materialize_inputs(project, filter, graphs, context)?,
         })
     }
 
@@ -379,6 +392,7 @@ impl Submission {
         project: &Utf8Path,
         filter: &PathFilter,
         graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> Option<GraphInput>>,
+        context: Option<&ContextInput<'_>>,
     ) -> Result<Snapshot> {
         let prefix = self.project_prefix(project)?;
         let mut paths = Vec::new();
@@ -407,9 +421,14 @@ impl Submission {
                     .any(|p| matches(p).is_some_and(GraphInput::activates))
             })
             .collect();
-        if !active.is_empty() {
+        let context = context.filter(|_| !paths.is_empty());
+        if !active.is_empty() || context.is_some() {
             for path in self.inventory().filter_map(|p| p.strip_prefix(prefix).ok()) {
-                if let Some(input) = active.iter().filter_map(|request| request(path)).max()
+                if let Some(input) = active
+                    .iter()
+                    .filter_map(|request| request(path))
+                    .chain(context.and_then(|input| input(path)))
+                    .max()
                     && filter.matches(path)
                 {
                     copy.entry(path).or_insert(input);

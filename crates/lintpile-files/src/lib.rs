@@ -434,13 +434,27 @@ mod tests {
     }
 
     #[test]
-    fn nul_in_raster_blocks_hygiene_but_text_has_a_grouped_proposal() {
+    fn pixel_role_does_not_hide_metadata() {
+        let mut cfg = LintpileConfig::default();
+        cfg.linters.files.max_file_size_bytes = Some(8);
+        cfg.linters.files.max_path_length = 4;
+        let hits = FilesLinter.check_file(&ctx_from("tile.ppm", b"P6\n2 1\n255\nAB \nCD"), &cfg);
+        for expected in [RULE_MAX_FILE_SIZE, RULE_CROSS_PLATFORM_PATH] {
+            assert!(hits.iter().any(|d| d.rule_id == expected));
+        }
+        assert!(hits.iter().all(|d| d.fix.is_none()));
+    }
+
+    #[test]
+    fn raw_raster_blocks_hygiene_but_text_has_a_grouped_proposal() {
         let scan = |path, bytes| {
             FilesLinter::new().check_file(&ctx_from(path, bytes), &LintpileConfig::default())
         };
-        let raster = scan("tile.ppm", b"P6\n2 1\n255\n\0B\r\nCD");
-        for rule in [RULE_LINE_ENDINGS, RULE_FINAL_NEWLINE] {
-            assert_proposals(&raster, "tile.ppm", rule, &[]);
+        for data in [b"P6\n2 1\n255\n\0B\r\nCD", b"P6\n2 1\n255\nAB\r\nCD"] {
+            let raster = scan("tile.dat", data);
+            for rule in [RULE_LINE_ENDINGS, RULE_FINAL_NEWLINE] {
+                assert_proposals(&raster, "tile.dat", rule, &[]);
+            }
         }
         let text = scan("dialogue.txt", b"AB\r\nCD\r\n");
         let edits = [Span::new(2, 4), Span::new(6, 8)].map(|span| TextEdit {
