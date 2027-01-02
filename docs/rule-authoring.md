@@ -158,7 +158,11 @@ If a workspace check would reopen selected files, return a fresh `WorkspacePass`
 
 ### Adding a file rule to an existing pass
 
-In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.
+In the files pack, add one Rust file directly to the pass that provides the evidence you need. Declare `RULE` and its callback together. The declaration registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified.
+
+- [Metadata](../crates/lintpile-files/src/native/metadata/10_size.rs) receives file metadata and configuration, never content.
+- [Encoding](../crates/lintpile-files/src/native/encoding/10_bom.rs) receives bytes and whether decoding succeeded. These checks share the Unreal localization exemption. The pass requests bytes even for binary localization candidates, but only checks without explicit ID overrides need the shared recognition result.
+- [Text](../crates/lintpile-files/src/native/text/20_conflicts.rs) requires decoded text. See [adding rules](development.md#adding-rules-and-standalone-linters) for the available callbacks and formatting steps.
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 

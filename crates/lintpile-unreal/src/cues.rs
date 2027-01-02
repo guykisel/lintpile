@@ -28,32 +28,11 @@ struct Snapshot {
 fn observations<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, V>, D::Error> {
-    struct Observations<V>(std::marker::PhantomData<V>);
-
-    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Observations<V> {
-        type Value = BTreeMap<String, V>;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("an object with unique feature names or cue tags")
-        }
-
-        fn visit_map<M: serde::de::MapAccess<'de>>(
-            self,
-            mut map: M,
-        ) -> Result<Self::Value, M::Error> {
-            let mut observations = BTreeMap::new();
-            while let Some((name, value)) = map.next_entry()? {
-                if observations.insert(name, value).is_some() {
-                    return Err(serde::de::Error::custom(
-                        "duplicate feature name or cue tag",
-                    ));
-                }
-            }
-            Ok(observations)
-        }
-    }
-
-    deserializer.deserialize_map(Observations(std::marker::PhantomData))
+    lintpile_core::json::unique_map(
+        deserializer,
+        "an object with unique feature names or cue tags",
+        "duplicate feature name or cue tag",
+    )
 }
 
 #[derive(Deserialize)]
@@ -229,10 +208,19 @@ mod tests {
                 let hits = run(&snapshot.replace(original, &pair));
                 assert_eq!(hits.len(), 1, "{pair}");
                 assert!(
-                    hits[0].starts_with("unreal/cue-snapshot-invalid:"),
+                    hits[0].starts_with(
+                        "unreal/cue-snapshot-invalid: duplicate feature name or cue tag"
+                    ),
                     "{pair}"
                 );
             }
+        }
+        for field in ["routes", "features"] {
+            let mut bad = sample();
+            bad[field] = json!([]);
+            assert!(
+                run(&bad)[0].contains("expected an object with unique feature names or cue tags")
+            );
         }
         let distinct = snapshot
             .replace(
