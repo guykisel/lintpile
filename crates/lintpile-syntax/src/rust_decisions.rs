@@ -137,13 +137,12 @@ impl Decisions {
                 "mod_item" if node.field("name").is_some_and(|n| n.text() == "tests") => continue,
                 "call_expression" | "binary_expression" => {
                     if let Some(key) = Pattern::default().collect(&node) {
-                        let range = node.range();
                         self.groups
                             .entry(key)
                             .or_default()
                             .entry(path.to_owned())
                             .or_default()
-                            .push(Span::new(range.start, range.end));
+                            .push(Span::from(node.range()));
                     }
                 }
                 _ => {}
