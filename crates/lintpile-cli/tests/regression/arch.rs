@@ -32,8 +32,10 @@ fn build_cs_boundaries_only_report_live_dependency_literals() {
     assert_eq!(result[0]["file"], "Game.Build.cs");
 }
 
-fn trial() -> Value {
-    let example = include_str!("../../../../docs/build-cache-trials.md")
+const BUILD_TRIALS: &str = include_str!("../../../../docs/build-cache-trials.md");
+
+fn documented_trial(section: &str) -> Value {
+    let example = section
         .split_once("```json")
         .expect("documented JSON block")
         .1
@@ -78,7 +80,8 @@ fn build_trial_needs_reuse_and_changed_bytes() {
     };
     let stale = Some("arch/stale-build-reuse");
     let invalid = Some("arch/invalid-build-trial");
-    let mut data = trial();
+    let example = documented_trial(BUILD_TRIALS);
+    let mut data = example.clone();
     check(&data, stale);
     check(&data, stale);
     data["decision"]["warm_key"] = json!("k2");
@@ -95,7 +98,7 @@ fn build_trial_needs_reuse_and_changed_bytes() {
     data["warm"]["producer"] = json!("run4");
     data["warm"]["output"] = json!("x");
     check(&data, invalid);
-    let mut unchanged = trial();
+    let mut unchanged = example.clone();
     for row in ["clean", "repeat"] {
         unchanged[row]["output"] = json!("x");
     }
@@ -118,13 +121,65 @@ fn build_trial_needs_reuse_and_changed_bytes() {
         ("/clean/output", json!("z")),
         ("/seed/input", json!("")),
     ] {
-        let mut bad_trial = trial();
+        let mut bad_trial = example.clone();
         *bad_trial.pointer_mut(field).unwrap() = bad;
         check(&bad_trial, invalid);
     }
     check(&json!({}), invalid);
-    fs::write(root.join("ordinary.json"), format!("{}\n", trial())).unwrap();
+    fs::write(root.join("ordinary.json"), format!("{example}\n")).unwrap();
     run(root, &["check", "ordinary.json"], 0);
+}
+
+#[test]
+fn build_trial_distinguishes_a_stale_atlas_key_from_a_harmless_rename() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("lintpile.toml"), "").unwrap();
+    let (_, section) = BUILD_TRIALS.split_once("## When a sprite rename").unwrap();
+    let atlas = documented_trial(section);
+    let mut payload_only = atlas.clone();
+    let mut lost_rename = atlas.clone();
+    for row in ["seed", "warm", "clean", "repeat"] {
+        payload_only[row]["context"] = json!("payload-only");
+        payload_only[row]["output"] = json!("11");
+        lost_rename[row]["input"] = json!("same-content-digest");
+    }
+    let stale = "atlas.lintpile-build-trial.json";
+    let quiet = "payload.lintpile-build-trial.json";
+    let invalid = "missing-names.lintpile-build-trial.json";
+    for (name, trial) in [
+        (stale, atlas),
+        (quiet, payload_only),
+        (invalid, lost_rename),
+    ] {
+        fs::write(root.join(name), format!("{trial}\n")).unwrap();
+    }
+    let output = run(
+        root,
+        &[
+            "check",
+            "--require-source",
+            "--format",
+            "agent",
+            stale,
+            quiet,
+            invalid,
+        ],
+        1,
+    );
+    let report: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["summary"]["files_scanned"], 3);
+    let hits = report["findings"].as_array().unwrap();
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert!(hits.iter().any(|hit| hit["file"] == stale
+        && hit["rule_id"] == "arch/stale-build-reuse"
+        && hit["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Skipped action kept the old output after a source change")));
+    assert!(hits
+        .iter()
+        .any(|hit| hit["file"] == invalid && hit["rule_id"] == "arch/invalid-build-trial"));
 }
 
 #[test]
