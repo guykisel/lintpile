@@ -117,7 +117,7 @@ impl Linter for FilesLinter {
         if self.expects_source(path, config) {
             FileInput::Text
         } else {
-            native::encoding_input(path, config)
+            native::encoding::required_input(path, config)
         }
     }
 
@@ -131,7 +131,7 @@ impl Linter for FilesLinter {
             git_text::metadata(),
             symlinks::metadata(),
         ];
-        rules.extend(native::encoding_rules());
+        rules.extend(native::encoding::rules());
         rules.extend(native::text::rules());
         rules.extend([
             rule_meta(
@@ -144,7 +144,7 @@ impl Linter for FilesLinter {
                 &["files", "portability", "cross-platform"],
             ),
         ]);
-        rules.extend(native::metadata_rules());
+        rules.extend(native::metadata::rules());
         rules.extend([
             rule_meta(
                 RULE_VALID_SYMLINKS,
@@ -207,7 +207,7 @@ impl FilesLinter {
         // Path portability and metadata checks apply to all files (binary, large, and text alike).
         check_path_portability(ctx, cfg.max_path_length, &mut diags);
 
-        native::check_metadata(ctx, cfg, &mut diags);
+        native::metadata::check(ctx, cfg, &mut diags);
 
         // rule-source: files/no-unexpected-executable metadata
         if cfg.check_unexpected_executable
@@ -232,7 +232,7 @@ impl FilesLinter {
             );
         }
 
-        native::check_encoding(ctx, config, &mut diags);
+        native::encoding::check(ctx, config, &mut diags);
         native::text::check(ctx, cfg, parse, &mut diags);
         diags
     }

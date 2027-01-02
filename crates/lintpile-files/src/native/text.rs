@@ -21,7 +21,7 @@ enum Evaluate {
     Examples(ExampleCheck),
 }
 
-include!(concat!(env!("OUT_DIR"), "/rules.rs"));
+include!(concat!(env!("OUT_DIR"), "/native-text.rs"));
 
 pub(crate) fn rules() -> impl Iterator<Item = RuleMetadata> {
     RULES.iter().map(Rule::metadata)
