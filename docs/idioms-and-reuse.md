@@ -57,6 +57,26 @@ split a mount from its path. They agree on `/Game/A`, but only the saved name
 can contain `+` in `/Game/A+B`. A common split does not justify a common
 validator. Keep a distinguishing input before recommending a replacement.
 
+### Discover candidates without a known spelling
+
+Run the [offline example](../crates/lintpile-syntax/examples/decisions.rs) over independent Rust sources. Pass each UTF-8 path once, in one invocation. Exclude generated copies, fixtures and independent oracles. The example prints source excerpts; keep the result local.
+
+```sh
+mise exec -- cargo run --locked -p lintpile-syntax --example decisions -- crates/lintpile-unreal/src/cook_list.rs crates/lintpile-unreal/src/uasset/registry.rs crates/lintpile-unreal/src/redirectors.rs
+```
+
+The [index](../crates/lintpile-syntax/src/rust_decisions.rs) groups small calls and binary expressions across at least three files. It needs two calls, a repeated name and a string or character literal. It keeps exact operators, methods, literals and the relationship between receiver and fallback. It skips inline `mod tests` and complex closures, not every test. A recovered parse rejects the run. Similar names do not prove the same binding, type, side effects or contract. Tables, macro bodies and different guard shapes can escape this search. Use lexical search for known vocabulary.
+
+**Check the behavior separately.** Supply reviewed observations to the [suite reducer](../crates/lintpile-core/examples/decision_witnesses.rs), not code to execute. In this [sample](https://github.com/guykisel/lintpile/issues/1557#issuecomment-8297699509), `covered` asks only whether the mount is covered. With `game` covered:
+
+```sh
+echo '{"consumers":["cook","saved","covered"],"cases":[["/Game/A",[true,true,true]],["/Game/A+B",[false,true,true]],["/Game/A.B",[false,false,true]]]}' | mise exec -- cargo run --locked -p lintpile-core --example decision_witnesses
+```
+
+The last two cases distinguish all three consumers. Keep the first as a positive control. [Pairwise distinctions](../crates/lintpile-core/src/distinctions.rs) find inclusion-minimal suites that preserve every observed disagreement, not proof of equivalence or a ranking by cost. Use 2–16 consumers and 1–12 common cases. `null` (unknown or inapplicable) withholds suites but retains known conflicts. `OutputLimit` withholds an oversized family.
+
+**Review cost.** With the [pilot filters](https://github.com/guykisel/lintpile/issues/1557), the debug example took about three seconds per revision locally, excluding compilation. Seven groups in 205 files at `1d9c435` included Markdown. Six remained in 207 files at `58e19b1`: a BOM operation (check crate boundaries), an ASCII byte predicate (check empty and initial characters), two syntax queries (check grammar and parent), the mount split (different policies) and an environment lookup (outside rule logic). The more conservative matcher missed the pilot's invalid-component group. These revisions overlap heavily. A separate run over 84 tracked Rust files in [ripgrep](https://github.com/BurntSushi/ripgrep/tree/4649aa9700619f94cf9c66876e9549d83420e16c), excluding `tests` directories and names ending in `tests.rs`, returned no groups. Neither run establishes precision or recall. Do not turn the count into a gate.
+
 ## Proposed discovery before editing
 
 See [search cost measurements](change-risks-and-search.md#does-discovery-need-a-persistent-index) before choosing a storage model.
