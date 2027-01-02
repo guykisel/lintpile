@@ -16,7 +16,7 @@ The [static analysis experiments](research/static-analysis.md) start with BuildG
 | Less work to declare and run the rule | [Improve native authoring](#make-the-next-rule-easier-to-write) under [the platform goal](https://github.com/guykisel/lintpile/issues/1049). |
 | Evidence that the rule actually works | [Improve verification](#make-the-next-rule-easier-to-verify), such as comparing results across scopes. |
 
-Within the requested outcome, favor [faster feedback](principles.md#prioritize-gaps-in-coverage) where validation is slow, costly or hard to run. Consider both the person making the edit and the author building the next independent check.
+For discretionary work, compare the leading candidate with the strongest alternative within scope and priority. Recheck the issue's premise against the [current toolchain](principles.md#prioritize-gaps-in-coverage) and the last portfolio decision. Which failure would someone catch sooner, or which step could the next author skip? Weigh that gain against ongoing upkeep and the work displaced. Configuring a tool, integrating its evidence or retiring duplicate work can beat adding a rule.
 
 Keep one lead through adoption and verification. Follow explicit research requests on their own terms. Don't make urgent fixes wait for platform work.
 
@@ -24,6 +24,16 @@ For example, a report that [overwrites a baseline](https://github.com/guykisel/l
 
 Preserve the [checkout refusal tests](https://github.com/guykisel/lintpile/pull/781) and [interruption test](quality-standards.md#what-qualifies-as-safe) when changing writes.
 Preserve the [explicit path fix](https://github.com/guykisel/lintpile/pull/776) when changing input selection. Check for [ambiguous module identities](https://github.com/guykisel/lintpile/issues/498) before trusting a clean graph. [SARIF now withholds unsafe replacements](https://github.com/guykisel/lintpile/pull/736); retain the finding when a fix is withheld.
+
+## Review the portfolio
+
+Revisit the affected checks when a batch of changes adds a second consumer, a competing tool changes coverage or a corpus comparison challenges a default. Review the combined result before extending it again.
+
+- **Value:** [Compare deployed rules](rule-portfolio.md#review-a-deployed-rule) on the same cases. Which corrections were unique or earlier? Which reports only added review time?
+- **Architecture:** Trace one shared fact from input to both consumers. What repeated work disappeared? For example, [Unreal import budgets and cycles](incremental-analysis.md#reuse-unreal-header-imports-between-checks) can reuse decoded imports but must reconsider the current mounts. If a new layer saves neither work nor mistakes, try removing it.
+- **Workflow:** Can a person or agent verify the correction with fewer steps and the same evidence? Check a missing input as well as a repair. A shorter investigation that misses an unchanged caller is a regression.
+
+Record the decision, evidence and what would reverse it on the existing issue or PR. Update the affected scope or priority when the remaining value changes. If another tool now suffices, document the replacement and [migration](rule-portfolio.md#review-a-deployed-rule) before retiring a check. No separate scorecard is needed.
 
 ## Build a reusable analysis
 

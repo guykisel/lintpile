@@ -6,6 +6,7 @@
 //! - Supports studio-fork macro aliases via `UnrealAliasesConfig`.
 
 mod generated;
+pub mod loader_selection;
 mod queue;
 mod reflection;
 

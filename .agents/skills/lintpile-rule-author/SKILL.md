@@ -3,7 +3,7 @@ name: lintpile-rule-author
 description: Use when adding or changing a lintpile YAML rule or native rule pack and its fixtures.
 ---
 
-Check the [capability inventory](../../../docs/architecture.md#capability-inventory) for an existing context, reader or test harness. For substantial rules, [record what to reuse or keep local](../../../docs/rule-authoring.md#decide-what-to-reuse) and why.
+Search the [capability inventory](../../../docs/architecture.md#capability-inventory) by symptom. Trace a candidate to a caller and a counterexample. If the operation fits but the rule bypasses it, fix adoption rather than adding a second helper. For substantial rules, [record what to reuse or keep local](../../../docs/rule-authoring.md#decide-what-to-reuse) and why.
 
 Read the [rule guide](../../../docs/rule-authoring.md), inspect a neighboring rule and check for duplicate IDs. Pair a failing example with a quiet lookalike. Choose the path that matches the check:
 
