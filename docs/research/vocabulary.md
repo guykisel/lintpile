@@ -2,6 +2,8 @@
 
 Search this page for what went wrong or try the terms in **Search also** in the issue tracker. The guide explains a production concept. The issue records an investigation, not necessarily a shipped check. Words in one row are related in this context, not interchangeable.
 
+For problems inside an analyzer, search the [capability inventory](../architecture.md#capability-inventory) by symptom. Distinguish duplicate paths in a snapshot from conflicting declarations in different files. Follow the caller and its counterexample before proposing a new helper.
+
 For example, follow **stale content** from a deleted sprite to the [deletion experiment](https://github.com/guykisel/lintpile/issues/533#issuecomment-8101128525). A directory glob can pick up a leftover file that a manifest excludes. If a required sidecar never arrived, check the producer contract instead. For changed tools or profiles, [arch/stale-build-reuse](../build-cache-trials.md) checks a trusted trial record. It does not inspect packages or run the build.
 
 | Symptom | Guide context | Search also | Investigation | Counterexample or next test |
