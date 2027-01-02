@@ -135,7 +135,7 @@ fn comment_ranges(tree: &tree_sitter::Tree) -> Vec<Span> {
     loop {
         let node = cursor.node();
         if node.kind() == "comment" {
-            comments.push(Span::new(node.start_byte(), node.end_byte()));
+            comments.push(Span::from(node.byte_range()));
         }
         if !cursor.goto_first_child() {
             while !cursor.goto_next_sibling() {

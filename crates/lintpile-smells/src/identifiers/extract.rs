@@ -106,10 +106,9 @@ impl Selector<'_> {
                 return None;
             };
             let mut push = |node: &Json<'_>| {
-                let range = node.range();
                 values.push((
                     serde_json::from_str::<String>(&node.text()).ok()?,
-                    Span::new(range.start, range.end),
+                    Span::from(node.range()),
                 ));
                 Some(())
             };
@@ -130,10 +129,7 @@ impl Selector<'_> {
         let mut values = Values::new();
         let mut push = |value: &toml_edit::Value| {
             let range = value.span()?;
-            values.push((
-                value.as_str()?.to_owned(),
-                Span::new(range.start, range.end),
-            ));
+            values.push((value.as_str()?.to_owned(), Span::from(range)));
             Some(())
         };
         let mut field = |row: &toml_edit::Table| {

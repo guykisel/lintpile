@@ -150,7 +150,7 @@ fn emit_transient_gc_note(
 }
 
 fn location(ctx: &FileContext, node: tree_sitter::Node<'_>) -> Location {
-    let span = Span::new(node.start_byte(), node.end_byte());
+    let span = Span::from(node.byte_range());
     ctx.location(span)
 }
 

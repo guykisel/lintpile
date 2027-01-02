@@ -41,11 +41,6 @@ pub struct Signature {
     keywords: BTreeMap<String, usize>,
 }
 
-fn span(node: &Py<'_>) -> Span {
-    let range = node.range();
-    Span::new(range.start, range.end)
-}
-
 impl Signature {
     /// Build once from a valid `def`. Reject variadics and decorators rather
     /// than assume a closed set of accepted keywords or a transparent wrapper.
@@ -77,9 +72,10 @@ impl Signature {
                 }
                 "identifier" => (param.clone(), None),
                 "typed_parameter" => (param.children().find(is_operand)?, None),
-                "default_parameter" | "typed_default_parameter" => {
-                    (param.field("name")?, Some(span(&param.field("value")?)))
-                }
+                "default_parameter" | "typed_default_parameter" => (
+                    param.field("name")?,
+                    Some(Span::from(param.field("value")?.range())),
+                ),
                 _ => return None,
             };
             if id.kind() != "identifier" || (star.is_none() && optional && default.is_none()) {
@@ -92,7 +88,7 @@ impl Signature {
             }
             parameters.push(Parameter {
                 name: key,
-                site: span(&id),
+                site: Span::from(id.range()),
                 default,
             });
         }
@@ -126,18 +122,22 @@ impl Signature {
                 "keyword_argument" => {
                     keyword = true;
                     let id = arg.field("name")?;
+                    let site = Span::from(id.range());
                     let Some(&index) = self.keywords.get(name(&id).as_ref()) else {
-                        conflict.get_or_insert(Mismatch::UnexpectedKeyword(span(&id)));
+                        conflict.get_or_insert(Mismatch::UnexpectedKeyword(site));
                         continue;
                     };
-                    (index, span(&id), span(&arg.field("value")?))
+                    (index, site, Span::from(arg.field("value")?.range()))
                 }
                 _ if keyword => return None,
                 _ if position >= self.positional => {
-                    conflict.get_or_insert(Mismatch::ExcessPositional(span(&arg)));
+                    conflict.get_or_insert(Mismatch::ExcessPositional(Span::from(arg.range())));
                     continue;
                 }
-                _ => (position, span(&arg), span(&arg)),
+                _ => {
+                    let site = Span::from(arg.range());
+                    (position, site, site)
+                }
             };
             let key = self.parameters[index].name.as_str();
             if values.insert(key, Supply::Explicit(value)).is_some() {

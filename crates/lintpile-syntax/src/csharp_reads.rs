@@ -41,11 +41,6 @@ pub struct Pair {
     pub evidence: Evidence,
 }
 
-fn span(node: &SyntaxNode<'_>) -> Span {
-    let bytes = node.range();
-    Span::new(bytes.start, bytes.end)
-}
-
 fn consumes(call: &SyntaxNode<'_>) -> bool {
     call.kind() == "invocation_expression"
         && call.field("function").is_some_and(|f| {
@@ -63,11 +58,11 @@ fn operand(node: &SyntaxNode<'_>) -> Operand {
         if node.node_id() == call.node_id() {
             Consumption::Direct
         } else {
-            Consumption::Nested(span(&call))
+            Consumption::Nested(Span::from(call.range()))
         }
     });
     Operand {
-        span: span(node),
+        span: Span::from(node.range()),
         consumption,
     }
 }
@@ -143,8 +138,8 @@ fn bindings(method: &SyntaxNode<'_>, body: &SyntaxNode<'_>) -> Option<HashMap<St
             continue;
         }
         let data = Parameter {
-            declaration: span(&name),
-            written_type: span(&parameter.field("type")?),
+            declaration: Span::from(name.range()),
+            written_type: Span::from(parameter.field("type")?.range()),
             assignments: Vec::new(),
         };
         if parameters.insert(name.text().into_owned(), data).is_some() {
@@ -189,7 +184,7 @@ fn bindings(method: &SyntaxNode<'_>, body: &SyntaxNode<'_>) -> Option<HashMap<St
             && field(&parent, "left", &node)
             && parent.parent()?.kind() == "expression_statement"
         {
-            parameter.assignments.push(span(&node));
+            parameter.assignments.push(Span::from(node.range()));
         } else {
             // Includes ref/out, increments, shadowing and unsupported escapes.
             parameters.remove(name.as_ref());
