@@ -28,7 +28,7 @@ pub fn dependencies(text: &str, path: &Utf8Path) -> Option<Dependencies> {
                 let value = text[literal.byte_range()]
                     .trim_start_matches('@')
                     .trim_matches('"');
-                let span = Span::new(literal.start_byte(), literal.end_byte());
+                let span = Span::from(literal.byte_range());
                 results.entry(value.to_owned()).or_insert_with(|| {
                     Location::file(path.to_owned())
                         .with_span(span, Some(lines.line_col(text, span.start)))

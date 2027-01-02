@@ -50,7 +50,7 @@ impl<'a> Methods<'a> {
             let name = identifier(declaration, source)?;
             let block = member.child_by_field_name("body")?;
             let mut facts = member_uses(block, source);
-            facts.record(Member::Method(name), span(declaration));
+            facts.record(Member::Method(name), Span::from(declaration.byte_range()));
             if uses.insert(name, facts).is_some() {
                 return None;
             }
@@ -133,16 +133,12 @@ fn member_uses<'a>(body: Node<'_>, source: &'a str) -> Footprint<Member<'a>, Spa
                 } else {
                     Member::Field(key)
                 },
-                span(id),
+                Span::from(id.byte_range()),
             );
         }
         pending.extend(node.named_children(&mut cursor).filter(|n| !n.is_extra()));
     }
     uses
-}
-
-fn span(node: Node<'_>) -> Span {
-    Span::new(node.start_byte(), node.end_byte())
 }
 
 fn atom<'a>(node: Node<'_>, source: &'a str) -> Option<Atom<'a>> {
@@ -179,9 +175,15 @@ fn guard<'a>(body: Node<'_>, source: &'a str) -> Option<Footprint<Term<'a>, Span
                 while operand.kind() == "parenthesized_expression" {
                     operand = only(operand)?;
                 }
-                terms.record(Term::Negated(atom(operand, source)?), span(node));
+                terms.record(
+                    Term::Negated(atom(operand, source)?),
+                    node.byte_range().into(),
+                );
             }
-            _ => terms.record(Term::Positive(atom(node, source)?), span(node)),
+            _ => terms.record(
+                Term::Positive(atom(node, source)?),
+                node.byte_range().into(),
+            ),
         }
     }
     Some(terms)

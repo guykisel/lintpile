@@ -257,8 +257,7 @@ fn yaml_diagnostic(
     let category = compiled.ext.category.unwrap_or(RuleCategory::Smell);
     let confidence = compiled.ext.confidence.unwrap_or(Confidence::High);
 
-    let range = matched.range();
-    let span = Span::new(range.start, range.end);
+    let span = Span::from(matched.range());
     let loc = ctx.location(span);
 
     let mut diag = Diagnostic::new(

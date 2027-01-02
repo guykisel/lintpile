@@ -559,6 +559,31 @@ fn process_beta(values: &[i32]) -> i32 {
     }
 
     #[test]
+    fn clone_demand_controls_bounded_reads() {
+        use lintpile_core::{Linter, RuleSeverityOverride};
+        let pack = crate::SmellsLinter::load_with_builtins(Utf8Path::new("."), false, &[]).unwrap();
+        let body = "frame = ticks / (speed if active else 1)\n"
+            .repeat(12)
+            .into_bytes();
+        for (level, switch, expected) in [
+            (RuleSeverityOverride::Off, true, 0),
+            (RuleSeverityOverride::Hint, false, 0),
+            (RuleSeverityOverride::Hint, true, 1),
+        ] {
+            let mut ctx = workspace([("A.py", body.clone()), ("B.py", body.clone())]);
+            let reads = lintpile_test_support::PrefixReads::record(&mut ctx);
+            let mut cfg = LintpileConfig::default();
+            cfg.linters.yaml.smells.detect_clones = switch;
+            cfg.rules.insert(RULE_DUPLICATE_CODE_CLONE.into(), level);
+            let result = pack.analyze_workspace(&ctx, &cfg);
+            assert_eq!(result.inventory, Inventory::Complete);
+            assert_eq!(result.diagnostics.len(), expected);
+            assert_eq!(reads.count("A.py"), expected);
+            assert_eq!(reads.count("B.py"), expected);
+        }
+    }
+
+    #[test]
     fn unavailable_candidates_keep_independent_hits_but_not_complete_coverage() {
         use lintpile_core::Linter;
 

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use roxmltree::{Node, NodeId};
 
-use super::{condition, span, GraphNodeInfo};
+use super::{condition, GraphNodeInfo};
 use lintpile_core::Span;
 
 #[derive(Default)]
@@ -77,7 +77,7 @@ impl Activation {
         if let Some(nodes) = macros.invoke(elem, properties) {
             self.calls.insert(elem.id(), nodes);
         } else {
-            self.gap.get_or_insert_with(|| span(elem));
+            self.gap.get_or_insert_with(|| Span::from(elem.range()));
             properties.invalidate();
         }
     }

@@ -85,13 +85,13 @@ pub fn follow<'tree, E>(
             Some(Step::Fail) => {
                 return Path {
                     events,
-                    stop: Some(Stop::Failed(Span::new(range.start, range.end))),
+                    stop: Some(Stop::Failed(Span::from(range))),
                 }
             }
             Some(Step::Enter(_)) | None => {
                 return Path {
                     events,
-                    stop: Some(Stop::Unknown(Span::new(range.start, range.end))),
+                    stop: Some(Stop::Unknown(Span::from(range))),
                 }
             }
         }

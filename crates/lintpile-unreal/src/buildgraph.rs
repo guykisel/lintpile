@@ -52,11 +52,6 @@ impl GraphNodeInfo {
     }
 }
 
-fn span(elem: Node<'_, '_>) -> Span {
-    let range = elem.range();
-    Span::new(range.start, range.end)
-}
-
 #[derive(Default)]
 struct Declarations {
     nodes: Vec<GraphNodeInfo>,
@@ -171,7 +166,7 @@ fn collect_graph_entities(
             ctx,
             GraphNodeInfo {
                 name: name.to_owned(),
-                span: span(elem),
+                span: Span::from(elem.range()),
                 origins: Vec::new(),
                 kind,
                 requires: elem.attribute("Requires").map_or_default(list),
