@@ -37,6 +37,36 @@ pub fn workspace<'a>(inputs: impl IntoIterator<Item = (&'a str, Vec<u8>)>) -> Wo
     }
 }
 
+/// Exercise identical and conflicting summaries in both orders, without
+/// changing the snapshot bytes. Restore the fixture between cases.
+#[track_caller]
+#[expect(
+    clippy::expect_used,
+    reason = "a missing test path would skip every assertion"
+)]
+pub fn with_duplicate_summaries(
+    ctx: &mut WorkspaceContext,
+    path: &str,
+    check: impl Fn(&WorkspaceContext),
+) {
+    let original = ctx
+        .files
+        .iter()
+        .find(|f| f.rel_path == path)
+        .expect("missing fixture path")
+        .clone();
+    let mut link = original.clone();
+    link.metadata.is_symlink = true;
+    for extra in [original, link] {
+        ctx.files.push(extra);
+        check(ctx);
+        ctx.files.reverse();
+        check(ctx);
+        ctx.files.reverse();
+        ctx.files.pop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

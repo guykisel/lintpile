@@ -10,8 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
     config::{IdentifierConfig, IdentifierRecords},
     Confidence, Diagnostic, FileContext, Inventory, LineCol, Linter, LintpileConfig, Location,
-    RuleCategory, RuleMetadata, Severity, WorkspaceAnalysis, WorkspaceContext,
-    WorkspaceFileSummary,
+    RuleCategory, RuleMetadata, Severity, SnapshotFiles, WorkspaceAnalysis, WorkspaceContext,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -147,16 +146,10 @@ impl Linter for IdentifierLinter {
         if self.sources.is_empty() {
             return analysis;
         }
-        let files = ctx
-            .files
-            .iter()
-            .filter(|f| self.is_workspace_manifest(&f.rel_path))
-            .map(|f| (f.rel_path.as_path(), f))
-            .collect();
         let inputs = Inputs {
             ctx,
             cfg,
-            files,
+            files: ctx.manifest_files(cfg, self),
             apis: crate::literal_ids::ScriptApis::new(cfg),
         };
 
@@ -171,7 +164,7 @@ struct Inputs<'a> {
     apis: crate::literal_ids::ScriptApis<'a>,
     ctx: &'a WorkspaceContext,
     cfg: &'a LintpileConfig,
-    files: BTreeMap<&'a Utf8Path, &'a WorkspaceFileSummary>,
+    files: SnapshotFiles<'a>,
 }
 
 impl Inputs<'_> {
@@ -181,7 +174,7 @@ impl Inputs<'_> {
         parse: impl FnOnce(&str) -> Option<extract::Values>,
     ) -> Option<Vec<(String, Location)>> {
         let path = Utf8Path::new(source);
-        let text = self.ctx.read_text(self.files.get(path)?, self.cfg)?;
+        let text = self.files.text(path).ok()?;
         // Parsers yield fields in source order. Walk each prefix once, even
         // when a minified JSON file puts thousands of IDs on a single line.
         let mut cursor = 0;
@@ -332,6 +325,34 @@ mod tests {
     use super::*;
     use lintpile_core::config::{IdentifierCall, IdentifierField};
     use lintpile_test_support::workspace;
+
+    #[test]
+    fn duplicate_summary_is_present_but_not_a_definition_or_reference() -> Result<()> {
+        let cfg: LintpileConfig = toml::from_str(
+            r#"[linters.identifiers.actions]
+catalog = { path = "ids.json", field = "name" }
+calls = [{ path = "game.js", function = "press" }]
+"#,
+        )?;
+        let linter = IdentifierLinter::new(&cfg)?;
+        let catalog = ("ids.json", br#"{"name":"jump"}"#.to_vec());
+        let script = ("game.js", b"press('miss');".to_vec());
+        for (inputs, path) in [
+            (vec![catalog.clone()], "ids.json"),
+            (vec![catalog.clone(), script.clone()], "ids.json"),
+            (vec![script.clone(), catalog.clone()], "game.js"),
+        ] {
+            let mut ctx = workspace(inputs);
+            lintpile_test_support::with_duplicate_summaries(&mut ctx, path, |ctx| {
+                let result = linter.analyze_workspace(ctx, &cfg);
+                assert_eq!(result.inventory, Inventory::Partial);
+                assert_eq!(result.diagnostics.len(), 1);
+                assert_eq!(result.diagnostics[0].rule_id, INCOMPLETE);
+                assert_eq!(result.diagnostics[0].location.path, path);
+            });
+        }
+        Ok(())
+    }
 
     #[test]
     fn disabled_identifiers_still_validate_and_register_but_request_no_sources() -> Result<()> {

@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Inventory, LineIndex, Linter, LintpileConfig,
-    Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis, WorkspaceContext,
-    WorkspaceFileSummary,
+    Confidence, Diagnostic, FileContext, FileGap, Hint, Inventory, LineIndex, Linter,
+    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceAnalysis,
+    WorkspaceContext, WorkspaceFileSummary,
 };
 
 const ID: &str = "godot/missing-signal-handler";
@@ -77,16 +77,11 @@ impl Linter for GodotLinter {
         if !self.active {
             return WorkspaceAnalysis::default();
         }
-        let files: BTreeMap<_, _> = ctx
-            .files
-            .iter()
-            .filter(|f| self.is_workspace_manifest(&f.rel_path))
-            .map(|f| (f.rel_path.as_path(), f))
-            .collect();
+        let files = ctx.manifest_files(cfg, self);
         // With no scenes there are no signal bindings to check.
         let mut scenes = files
-            .values()
-            .filter(|f| f.rel_path.extension() == Some("tscn"))
+            .keys()
+            .filter(|p| p.extension() == Some("tscn"))
             .peekable();
         if scenes.peek().is_none() {
             return WorkspaceAnalysis::default();
@@ -101,19 +96,29 @@ impl Linter for GodotLinter {
                 ..WorkspaceAnalysis::default()
             };
         }
+        let mut analysis = WorkspaceAnalysis::default();
+        // Only ambiguity on a requested path affects this analysis.
+        let mut lookup = |path: &Utf8Path| match files.file(path) {
+            Ok(file) => Some(file),
+            Err(FileGap::Duplicate) => {
+                analysis.inventory = Inventory::Partial;
+                None
+            }
+            Err(_) => None,
+        };
         let read = |f: &WorkspaceFileSummary| ctx.read_text(f, cfg);
-        if files
-            .get(Utf8Path::new("project.godot"))
-            .and_then(|f| read(f))
+        if lookup(Utf8Path::new("project.godot"))
+            .and_then(read)
             .is_none()
         {
-            return WorkspaceAnalysis::default();
+            return analysis;
         }
         // Group requests, not script contents: only one receiver's names and UID
         // need to be resident, even when every scene uses a different script.
         let mut requests = BTreeMap::new();
         let mut order = 0;
-        for file in scenes {
+        for path in scenes {
+            let Some(file) = lookup(path) else { continue };
             let Some(scene) = read(file) else { continue };
             let Some(bindings) = parse(&scene) else {
                 continue;
@@ -123,7 +128,7 @@ impl Linter for GodotLinter {
             }
             let index = LineIndex::new(&scene);
             for binding in bindings {
-                let Some(script) = files.get(Utf8Path::new(binding.path)) else {
+                let Some(script) = lookup(Utf8Path::new(binding.path)) else {
                     continue;
                 };
                 requests
@@ -139,8 +144,8 @@ impl Linter for GodotLinter {
                 .iter()
                 .any(|b| b.uid.is_some())
                 .then(|| format!("{path}.uid"))
-                .and_then(|uid| files.get(Utf8Path::new(&uid)));
-            let actual = sidecar.and_then(|file| read(file));
+                .and_then(|uid| lookup(Utf8Path::new(&uid)));
+            let actual = sidecar.and_then(read);
             let uid = actual.as_deref().map(str::trim);
             bindings.retain(|b| {
                 b.uid
@@ -150,7 +155,7 @@ impl Linter for GodotLinter {
             if bindings.is_empty() {
                 continue;
             }
-            let Some(code) = read(files[path]) else {
+            let Some(code) = lookup(path).and_then(read) else {
                 continue;
             };
             if !direct_script(&code) {
@@ -172,10 +177,8 @@ impl Linter for GodotLinter {
         }
         // Preserve scene and resource order, including multiple handlers per binding.
         out.sort_by_key(|(order, _)| *order);
-        WorkspaceAnalysis {
-            diagnostics: out.into_iter().map(|(_, diagnostic)| diagnostic).collect(),
-            ..WorkspaceAnalysis::default()
-        }
+        analysis.diagnostics = out.into_iter().map(|(_, diagnostic)| diagnostic).collect();
+        analysis
     }
 }
 
@@ -540,6 +543,47 @@ script = ExtResource("1")
             disabled.analyze_workspace(&scenes, &cfg).inventory,
             Inventory::Complete
         );
+    }
+
+    #[test]
+    fn duplicate_summary_only_blocks_bindings_that_need_it() {
+        let mut cfg = LintpileConfig::default();
+        cfg.targets.insert("godot".into(), "4.4".into());
+        let linter = GodotLinter::new(&cfg);
+        let plain = DOCK.replace(r#" uid="uid://abc""#, "");
+        let script = b"extends Panel\n# _on_save_pressed\n";
+        let mut ctx = workspace([
+            ("project.godot", vec![]),
+            ("a.tscn", DOCK.as_bytes().to_vec()),
+            ("b.tscn", plain.as_bytes().to_vec()),
+            ("c.tscn", plain.replace("dock.gd", "alt.gd").into_bytes()),
+            ("dock.gd", script.to_vec()),
+            ("dock.gd.uid", b"uid://abc".to_vec()),
+            ("alt.gd", script.to_vec()),
+            ("alt.gd.uid", vec![]),
+        ]);
+        for (path, expected, inventory) in [
+            ("project.godot", vec![], Inventory::Partial),
+            ("a.tscn", vec!["b.tscn", "c.tscn"], Inventory::Partial),
+            ("dock.gd", vec!["c.tscn"], Inventory::Partial),
+            ("dock.gd.uid", vec!["b.tscn", "c.tscn"], Inventory::Partial),
+            (
+                "alt.gd.uid",
+                vec!["a.tscn", "b.tscn", "c.tscn"],
+                Inventory::Complete,
+            ),
+        ] {
+            lintpile_test_support::with_duplicate_summaries(&mut ctx, path, |ctx| {
+                let result = linter.analyze_workspace(ctx, &cfg);
+                assert_eq!(result.inventory, inventory, "{path}");
+                let scenes: Vec<_> = result
+                    .diagnostics
+                    .iter()
+                    .map(|d| d.location.path.as_str())
+                    .collect();
+                assert_eq!(scenes, expected, "{path}");
+            });
+        }
     }
 
     #[test]
