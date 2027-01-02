@@ -31,6 +31,44 @@ Run `lintpile check --require-source run.unreal-cook-selection.json` on an inclu
 
 For an earlier check using only native `-CookList` output, use the [CookList preview](unreal-cook-preview.md). Do not treat its single printed instigator as a complete root inventory.
 
+## Trace a literal through editor dependencies
+
+The [loader selection query](../crates/lintpile-unreal/src/cpp/loader_selection.rs) answers a narrower question than “will this load succeed?” It joins a C++ occurrence to the editor registry's **hard game** dependencies and looks up each exact package in one job's actual selection. It does not change the hardcoded path warning.
+
+Try the [offline example](../crates/lintpile-unreal/examples/loader_selection.rs). Save the first report above as `run.unreal-cook-selection.json`, this source as `Arena.cpp` and the following [registry export](../crates/lintpile-unreal/examples/registry.json) variant as `editor.json` in a temporary directory next to the checkout named `sample`:
+
+```cpp
+void Enter() { LoadObject<UWorld>(nullptr, TEXT("/Game/Arena.Arena")); }
+```
+
+```json
+{
+  "version": 1, "engine": "5.9.0", "revision": "r7",
+  "sources": [
+    {"package": "/Game/Arena", "queries": {
+      "all": ["/Game/Map"], "hard": ["/Game/Map"], "soft": [],
+      "hard_game": ["/Game/Map"], "hard_editor": [], "soft_game": [], "soft_editor": []
+    }},
+    {"package": "/Game/Map", "queries": {
+      "all": ["/Game/Sky"], "hard": ["/Game/Sky"], "soft": [],
+      "hard_game": ["/Game/Sky"], "hard_editor": [], "soft_game": [], "soft_editor": []
+    }}
+  ]
+}
+```
+
+From the checkout root (in Git Bash use `MSYS2_ARG_CONV_EXCL=/Game/` before the command):
+
+```sh
+mise exec -- cargo run --locked -p lintpile-unreal --example loader_selection -- ../sample/Arena.cpp /Game/Arena ../sample/editor.json ../sample/run.unreal-cook-selection.json 5.9.0 r7 Win64-Shipping arena-list-v1
+```
+
+Expect one source site. Arena is `listed`. Follow Sky's `parent` back through Map to Arena: both Sky and Map are `not_listed`, even though Sky was allowed. Sky has `outgoing_known: false` because the export has no query result for it. A successful query means evidence was joined, not that the selection is sufficient.
+
+- Use trusted, stationary inputs. Supply the engine, source revision, target and invocation independently of the reports. The caller must bind the C++ file to that revision. The example accepts up to 8 MiB of UTF-8 source and 64 MiB per JSON file. No editor install is needed.
+- Supply a canonical ASCII `/Game/` package. Only single ordinary literals, optionally wrapped in `TEXT`, match; a simple object suffix is stripped. No macro evaluation, concatenation, decoding, redirect resolution, overload binding or proof of execution. A missing exact site, syntax error, ambiguous spelling, incompatible scope or invalid selection returns an error, not an empty success.
+- Membership compares exact strings, not package availability. An editor dependency outside the selection vocabulary (such as a name with `+`) is `unrepresentable`. The query rejects non-ASCII identities in the compared sets. A missing or null registry row stops that branch. Even known rows describe only the exported project edges, not external mounts. One shortest known path is retained per package; these are not instigator paths. Soft edges, editor-only edges and serialized imports cannot fill gaps.
+
 ## Producer contract (version 1)
 
 - Freeze `planned` and `allowed` independently before the run. Bind `invocation` to the exact selectors, list format and contents, flags and fallback policy using a stable ID. Obtain `observed` from the actual run. Do not put secrets or raw commands in labels. Use separate budgets for intentionally broad jobs.
