@@ -1,11 +1,12 @@
-//! Trace one exact source spelling through editor hard-game edges. No claim
+//! Trace exact source spellings through editor hard-game edges. No claim
 //! about code execution, actual cook instigators, saves or runtime availability.
+use camino::Utf8PathBuf;
 use lintpile_core::{
     graph::{ConditionalGraph, Edge, Guard},
     FileContext, Inventory, Location,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use crate::cook_selection::Scope;
 use crate::{cook_selection, uasset::registry};
@@ -63,23 +64,62 @@ fn literal<'a>(node: tree_sitter::Node<'_>, text: &'a str) -> Option<&'a str> {
     Some(body)
 }
 
-fn sites(source: &FileContext, root: &str) -> Result<Vec<Location>, String> {
-    let text = source.text().ok_or("expected UTF-8 C++ source")?;
-    let tree = super::parse_cpp(text).ok_or("unavailable C++ parser")?;
-    if tree.root_node().has_error() {
-        return Err("incomplete C++ syntax".into());
+/// Source evidence only. Multiple sites do not imply multiple root packages.
+#[derive(Serialize)]
+pub struct Occurrences {
+    sources: BTreeSet<Utf8PathBuf>,
+    roots: BTreeMap<String, Vec<Location>>,
+    unresolved: Vec<Location>,
+}
+
+fn portable(root: &str) -> bool {
+    root.starts_with("/Game/") && cook_selection::package(root)
+}
+
+/// Parse each supplied snapshot once. Paths must be unique canonical labels.
+/// An empty set of roots says nothing about unrecognized loader APIs.
+pub fn occurrences(sources: &[FileContext]) -> Result<Occurrences, String> {
+    let mut result = Occurrences {
+        sources: BTreeSet::new(),
+        roots: BTreeMap::new(),
+        unresolved: Vec::new(),
+    };
+    let mut ordered: Vec<_> = sources.iter().collect();
+    ordered.sort_by_key(|source| &source.rel_path);
+    for source in ordered {
+        if source.rel_path.as_str().is_empty() || !result.sources.insert(source.rel_path.clone()) {
+            return Err(format!(
+                "missing or duplicate source path: {}",
+                source.rel_path
+            ));
+        }
+        let text = source.text().ok_or("expected UTF-8 C++ source")?;
+        let tree = super::parse_cpp(text).ok_or("unavailable C++ parser")?;
+        if tree.root_node().has_error() {
+            return Err(format!("incomplete C++ syntax: {}", source.rel_path));
+        }
+        for node in super::nodes(tree.root_node())
+            .filter(|n| matches!(n.kind(), "init_declarator" | "call_expression"))
+        {
+            let Some(arg) = super::loader_argument(node, text) else {
+                continue;
+            };
+            let location = super::location(source, node);
+            if let Some(root) = literal(arg, text).filter(|s| portable(s)) {
+                result
+                    .roots
+                    .entry(root.to_owned())
+                    .or_default()
+                    .push(location);
+            } else {
+                result.unresolved.push(location);
+            }
+        }
     }
-    let sites: Vec<_> = super::nodes(tree.root_node())
-        .filter(|n| matches!(n.kind(), "init_declarator" | "call_expression"))
-        .filter(|&n| {
-            super::loader_argument(n, text).and_then(|arg| literal(arg, text)) == Some(root)
-        })
-        .map(|n| super::location(source, n))
-        .collect();
-    if sites.is_empty() {
-        return Err("no exact loader literal for that package".into());
+    if result.sources.is_empty() {
+        return Err("expected at least one C++ snapshot".into());
     }
-    Ok(sites)
+    Ok(result)
 }
 
 /// Require one spelling per ASCII identity. Do not resolve redirects, fold
@@ -108,60 +148,94 @@ pub fn trace(
     editor: &FileContext,
     cook: &FileContext,
 ) -> Result<Review, String> {
-    if !root.starts_with("/Game/") || !cook_selection::package(root) {
+    if !portable(root) {
         return Err("expected a portable /Game/ package".into());
     }
-    let sites = sites(source, root)?;
-    let (config, selected) = cook_selection::selected_game(&scope, cook)?;
-    let rows = registry::hard_game(&scope.engine, &scope.revision, &editor.bytes)?;
-    unambiguous(
-        std::iter::once(root).chain(
-            selected
-                .iter()
-                .chain(rows.keys())
-                .chain(rows.values().flatten().flatten())
-                .map(String::as_str),
-        ),
-    )?;
-    let registry = Location::file(editor.rel_path.clone());
-    let edges = rows.iter().flat_map(|(from, targets)| {
-        targets.iter().flatten().map(|to| Edge {
-            from: from.as_str(),
-            to: to.as_str(),
-            kind: crate::uasset::cycles::Dependency::EditorHardGame,
-            guard: Guard::Always,
-            site: registry.clone(),
-        })
-    });
-    let graph = ConditionalGraph::new(Inventory::Partial, edges);
-    let paths = graph.paths_from(&root, &(), |_| true);
-    let package = |name: &str, parent| Package {
-        parent,
-        selection: if !cook_selection::package(name) {
-            Selection::Unrepresentable
-        } else if selected.contains(name) {
-            Selection::Listed
-        } else {
-            Selection::NotListed
-        },
-        outgoing_known: rows.get(name).is_some_and(Option::is_some),
-    };
-    let mut packages = BTreeMap::from([(root.to_owned(), package(root, None))]);
-    for edge in paths.tree_edges().filter(|e| e.to != root) {
-        packages.insert(
-            edge.to.to_owned(),
-            package(edge.to, Some(edge.from.to_owned())),
-        );
+    let mut evidence = occurrences(std::slice::from_ref(source))?;
+    evidence.roots.retain(|name, _| name == root);
+    evidence
+        .reviews(scope, editor, cook)?
+        .next()
+        .ok_or_else(|| "no exact loader literal for that package".into())
+}
+
+impl Occurrences {
+    pub fn sources(&self) -> &BTreeSet<Utf8PathBuf> {
+        &self.sources
     }
-    Ok(Review {
-        scope,
-        config,
-        root: root.to_owned(),
-        sites,
-        packages,
-        registry,
-        cook: Location::file(cook.rel_path.clone()),
-    })
+
+    pub fn roots(&self) -> &BTreeMap<String, Vec<Location>> {
+        &self.roots
+    }
+
+    /// Recognized argument positions without an exact portable game package.
+    pub fn unresolved(&self) -> &[Location] {
+        &self.unresolved
+    }
+
+    /// Validate both reports and all compared spellings before returning any
+    /// reviews. Build the graph once; traverse lazily per distinct root.
+    pub fn reviews(
+        &self,
+        scope: Scope,
+        editor: &FileContext,
+        cook: &FileContext,
+    ) -> Result<impl Iterator<Item = Review> + '_, String> {
+        let (config, selected) = cook_selection::selected_game(&scope, cook)?;
+        let rows = registry::hard_game(&scope.engine, &scope.revision, &editor.bytes)?;
+        unambiguous(
+            self.roots.keys().map(String::as_str).chain(
+                selected
+                    .iter()
+                    .chain(rows.keys())
+                    .chain(rows.values().flatten().flatten())
+                    .map(String::as_str),
+            ),
+        )?;
+        let registry = Location::file(editor.rel_path.clone());
+        let edges = rows.iter().flat_map(|(from, targets)| {
+            targets.iter().flatten().map(|to| Edge {
+                from: from.clone(),
+                to: to.clone(),
+                kind: crate::uasset::cycles::Dependency::EditorHardGame,
+                guard: Guard::Always,
+                site: registry.clone(),
+            })
+        });
+        let graph = ConditionalGraph::new(Inventory::Partial, edges);
+        let cook = Location::file(cook.rel_path.clone());
+        let known: BTreeSet<_> = rows
+            .into_iter()
+            .filter_map(|(name, targets)| targets.map(|_| name))
+            .collect();
+        Ok(self.roots.iter().map(move |(root, sites)| {
+            let paths = graph.paths_from(root, &(), |_| true);
+            let package = |name: &str, parent| Package {
+                parent,
+                selection: if !cook_selection::package(name) {
+                    Selection::Unrepresentable
+                } else if selected.contains(name) {
+                    Selection::Listed
+                } else {
+                    Selection::NotListed
+                },
+                outgoing_known: known.contains(name),
+            };
+            let mut packages = BTreeMap::from([(root.to_owned(), package(root, None))]);
+            for edge in paths.tree_edges().filter(|e| &e.to != root) {
+                packages.insert(edge.to.clone(), package(&edge.to, Some(edge.from.clone())));
+            }
+            Review {
+                scope: scope.clone(),
+                config: config.clone(),
+                root: root.clone(),
+                sites: sites.clone(),
+                packages,
+                registry: registry.clone(),
+                cook: cook.clone(),
+            }
+        }))
+    }
 }
 
 #[cfg(test)]
