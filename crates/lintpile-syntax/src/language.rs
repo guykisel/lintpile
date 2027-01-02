@@ -27,6 +27,12 @@ pub fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<Support
     {
         return Some(SupportLang::Lua);
     }
+    // Keep Python entry points in step with text coverage and clone selection,
+    // even on hosts where .pyw is not a native script association. Leave the
+    // grammar registry's additional inputs (e.g. stubs) intact.
+    if SourceSuffix::from_path(path) == Some(SourceSuffix::Python) {
+        return Some(SupportLang::Python);
+    }
     SupportLang::from_path(path.as_std_path())
 }
 
@@ -147,6 +153,25 @@ fn cpp_evidence(root: &SyntaxNode<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_entry_points_are_distinct_from_other_grammar_inputs() {
+        let cfg = LintpileConfig::default();
+        for path in ["tool.py", "tool.PY", "tool.pyw", "tool.PyW"] {
+            assert_eq!(SourceSuffix::from_path(path), Some(SourceSuffix::Python));
+            assert_eq!(
+                path_language(Utf8Path::new(path), &cfg),
+                Some(SupportLang::Python)
+            );
+        }
+        let stub = Utf8Path::new("tool.pyi");
+        assert_eq!(SourceSuffix::from_path(stub), None);
+        assert_eq!(path_language(stub, &cfg), Some(SupportLang::Python));
+        for path in ["tool.pyz", "tool.pyw.bak", "tool.gyp", "tool.txt"] {
+            assert_eq!(SourceSuffix::from_path(path), None);
+            assert_eq!(path_language(Utf8Path::new(path), &cfg), None);
+        }
+    }
 
     #[test]
     fn header_routes_use_cpp_tokens_not_marker_substrings() {

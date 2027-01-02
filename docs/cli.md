@@ -192,6 +192,8 @@ restrict batch fixes. Use `fix --diff --unsafe-fixes` to review opt-in edits.
 
 The files pack expects text for [known text filenames](dogfood-research.md#file-classification-lessons-from-identify) such as `Dockerfile`, `Makefile`, `.editorconfig` and `Cargo.lock`, even with YAML rules disabled. Names match exactly, including case. `Dockerfile.bin` does not inherit this expectation. A matching name does not override binary detection or trigger executable-bit advice.
 
+Python entry points (`.py` and `.pyw`, ASCII case-insensitive) use the same Python grammar, text coverage and clone eligibility on all hosts. This does not include `.pyz` archives or expand the separate literal path contract for configured identifier and state-key inventories.
+
 With YAML rules enabled, oversized extensionless files count as incomplete because the skipped bytes could contain a supported interpreter shebang. This conservative check can include extensionless data files.
 
 Use `lintpile check --require-source --format agent` to block when an enabled pack expects source text but the file exceeds `workspace.max_text_read_bytes`, is classified as binary or cannot be decoded as UTF-8. The gate also blocks when a required graph source is a symlink. For example, a linked Unity assembly definition cannot establish that a cycle is gone. Supply a regular file to verify the graph. Metadata-only links do not count as missed graph text. Without the flag, the gap is reported and ordinary finding policy determines the exit code. Shadow mode reports the gap and permits the check. Baseline creation refuses any of these gaps with exit 2, including in shadow mode.

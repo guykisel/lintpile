@@ -814,3 +814,21 @@ fn package_projection_reuses_imports_not_edges_or_policy() {
     let disk: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert!(disk.get("package_imports").is_none());
 }
+
+#[test]
+fn windowed_python_tools_follow_source_routing_not_archive_names() {
+    check_routes(
+        ["export.pyw", "export.pyz"],
+        &[],
+        &Route {
+            text: "breakpoint()\n",
+            blocked: true,
+            labels: &[("export.pyw", "smells/python-breakpoint")],
+        },
+        &Route {
+            text: "print('abc')\n",
+            blocked: false,
+            labels: &[],
+        },
+    );
+}
