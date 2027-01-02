@@ -1,3 +1,4 @@
+mod calibration;
 mod legacy;
 mod mounts;
 mod registrations;

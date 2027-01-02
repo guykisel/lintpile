@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "discovery": {
+    "engine": "5.9",
+    "revision": "sample",
+    "on_disk": {"/P/Map": "world", "/P/__ExternalActors__/Map/1/X": "other"},
+    "queries": {
+      "/P/Map": {
+        "all": [], "hard": [], "soft": [], "hard_game": [], "hard_editor": [],
+        "soft_game": [], "soft_editor": []
+      }
+    }
+  },
+  "rescan": {
+    "engine": "5.9",
+    "revision": "sample",
+    "on_disk": {"/P/Map": "world", "/P/__ExternalActors__/Map/1/X": "other"},
+    "queries": {
+      "/P/Map": {
+        "all": ["/P/__ExternalActors__/Map/1/X"], "hard": [],
+        "soft": ["/P/__ExternalActors__/Map/1/X"], "hard_game": [], "hard_editor": [],
+        "soft_game": ["/P/__ExternalActors__/Map/1/X"], "soft_editor": []
+      }
+    }
+  },
+  "repeat": {
+    "engine": "5.9",
+    "revision": "sample",
+    "on_disk": {"/P/Map": "world", "/P/__ExternalActors__/Map/1/X": "other"},
+    "queries": {
+      "/P/Map": {
+        "all": ["/P/__ExternalActors__/Map/1/X"], "hard": [],
+        "soft": ["/P/__ExternalActors__/Map/1/X"], "hard_game": [], "hard_editor": [],
+        "soft_game": ["/P/__ExternalActors__/Map/1/X"], "soft_editor": []
+      }
+    }
+  }
+}
