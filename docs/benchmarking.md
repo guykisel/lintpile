@@ -256,6 +256,24 @@ The [synthetic control](../crates/lintpile-unreal/src/uasset/tests/registry.rs) 
 
 For optional [Lyra](https://dev.epicgames.com/documentation/en-us/unreal-engine/lyra-sample-game-in-unreal-engine) validation, obtain matching content and source, verify actual binary packages and record the editor build, content revision and source count. Export the same project mount only. Source-only corpus pins do not supply these assets. Report unavailable evidence or a reduced sample separately; don't extrapolate to plugins or cooked packages.
 
+### Check World dependencies after registry discovery
+
+A completed search can still miss calculated World dependencies. In a [UE 5.9 calibration](https://github.com/guykisel/lintpile/issues/120#issuecomment-8299206090), a targeted rescan added 4,809 soft-game relationships without changing any asset. The query unions were valid before and after. Check stability before treating a missing editor edge as evidence against another reader.
+
+Run the [offline check](../crates/lintpile-unreal/examples/world_calibration.rs) on a [synthetic capture](../crates/lintpile-unreal/examples/world_calibration.json). **Expected failure:** one external actor appears after discovery. The second transition is stable.
+
+```shell
+mise exec -- cargo run --locked -p lintpile-unreal --example world_calibration -- crates/lintpile-unreal/examples/world_calibration.json 5.9 sample
+```
+
+To collect a real version 1 capture, use a trusted, stationary copy. Pin the editor build, content and mount configuration independently. Select the same registered World packages and target inventory throughout. Keep the original observations, including any targets outside the comparison scope.
+
+1. **Discovery:** finish `search_all_assets(True)` and `wait_for_completion()` in the editor. From registered on-disk assets, record the exact package identities in scope in `on_disk`. Mark selected World sources `world` and target-only packages `other`. Include plugin mounts explicitly. Never infer the class or a relationship from a filename.
+2. **Rescan:** call `scan_files_synchronous(files, True)` on the selected map filenames from the trusted checkout, not paths from a report. Wait for completion. **Repeat** the same forced rescan and wait again.
+3. At **each** step independently capture the inventory and [seven package queries](#compare-loose-package-imports-with-an-editor-registry) for each selected World. Intersect each set with the on-disk scope, excluding self. Keep hard/soft overlaps. Use `null` for the entire World row if any query is unavailable, not empty lists. Recheck the pins after capture. Supply expected engine and revision as the last two arguments.
+
+The input is one UTF-8 JSON file up to 64 MiB. Mismatched pins, changed inventories, missing World rows and inconsistent unions fail without a report. Otherwise the report retains all three observations. A `changed` or `unavailable` transition gives a nonzero exit. Changed targets are labelled by conventional same-mount external actor or object path, or `other`, not by inferred ownership. Inspect the original sets for direction and properties. Two `stable` transitions show repeatability only, not complete discovery, inclusion in a cook or runtime loading.
+
 ### Game and content checks
 
 | Sample | Files | What to check |
