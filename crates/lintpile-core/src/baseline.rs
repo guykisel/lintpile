@@ -43,30 +43,11 @@ pub struct Baseline {
 fn unique_counts<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, usize>, D::Error> {
-    struct Counts;
-
-    impl<'de> serde::de::Visitor<'de> for Counts {
-        type Value = BTreeMap<String, usize>;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("an object of unique fingerprint counts")
-        }
-
-        fn visit_map<M: serde::de::MapAccess<'de>>(
-            self,
-            mut map: M,
-        ) -> Result<Self::Value, M::Error> {
-            let mut counts = BTreeMap::new();
-            while let Some((key, count)) = map.next_entry()? {
-                if counts.insert(key, count).is_some() {
-                    return Err(serde::de::Error::custom("duplicate baseline fingerprint"));
-                }
-            }
-            Ok(counts)
-        }
-    }
-
-    deserializer.deserialize_map(Counts)
+    crate::json::unique_map(
+        deserializer,
+        "an object of unique fingerprint counts",
+        "duplicate baseline fingerprint",
+    )
 }
 
 // A sibling approval need not be named anywhere in this invocation. Inspect
