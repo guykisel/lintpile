@@ -16,37 +16,6 @@ pub(super) const RULE: Declaration = Declaration {
 
 use crate::absolute_paths::scan::find_machine_absolute_path;
 
-// A test may still depend on a developer machine. Lower severity rather than
-// skipping these findings, so projects can enforce the rule everywhere.
-fn likely_path_example(path: &str) -> bool {
-    let mut parts = path.rsplit(['/', '\\']);
-    let file = parts.next().unwrap_or_default();
-    if file.rsplit_once('.').is_some_and(|(stem, ext)| {
-        ext.eq_ignore_ascii_case("md")
-            || ext.eq_ignore_ascii_case("markdown")
-            || stem.rsplit_once('.').is_some_and(|(_, suffix)| {
-                suffix.eq_ignore_ascii_case("test") || suffix.eq_ignore_ascii_case("spec")
-            })
-    }) {
-        return true;
-    }
-    parts.any(|part| {
-        [
-            "docs",
-            "test",
-            "tests",
-            "fixtures",
-            "__tests__",
-            "__fixtures__",
-        ]
-        .iter()
-        .any(|name| part.eq_ignore_ascii_case(name))
-            || part
-                .rsplit_once('.')
-                .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("tests"))
-    })
-}
-
 // Keep one finding per line, preferring the first live path over a leading example.
 fn select_path<'a, 'src>(
     source: SourceSlice<'src>,
@@ -93,7 +62,8 @@ fn check<'a>(
     diags: &mut Vec<Diagnostic>,
 ) {
     let Some(file) = ctx.source() else { return };
-    let example_file = likely_path_example(ctx.rel_path.as_str());
+    // Tests can still depend on a developer machine. Lower severity, never skip.
+    let example_file = crate::file_kind::is_example_path(ctx);
     for source in file.lines() {
         let line = source.text();
         if let Some((local, in_example)) =
@@ -288,6 +258,11 @@ mod tests {
             ("game/Game.Tests/Map.cs", true),
             ("src/Contests/Map.cs", false),
             ("tests/input.txt", true),
+            (r"src\__TeStS__/input.txt", true),
+            ("src/__fixtures__/input.txt", true),
+            ("src/docs", false),
+            ("src/file.test", false),
+            ("src/guide.markdown.txt", false),
             (r"game\Test\map.cs", true),
             ("tools/fixtures/capture.jsonl", true),
             ("src/load.test.ts", true),

@@ -112,9 +112,7 @@ pub fn check_file_and_config_smells(
             || n.eq_ignore_ascii_case("package-lock.json")
             || n.eq_ignore_ascii_case("yarn.lock")
             || n.eq_ignore_ascii_case("pnpm-lock.yaml")
-    }) || ctx
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    }) || ctx.is_markdown();
 
     if !is_lock_or_doc {
         // rule-source: smells/file-too-large limit

@@ -17,7 +17,7 @@ Before proposing a built-in, identify the shared contract and another independen
 
 Map the [affected stack](../../../docs/tech-stack-coverage.md) and compare [check families and techniques](../../../docs/analysis-techniques.md). Include adjacent producers and consumers, not only the file where the failure appeared.
 
-Start from a rule's failure mode and the action a developer can take. Inspect its implementation, rule metadata, negative fixtures and relevant platform or language versions. Compare sibling rules and competing tools. A missing language variant alone is weak evidence.
+Inspect the matcher, metadata and negative fixtures. Check what the project's enabled tools already catch, on which inputs and at what stage. Try configuration or reuse of their evidence before proposing another implementation. Distinguish an uncovered failure from an earlier warning and a duplicate report. A missing language variant alone is weak evidence.
 
 For each promising idea, describe the defect, likely frequency, cost, fix or guidance and the evidence needed to recognize it. Check whether an existing rule could cover it with a smaller correction. Reject duplicates, stylistic preferences without project demand and checks whose false positives cannot be distinguished with available evidence.
 
