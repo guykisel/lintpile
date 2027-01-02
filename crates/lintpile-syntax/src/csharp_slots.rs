@@ -68,11 +68,6 @@ pub struct Report<'t> {
 
 const NODE_LIMIT: usize = 4096;
 
-fn span(n: &SyntaxNode<'_>) -> Span {
-    let r = n.range();
-    Span::new(r.start, r.end)
-}
-
 fn parts<'t>(node: &SyntaxNode<'t>) -> Vec<SyntaxNode<'t>> {
     node.children()
         .filter(|c| c.is_named() && c.kind() != "comment")
@@ -137,7 +132,7 @@ impl<'t> Plan<'t> {
             return self.locals.get(&id(n)?).copied();
         }
         self.property(n)?;
-        let site = span(n);
+        let site = Span::from(n.range());
         self.actions.push(Action::Get(site));
         Some(site)
     }
@@ -203,7 +198,7 @@ impl<'t> Plan<'t> {
                 let rhs = ungroup(expr.field("right")?)?;
                 if let Some(source) = id(&rhs).and_then(|key| self.locals.get(&key).copied()) {
                     self.property(&lhs)?;
-                    self.setters.push(span(&expr));
+                    self.setters.push(Span::from(expr.range()));
                     self.actions.push(Action::Set(source));
                     return Some(());
                 }
@@ -253,7 +248,7 @@ impl<'t> Plan<'t> {
         let getter = self.array(&array)?;
         self.actions.push(Action::Store {
             getter,
-            expression: span(&expr),
+            expression: Span::from(expr.range()),
             direct: array.kind() != "identifier",
         });
         Some(())

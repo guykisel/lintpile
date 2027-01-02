@@ -69,8 +69,7 @@ pub(super) fn descriptions(root: &Json<'_>, text: &str) -> Vec<Span> {
             continue;
         };
         if let Some(value) = fields.get("description").filter(|v| v.kind() == "string") {
-            let range = value.range();
-            spans.push(Span::new(range.start, range.end));
+            spans.push(Span::from(value.range()));
         }
         if let Some(properties) = fields.get("properties").and_then(object) {
             pending.extend(properties.into_values());

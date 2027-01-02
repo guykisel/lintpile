@@ -102,8 +102,7 @@ fn defaults(features: &BTreeMap<String, Vec<String>>) -> BTreeSet<&str> {
 }
 
 fn location(ctx: &FileContext, value: &Spanned<String>) -> Location {
-    let span = value.span();
-    ctx.location(Span::new(span.start, span.end))
+    ctx.location(Span::from(value.span()))
 }
 
 // rule-source: arch/cargo-default-run-features grounded

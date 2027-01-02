@@ -88,14 +88,13 @@ impl WrittenCalls {
                         let callee = node.field("function")?;
                         if let Some(to) = target(&callee, owner.as_deref()) {
                             targets.insert(to.clone());
-                            let range = callee.range();
                             edges.push(Edge {
                                 from: name.clone(),
                                 to,
                                 kind: (),
                                 guard: Guard::Always,
                                 site: Location::file(path)
-                                    .with_span(Span::new(range.start, range.end), None),
+                                    .with_span(Span::from(callee.range()), None),
                             });
                         } else {
                             inventory = Inventory::Partial;

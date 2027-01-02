@@ -3,7 +3,7 @@
 //! macros, ordinary `serde_json` serialization of plain data and inert drops.
 use crate::{
     node_has_error,
-    output::{span, Line, Stream, Trace, Write},
+    output::{Line, Stream, Trace, Write},
     rust_command::plain,
     selected_path::{self, Step},
     SyntaxNode as Rs,
@@ -69,7 +69,7 @@ pub fn inspect(
                 (!(handling == Handling::Propagate && matches!(step, Step::Return))).then_some(step)
             });
             if handling == Handling::Propagate && !returned && path.stop.is_none() {
-                path.stop = Some(selected_path::Stop::Unknown(span(&body)));
+                path.stop = Some(selected_path::Stop::Unknown(Span::from(body.range())));
             }
             Some((body, path))
         },
@@ -122,7 +122,7 @@ fn write(node: &Rs<'_>) -> Option<Write> {
         _ => return None,
     };
     let args = node.named_children().find(|n| n.kind() == "token_tree")?;
-    let site = span(node);
+    let site = Span::from(node.range());
     let tokens: Vec<_> = args.children().filter(|n| !n.is_extra()).collect();
     let line = match tokens.as_slice() {
         [_, _] => Line::Literal(Span::new(site.start, site.start)),
