@@ -1,6 +1,6 @@
 use super::{Declaration, Encoding, EncodingCheck, Report};
 use crate::RULE_UTF8_ENCODING;
-use lintpile_core::{Diagnostic, Hint, RuleCategory, Severity};
+use lintpile_core::{file_id::EncodingHint, Diagnostic, Hint, RuleCategory, Severity};
 
 pub(super) const RULE: Declaration = Declaration {
     id: RULE_UTF8_ENCODING,
@@ -21,19 +21,21 @@ fn check_non_utf8(input: Encoding, report: Report) -> Option<Diagnostic> {
     if input.decoded {
         return None;
     }
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(input.bytes, true);
-    let guessed = detector.guess(None, true);
+    let guessed = match EncodingHint::for_undecoded(input.bytes)? {
+        EncodingHint::Format(format) => {
+            return Some(report.file(format!("file is not valid UTF-8 (prefix resembles `{}`)", format.name()))
+                .with_hint(Hint::new("Verify the file type and expected contents before attempting a text conversion.")));
+        }
+        EncodingHint::Guess(name) => name,
+    };
     Some(
         report
             .file(format!(
-                "text file is not valid UTF-8 (detected encoding: `{}`)",
-                guessed.name()
+                "text file is not valid UTF-8 (detected encoding: `{guessed}`)"
             ))
             .with_hint(
                 Hint::new(format!(
-                    "Convert this file from `{}` to UTF-8 (without BOM).",
-                    guessed.name()
+                    "Convert this file from `{guessed}` to UTF-8 (without BOM)."
                 ))
                 .with_steps([
                     "Verify characters decode cleanly in your editor.",

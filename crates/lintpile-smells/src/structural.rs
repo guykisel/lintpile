@@ -5,8 +5,8 @@ use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_core::{AstGrep, Node};
 use ast_grep_language::SupportLang;
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory, RuleMetadata, Severity,
-    Span, StructuralSmellsConfig,
+    file_id::ConfigSuffix, Confidence, Diagnostic, FileContext, Hint, Location, RuleCategory,
+    RuleMetadata, Severity, Span, StructuralSmellsConfig,
 };
 
 use crate::LINTER_NAME;
@@ -143,20 +143,18 @@ pub fn check_file_and_config_smells(
     }
 
     // 2. Overly complex JSON/YAML/TOML config files
-    if let Some(ext) = ctx.extension() {
-        let ext_lower = ext.to_ascii_lowercase();
+    if let Some(format) = ctx.extension().and_then(ConfigSuffix::from_extension) {
         // rule-source: smells/complex-config metric
-        let metrics = match ext_lower.as_str() {
-            "json" => serde_json::from_str::<serde_json::Value>(text)
+        let metrics = match format {
+            ConfigSuffix::Json => serde_json::from_str::<serde_json::Value>(text)
                 .ok()
                 .map(|v| json_complexity(&v)),
-            "toml" => toml::from_str::<toml::Value>(text)
+            ConfigSuffix::Toml => toml::from_str::<toml::Value>(text)
                 .ok()
                 .map(|v| toml_complexity(&v)),
-            "yaml" | "yml" => serde_yaml::from_str::<serde_yaml::Value>(text)
+            ConfigSuffix::Yaml => serde_yaml::from_str::<serde_yaml::Value>(text)
                 .ok()
                 .map(|v| yaml_complexity(&v)),
-            _ => None,
         };
 
         if let Some((max_depth, total_keys)) = metrics

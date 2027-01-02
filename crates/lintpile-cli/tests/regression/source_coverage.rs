@@ -1,6 +1,50 @@
 use super::{fs, project, run, run_json, Value};
 
 #[test]
+fn exact_text_names_require_readable_bytes_even_without_yaml_rules() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("lintpile.toml"),
+        "[workspace]\nvcs='none'\n[linters.yaml]\nenabled=false\n",
+    )
+    .unwrap();
+    let scan = |path: &str, bytes: &[u8], expected: i32| {
+        fs::write(root.join(path), bytes).unwrap();
+        let report = run_json(
+            root,
+            &[
+                "check",
+                "--no-cache",
+                "--format",
+                "json",
+                "--require-source",
+                path,
+            ],
+            expected,
+        );
+        assert_eq!(report["metrics"]["files_scanned"], 1);
+        assert_eq!(
+            report["metrics"]["source_coverage"]["binary"], expected,
+            "{path}"
+        );
+        assert_eq!(report["diagnostics"], serde_json::json!([]));
+    };
+    for path in ["Dockerfile", "Makefile", "Cargo.lock", ".editorconfig"] {
+        scan(path, b"\0binary", 1);
+        scan(path, b"# text\n", 0);
+    }
+    for path in [
+        "Dockerfile.bin",
+        "Cargo.lock.bak",
+        "scene.asset",
+        "scene.plist",
+    ] {
+        scan(path, b"\0binary", 0);
+    }
+}
+
+#[test]
 fn oversized_source_has_independent_coverage_findings_and_policy() {
     let dir = project();
     let root = dir.path();

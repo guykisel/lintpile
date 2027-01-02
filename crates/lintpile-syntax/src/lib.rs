@@ -10,6 +10,7 @@ pub mod csharp_api;
 pub mod csharp_reads;
 pub mod csharp_slots;
 mod file;
+pub mod language;
 pub use file::FileGrammar;
 pub mod output;
 pub mod python_bindings;

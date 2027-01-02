@@ -1,5 +1,5 @@
 use lintpile_core::{
-    fs::{is_cpp_extension, is_markdown_extension},
+    file_id::{is_markdown_extension, ConfigSuffix, SourceSuffix},
     FileContext,
 };
 use typed_path::Utf8WindowsPath;
@@ -18,18 +18,32 @@ pub(super) enum FileKind {
 impl FileKind {
     pub(super) fn from_extension(ext: &str) -> Option<Self> {
         const TEXT: &[&str] = &[
-            "rs", "c", "inl", "cs", "ts", "tsx", "js", "jsx", "json", "toml", "yaml", "yml", "xml",
-            "ini", "cfg", "txt", "uplugin", "uproject", "tscn", "tres",
+            "inl", "xml", "ini", "cfg", "txt", "uplugin", "uproject", "tscn", "tres",
         ];
-        const SCRIPTS: &[&str] = &[
-            "py", "gd", "gml", "bff", "sh", "ps1", "lua", "mjs", "cjs", "mts", "cts",
-        ];
+        const SCRIPTS: &[&str] = &["gml", "bff", "mjs", "cjs", "mts", "cts"];
         const SHADERS: &[&str] = &["hlsl", "ush", "usf", "shader"];
         const ASSETS: &[&str] = &[
             "uasset", "umap", "unity", "prefab", "meta", "png", "jpg", "jpeg", "tga", "dds", "wav",
             "ogg",
         ];
-        if is_cpp_extension(ext) || is_markdown_extension(ext) {
+        if let Some(source) = SourceSuffix::from_extension(ext) {
+            return Some(match source {
+                SourceSuffix::Python
+                | SourceSuffix::GdScript
+                | SourceSuffix::Sh
+                | SourceSuffix::Ps1
+                | SourceSuffix::Lua => Self::Script,
+                SourceSuffix::Rust
+                | SourceSuffix::C
+                | SourceSuffix::CppCandidate
+                | SourceSuffix::CSharp
+                | SourceSuffix::TypeScript
+                | SourceSuffix::Tsx
+                | SourceSuffix::JavaScript
+                | SourceSuffix::Jsx => Self::Text,
+            });
+        }
+        if ConfigSuffix::from_extension(ext).is_some() || is_markdown_extension(ext) {
             return Some(Self::Text);
         }
         [

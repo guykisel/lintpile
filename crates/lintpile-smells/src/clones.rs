@@ -12,11 +12,6 @@ pub const RULE_DUPLICATE_CODE_CLONE: &str = "smells/duplicate-code-clone";
 
 const MAX_CLONE_BYTES: usize = 512 * 1024;
 
-const SOURCE_EXTENSIONS: &[&str] = &[
-    "rs", "c", "cc", "cpp", "cxx", "h", "hpp", "cs", "py", "ts", "tsx", "js", "jsx", "lua", "sh",
-    "ps1", "as", "gd",
-];
-
 const CONTROL_FLOW_KEYWORDS: &[&str] = &[
     "if", "else", "for", "while", "loop", "match", "switch", "return", "try", "except", "catch",
     "throw", "await",
@@ -136,9 +131,8 @@ enum Candidate {
 fn classify(file: &WorkspaceFileSummary) -> Candidate {
     if file.is_binary
         || !file.rel_path.extension().is_some_and(|ext| {
-            SOURCE_EXTENSIONS
-                .iter()
-                .any(|e| e.eq_ignore_ascii_case(ext))
+            ext.eq_ignore_ascii_case("as")
+                || lintpile_core::file_id::SourceSuffix::from_extension(ext).is_some()
         })
     {
         Candidate::Unrelated

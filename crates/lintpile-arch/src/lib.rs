@@ -21,8 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use camino::Utf8PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use lintpile_core::{
-    Confidence, Diagnostic, FileContext, Hint, ImportMode, Linter, LintpileConfig, Location,
-    RuleCategory, RuleMetadata, Severity, SourceSlice, Span, WorkspaceAnalysis, WorkspaceContext,
+    file_id::SourceSuffix, Confidence, Diagnostic, FileContext, Hint, ImportMode, Linter,
+    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, SourceSlice, Span,
+    WorkspaceAnalysis, WorkspaceContext,
 };
 use petgraph::algo::kosaraju_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -286,10 +287,7 @@ fn matching_imports<'a>(
 }
 
 fn applies(path: &str, rule: &lintpile_core::ForbiddenImportRule) -> bool {
-    (rule.mode == ImportMode::Literal
-        || camino::Utf8Path::new(path)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("rs")))
+    (rule.mode == ImportMode::Literal || SourceSuffix::from_path(path) == Some(SourceSuffix::Rust))
         && path_matches(path, &rule.files, &rule.exclude)
 }
 

@@ -187,11 +187,6 @@ impl FileContext {
         Self::from_bytes_with_meta(abs_path, rel_path, bytes, metadata)
     }
 
-    /// Apply the same content sniffing to selected files and graph companions.
-    pub fn is_binary_content(bytes: &[u8]) -> bool {
-        content_inspector::inspect(bytes).is_binary()
-    }
-
     pub fn from_bytes_with_meta(
         abs_path: Utf8PathBuf,
         rel_path: Utf8PathBuf,

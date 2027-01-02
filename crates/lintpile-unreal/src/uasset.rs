@@ -31,8 +31,8 @@ use crate::{
     RULE_UASSET_EXCESSIVE_HARD_REFS, RULE_UASSET_INVALID_HEADER, RULE_UASSET_OBJECT_REDIRECTOR,
 };
 
-pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
-pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
+use lintpile_formats::PackageOrder;
+pub use lintpile_formats::{PACKAGE_FILE_TAG_LE, PACKAGE_FILE_TAG_SWAPPED};
 
 pub mod cycles;
 mod layout;
@@ -184,17 +184,16 @@ impl<'a> PackageReader<'a> {
 fn summary(
     bytes: &[u8],
 ) -> Result<(UAssetHeader, PackageReader<'_>, PackageLayout), HeaderParseError> {
-    if bytes.len() < 4 {
-        return Err(HeaderParseError::TooShort);
-    }
-    let raw_tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let endian = match raw_tag {
-        PACKAGE_FILE_TAG_LE => Endian::Little,
-        PACKAGE_FILE_TAG_SWAPPED => Endian::Big,
-        other => return Err(HeaderParseError::InvalidMagic(other)),
+    let (tag, body) = bytes
+        .split_first_chunk::<4>()
+        .ok_or(HeaderParseError::TooShort)?;
+    let raw_tag = u32::from_le_bytes(*tag);
+    let endian = match PackageOrder::from_tag(raw_tag) {
+        Some(PackageOrder::Little) => Endian::Little,
+        Some(PackageOrder::Big) => Endian::Big,
+        None => return Err(HeaderParseError::InvalidMagic(raw_tag)),
     };
-
-    let mut cur = PackageReader::new(&bytes[4..], endian);
+    let mut cur = PackageReader::new(body, endian);
 
     let legacy_file_version = cur.read::<i32>("LegacyFileVersion")?;
     let legacy = Legacy::new(legacy_file_version).ok_or(

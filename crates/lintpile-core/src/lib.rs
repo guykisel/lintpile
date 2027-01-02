@@ -9,6 +9,7 @@ pub mod diagnostic;
 pub mod distinctions;
 pub mod effects;
 pub mod exits;
+pub mod file_id;
 pub mod first_use;
 pub mod fs;
 pub mod graph;
