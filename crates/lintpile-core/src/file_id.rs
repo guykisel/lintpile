@@ -1,17 +1,19 @@
-//! Facts about exact filenames and final extensions (without the dot), not parser selection,
-//! executable permissions or evidence about the bytes. No filesystem access.
-use file_identify::{
-    extensions::{get_extension_tags, get_name_tags},
-    Tag,
-};
+//! Snapshot-local file identification. Name and mode evidence never replaces
+//! byte evidence or decides which grammar to use. No filesystem access.
+use crate::FileContext;
+pub use lintpile_formats::{Format, Gap};
+use prek_identify::tags::{EXTENSIONS, NAMES, TAG_SET_TEXT};
 use std::{borrow::Cow, path::Path};
 
 /// Exact, case-sensitive special names like `Dockerfile` and `Cargo.lock`.
 /// A text expectation, not a guarantee of readable UTF-8. Do not match name
 /// fragments: `Dockerfile.bin` can be an arbitrary binary artifact.
 pub fn has_text_name(path: &camino::Utf8Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| get_name_tags(name).contains(Tag::TEXT))
+    path.file_name().is_some_and(|name| {
+        NAMES
+            .get(name)
+            .is_some_and(|tags| TAG_SET_TEXT.is_subset(tags))
+    })
 }
 
 // Use the exact extension table, not merged filename tags: e.g. Dockerfile.rs
@@ -24,21 +26,27 @@ fn key(ext: &str) -> Cow<'_, str> {
     }
 }
 
+fn tagged(key: &str, tag: &str) -> bool {
+    EXTENSIONS
+        .get(key)
+        .is_some_and(|tags| tags.iter().any(|name| name == tag))
+}
+
 /// Markdown suffixes supported by the file and source checks.
 pub fn is_markdown_extension(ext: &str) -> bool {
-    get_extension_tags(&key(ext)).contains("markdown")
+    tagged(&key(ext), "markdown")
 }
 
 /// Includes PowerShell module and data files, not just scripts.
 pub fn is_powershell_extension(ext: &str) -> bool {
-    get_extension_tags(&key(ext)).contains("powershell")
+    tagged(&key(ext), "powershell")
 }
 
 /// Candidate C++ sources and headers, including ambiguous `.h`. The catalog's
 /// broader `c++` tag also covers Objective-C++, inline files and modules.
 pub fn is_cpp_extension(ext: &str) -> bool {
     let key = key(ext);
-    matches!(&*key, "cpp" | "cc" | "cxx") || get_extension_tags(&key).contains("header")
+    matches!(&*key, "cpp" | "cc" | "cxx") || tagged(&key, "header")
 }
 
 /// Conventional source suffixes shared by text coverage and clone selection.
@@ -108,6 +116,43 @@ impl ConfigSuffix {
     }
 }
 
+/// What to check before recommending a conversion. A signature can be a false
+/// positive, and a statistical encoding guess is not a successful decode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncodingHint {
+    Format(Format),
+    Guess(&'static str),
+}
+
+impl FileContext {
+    /// Apply the same content sniffing to selected files and graph companions.
+    pub fn is_binary_content(bytes: &[u8]) -> bool {
+        content_inspector::inspect(bytes).is_binary()
+    }
+
+    /// Demand-driven: ordinary text checks need not consult a magic database.
+    /// The engine passes no bytes for links and over-limit files.
+    pub fn format_hint(&self) -> Result<Format, Gap> {
+        if self.metadata.is_symlink || (self.bytes.is_empty() && self.is_binary) {
+            return Err(Gap::Unavailable);
+        }
+        lintpile_formats::identify(Some(&self.bytes), Some(self.metadata.size))
+    }
+
+    /// Called only for supplied bytes that failed the UTF-8 requirement.
+    pub fn encoding_hint(&self) -> Option<EncodingHint> {
+        if self.text().is_some() || self.bytes.is_empty() || self.metadata.is_symlink {
+            return None;
+        }
+        if let Ok(format) = self.format_hint() {
+            return Some(EncodingHint::Format(format));
+        }
+        let mut detector = chardetng::EncodingDetector::new();
+        detector.feed(&self.bytes, true);
+        Some(EncodingHint::Guess(detector.guess(None, true).name()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +206,28 @@ mod tests {
             Some(SourceSuffix::Rust)
         );
         assert!(!is_markdown_extension("mar\u{212a}down"));
+    }
+}
+
+#[cfg(test)]
+mod content_tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_is_not_empty_and_suffix_is_not_a_decode() {
+        let make = |bytes: &[u8]| {
+            FileContext::from_bytes("game.plist".into(), "game.plist".into(), bytes.to_vec())
+        };
+        let mut ctx = make(b"");
+        assert_eq!(ctx.format_hint(), Err(Gap::Empty));
+        ctx.metadata.size = 100_000;
+        ctx.is_binary = true;
+        assert_eq!(ctx.format_hint(), Err(Gap::Unavailable));
+        let mut ctx = make(b"bplist00\0\0");
+        assert!(ctx.text().is_none());
+        assert_eq!(ctx.format_hint().unwrap().name(), "binary property list");
+        ctx.metadata.is_symlink = true;
+        assert_eq!(ctx.format_hint(), Err(Gap::Unavailable));
+        assert!(make(b"<?xml version=\"1.0\"?><plist/>").text().is_some());
     }
 }

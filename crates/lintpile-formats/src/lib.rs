@@ -1,6 +1,8 @@
 //! A small, filename-independent probe for bytes supplied by a snapshot.
 //! Signatures select possible readers. They never establish validity or role.
 mod delivery;
+mod identify;
+pub use identify::{identify, Format, PackageOrder, PACKAGE_FILE_TAG_LE, PACKAGE_FILE_TAG_SWAPPED};
 pub mod payload;
 
 pub use delivery::{basic_lfs_pointer, pe_extent, LfsPointer};

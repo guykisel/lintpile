@@ -64,13 +64,7 @@ fn check_size(file: &FileMetadata, cfg: &FilesLinterConfig, report: Report) -> O
 
 struct EncodingCheck {
     enabled: fn(&FilesLinterConfig) -> bool,
-    evaluate: fn(Encoding, Report) -> Option<Diagnostic>,
-}
-
-#[derive(Clone, Copy)]
-struct Encoding<'a> {
-    bytes: &'a [u8],
-    decoded: bool,
+    evaluate: fn(&FileContext, Report) -> Option<Diagnostic>,
 }
 
 const ENCODING: &[Rule<EncodingCheck>] = &[
@@ -136,23 +130,19 @@ pub(super) fn check_encoding(
     {
         return;
     }
-    let input = Encoding {
-        bytes: &ctx.bytes,
-        decoded: ctx.text().is_some(),
-    };
     // Recognize the envelope once per pass. Explicit overrides are per rule;
     // the engine still applies severity and suppression to raw findings.
     let localization = is_utf16_unreal_localization(ctx);
     out.extend(
         selected(config)
             .filter(|rule| !localization || config.rules.contains_key(rule.id))
-            .filter_map(|rule| (rule.check.evaluate)(input, rule.report(ctx))),
+            .filter_map(|rule| (rule.check.evaluate)(ctx, rule.report(ctx))),
     );
 }
 
 // Any path may be consumed as exact bytes. Removing a BOM is not a safe edit.
 // rule-source: files/no-bom bytes
-fn check_bom(input: Encoding, report: Report) -> Option<Diagnostic> {
+fn check_bom(input: &FileContext, report: Report) -> Option<Diagnostic> {
     if input.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let span = Span::new(0, 3);
         return Some(
@@ -179,23 +169,23 @@ fn check_bom(input: Encoding, report: Report) -> Option<Diagnostic> {
 }
 
 // rule-source: files/utf8-encoding bytes
-fn check_non_utf8(input: Encoding, report: Report) -> Option<Diagnostic> {
-    if input.decoded {
-        return None;
-    }
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(input.bytes, true);
-    let guessed = detector.guess(None, true);
+fn check_non_utf8(input: &FileContext, report: Report) -> Option<Diagnostic> {
+    use lintpile_core::file_id::EncodingHint;
+    let guessed = match input.encoding_hint()? {
+        EncodingHint::Format(format) => {
+            return Some(report.file(format!("file is not valid UTF-8 (prefix resembles `{}`)", format.name()))
+                .with_hint(Hint::new("Verify the file type and expected contents before attempting a text conversion.")));
+        }
+        EncodingHint::Guess(name) => name,
+    };
     Some(
         report
             .file(format!(
-                "text file is not valid UTF-8 (detected encoding: `{}`)",
-                guessed.name()
+                "text file is not valid UTF-8 (detected encoding: `{guessed}`)"
             ))
             .with_hint(
                 Hint::new(format!(
-                    "Convert this file from `{}` to UTF-8 (without BOM).",
-                    guessed.name()
+                    "Convert this file from `{guessed}` to UTF-8 (without BOM)."
                 ))
                 .with_steps([
                     "Verify characters decode cleanly in your editor.",

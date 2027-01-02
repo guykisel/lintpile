@@ -204,6 +204,14 @@ Query `environment` with the target's key comparison. The last applicable set, r
 
 Run `mise exec -- cargo run --locked -p lintpile-syntax --example commands`. The [two fixture policies](../crates/lintpile-syntax/examples/commands.rs) share one traversal: the init check needs a known temporary directory, but changing directory cannot scope a global configuration write. Neither executes the command. Keep the [project matcher](../crates/lintpile-cli/rules/project/git-fixture-env.yaml) for temporary-root binding, local runners and relaunch controls. The native example assumes a known fixture rather than inferring those facts.
 
+### Identify a file
+
+Ask for the least expensive fact that can settle the decision. The tiers share the selected snapshot; they are not mandatory passes over every file.
+
+1. **Name and mode:** use [`file_id`](../crates/lintpile-core/src/file_id.rs) for name and suffix evidence and `ctx.metadata` for the captured mode. For example, `SourceSuffix::from_path(&ctx.rel_path)` returns a candidate, not a language guarantee. An executable bit is not a shebang.
+2. **Byte evidence:** `ctx.format_hint()` examines at most 8 KiB on demand. `Format::Probed` retains matched range and extent, `UnrealPackage` gives the tag's byte order, and `Catalog` gives a generic signature. Never use a match as proof of validity. With a supplied prefix rather than a context, call `lintpile_formats::identify(prefix, total)`.
+3. **Text and grammar:** require `ctx.text()` for text spans. The engine uses `content_inspector` and a full UTF-8 decode independently of the filename. For encoding advice use `ctx.encoding_hint()`. For a parser use [`lintpile_syntax::language::detect_ast_lang`](../crates/lintpile-syntax/src/language.rs), which handles extensionless interpreters, Tiled XML and target-sensitive C headers. Use `path_language` only for path evidence without bytes.
+
 ### Inspect an asset prefix
 
 Call [`lintpile_formats::probe`](../crates/lintpile-formats/src/lib.rs) on

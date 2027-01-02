@@ -28,6 +28,7 @@ tree-sitter.workspace = true
 tree-sitter-cpp.workspace = true
 lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
+lintpile-formats.workspace = true
 unreal-ini.workspace = true
 
 [dev-dependencies]

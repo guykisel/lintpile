@@ -1,12 +1,12 @@
 //! Language selection for both evaluation and missing-target coverage.
+use crate::{FileGrammar, SyntaxNode};
 use ast_grep_core::Language;
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::Utf8Path;
 use lintpile_core::{file_id::SourceSuffix, FileContext, LintpileConfig};
-use lintpile_syntax::{FileGrammar, SyntaxNode};
 
 // Tiled uses .tsx for XML tilesets. A bare <tileset /> can also be valid JSX.
-pub(super) fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
+pub fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
     SourceSuffix::from_path(path) == Some(SourceSuffix::Tsx)
         && text
             .trim_start_matches('\u{feff}')
@@ -16,7 +16,7 @@ pub(super) fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
 }
 
 /// Language evidence available even when source bytes cannot be read.
-pub(super) fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<SupportLang> {
+pub fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<SupportLang> {
     if matches!(
         path.extension(),
         Some("script" | "gui_script" | "render_script")
@@ -32,14 +32,14 @@ pub(super) fn path_language(path: &Utf8Path, config: &LintpileConfig) -> Option<
 
 /// Resolves the `tree-sitter` language for a file, upgrading ambiguous `.h` headers
 /// to `Cpp` when C++/Unreal syntax or `[targets]` indicate C++.
-pub(super) fn detect_ast_lang(ctx: &FileContext, config: &LintpileConfig) -> Option<SupportLang> {
+pub fn detect_ast_lang(ctx: &FileContext, config: &LintpileConfig) -> Option<SupportLang> {
     select(&ctx.rel_path, ctx.text()?, config, None, || {
         ctx.parse(FileGrammar(SupportLang::Cpp))
             .is_some_and(|tree| cpp_evidence(&tree.root()))
     })
 }
 
-pub(super) fn detect_with_target(
+pub fn detect_with_target(
     rel_path: &Utf8Path,
     text: &str,
     config: &LintpileConfig,

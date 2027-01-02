@@ -251,3 +251,24 @@ fn discovered_checks_share_text_but_not_switches_or_reporting_identity() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn signatures_change_encoding_advice_not_readability_or_finding_eligibility() {
+    let cfg = LintpileConfig::default();
+    for (bytes, evidence) in [
+        (&b"fLaC\xff"[..], "audio/x-flac"),
+        (b"\xff\xd8\xff\xe1", "JPEG"),
+        (b"\xc1\x83\x2a\x9e", "Unreal package"),
+        (b"\xffbad", "detected encoding"),
+    ] {
+        let ctx = ctx_from("payload.txt", bytes);
+        let hits = FilesLinter.check_file(&ctx, &cfg);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].rule_id, RULE_UTF8_ENCODING);
+        assert!(hits[0].message.contains(evidence), "{hits:?}");
+        assert!(hits[0].fix.is_none());
+    }
+    let text = ctx_from("payload.txt", b"fLaC can occur in source.\n");
+    assert!(text.format_hint().is_ok());
+    assert_eq!(FilesLinter.check_file(&text, &cfg), Vec::new());
+}
