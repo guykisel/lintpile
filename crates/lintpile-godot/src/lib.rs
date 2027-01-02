@@ -588,34 +588,6 @@ script = ExtResource("1")
 
     #[test]
     fn shared_receiver_reads_once_but_compares_each_scene_uid() {
-        use anyhow::Result;
-        use camino::Utf8PathBuf;
-        use lintpile_core::{FileMetadata, ReadOnlyFs};
-        use std::sync::{Arc, Mutex};
-
-        struct Probe {
-            fs: Arc<dyn ReadOnlyFs>,
-            reads: Mutex<BTreeMap<Utf8PathBuf, usize>>,
-        }
-        impl ReadOnlyFs for Probe {
-            fn exists(&self, path: &Utf8Path) -> bool {
-                self.fs.exists(path)
-            }
-            fn metadata(&self, path: &Utf8Path) -> Result<FileMetadata> {
-                self.fs.metadata(path)
-            }
-            fn read_dir(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
-                self.fs.read_dir(path)
-            }
-            fn read_bytes(&self, _: &Utf8Path) -> Result<Vec<u8>> {
-                panic!("expected bounded workspace reads")
-            }
-            fn read_prefix(&self, path: &Utf8Path, limit: usize) -> Result<Vec<u8>> {
-                *self.reads.lock().unwrap().entry(path.into()).or_default() += 1;
-                self.fs.read_prefix(path, limit)
-            }
-        }
-
         let mut cfg = LintpileConfig::default();
         cfg.targets.insert("godot".into(), "4.4".into());
         let linter = GodotLinter::new(&cfg);
@@ -638,23 +610,12 @@ script = ExtResource("1")
                 ("dock.gd", code.to_vec()),
                 ("dock.gd.uid", format!("uid://{uid}\n").into_bytes()),
             ]);
-            let probe = Arc::new(Probe {
-                fs: ctx.fs,
-                reads: Mutex::default(),
-            });
-            ctx.fs = probe.clone();
+            let probe = lintpile_test_support::PrefixReads::record(&mut ctx);
             let hits = linter.check_workspace(&ctx, &cfg);
             let scenes: Vec<_> = hits.iter().map(|d| d.location.path.as_str()).collect();
             assert_eq!(scenes, expected_scenes);
-            let reads = probe.reads.lock().unwrap();
-            assert_eq!(
-                reads
-                    .get(Utf8Path::new("dock.gd"))
-                    .copied()
-                    .unwrap_or_default(),
-                expected_reads
-            );
-            assert_eq!(reads[Utf8Path::new("dock.gd.uid")], 1);
+            assert_eq!(probe.count("dock.gd"), expected_reads);
+            assert_eq!(probe.count("dock.gd.uid"), 1);
         }
     }
 
