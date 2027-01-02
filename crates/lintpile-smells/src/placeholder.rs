@@ -312,6 +312,31 @@ mod tests {
     }
 
     #[test]
+    fn markdown_skips_source_size_and_placeholder_checks() {
+        let linter = SmellsLinter::from_yaml_str("").unwrap();
+        let mut cfg = LintpileConfig::default();
+        cfg.linters.yaml.smells.max_file_lines = 1;
+        for path in ["guide.md", "guide.MARKDOWN", "guide.markdown.txt"] {
+            let ctx = FileContext::from_bytes(
+                path.into(),
+                path.into(),
+                b"Heading\n# ... existing code ...\n".to_vec(),
+            );
+            let hits = linter.check_file(&ctx, &cfg);
+            for rule in [
+                crate::structural::RULE_FILE_TOO_LARGE,
+                RULE_AI_PLACEHOLDER_COMMENT,
+            ] {
+                assert_eq!(
+                    hits.iter().any(|hit| hit.rule_id == rule),
+                    path == "guide.markdown.txt",
+                    "{path}: {rule}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn placeholders_require_standalone_comments_not_multiline_data() {
         let linter = SmellsLinter::load_with_builtins(Utf8Path::new("."), true, &[]).unwrap();
         let cases = [

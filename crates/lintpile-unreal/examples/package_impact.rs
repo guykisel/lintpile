@@ -23,9 +23,9 @@ struct Package {
 
 type Snapshot = BTreeMap<String, Package>;
 
-fn read_snapshot(root: &Utf8Path, view: View) -> Result<Snapshot> {
+fn read_snapshot(root: &Utf8Path, view: View, limit: usize) -> Result<Snapshot> {
     let mut packages = Snapshot::new();
-    support::visit(root, |name, relative, bytes| {
+    support::visit(root, view, limit, |name, relative, bytes| {
         let path = root.join(relative);
         let imports = match view {
             View::Soft => lintpile_unreal::uasset::soft_package_references(bytes)
@@ -192,14 +192,14 @@ fn compare<'a>(
 }
 
 fn main() -> Result<()> {
-    let (view, args) = support::arguments()?;
+    let (view, limit, args) = support::arguments()?;
     let [base, head, root, changed] = args.as_slice() else {
         return Err(
-            "expected [--soft] BASE_CONTENT HEAD_CONTENT ROOT_PACKAGE CHANGED_PACKAGE".into(),
+            "expected [--soft] [--max-header-bytes N] BASE_CONTENT HEAD_CONTENT ROOT_PACKAGE CHANGED_PACKAGE".into(),
         );
     };
-    let base = read_snapshot(Utf8Path::new(base), view)?;
-    let head = read_snapshot(Utf8Path::new(head), view)?;
+    let base = read_snapshot(Utf8Path::new(base), view, limit)?;
+    let head = read_snapshot(Utf8Path::new(head), view, limit)?;
     serde_json::to_writer_pretty(
         io::stdout().lock(),
         &compare(view, &base, &head, root, changed)?,

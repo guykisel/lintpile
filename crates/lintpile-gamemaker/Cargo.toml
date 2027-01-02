@@ -22,3 +22,6 @@ lintpile-app = { workspace = true, optional = true }
 lintpile-core.workspace = true
 serde.workspace = true
 jsonc-parser = { version = "0.35.0", features = ["serde"] }
+
+[dev-dependencies]
+lintpile-test-support.workspace = true

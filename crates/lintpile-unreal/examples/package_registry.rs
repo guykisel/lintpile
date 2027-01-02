@@ -11,9 +11,11 @@ use std::{
 const LIMIT: u64 = 64 * 1024 * 1024;
 
 fn main() -> support::Result<()> {
-    let (view, args) = support::arguments()?;
+    let (view, limit, args) = support::arguments()?;
     let [content, export, engine, revision] = args.as_slice() else {
-        return Err("expected [--soft] CONTENT EDITOR_JSON ENGINE REVISION".into());
+        return Err(
+            "expected [--soft] [--max-header-bytes N] CONTENT EDITOR_JSON ENGINE REVISION".into(),
+        );
     };
     let mut json = Vec::new();
     let bytes = fs::File::open(export)?
@@ -23,7 +25,7 @@ fn main() -> support::Result<()> {
         return Err("registry export exceeds 64 MiB".into());
     }
     let mut headers = BTreeMap::new();
-    support::visit(Utf8Path::new(content), |name, _, bytes| {
+    support::visit(Utf8Path::new(content), view, limit, |name, _, bytes| {
         let header = match view {
             support::View::Imports => Header::from_prefix(bytes),
             support::View::Soft => Header::from_soft_prefix(bytes),

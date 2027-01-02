@@ -162,29 +162,10 @@ pub fn compare(
     headers: BTreeMap<String, Header>,
     json: &[u8],
 ) -> Result<Comparison, String> {
-    let export: Export = serde_json::from_slice(json).map_err(|e| e.to_string())?;
-    if export.version != EDITOR_QUERY_SETS_VERSION
-        || export.engine != engine
-        || export.revision != revision
-        || [engine, revision].iter().any(|s| s.trim().is_empty())
-    {
-        return Err("expected editor registry version 1 and matching engine and revision".into());
-    }
-    let mut sources = BTreeMap::new();
-    for Source { package, queries } in export.sources {
-        if !game(&package) {
-            return Err(format!("invalid /Game/ source: {package:?}"));
-        }
-        if let Some(q) = &queries {
-            q.validate(&package)?;
-        }
-        if sources.insert(package, queries).is_some() {
-            return Err("duplicate registry source".into());
-        }
-    }
+    let mut sources = validated_sources(engine, revision, json)?;
     let mut result = Comparison {
-        engine: export.engine,
-        revision: export.revision,
+        engine: engine.to_owned(),
+        revision: revision.to_owned(),
         score: Score::default(),
         compared: BTreeMap::new(),
         header_gaps: BTreeMap::new(),
@@ -228,4 +209,43 @@ pub fn compare(
         result.header_gaps.insert(name, HeaderGap::Missing);
     }
     Ok(result)
+}
+
+pub(crate) fn hard_game(
+    engine: &str,
+    revision: &str,
+    json: &[u8],
+) -> Result<BTreeMap<String, Option<Names>>, String> {
+    Ok(validated_sources(engine, revision, json)?
+        .into_iter()
+        .map(|(name, q)| (name, q.map(|q| q.hard_game)))
+        .collect())
+}
+
+fn validated_sources(
+    engine: &str,
+    revision: &str,
+    json: &[u8],
+) -> Result<BTreeMap<String, Option<Queries>>, String> {
+    let export: Export = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    if export.version != EDITOR_QUERY_SETS_VERSION
+        || export.engine != engine
+        || export.revision != revision
+        || [engine, revision].iter().any(|s| s.trim().is_empty())
+    {
+        return Err("expected editor registry version 1 and matching engine and revision".into());
+    }
+    let mut sources = BTreeMap::new();
+    for Source { package, queries } in export.sources {
+        if !game(&package) {
+            return Err(format!("invalid /Game/ source: {package:?}"));
+        }
+        if let Some(q) = &queries {
+            q.validate(&package)?;
+        }
+        if sources.insert(package, queries).is_some() {
+            return Err("duplicate registry source".into());
+        }
+    }
+    Ok(sources)
 }

@@ -116,6 +116,21 @@ fn scan() {
         ("crates/lintpile-cli/src/main.rs", &[]),
     ];
 
+    let markdown = r#"fn scan(file: &FileContext) {
+    let _ = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    let _ = file.is_markdown();
+}
+"#;
+    let local = [("project/manual-markdown-detection", 2)];
+    let markdown_paths: &[RouteCase<'_>] = &[
+        (
+            "crates/lintpile-files/src/native/text/40_whitespace.rs",
+            &local,
+        ),
+        ("crates/lintpile-smells/src/lib.rs", &local),
+        ("crates/lintpile-core/src/rule.rs", &[]),
+    ];
+
     let threshold = "fn check(version: i32) {
     if version >= 1016 {}
     if version >= UE5_PACKAGE_SAVED_HASH {}
@@ -164,6 +179,7 @@ fn scan() {
         (sample, paths, 1),
         (snapshot, snapshot_paths, 1),
         (output, output_paths, 1),
+        (markdown, markdown_paths, 1),
         (threshold, version_paths, 1),
         (lookup, lookup_paths, 0),
         (pairs, pair_paths, 0),

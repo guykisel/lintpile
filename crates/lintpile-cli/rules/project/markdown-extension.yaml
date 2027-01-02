@@ -1,0 +1,24 @@
+id: project/manual-markdown-detection
+language: Rust
+severity: warning
+message: A local Markdown extension check can miss another supported spelling.
+files:
+  - crates/lintpile-files/src/**/*.rs
+  - crates/lintpile-smells/src/**/*.rs
+  - '**/tests/markdown-extension.rs'
+rule:
+  any:
+    - pattern: '$FILE.extension().is_some_and(|$EXT| $EXT.eq_ignore_ascii_case($NAME))'
+    - pattern: '$FILE.extension() == Some($NAME)'
+    - pattern: '$FILE.extension() != Some($NAME)'
+constraints:
+  NAME:
+    kind: string_literal
+    regex: '(?i)^"(md|markdown)"$'
+lintpile:
+  category: smell
+  confidence: medium
+  triggers: [extension]
+  tags: [rust, maintainability]
+  hint:
+    message: Use FileContext::is_markdown() or lintpile_core::fs::is_markdown_extension for a bare extension.

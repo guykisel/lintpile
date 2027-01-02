@@ -379,6 +379,11 @@ fn collect_matching(
     Ok(())
 }
 
+/// Markdown suffixes supported by the file and source checks, without the dot.
+pub fn is_markdown_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+}
+
 /// Candidate C++ sources and headers, including ambiguous .h files.
 /// Callers still decide language and project applicability from content.
 pub fn is_cpp_extension(ext: &str) -> bool {
