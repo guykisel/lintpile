@@ -17,6 +17,7 @@ pub mod python_calls;
 pub mod python_output;
 pub mod rust_calls;
 pub mod rust_command;
+pub mod rust_decisions;
 pub mod rust_flow;
 pub mod rust_output;
 pub mod script;
