@@ -345,26 +345,47 @@ impl Submission {
             .into_snapshot())
     }
 
+    /// Original project-relative keys, including deletions, before any graph expands.
+    pub fn selected_paths<'a>(
+        &'a self,
+        project: &'a Utf8Path,
+        filter: &'a PathFilter,
+    ) -> Result<impl Iterator<Item = &'a Utf8Path>> {
+        let prefix = self.project_prefix(project)?;
+        Ok(self.selected_changes(prefix, filter).map(|(_, rel, _)| rel))
+    }
+
+    fn selected_changes<'a>(
+        &'a self,
+        prefix: &'a Utf8Path,
+        filter: &'a PathFilter,
+    ) -> impl Iterator<Item = (&'a Utf8Path, &'a Utf8Path, Change)> {
+        self.changes.iter().filter_map(move |(path, change)| {
+            let rel = path.strip_prefix(prefix).ok()?;
+            filter
+                .matches(rel)
+                .then_some((path.as_path(), rel, *change))
+        })
+    }
+
+    fn project_prefix<'a>(&self, project: &'a Utf8Path) -> Result<&'a Utf8Path> {
+        project
+            .strip_prefix(&self.root)
+            .context("project outside submission")
+    }
+
     fn materialize_inputs(
         &self,
         project: &Utf8Path,
         filter: &PathFilter,
         graphs: impl IntoIterator<Item = impl Fn(&Utf8Path) -> Option<GraphInput>>,
     ) -> Result<Snapshot> {
-        let prefix = project
-            .strip_prefix(&self.root)
-            .context("project outside submission")?;
+        let prefix = self.project_prefix(project)?;
         let mut paths = Vec::new();
         let mut deleted = Vec::new();
         let mut replaced_symlinks = Vec::new();
-        for (path, change) in self.changes.iter() {
-            let Ok(rel) = path.strip_prefix(prefix) else {
-                continue;
-            };
-            if !filter.matches(rel) {
-                continue;
-            }
-            if *change == Change::Deleted {
+        for (path, rel, change) in self.selected_changes(prefix, filter) {
+            if change == Change::Deleted {
                 deleted.push(rel.to_owned());
             } else {
                 if self.replaced_symlinks.contains(path) {
