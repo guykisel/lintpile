@@ -14,6 +14,8 @@ camino.workspace = true
 chardetng.workspace = true
 content_inspector.workspace = true
 prek-identify = "=0.6.2"
+percent-encoding = "=2.3.2"
+uriparse = "=0.6.4"
 lintpile-formats.workspace = true
 globset.workspace = true
 schemars.workspace = true

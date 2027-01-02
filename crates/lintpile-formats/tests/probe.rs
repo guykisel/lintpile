@@ -243,3 +243,56 @@ fn catalog_fills_gaps_without_overriding_or_completing_local_probes() {
         Err(Gap::Unrecognized)
     );
 }
+
+#[test]
+fn raw_pixmap_reserves_whitespace_pixels_without_trusting_the_tail() {
+    use lintpile_formats::{identify, Format};
+    for (header, bytes) in [
+        (&b"P6\n2 1\n255\n"[..], 6),
+        (b"P6 # header\r\n1\x0b1\n65535 ", 6),
+        (b"P6 1\t# comment\n1 1\n", 3),
+    ] {
+        let offset = header.len();
+        let minimum = offset as u64 + bytes;
+        let prefix = [header, b"\n "].concat();
+        for (size, expected) in [
+            (None, Extent::UnknownLength),
+            (Some(minimum), Extent::MeetsMinimum),
+            (
+                Some(minimum - 1),
+                Extent::TooShort {
+                    minimum,
+                    actual: minimum - 1,
+                },
+            ),
+        ] {
+            let Ok(Format::RawPixmap(header)) = identify(Some(&prefix), size) else {
+                panic!("missing pixmap")
+            };
+            assert_eq!(header.raster_start(), offset);
+            assert_eq!(header.extent(), expected);
+        }
+    }
+    for input in [
+        "P3 1 1 255\n",
+        "P6 dialogue",
+        "P61 1 1\n",
+        "P6 1 0 255 ",
+        "P6 1 1 65536\n",
+        "P6 18446744073709551615 1 255 ",
+    ] {
+        assert!(!matches!(
+            identify(Some(input.as_bytes()), None),
+            Ok(Format::RawPixmap(_))
+        ));
+    }
+    for input in [
+        "P6 1 1 255".to_string(),
+        format!("P6 #{}\n1 1 255\n", "x".repeat(8192)),
+    ] {
+        assert_eq!(
+            identify(Some(input.as_bytes()), None),
+            Err(Gap::Insufficient)
+        );
+    }
+}

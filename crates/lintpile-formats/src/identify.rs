@@ -2,6 +2,8 @@
 //! can describe damage or retain extents) to a generic signature match.
 use crate::{probe, Evidence, Gap, Signature};
 
+pub(crate) const PREFIX_LIMIT: usize = 8192;
+
 pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
 pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
 
@@ -27,6 +29,7 @@ pub enum Format {
     Probed(Evidence),
     UnrealPackage(PackageOrder),
     BinaryPlist,
+    RawPixmap(crate::RawPixmap),
     /// Generic signature only. Not evidence of the end of a container.
     Catalog {
         extension: &'static str,
@@ -39,6 +42,7 @@ impl Format {
         match self {
             Self::UnrealPackage(_) => "Unreal package",
             Self::BinaryPlist => "binary property list",
+            Self::RawPixmap(_) => "raw PPM",
             Self::Catalog { media_type, .. } => media_type,
             Self::Probed(evidence) => match evidence.signature() {
                 Signature::Png | Signature::PngWithIhdr => "PNG",
@@ -57,7 +61,7 @@ impl Format {
 /// local signature stays insufficient even if a weaker matcher would accept it.
 pub fn identify(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Format, Gap> {
     let bytes = super::sample(prefix, total)?;
-    let head = bytes.get(..8192).unwrap_or(bytes);
+    let head = bytes.get(..PREFIX_LIMIT).unwrap_or(bytes);
     match probe(Some(head), total) {
         Ok(hit) => return Ok(Format::Probed(hit)),
         Err(Gap::Unrecognized) => {}
@@ -80,6 +84,11 @@ pub fn identify(prefix: Option<&[u8]>, total: Option<u64>) -> Result<Format, Gap
     }
     if b"bplist00".starts_with(head) {
         return Err(Gap::Insufficient);
+    }
+    match crate::RawPixmap::probe(head, total) {
+        Ok(pixmap) => return Ok(Format::RawPixmap(pixmap)),
+        Err(Gap::Unrecognized) => {}
+        Err(gap) => return Err(gap),
     }
     let format = infer::get(head).ok_or(Gap::Unrecognized)?;
     Ok(Format::Catalog {

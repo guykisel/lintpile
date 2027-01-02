@@ -33,7 +33,7 @@ pub(crate) fn check(
     parse: impl FnOnce() -> Vec<Span>,
     out: &mut Vec<Diagnostic>,
 ) {
-    if ctx.is_binary || ctx.text().is_none() {
+    if ctx.is_binary || ctx.text().is_none() || ctx.has_raw_pixels() {
         return;
     }
     let examples = std::cell::LazyCell::new(parse);

@@ -235,7 +235,12 @@ impl Engine {
             let graphs = selected
                 .iter()
                 .map(|pack| move |path: &Utf8Path| pack.linter().graph_input(path, config));
-            let view = submission.prepare_graph_inputs(root, &filter, graphs)?;
+            let view = submission.prepare_with_context(
+                root,
+                &filter,
+                graphs,
+                Some(&workspace::edit_context(config)),
+            )?;
             packs = Some(selected);
             staged_diagnostics = self.staged_checks(&view, config)?;
             Some(view.into_snapshot())
@@ -318,7 +323,7 @@ impl Engine {
             &file_outputs,
         )?;
         let observation = self.watch.as_ref().map(|_| filter::collect(&file_outputs));
-        let (mut all_diagnostics, ws_ctx, fix_candidates) = aggregate_file_outputs(
+        let (mut all_diagnostics, ws_ctx, mut fix_candidates) = aggregate_file_outputs(
             root,
             file_outputs,
             options.apply_fixes,
@@ -337,6 +342,11 @@ impl Engine {
             &linter_timings,
             &mut all_diagnostics,
         )?;
+
+        evidence.protect(
+            &mut all_diagnostics[..file_diagnostics],
+            &mut fix_candidates,
+        );
 
         // No file-local edit context for submission and workspace diagnostics.
         autofix::assess_proposals(

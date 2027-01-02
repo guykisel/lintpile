@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use camino::{Utf8Path, Utf8PathBuf};
+use lintpile_core::file_id::ByteRoles;
 use lintpile_core::{
     Diagnostic, FileContext, FileInput, FileMetadata, Inventory, Linter, LintpileConfig,
     PathFilter, ReadOnlyFs, WorkspaceAnalysis, WorkspaceContext, WorkspaceFileSummary,
@@ -26,6 +27,7 @@ pub(super) enum GraphScope<'a> {
 
 #[derive(Default)]
 pub(super) struct WorkspaceEvidence {
+    roles: ByteRoles,
     // Absolute paths, including metadata-only companions with no byte observation.
     sources: BTreeMap<Utf8PathBuf, Option<Companion>>,
     ignore_candidates: BTreeSet<Utf8PathBuf>,
@@ -66,7 +68,37 @@ fn walk_policy() -> Result<Vec<Utf8PathBuf>> {
     .collect()
 }
 
+// The index must be materialized before file proposals are known.
+// One extra byte distinguishes a complete model from a cut prefix.
+pub(super) fn edit_context(
+    config: &LintpileConfig,
+) -> impl Fn(&Utf8Path) -> Option<lintpile_core::GraphInput> {
+    let cap = usize::try_from(config.workspace.max_text_read_bytes)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1);
+    move |path| ByteRoles::is_model(path).then_some(lintpile_core::GraphInput::Prefix(cap))
+}
+
 impl WorkspaceEvidence {
+    pub(super) fn protect(
+        &self,
+        diagnostics: &mut [Diagnostic],
+        fix_candidates: &mut Vec<super::FixCandidate>,
+    ) {
+        // Cross-file evidence never enters the file cache. Block both the
+        // report and the batch that would regenerate those edits from scratch.
+        for diagnostic in diagnostics {
+            if diagnostic.fix.is_some()
+                && self
+                    .roles
+                    .requires_byte_preservation(&diagnostic.location.path)
+            {
+                diagnostic.fix_withheld = Some(lintpile_core::FixWithheld::ByteSensitive);
+            }
+        }
+        fix_candidates.retain(|(_, path, _, _)| !self.roles.requires_byte_preservation(path));
+    }
+
     // Ignore files may hide themselves, or every source below this directory.
     // Record their locations before selection, not from surviving file names.
     pub(super) fn walked(&mut self, dir: &Utf8Path) {
@@ -175,6 +207,7 @@ struct Check<'a> {
 }
 
 pub(super) struct Checks<'a> {
+    roles: Mutex<ByteRoles>,
     packs: Vec<Check<'a>>,
     config: &'a LintpileConfig,
     targets: Vec<(&'a str, AtomicBool)>,
@@ -206,6 +239,7 @@ impl<'a> Checks<'a> {
             .map(|target| (target.as_str(), AtomicBool::new(false)))
             .collect();
         Self {
+            roles: Mutex::default(),
             packs,
             config,
             targets,
@@ -213,6 +247,12 @@ impl<'a> Checks<'a> {
     }
 
     pub(super) fn observe(&self, path: &Utf8Path, bytes: &[u8]) {
+        // Selected bytes, including cache hits. Do not reopen the model.
+        if let Some(roles) = ByteRoles::from_file(path, bytes)
+            && let Ok(mut collected) = self.roles.lock()
+        {
+            collected.merge(roles);
+        }
         for pass in self.packs.iter().filter_map(|check| check.pass.as_ref()) {
             pass.observe(path, bytes);
         }
@@ -256,8 +296,14 @@ impl<'a> Checks<'a> {
         let config = self.config;
         let _ws_span = info_span!("lintpile::workspace").entered();
         let mut packs = std::mem::take(&mut self.packs);
+        let edits = all_diagnostics.iter().any(|diag| diag.fix.is_some());
+        evidence.roles = std::mem::take(
+            self.roles
+                .get_mut()
+                .map_err(|_| anyhow::anyhow!("asset role collection failed"))?,
+        );
         let companions = match scope {
-            Some(scope) => scope.discover(ws_ctx, config, &mut packs, evidence)?,
+            Some(scope) => scope.discover(ws_ctx, config, &mut packs, evidence, edits)?,
             None => None,
         };
         for Check {
@@ -322,6 +368,7 @@ impl<'a> GraphScope<'a> {
         config: &LintpileConfig,
         packs: &mut [Check<'_>],
         evidence: &mut WorkspaceEvidence,
+        edits: bool,
     ) -> Result<Option<Companions<'a>>> {
         // Only selected or deleted paths can activate a graph, never another
         // graph's companions. Decide once before visiting the workspace.
@@ -336,7 +383,7 @@ impl<'a> GraphScope<'a> {
                 active.push(pack.linter);
             }
         }
-        if active.is_empty() {
+        if active.is_empty() && !edits {
             return Ok(None);
         }
         // A range deletion may have been restored on disk. Keep its key
@@ -358,13 +405,30 @@ impl<'a> GraphScope<'a> {
                 let filter =
                     PathFilter::compile(&config.workspace.include, &config.workspace.exclude)?;
                 discover_targets(&ctx.root, &[], &filter, evidence, |path| {
-                    active
-                        .iter()
-                        .any(|linter| linter.graph_input(path, config).is_some())
+                    (edits && ByteRoles::is_model(path)
+                        || active
+                            .iter()
+                            .any(|linter| linter.graph_input(path, config).is_some()))
                         && !selected.contains(path)
                 })?
             }
         };
+        if edits {
+            for (abs, rel) in &paths {
+                if !ByteRoles::is_model(rel) {
+                    continue;
+                }
+                evidence.sources.entry(abs.clone()).or_default();
+                let file = companion_summary(abs, rel)?;
+                if !file.metadata.is_symlink
+                    && file.metadata.size <= config.workspace.max_text_read_bytes
+                    && let Some(roles) =
+                        ByteRoles::from_file(rel, &ctx.read_source_bytes(&file, config)?)
+                {
+                    evidence.roles.merge(roles);
+                }
+            }
+        }
         selected.extend(self.deleted().iter().map(Utf8PathBuf::as_path));
         Ok(Some(Companions {
             selected,
@@ -379,6 +443,17 @@ struct Companions<'a> {
     selected: BTreeSet<&'a Utf8Path>,
     paths: Vec<(Utf8PathBuf, Utf8PathBuf)>,
     scope: GraphScope<'a>,
+}
+
+fn companion_summary(abs: &Utf8Path, rel: &Utf8Path) -> Result<WorkspaceFileSummary> {
+    let metadata = FileMetadata::from_path(abs)?;
+    Ok(WorkspaceFileSummary {
+        abs_path: abs.to_owned(),
+        rel_path: rel.to_owned(),
+        size: usize::try_from(metadata.size)?,
+        metadata,
+        is_binary: false,
+    })
 }
 
 /// Keep graph inputs separate from files counted, cached or offered to the fixer.
@@ -398,14 +473,7 @@ fn scoped_graph_checks(
         if linter.graph_input(rel_path, config).is_none() {
             continue;
         }
-        let metadata = FileMetadata::from_path(abs_path)?;
-        let mut file = WorkspaceFileSummary {
-            abs_path: abs_path.clone(),
-            rel_path: rel_path.clone(),
-            size: usize::try_from(metadata.size)?,
-            metadata,
-            is_binary: false,
-        };
+        let mut file = companion_summary(abs_path, rel_path)?;
         // Selected files were counted earlier. Several packs can need the same companion.
         let required = linter.file_input(&file.rel_path, config);
         let observation = evidence.sources.entry(file.abs_path.clone()).or_default();

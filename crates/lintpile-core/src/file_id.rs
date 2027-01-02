@@ -1,6 +1,8 @@
 //! Snapshot-local file identification. Name and mode evidence never replaces
 //! byte evidence or decides which grammar to use. No filesystem access.
 use crate::FileContext;
+mod assets;
+pub use assets::ByteRoles;
 pub use lintpile_formats::{Format, Gap};
 use prek_identify::tags::{EXTENSIONS, NAMES, TAG_SET_TEXT};
 use std::{borrow::Cow, path::Path};
@@ -125,6 +127,12 @@ pub enum EncodingHint {
 }
 
 impl FileContext {
+    /// A positive role, not a text/binary classification. A truncated tail
+    /// does not make a recognized pixel array safe to normalize.
+    pub fn has_raw_pixels(&self) -> bool {
+        lintpile_formats::RawPixmap::probe(&self.bytes, None).is_ok()
+    }
+
     /// Apply the same content sniffing to selected files and graph companions.
     pub fn is_binary_content(bytes: &[u8]) -> bool {
         content_inspector::inspect(bytes).is_binary()
