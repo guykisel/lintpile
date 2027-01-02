@@ -17,7 +17,32 @@ pub struct UnityAsmdef {
     pub references: Vec<String>,
 }
 
+/// A single entry in an assembly definition's references array.
+/// The selector is the decoded JSON string, not a normalized name or source span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssemblyReference<'a> {
+    pub owner: &'a Utf8Path,
+    /// Zero-based array index within this owner, including repetitions.
+    pub ordinal: usize,
+    pub selector: &'a str,
+}
+
 impl UnityAsmdef {
+    /// Attach the path from the caller's snapshot before applying rule policy.
+    pub fn occurrences<'a>(
+        &'a self,
+        owner: &'a Utf8Path,
+    ) -> impl Iterator<Item = AssemblyReference<'a>> {
+        self.references
+            .iter()
+            .enumerate()
+            .map(move |(ordinal, selector)| AssemblyReference {
+                owner,
+                ordinal,
+                selector,
+            })
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         parse(text)
     }
@@ -95,15 +120,34 @@ impl Assemblies {
         Some(&self.definitions.get(path)?.name)
     }
 
+    /// Readable, named .asmdef declarations, including those without references.
+    /// Compare paths with the supplied active .asmdef set for coverage gaps.
+    pub fn declarations(&self) -> impl Iterator<Item = (&Utf8Path, &UnityAsmdef)> {
+        self.definitions
+            .iter()
+            .map(|(path, definition)| (path.as_path(), definition))
+    }
+
+    /// Resolve each occurrence within this selection, in path then array order.
+    /// Missing here does not establish a broken dependency outside the selection.
+    pub fn references(
+        &self,
+    ) -> impl Iterator<Item = (AssemblyReference<'_>, Resolution<'_, Utf8PathBuf>)> {
+        self.declarations().flat_map(|(path, definition)| {
+            definition
+                .occurrences(path)
+                .map(|reference| (reference, self.resolve(reference.selector)))
+        })
+    }
+
     /// One result per `references` entry, in source order (including repeats).
     /// None means the requested manifest was not active or could not be read.
     pub fn dependencies(&self, path: &Utf8Path) -> Option<Vec<Resolution<'_, Utf8PathBuf>>> {
         Some(
             self.definitions
                 .get(path)?
-                .references
-                .iter()
-                .map(|selector| self.resolve(selector))
+                .occurrences(path)
+                .map(|reference| self.resolve(reference.selector))
                 .collect(),
         )
     }

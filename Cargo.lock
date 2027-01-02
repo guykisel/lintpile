@@ -836,6 +836,7 @@ dependencies = [
  "jsonc-parser",
  "lintpile-app",
  "lintpile-core",
+ "lintpile-test-support",
  "serde",
 ]
 

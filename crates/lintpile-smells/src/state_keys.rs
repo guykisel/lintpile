@@ -5,8 +5,9 @@ use crate::literal_ids::{candidates, inventory_enabled, script_language, valid_n
 use anyhow::{ensure, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
-    config::StateKeysConfig, Confidence, Diagnostic, FileContext, LineIndex, Linter,
-    LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span, WorkspaceContext,
+    config::StateKeysConfig, Confidence, Diagnostic, FileContext, FileGap, Inventory, LineIndex,
+    Linter, LintpileConfig, Location, RuleCategory, RuleMetadata, Severity, Span,
+    WorkspaceAnalysis, WorkspaceContext,
 };
 
 const NAME: &str = "state-keys";
@@ -87,6 +88,10 @@ impl Linter for StateKeysLinter {
     }
 
     fn check_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> Vec<Diagnostic> {
+        self.analyze_workspace(ctx, cfg).diagnostics
+    }
+
+    fn analyze_workspace(&self, ctx: &WorkspaceContext, cfg: &LintpileConfig) -> WorkspaceAnalysis {
         self.check_inventories(ctx, cfg, |_| true)
     }
 
@@ -96,6 +101,16 @@ impl Linter for StateKeysLinter {
         config: &LintpileConfig,
         selected: &BTreeSet<&Utf8Path>,
     ) -> Option<Vec<Diagnostic>> {
+        self.analyze_workspace_changes(ctx, config, selected)
+            .map(|out| out.diagnostics)
+    }
+
+    fn analyze_workspace_changes(
+        &self,
+        ctx: &WorkspaceContext,
+        config: &LintpileConfig,
+        selected: &BTreeSet<&Utf8Path>,
+    ) -> Option<WorkspaceAnalysis> {
         // A removed exact writer leaves no location in the current snapshot.
         Some(self.check_inventories(ctx, config, |spec| {
             spec.sources
@@ -111,18 +126,13 @@ impl StateKeysLinter {
         ctx: &WorkspaceContext,
         cfg: &LintpileConfig,
         include: impl Fn(&StateKeysConfig) -> bool,
-    ) -> Vec<Diagnostic> {
+    ) -> WorkspaceAnalysis {
+        let mut out = WorkspaceAnalysis::default();
         if self.sources.is_empty() {
-            return Vec::new();
+            return out;
         }
-        let files: BTreeMap<_, _> = ctx
-            .files
-            .iter()
-            .filter(|f| self.is_workspace_manifest(&f.rel_path))
-            .map(|f| (f.rel_path.as_path(), f))
-            .collect();
+        let files = ctx.manifest_files(cfg, self);
         let apis = crate::literal_ids::ScriptApis::new(cfg);
-        let mut out = Vec::new();
         for (name, spec) in &cfg.linters.state_keys {
             if !include(spec) {
                 continue;
@@ -130,21 +140,20 @@ impl StateKeysLinter {
             let mut facts = Facts::default();
             // Never infer a missing writer from partial input.
             let complete = spec.sources.iter().all(|p| {
-                files
-                    .get(Utf8Path::new(p))
-                    .and_then(|f| ctx.read_text(f, cfg))
-                    .is_some_and(|text| {
-                        facts.collect(
-                            spec,
-                            Utf8Path::new(p),
-                            &text,
-                            &apis.for_path(Utf8Path::new(p)),
-                            &ctx.script_calls,
-                        )
-                    })
+                let path = Utf8Path::new(p);
+                match files.text(path) {
+                    Ok(text) => {
+                        facts.collect(spec, path, &text, &apis.for_path(path), &ctx.script_calls)
+                    }
+                    Err(FileGap::Duplicate) => {
+                        out.inventory = Inventory::Partial;
+                        false
+                    }
+                    Err(_) => false,
+                }
             });
             if complete {
-                facts.report(name, spec, &mut out);
+                facts.report(name, spec, &mut out.diagnostics);
             }
         }
         out
@@ -309,6 +318,48 @@ mod tests {
             hits[0].message,
             "No declared writer for `harobr_flag` in `quest`. Did you mean `harbor_flag`?"
         );
+    }
+
+    #[test]
+    fn duplicate_summary_only_blocks_the_dependent_inventory() -> Result<()> {
+        let mut cfg = LintpileConfig::default();
+        let source = b"grant('chapter_aldor'); earned('chapter_aldro');";
+        for name in ["quest", "badge"] {
+            cfg.linters.state_keys.insert(
+                name.into(),
+                StateKeysConfig {
+                    sources: vec![format!("{name}.js")],
+                    readers: vec!["earned".into()],
+                    writers: vec!["grant".into()],
+                    external_keys: vec![],
+                },
+            );
+        }
+        let linter = StateKeysLinter::new(&cfg)?;
+        let mut ctx = workspace([("quest.js", source.to_vec()), ("badge.js", source.to_vec())]);
+        assert_eq!(linter.check_workspace(&ctx, &cfg).len(), 2);
+        lintpile_test_support::with_duplicate_summaries(&mut ctx, "quest.js", |ctx| {
+            let result = linter.analyze_workspace(ctx, &cfg);
+            assert_eq!(result.inventory, Inventory::Partial);
+            assert_eq!(result.diagnostics.len(), 1);
+            assert_eq!(result.diagnostics[0].location.path, "badge.js");
+            for (path, expected, count) in [
+                ("quest.js", Inventory::Partial, 0),
+                ("badge.js", Inventory::Complete, 1),
+            ] {
+                let selected = BTreeSet::from([Utf8Path::new(path)]);
+                let scoped = linter
+                    .analyze_workspace_changes(ctx, &cfg, &selected)
+                    .unwrap();
+                assert_eq!(scoped.inventory, expected);
+                assert_eq!(scoped.diagnostics.len(), count);
+                assert_eq!(
+                    linter.check_workspace_changes(ctx, &cfg, &selected),
+                    Some(scoped.diagnostics)
+                );
+            }
+        });
+        Ok(())
     }
 
     #[test]

@@ -23,6 +23,13 @@ The default `gamemaker` feature and standalone `lintpile-gamemaker` pack check `
 - `gamemaker/resource-collision` reports each registration after the first with the same `resources[].id.path`, ignoring ASCII case. Resolve duplicates or rename resources that would collide on a case-insensitive export.
 - `gamemaker/room-order` reports a `RoomOrderNodes[].roomId` whose name and path do not match **one** resource exactly. After a rename or merge, restore the registration or correct the order entry. Rooms need not appear in the order list.
 
+Two workspace checks compare each registration with observed version `2.0` `.yy` files relative to the directory containing the `.yyp`:
+
+- `gamemaker/resource-name` reports an exact path whose descriptor declares a different `name`.
+- `gamemaker/resource-path-case` reports a path differing only in ASCII case when the exact path is unseen, one spelling is observed and the descriptor name agrees. For example, a manifest may still say `objects/Ship/Ship.yy` after the directory became `ship`.
+
+The finding links both files, so selecting either one can surface it. The checks use the selected snapshot, including staged contents for `--staged`. An absent descriptor, multiple case alternatives or an unrelated file with the same basename do not establish a mismatch. Neither rule proves that a checkout is complete.
+
 Three more preview warnings inspect individual `GMObject` `.yy` descriptors (resource version `2.0`):
 
 - `gamemaker/duplicate-event` checks repeated Create, Step, Draw and Collision slots. Different event numbers or different collision targets are distinct. Inherited events are not compared.
@@ -33,11 +40,11 @@ When upgrading from the initial preview, change `files/gamemaker-resource-collis
 
 `gamemaker/invalid-descriptor` reports a parser error at its original source location instead of checking a partial descriptor. The reader accepts comments, a UTF-8 BOM and trailing commas, but not unquoted keys, single quotes or missing commas. This is a reader policy, not a claim about IDE support. `.yy` also names unrelated grammars, so look for JSON-like input with a `"resourceType"` or `"$GM` marker. Other resource kinds and versions do not receive object or project schema checks.
 
-Semantic messages use zero-based array indices. The checks do not follow references, verify room types or run GML.
+Semantic messages use zero-based array indices. The checks do not verify room types or run GML.
 
 ### Proposed extensions
 
-Start at the project boundary. Join project resource entries in .yyp to .yy descriptors, event scripts, sprite frames and actual files with exact case. Check for missing resources and path collisions on a clean export. Diagnose mismatches between event declarations and available event code only for understood versions. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
+Extend descriptor matches to event scripts and sprite frames. Require a complete inventory before diagnosing missing resources on a clean export. Diagnose mismatches between event declarations and available event code only for understood versions. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
 
 | Existing work | What to evaluate |
 |---|---|

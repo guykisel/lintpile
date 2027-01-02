@@ -663,10 +663,7 @@ impl SmellsLinter {
         };
 
         let mut diagnostics = Vec::new();
-        let markers = text.contains("...")
-            && !ctx
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+        let markers = text.contains("...") && !ctx.is_markdown();
         structural::check_file_and_config_smells(
             ctx,
             &config.linters.yaml.smells,
