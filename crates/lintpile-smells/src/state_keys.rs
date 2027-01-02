@@ -14,12 +14,12 @@ const NAME: &str = "state-keys";
 const ID: &str = "state-keys/possible-typo";
 
 pub struct StateKeysLinter {
-    sources: BTreeSet<Utf8PathBuf>,
+    sources: crate::literal_ids::Inventories,
 }
 
 impl StateKeysLinter {
     pub fn new(cfg: &LintpileConfig) -> Result<Self> {
-        let mut sources = BTreeSet::new();
+        let mut sources = crate::literal_ids::Inventories::default();
         if inventory_enabled(cfg, [ID]) {
             for (name, spec) in &cfg.linters.state_keys {
                 ensure!(
@@ -41,7 +41,7 @@ impl StateKeysLinter {
                     );
                     ensure!(script_language(path).is_some(),
                         "linters.state_keys.{name}: expected a literal project-relative .py or .js source, got {path:?}");
-                    sources.insert(Utf8PathBuf::from(path));
+                    sources.insert(name, path);
                 }
             }
         }
@@ -73,6 +73,12 @@ impl Linter for StateKeysLinter {
             maturity: lintpile_core::RuleMaturity::Unassessed,
             docs_url: None,
         }]
+    }
+
+    fn scope_workspace(&self, selected: &dyn Fn(&Utf8Path) -> bool) -> Option<Box<dyn Linter>> {
+        Some(Box::new(Self {
+            sources: self.sources.select(selected)?,
+        }))
     }
 
     fn is_workspace_manifest(&self, path: &Utf8Path) -> bool {
@@ -134,7 +140,7 @@ impl StateKeysLinter {
         let files = ctx.manifest_files(cfg, self);
         let apis = crate::literal_ids::ScriptApis::new(cfg);
         for (name, spec) in &cfg.linters.state_keys {
-            if !include(spec) {
+            if !self.sources.includes(name) || !include(spec) {
                 continue;
             }
             let mut facts = Facts::default();

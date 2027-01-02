@@ -158,7 +158,11 @@ If a workspace check would reopen selected files, return a fresh `WorkspacePass`
 
 ### Adding a file rule to an existing pass
 
-In the files pack, start with [the size check and its declaration](../crates/lintpile-files/src/native.rs). Add one entry to the pass and write its callback. The same entry registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified. A metadata callback receives no bytes. The encoding pass shares one localization decision across its callbacks; it needs bytes even to decide whether to exempt an archive. Don't use that pass for a rule that needs decoded text.
+In the files pack, add one Rust file directly to the pass that provides the evidence you need. Declare `RULE` and its callback together. The declaration registers the rule and binds the diagnostic ID and defaults. Use `report.file` or `report.at` and add a hint or edit only when justified.
+
+- [Metadata](../crates/lintpile-files/src/native/metadata/10_size.rs) receives file metadata and configuration, never content.
+- [Encoding](../crates/lintpile-files/src/native/encoding/10_bom.rs) receives bytes and whether decoding succeeded. These checks share the Unreal localization exemption. The pass requests bytes even for binary localization candidates, but only checks without explicit ID overrides need the shared recognition result.
+- [Text](../crates/lintpile-files/src/native/text/20_conflicts.rs) requires decoded text. See [adding rules](development.md#adding-rules-and-standalone-linters) for the available callbacks and formatting steps.
 
 Test the [pack with independent expectations](../crates/lintpile-files/src/coverage_tests.rs) and the [shipped route](../crates/lintpile-cli/tests/regression/required_inputs.rs). Name any findings that should remain when input is unavailable. A size warning doesn't prove the encoding check ran. These declarations are private to the files pack, not a requirement for other packs.
 
@@ -203,6 +207,14 @@ Pass the `status()`, `output()` or `spawn()` call to [`CommandSite::from_node`](
 Query `environment` with the target's key comparison. The last applicable set, removal or clear wins. Inheritance says nothing about whether the parent actually supplied the variable. An override does not prove the destination is isolated.
 
 Run `mise exec -- cargo run --locked -p lintpile-syntax --example commands`. The [two fixture policies](../crates/lintpile-syntax/examples/commands.rs) share one traversal: the init check needs a known temporary directory, but changing directory cannot scope a global configuration write. Neither executes the command. Keep the [project matcher](../crates/lintpile-cli/rules/project/git-fixture-env.yaml) for temporary-root binding, local runners and relaunch controls. The native example assumes a known fixture rather than inferring those facts.
+
+### Identify a file
+
+Ask for the least expensive fact that can settle the decision. The tiers share the selected snapshot; they are not mandatory passes over every file.
+
+1. **Name and mode:** use [`file_id`](../crates/lintpile-core/src/file_id.rs) for name and suffix evidence and `ctx.metadata` for the captured mode. For example, `SourceSuffix::from_path(&ctx.rel_path)` returns a candidate, not a language guarantee. An executable bit is not a shebang.
+2. **Byte evidence:** `ctx.format_hint()` examines at most 8 KiB on demand. `Format::Probed` retains matched range and extent, `UnrealPackage` gives the tag's byte order, and `Catalog` gives a generic signature. Never use a match as proof of validity. With a supplied prefix rather than a context, call `lintpile_formats::identify(prefix, total)`.
+3. **Text and grammar:** require `ctx.text()` for text spans. The engine uses `content_inspector` and a full UTF-8 decode independently of the filename. For encoding advice use `file_id::EncodingHint::for_undecoded(bytes)` on complete undecodable input. For a parser use [`lintpile_syntax::language::detect_ast_lang`](../crates/lintpile-syntax/src/language.rs), which handles extensionless interpreters, Tiled XML and target-sensitive C headers. Use `path_language` only for path evidence without bytes.
 
 ### Inspect an asset prefix
 

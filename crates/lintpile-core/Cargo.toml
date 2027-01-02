@@ -11,7 +11,10 @@ workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 camino.workspace = true
+chardetng.workspace = true
 content_inspector.workspace = true
+prek-identify = "=0.6.2"
+lintpile-formats.workspace = true
 globset.workspace = true
 schemars.workspace = true
 serde.workspace = true

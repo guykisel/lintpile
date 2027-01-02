@@ -24,6 +24,8 @@ Selecting a `.uasset` or `.umap` under `Content/` with Unreal package cycle chec
 
 Lintpile discovers `lintpile.toml` from the proposed inventory, from the invocation directory up to the repository root. It resolves inherited TOML, project-relative YAML rule directories, configured baselines and project target descriptors from the same inventory. Stage an untracked project policy or pass `--config` to use a working-tree configuration and its associated inputs. The same override applies to `LINTPILE_CONFIG`. Explicit baseline and rule arguments and environment rule directories are external inputs. Keep automatic rule and baseline paths within the project. With no proposed configuration, defaults apply at the invocation directory.
 
+For state keys and identifiers, only namespaces containing an originally selected path require companions. This includes filtered-in deletions for VCS changes. If a quest and a badge share a script, selecting that script activates both. Selecting a quest-only script does not activate the badge just because the quest also needs the shared script. This applies to explicit paths too. A full scan still checks all enabled namespaces.
+
 A complete inventory identifies available paths. A scoped check still analyzes selected files and related manifests. It does not run every rule over every unchanged file.
 
 [Git index entries](https://git-scm.com/docs/git-ls-files) include a path, mode, object ID and stage. The object ID identifies stored content. It omits the path, executable mode and analysis settings. An unmerged path can have several stages. [Checkout conversions](https://git-scm.com/docs/gitattributes) can change bytes even when Git considers a path clean.

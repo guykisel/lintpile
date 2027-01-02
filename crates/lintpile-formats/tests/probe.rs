@@ -192,3 +192,54 @@ fn png_follows_chunk_boundaries_not_payload_or_trailing_bytes() {
         }
     );
 }
+
+#[test]
+fn catalog_fills_gaps_without_overriding_or_completing_local_probes() {
+    use lintpile_formats::{identify, Format, PackageOrder};
+    for head in [
+        &b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..],
+        b"\x89PNG\n\x1a\n\0\0\0\rIHDR",
+        b"\xff\xd8\xff\xe1\0\x02",
+        b"RIFF\x18\0\0\0WAVE",
+        b"version https://git-lfs.github.com/spec/v1\n",
+    ] {
+        assert_eq!(
+            identify(Some(head), Some(60)),
+            probe(Some(head), Some(60)).map(Format::Probed)
+        );
+    }
+    assert_eq!(identify(None, None), Err(Gap::Unavailable));
+    assert_eq!(identify(Some(b""), Some(0)), Err(Gap::Empty));
+    assert_eq!(
+        identify(Some(b"DDS "), Some(3)),
+        Err(Gap::InconsistentLength)
+    );
+    for prefix in [&b"\x89PNG"[..], b"\xc1\x83", b"\x9e\x2a\x83", b"RIFF"] {
+        assert_eq!(identify(Some(prefix), None), Err(Gap::Insufficient));
+    }
+    for (bytes, order) in [
+        (b"\xc1\x83\x2a\x9e", PackageOrder::Little),
+        (b"\x9e\x2a\x83\xc1", PackageOrder::Big),
+    ] {
+        assert_eq!(
+            identify(Some(bytes), None),
+            Ok(Format::UnrealPackage(order))
+        );
+    }
+    assert_eq!(identify(Some(b"bplist"), None), Err(Gap::Insufficient));
+    assert_eq!(identify(Some(b"bplist00"), None), Ok(Format::BinaryPlist));
+    for (bytes, mime) in [
+        (&b"fLaC"[..], "audio/x-flac"),
+        (b"\0asm\x01\0\0\0", "application/wasm"),
+        (b"SQLite format 3\0", "application/vnd.sqlite3"),
+    ] {
+        assert!(
+            matches!(identify(Some(bytes), None), Ok(Format::Catalog {media_type, ..}) if media_type == mime),
+            "{mime}"
+        );
+    }
+    assert_eq!(
+        identify(Some(b"no signature here"), None),
+        Err(Gap::Unrecognized)
+    );
+}

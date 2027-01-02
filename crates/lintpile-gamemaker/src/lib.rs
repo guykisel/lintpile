@@ -1,5 +1,6 @@
 //! `GameMaker` checks over descriptors and observed project resources.
 mod resources;
+mod sidecars;
 use jsonc_parser::{errors::ParseError, parse_to_serde_value, ParseOptions};
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, Linter, LintpileConfig, Location, RuleCategory,
@@ -17,6 +18,11 @@ const DUPLICATE: &str = "gamemaker/duplicate-event";
 const TARGET: &str = "gamemaker/collision-target";
 const PARENT: &str = "gamemaker/self-parent";
 
+fn descriptor(path: &camino::Utf8Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yyp") || ext.eq_ignore_ascii_case("yy"))
+}
+
 pub struct GameMakerLinter;
 
 impl Linter for GameMakerLinter {
@@ -24,17 +30,17 @@ impl Linter for GameMakerLinter {
         LINTER_NAME
     }
     fn expects_source(&self, path: &camino::Utf8Path, _: &LintpileConfig) -> bool {
-        self.is_workspace_manifest(path)
+        descriptor(path)
     }
     fn workspace_only(&self, rule_id: &str) -> bool {
-        matches!(rule_id, resources::NAME | resources::CASE)
+        matches!(rule_id, resources::NAME | resources::CASE | sidecars::RULE)
     }
     fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
-        path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("yyp") || ext.eq_ignore_ascii_case("yy"))
+        descriptor(path) || sidecars::candidate(path)
     }
     fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
-        self.is_workspace_manifest(path) && resources::active(config)
+        descriptor(path) && resources::active(config)
+            || (sidecars::candidate(path) || sidecars::owner(path)) && sidecars::active(config)
     }
     fn check_workspace(
         &self,
@@ -48,7 +54,11 @@ impl Linter for GameMakerLinter {
         ctx: &lintpile_core::WorkspaceContext,
         config: &LintpileConfig,
     ) -> lintpile_core::WorkspaceAnalysis {
-        resources::analyze(ctx, config)
+        let mut result = resources::analyze(ctx, config);
+        if sidecars::active(config) {
+            sidecars::check(ctx, config, &mut result);
+        }
+        result
     }
     fn check_file(&self, ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
         let mut diags = Vec::new();
@@ -74,6 +84,11 @@ impl Linter for GameMakerLinter {
     }
     fn rules(&self) -> Vec<RuleMetadata> {
         let rules = [
+            (
+                sidecars::RULE,
+                "GameMaker event script without a matching declaration",
+                "Checks observed event filenames against the owning object’s explicit event list.",
+            ),
             (
                 resources::NAME,
                 "GameMaker resource name mismatch",
@@ -222,8 +237,8 @@ struct Object {
     resource_version: String,
     name: String,
     parent_object_id: Option<Asset>,
-    #[serde(default)]
-    event_list: Vec<Handler>,
+    #[serde(default, deserialize_with = "present_events")]
+    event_list: Option<Vec<Handler>>,
 }
 
 #[derive(Deserialize)]
@@ -234,6 +249,13 @@ struct Handler {
     event_type: u32,
     event_num: i32,
     collision_object_id: Option<Asset>,
+}
+
+// Missing is not an empty list. A present null remains a schema error.
+fn present_events<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<Handler>>, D::Error> {
+    Vec::deserialize(d).map(Some)
 }
 
 fn check(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) -> Result<(), ParseError> {
@@ -282,7 +304,9 @@ fn check(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) -> Result<(
                 "Remove the parent or select a different object.",
             );
         }
-        check_events(&object.event_list, report);
+        if let Some(events) = object.event_list {
+            check_events(&events, report);
+        }
         return Ok(());
     }
     let Some(project) = parse::<Project>(text, "GMProject")? else {
@@ -339,7 +363,7 @@ fn check_events(events: &[Handler], mut report: impl FnMut(&'static str, String,
                     report(
                         TARGET,
                         format!("eventList[{index}] has no collision object"),
-                        "Select a collision target or remove the stale event.",
+                        "Check the intended collision target in GameMaker, including possible self-collisions.",
                     );
                     continue;
                 };

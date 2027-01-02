@@ -31,17 +31,19 @@ use crate::{
     RULE_UASSET_EXCESSIVE_HARD_REFS, RULE_UASSET_INVALID_HEADER, RULE_UASSET_OBJECT_REDIRECTOR,
 };
 
-pub const PACKAGE_FILE_TAG_LE: u32 = 0x9E2A_83C1;
-pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
+use lintpile_formats::PackageOrder;
+pub use lintpile_formats::{PACKAGE_FILE_TAG_LE, PACKAGE_FILE_TAG_SWAPPED};
 
 pub mod cycles;
 mod layout;
 mod mounts;
 pub use mounts::rel_path_to_game_package;
+mod prefix;
 mod registrations;
 pub mod registry;
 mod soft;
 use layout::{CustomVersions, Legacy, PackageLayout, Ue4, Ue5};
+pub use prefix::PackageTable;
 pub use soft::soft_package_references;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
@@ -182,17 +184,16 @@ impl<'a> PackageReader<'a> {
 fn summary(
     bytes: &[u8],
 ) -> Result<(UAssetHeader, PackageReader<'_>, PackageLayout), HeaderParseError> {
-    if bytes.len() < 4 {
-        return Err(HeaderParseError::TooShort);
-    }
-    let raw_tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let endian = match raw_tag {
-        PACKAGE_FILE_TAG_LE => Endian::Little,
-        PACKAGE_FILE_TAG_SWAPPED => Endian::Big,
-        other => return Err(HeaderParseError::InvalidMagic(other)),
+    let (tag, body) = bytes
+        .split_first_chunk::<4>()
+        .ok_or(HeaderParseError::TooShort)?;
+    let raw_tag = u32::from_le_bytes(*tag);
+    let endian = match PackageOrder::from_tag(raw_tag) {
+        Some(PackageOrder::Little) => Endian::Little,
+        Some(PackageOrder::Big) => Endian::Big,
+        None => return Err(HeaderParseError::InvalidMagic(raw_tag)),
     };
-
-    let mut cur = PackageReader::new(&bytes[4..], endian);
+    let mut cur = PackageReader::new(body, endian);
 
     let legacy_file_version = cur.read::<i32>("LegacyFileVersion")?;
     let legacy = Legacy::new(legacy_file_version).ok_or(
@@ -274,11 +275,12 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     header.names = parse_name_map(bytes, endian, &header, layout);
     if header.import_count > 0
         && header.names.len() == header.name_count
-        && let Some(rows) = import_rows(&header, bytes, layout)
+        && let Some((range, stride)) = import_range(&header, layout)
+        && let Some(rows) = bytes.get(range)
     {
         let mut imports = Imports::default();
         let mut remaining = MAX_NUMBERED_IMPORT_BYTES;
-        for row in rows {
+        for row in rows.chunks_exact(stride) {
             // Only the shared prefix contains the fields inspected here.
             let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
             if entry
@@ -373,11 +375,10 @@ fn parse_name_map(
 }
 
 // FObjectImport serializes an extra FName and later a 32-bit optional flag.
-fn import_rows<'a>(
+fn import_range(
     header: &UAssetHeader,
-    bytes: &'a [u8],
     layout: PackageLayout,
-) -> Option<std::slice::ChunksExact<'a, u8>> {
+) -> Option<(std::ops::Range<usize>, usize)> {
     let stride = layout.import_stride()?;
     let start = header.import_offset;
     let end = start.checked_add(header.import_count.checked_mul(stride)?)?;
@@ -387,7 +388,7 @@ fn import_rows<'a>(
     {
         return None;
     }
-    Some(bytes.get(start..end)?.chunks_exact(stride))
+    Some((start..end, stride))
 }
 
 #[derive(BinRead)]
@@ -466,6 +467,7 @@ fn is_editor_content_path(rel_path: &Utf8Path) -> bool {
 
 enum Refusal {
     Invalid(HeaderParseError),
+    MissingNames,
     Incomplete,
 }
 type Observation = Result<Imports, Refusal>;
@@ -482,6 +484,9 @@ fn extract_imports(prefix: &[u8]) -> Observation {
     let _span = tracing::info_span!("lintpile::package_imports").entered();
     let header = match parse_uasset_header(prefix) {
         Err(error) => return Err(Refusal::Invalid(error)),
+        Ok(header) if !header.import_table_complete && header.names.len() < header.name_count => {
+            return Err(Refusal::MissingNames)
+        }
         Ok(header) if !header.import_table_complete => return Err(Refusal::Incomplete),
         Ok(header) => header,
     };
@@ -621,10 +626,9 @@ fn collect_packages<'a>(
             if file.metadata.is_symlink {
                 return None;
             }
-            ctx.fs
-                .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
-                .ok()
-                .map(|prefix| imports(&prefix, reuse))
+            prefix::observe_imports(cfg.uasset_max_header_read_bytes, reuse, |limit| {
+                ctx.fs.read_prefix(&file.rel_path, limit).ok()
+            })
         });
         let package = identities.remove(file.rel_path.as_path());
         let review_editor = editor && !is_editor_content_path(&file.rel_path);

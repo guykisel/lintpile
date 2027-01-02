@@ -1,9 +1,55 @@
 //! Snapshot and bounded edit operations shared by project-owned ID checks.
 use ast_grep_language::SupportLang;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 pub(super) use lintpile_core::symbols::is_ascii_identifier as valid_name;
 use lintpile_core::{LintpileConfig, Severity};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Direct membership only: sharing a companion does not select another namespace.
+#[derive(Default)]
+pub(super) struct Inventories {
+    groups: BTreeMap<String, BTreeSet<Utf8PathBuf>>,
+    paths: BTreeSet<Utf8PathBuf>,
+}
+
+impl Inventories {
+    pub fn insert(&mut self, name: &str, path: &str) {
+        self.groups
+            .entry(name.to_owned())
+            .or_default()
+            .insert(path.into());
+        self.paths.insert(path.into());
+    }
+
+    pub fn contains(&self, path: &Utf8Path) -> bool {
+        self.paths.contains(path)
+    }
+
+    pub fn includes(&self, name: &str) -> bool {
+        self.groups.contains_key(name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    pub fn select(&self, selected: &dyn Fn(&Utf8Path) -> bool) -> Option<Self> {
+        let active: Vec<_> = self
+            .groups
+            .iter()
+            .filter(|(_, paths)| paths.iter().any(|path| selected(path)))
+            .collect();
+        if active.len() == self.groups.len() {
+            return None;
+        }
+        let mut subset = Self::default();
+        for (name, paths) in active {
+            subset.paths.extend(paths.iter().cloned());
+            subset.groups.insert(name.clone(), paths.clone());
+        }
+        Some(subset)
+    }
+}
 
 /// One inventory serves all its outputs, including those downgraded to hints.
 pub(super) fn inventory_enabled(

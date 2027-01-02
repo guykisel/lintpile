@@ -157,3 +157,31 @@ fn registry_scores_plus_names_without_interpreting_them_as_a_cook_list() {
         ["/Game/A+B_7".into()].into()
     );
 }
+
+#[test]
+fn soft_extension_needs_a_valid_range_and_room_for_every_numbered_row() {
+    let mut bytes = fixture(1018, 5, false);
+    let names = parse_uasset_header(&bytes).unwrap().name_offset;
+    let start = bytes.len() - 16;
+    let pad = UnrealLinterConfig::DEFAULT_HEADER_BYTES;
+    bytes.splice(names..names, vec![0; pad]);
+    let end = bytes.len();
+    // Saved hash layout: TotalHeaderSize, SoftPackageReferencesOffset, NameOffset.
+    for (field, value) in [(44, end), (names - 8, start + pad), (64, names + pad)] {
+        bytes[field..field + 4].copy_from_slice(&i32::try_from(value).unwrap().to_le_bytes());
+    }
+    let view = PackageTable::Soft;
+    assert_eq!(view.extension(&bytes[..pad], end - 1), None);
+    assert_eq!(view.extension(&bytes[..pad], end + 99), Some(end));
+    assert_eq!(PackageTable::Imports.extension(&bytes[..pad], end), None);
+    assert_eq!(
+        soft_package_references(&bytes[..end - 1]),
+        Err(HeaderGap::Incomplete)
+    );
+    assert_eq!(
+        soft_package_references(&bytes),
+        Ok(["/Game/A+B_0".into(), "/Game/A+B_7".into()].into())
+    );
+    bytes[names - 8..names - 4].copy_from_slice(&i32::MAX.to_le_bytes());
+    assert_eq!(view.extension(&bytes[..pad], usize::MAX), None);
+}

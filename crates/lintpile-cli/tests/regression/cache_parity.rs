@@ -1,4 +1,7 @@
 use super::{command, fs, tempdir, Path, Value};
+use ast_grep_language::SupportLang;
+use lintpile_core::{file_id::SourceSuffix, FileContext, LintpileConfig};
+use lintpile_syntax::language::detect_ast_lang;
 use serde_json::json;
 
 fn scan(root: &Path, workers: &str, second: &str, cached: bool) -> Value {
@@ -384,6 +387,7 @@ fn only_cache_eligible_checks_prefetch_the_executable() {
 }
 
 struct Route<'a> {
+    grammar: [Option<SupportLang>; 2],
     blocked: bool,
     text: &'a str,
     labels: &'a [(&'a str, &'a str)],
@@ -392,7 +396,16 @@ struct Route<'a> {
 // Use the same two paths and cache across a same-size edit and restoration.
 // Both files get identical bytes. The labels, not the uncached run alone,
 // establish which checks should actually fire at each path.
-fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, second: &Route<'_>) {
+fn check_routes(
+    files: [(&str, Option<SourceSuffix>); 2],
+    probes: &[(&str, &[u8])],
+    first: &Route<'_>,
+    second: &Route<'_>,
+) {
+    let paths = files.map(|(path, suffix)| {
+        assert_eq!(SourceSuffix::from_path(path), suffix, "{path}");
+        path
+    });
     assert_eq!(first.text.len(), second.text.len());
     let config = format!(
         "[workspace]\nvcs='git'\ncache_dir='.cache'\ninclude=['{}','{}']\n\
@@ -406,6 +419,16 @@ fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, s
     repo.commit_fixture("routing policy");
     for (current, opposite) in [(first, second), (second, first), (first, second)] {
         let write = |text: &str| repo.write_files(&paths.map(|path| (path, text.as_bytes())));
+        // Check the public grammar selector separately from the rules that fire.
+        for (path, expected) in paths.into_iter().zip(current.grammar) {
+            let file =
+                FileContext::from_bytes(path.into(), path.into(), current.text.as_bytes().to_vec());
+            assert_eq!(
+                detect_ast_lang(&file, &LintpileConfig::default()),
+                expected,
+                "{path}"
+            );
+        }
         write(current.text);
         repo.git(&["add", "--", paths[0], paths[1]]);
         for path in paths {
@@ -428,6 +451,27 @@ fn check_routes(paths: [&str; 2], probes: &[(&str, &[u8])], first: &Route<'_>, s
         };
         let reference = check(&["--no-cache"], 0);
         check_labels(&reference.0, current.labels, paths[0]);
+        // Embedded checks have no implicit VCS or disk cache. Compare the
+        // ordered diagnostics and coverage before changing working bytes.
+        let report = lintpile::Check::new(repo.root().to_str().expect("UTF-8 fixture"))
+            .gate(lintpile::Gate {
+                require_source: true,
+                ..Default::default()
+            })
+            .run()
+            .expect("embedded check");
+        assert_eq!(report.metrics.files_scanned, 2);
+        assert_eq!(
+            json!(report.metrics.enforcement),
+            if current.blocked { "block" } else { "pass" }
+        );
+        assert_eq!(
+            (
+                json!(report.diagnostics),
+                json!(report.metrics.source_coverage)
+            ),
+            reference
+        );
         for key in [
             "over_limit",
             "binary",
@@ -461,7 +505,7 @@ fn tsx_routes_follow_the_snapshot_not_the_extension() {
     let jsx = format!("<tileset />;\n{body}");
     let jsx = format!("{jsx: <width$}\n", width = xml.len() - 1);
     check_routes(
-        ["A.tsx", "B.tsx"],
+        [("A.tsx", Some(SourceSuffix::Tsx)), ("B.tsx", Some(SourceSuffix::Tsx))],
         // Match the syntax root even under error recovery. Looking for a call
         // inside the XML comment stays quiet even if TSX parsing ran by mistake.
         &[(
@@ -469,6 +513,7 @@ fn tsx_routes_follow_the_snapshot_not_the_extension() {
             b"id: test/tsx\nlanguage: Tsx\nseverity: error\nmessage: TSX selected\nrule: {kind: program}\n",
         )],
         &Route {
+            grammar: [None; 2],
             blocked: false,
             text: &xml,
             labels: &[
@@ -477,6 +522,7 @@ fn tsx_routes_follow_the_snapshot_not_the_extension() {
             ],
         },
         &Route {
+            grammar: [Some(SupportLang::Tsx); 2],
             blocked: true,
             text: &jsx,
             labels: &[
@@ -492,21 +538,75 @@ fn tsx_routes_follow_the_snapshot_not_the_extension() {
 
 #[test]
 fn only_the_extensionless_sibling_depends_on_the_versioned_shebang() {
+    python_routes("#!/usr/bin/env -S python3", " -u");
+}
+
+#[test]
+fn interpreter_token_can_cross_the_format_probe_boundary() {
+    // Both 8 KiB prefixes end in a valid interpreter. Neither a positive
+    // nor a negative routing decision is justified until the token ends.
+    let prefix = format!("#!{:>8190}", "python3");
+    assert_eq!(prefix.len(), 8192);
+    python_routes(&prefix, "");
+}
+
+fn python_routes(prefix: &str, flags: &str) {
     const ID: &str = "smells/python-breakpoint";
     check_routes(
-        ["export", "export.py"],
+        [("export", None), ("export.py", Some(SourceSuffix::Python))],
         &[],
         &Route {
+            grammar: [Some(SupportLang::Python); 2],
             blocked: true,
-            text: "#!/usr/bin/env -S python3.12 -u\nbreakpoint()\n",
+            text: &format!("{prefix}.12{flags}\nbreakpoint()\n"),
             labels: &[("export", ID), ("export.py", ID)],
         },
         &Route {
+            grammar: [None, Some(SupportLang::Python)],
             blocked: true,
-            text: "#!/usr/bin/env -S python3.xx -u\nbreakpoint()\n",
+            text: &format!("{prefix}.xx{flags}\nbreakpoint()\n"),
             labels: &[("export.py", ID)],
         },
     );
+}
+
+#[test]
+fn clone_candidates_include_cpp_headers_but_not_all_cpp_tagged_files() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let body = format!("void update() {{\n{}}}\n", clone_body());
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml.smells]\ndetect_clones=true\n",
+    )
+    .unwrap();
+    fs::write(root.join("A.hpp"), &body).unwrap();
+    let scan = |path: &str, text: &str| {
+        fs::write(root.join(path), text).unwrap();
+        let report = super::run_json(
+            root,
+            &["check", "--no-cache", "--format", "json", "A.hpp", path],
+            0,
+        );
+        assert_eq!(report["metrics"]["files_scanned"], 2);
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["rule_id"] == "smells/duplicate-code-clone")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    for path in ["B.hh", "B.hxx", "Mixed.HxX", "B.cpp"] {
+        let hits = scan(path, &body);
+        assert_eq!(hits.len(), 1, "{path}");
+        assert_eq!(hits[0]["location"]["path"], path);
+        assert_eq!(hits[0]["related"][0]["location"]["path"], "A.hpp");
+        assert_eq!(scan(path, "void update() {}\n"), Vec::<Value>::new());
+    }
+    for path in ["B.inl", "B.mm", "B.prefab", "B.weird"] {
+        assert!(scan(path, &body).is_empty(), "{path}");
+    }
 }
 
 #[test]
@@ -521,14 +621,19 @@ fn cpp_header_route_survives_whitespace_changes() {
         + &clone_body()
         + "}\n";
     check_routes(
-        ["Game.h", "Game.hpp"],
+        [
+            ("Game.h", Some(SourceSuffix::CppCandidate)),
+            ("Game.hpp", Some(SourceSuffix::CppCandidate)),
+        ],
         &[],
         &Route {
+            grammar: [Some(SupportLang::Cpp); 2],
             text: &space,
             labels: &labels,
             blocked: false,
         },
         &Route {
+            grammar: [Some(SupportLang::Cpp); 2],
             text: &space.replace("class ", "class\t"),
             labels: &labels,
             blocked: false,
@@ -542,13 +647,23 @@ fn c_header_route_ignores_qualification_inside_a_comment() {
     let labels = [("Game.c", ID), ("Game.h", ID)];
     let plain = "void EXPECT_EQ(int,int);\nvoid run(int x) { EXPECT_EQ(x, x); } // --\n";
     check_routes(
-        ["Game.c", "Game.h"],
+        [("Game.c", Some(SourceSuffix::C)), ("Game.h", Some(SourceSuffix::CppCandidate))],
         &[(
             "rules/c.yaml",
             b"id: test/c-call\nlanguage: C\nseverity: warning\nmessage: C call\nrule: {pattern: 'EXPECT_EQ($A, $B)'}\n",
         )],
-        &Route { text: plain, labels: &labels, blocked: false },
-        &Route { text: &plain.replace("--", "::"), labels: &labels, blocked: false },
+        &Route {
+            grammar: [Some(SupportLang::C); 2],
+            text: plain,
+            labels: &labels,
+            blocked: false,
+        },
+        &Route {
+            grammar: [Some(SupportLang::C); 2],
+            text: &plain.replace("--", "::"),
+            labels: &labels,
+            blocked: false,
+        },
     );
 }
 

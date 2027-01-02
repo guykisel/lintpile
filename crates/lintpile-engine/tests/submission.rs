@@ -428,3 +428,60 @@ fn staged_companions_reach_graphs_even_when_an_ignore_comment_changes() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn scoped_namespaces_limit_proposed_bytes_before_copying() -> Result<()> {
+    use lintpile_core::config::StateKeysConfig;
+    use lintpile_smells::StateKeysLinter;
+    let dir = tempfile::tempdir()?;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned())?;
+    let project = root.join("game");
+    let provider = FsProvider::new(root.clone());
+    let mut cfg = LintpileConfig::default();
+    cfg.workspace.exclude = vec!["excluded.py".into()];
+    for (name, paths) in [
+        ("quest", vec!["A.py", "B.py"]),
+        ("badge", vec!["B.py", "C.py", "excluded.py"]),
+        ("bonus", vec!["B.py", "C.py"]),
+    ] {
+        cfg.linters.state_keys.insert(
+            name.into(),
+            StateKeysConfig {
+                readers: vec!["read".into()],
+                writers: vec!["write".into()],
+                sources: paths.into_iter().map(String::from).collect(),
+                external_keys: vec![],
+            },
+        );
+    }
+    let engine = Engine::new(vec![Box::new(StateKeysLinter::new(&cfg)?)]);
+    let base = Manifest::from([
+        ("game/A.py".into(), b"pass\n".to_vec()),
+        ("game/B.py".into(), b"pass\n".to_vec()),
+        ("game/C.py".into(), vec![0x81; 131_072]),
+        ("game/excluded.py".into(), b"pass\n".to_vec()),
+    ]);
+    for (deleted, expected) in [("A.py", vec!["B.py"]), ("B.py", vec!["A.py", "C.py"])] {
+        let mut proposed = base.clone();
+        proposed.remove(&Utf8PathBuf::from(format!("game/{deleted}")));
+        proposed.remove(Utf8Path::new("game/excluded.py"));
+        proposed.insert("C.py".into(), vec![1]);
+        let input = Submission::from_manifests(&root, base.clone(), proposed)?;
+        let options = RunOptions {
+            change_scope: Some(ChangeScope::Staged),
+            submission: Some(Arc::new(input)),
+            ..Default::default()
+        };
+        let result = engine.run(&project, &cfg, &provider, &options)?;
+        assert_eq!(result.metrics.files_scanned, 0);
+        let direct = deleted == "B.py";
+        assert_eq!(
+            result.metrics.source_coverage.invalid_utf8,
+            usize::from(direct)
+        );
+        let view = result.snapshot.unwrap();
+        assert_eq!(view.companion_paths().collect::<Vec<_>>(), expected);
+        assert_eq!(view.root.join("C.py").exists(), direct);
+    }
+    Ok(())
+}
