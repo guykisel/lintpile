@@ -1,6 +1,8 @@
 //! In-memory fixtures for native rule tests. Use only as a dev-dependency.
 
 mod proposals;
+mod reads;
+pub use reads::PrefixReads;
 pub mod unreal;
 pub use proposals::{assert_proposals, Proposal};
 use std::sync::Arc;

@@ -229,10 +229,6 @@ pub fn definition<'s>(node: &SyntaxNode<'s>) -> Option<Definition<'s>> {
     })
 }
 
-fn span(n: Node<'_>) -> Span {
-    Span::new(n.start_byte(), n.end_byte())
-}
-
 #[derive(Clone, Copy)]
 enum Local<'s> {
     Object(Receiver<'s>),
@@ -302,7 +298,7 @@ impl<'s> Walk<'s> {
         Some(Body::Forward {
             callee: self.text(method),
             arguments,
-            span: span(call),
+            span: Span::from(call.byte_range()),
         })
     }
 
@@ -332,7 +328,7 @@ impl<'s> Walk<'s> {
             if name.kind() != "identifier" {
                 return None;
             }
-            let parameter = span(name);
+            let parameter = Span::from(name.byte_range());
             let qualification = if passing == Passing::Pointer {
                 Qualification::Unknown
             } else {
@@ -403,7 +399,7 @@ impl<'s> Walk<'s> {
             }),
         };
         Some(Call {
-            span: span(node),
+            span: Span::from(node.byte_range()),
             receiver,
             method: self.text(field),
             argument: arg,
@@ -423,7 +419,7 @@ impl<'s> Walk<'s> {
                 continue;
             }
             match (child.kind(), self.text(child)) {
-                ("type_qualifier", "const") => qualifier = Some(span(child)),
+                ("type_qualifier", "const") => qualifier = Some(Span::from(child.byte_range())),
                 ("storage_class_specifier", "static") if duration == Duration::Automatic => {
                     duration = Duration::Static;
                 }
@@ -453,7 +449,7 @@ impl<'s> Walk<'s> {
             return None;
         }
         let key = self.text(name);
-        let binding = span(name);
+        let binding = Span::from(name.byte_range());
         // The new name is already in scope in its own initializer. Don't
         // resolve `auto x = x.read()` through a same-spelled outer binding.
         if self

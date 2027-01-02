@@ -1,3 +1,4 @@
+mod demand;
 mod legacy;
 mod mounts;
 mod registrations;
@@ -227,7 +228,7 @@ fn parses_ue5_uasset_and_detects_redirector_editor_ref_and_cycle() {
     let mut config = LintpileConfig::default();
     config.linters.unreal.report_editor_imports = true;
     let opted_in = check_uasset_workspace(&ws, &config.linters.unreal);
-    let pass = Box::new(PackagePass::new(&config));
+    let pass = lintpile_core::Linter::workspace_pass(&crate::UnrealLinter, &config).unwrap();
     for file in &ws.files {
         pass.observe(&file.rel_path, &ws.fs.read_bytes(&file.rel_path).unwrap());
     }

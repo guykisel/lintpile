@@ -83,7 +83,7 @@ impl<'a> Body<'a> {
     ) -> Option<usize> {
         self.remaining = self.remaining.checked_sub(1)?;
         let depth = depth.checked_sub(1)?;
-        let at = Span::new(stmt.start_byte(), stmt.end_byte());
+        let at = Span::from(stmt.byte_range());
         match stmt.kind() {
             "block" => {
                 let mut next = normal;

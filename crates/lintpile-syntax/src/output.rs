@@ -38,11 +38,6 @@ pub struct Trace {
     pub call: Option<Span>,
 }
 
-pub(crate) fn span(node: &SyntaxNode<'_>) -> Span {
-    let range = node.range();
-    Span::new(range.start, range.end)
-}
-
 impl Trace {
     pub(crate) fn collect<'a>(
         entry: &SyntaxNode<'a>,
@@ -64,12 +59,12 @@ impl Trace {
             }
             let (callee, helper) = setup(stmt)?;
             sites.extend(callee.dfs().filter_map(|n| recognize(&n)));
-            call = Some(span(stmt));
+            call = Some(Span::from(stmt.range()));
             Some(Step::Apply(helper))
         });
         Some((
             Self {
-                entry: span(&entry.field("name")?),
+                entry: Span::from(entry.field("name")?.range()),
                 writes: path.events,
                 stop: path.stop,
                 call,
