@@ -57,6 +57,41 @@ Extend descriptor matches to sprite frames. Require a complete inventory before 
 | [Stitch](https://github.com/bscotch/stitch) | First candidate for a CI comparison. It documents a GML checker, semantic analysis, project tooling and YY validation. Verify machine output, installed runtime compatibility and distribution requirements independently |
 | [Project format history](https://github.com/bscotch/gamemaker-info/blob/develop/notes/gamemaker-projects.md) | Pin fixtures by IDE and project format. An unfamiliar version should produce an explicit coverage gap |
 
-For GML source, the [PyPI `tree-sitter-gml` 0.1.1 package](https://pypi.org/project/tree-sitter-gml/0.1.1/) targets **Game Modeling Language**, not GameMaker. Before writing a grammar, compare the Rust parser APIs in [Duck](https://github.com/imlazyeye/duck/blob/86db8a1dd1ad499b50f7f6b1ad086a0f64b044af/src/lib.rs) and [gml-lint](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/lib.rs). Neither was run here. Test a real `event_inherited()` call against a string, a comment and a macro body. Require original UTF-8 spans and check whether a syntax error before the call makes an absence claim unreliable.
-
 For a pilot, remove a referenced sprite frame, rename a script with a case-only change, introduce a known bad resource reference and leave one valid dynamic lookup intact. Compare results across editor, analyzer and clean build. Preserve the original tool and rule ID. Collapse duplicate findings only with matching evidence. Prefer importing versioned reports over executing project scripts. Apply the [same adoption workflow](ratcheting.md) after diagnostic identity is stable.
+
+### GML parser comparison: is this a direct call?
+
+Start with one observable fact, not a warning about missing inheritance. Can an adapter return the original byte range of each direct `event_inherited()` callee in an event script? Count an unqualified identifier with zero arguments, not a member call, string, comment or macro definition. Do not expand macros or infer runtime dispatch. A script can intentionally override a parent without calling it.
+
+Use these independent inputs as a small acceptance test. Decode each JSON string once and encode as UTF-8 without adding a newline. The second field lists zero-based, end-exclusive identifier ranges in source order. `[]` means a complete scan with no matching call. `null` requires an incomplete result, even if a parser recovers a tree. These are expected results, not measurements of the tools below.
+
+```json
+[
+  ["event_inherited();", [[0, 15]]],
+  ["event_inherited(); event_inherited();", [[0, 15], [19, 34]]],
+  ["/*é*/\r\nevent_inherited /*x*/ ();", [[8, 23]]],
+  ["/*🚀*/event_inherited();", [[8, 23]]],
+  ["var s = \"event_inherited()\"; event_inherited();", [[29, 44]]],
+  ["// event_inherited();", []],
+  ["/* event_inherited(); */", []],
+  ["other.event_inherited();", []],
+  ["#macro BASE event_inherited()\n", []],
+  ["#macro BASE \\\r\n    event_inherited()\r\n", []],
+  ["var x = ; event_inherited();", null],
+  ["/* event_inherited();", null],
+  ["event_inherited(); /*", null]
+]
+```
+
+A byte search for `event_inherited(` disagrees on seven of the ten complete inputs: it misses the call with the intervening comment, selects the quoted occurrence and counts five lookalikes. It also cannot establish completeness. The rocket example starts the identifier at byte 8 but at JavaScript string index 6. Require the reported range to select exactly `event_inherited` in the **original** bytes. Matching the text alone would still accept the wrong occurrence on the line with the string.
+
+#### Which adapter to try first
+
+Source review only. No external parser, IDE or compiler was run. The [PyPI `tree-sitter-gml` 0.1.1 package](https://pypi.org/project/tree-sitter-gml/0.1.1/) targets **Game Modeling Language**, not GameMaker.
+
+- **Native Rust:** try [gml-lint’s parser](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/parser/parse.rs#L34-L74) first in an isolated comparison. It borrows source, returns errors instead of a partial program and distinguishes [calls from member access](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/parser/parse.rs#L1191-L1206). Use the identifier’s [byte span](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/lexer/token.rs#L3-L8), not the whole call. Check that [unterminated comment errors](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/lexer/lex.rs#L495-L507) reach the caller and that [continued macro bodies](https://github.com/codename-B/gml-lint/blob/df20e587026a1156e3fac0d8477b1d18af7eb080/crates/gml_linter/src/lexer/lex.rs#L946-L974) stay out of the call list.
+- **Duck:** [the parser](https://github.com/imlazyeye/duck/blob/86db8a1dd1ad499b50f7f6b1ad086a0f64b044af/src/parse/parser.rs#L23-L55) requires static source. Do not leak a buffer per file to satisfy that lifetime. The lexer [returns EOF inside an unclosed comment](https://github.com/imlazyeye/duck/blob/86db8a1dd1ad499b50f7f6b1ad086a0f64b044af/src/parse/lexer.rs#L298-L311) and [ends iteration at EOF](https://github.com/imlazyeye/duck/blob/86db8a1dd1ad499b50f7f6b1ad086a0f64b044af/src/parse/lexer.rs#L543-L551). An AST alone is insufficient evidence of a complete read. Reconsider if an adapter demonstrates bounded ownership and distinguishes both malformed comment cases.
+- **Independent comparison:** Stitch’s [GML syntax package](https://github.com/bscotch/stitch/blob/dbe05b5d44df21b7adf1cf3de02bcbf3dcd8b5dd/packages/gml-syntax/src/parser.ts#L92-L99) returns a tree alongside lexer and parser diagnostics. Check both and convert [JavaScript string positions](https://github.com/bscotch/stitch/blob/dbe05b5d44df21b7adf1cf3de02bcbf3dcd8b5dd/packages/gml-syntax/src/lexer.ts#L126-L135) before comparing.
+- **Diagnostic comparison:** In gmcheck, [call expressions](https://github.com/Yuliosity/gmcheck/blob/71b18ec697a8fa433baa2c0ea50b803efc45b9ea/src/Language/GML/Parser/AST.hs#L162-L174) have [line and column starts](https://github.com/Yuliosity/gmcheck/blob/71b18ec697a8fa433baa2c0ea50b803efc45b9ea/src/Language/GML/Parser/Lexer.hs#L122-L124), not a ready-made byte range. Verify column semantics before translating. Compare Feather and gmcheck diagnostics separately: silence from a linter is not a negative call inventory.
+
+Before adopting a dependency, record the exact tool and configuration, compare every range and incomplete result, then repeat on manually annotated scripts from the pinned GameMaker sample. Reject an adapter that silently drops a file or turns a parse failure into an empty list. Passing this probe does not establish general GML support.
