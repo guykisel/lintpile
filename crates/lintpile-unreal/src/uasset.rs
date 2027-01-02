@@ -38,10 +38,12 @@ pub mod cycles;
 mod layout;
 mod mounts;
 pub use mounts::rel_path_to_game_package;
+mod prefix;
 mod registrations;
 pub mod registry;
 mod soft;
 use layout::{CustomVersions, Legacy, PackageLayout, Ue4, Ue5};
+pub use prefix::PackageTable;
 pub use soft::soft_package_references;
 
 const MAX_CUSTOM_VERSIONS: usize = 4_096;
@@ -274,11 +276,12 @@ pub fn parse_uasset_header(bytes: &[u8]) -> Result<UAssetHeader, HeaderParseErro
     header.names = parse_name_map(bytes, endian, &header, layout);
     if header.import_count > 0
         && header.names.len() == header.name_count
-        && let Some(rows) = import_rows(&header, bytes, layout)
+        && let Some((range, stride)) = import_range(&header, layout)
+        && let Some(rows) = bytes.get(range)
     {
         let mut imports = Imports::default();
         let mut remaining = MAX_NUMBERED_IMPORT_BYTES;
-        for row in rows {
+        for row in rows.chunks_exact(stride) {
             // Only the shared prefix contains the fields inspected here.
             let entry = PackageReader::new(row, endian).read::<ObjectImport>("Import")?;
             if entry
@@ -373,11 +376,10 @@ fn parse_name_map(
 }
 
 // FObjectImport serializes an extra FName and later a 32-bit optional flag.
-fn import_rows<'a>(
+fn import_range(
     header: &UAssetHeader,
-    bytes: &'a [u8],
     layout: PackageLayout,
-) -> Option<std::slice::ChunksExact<'a, u8>> {
+) -> Option<(std::ops::Range<usize>, usize)> {
     let stride = layout.import_stride()?;
     let start = header.import_offset;
     let end = start.checked_add(header.import_count.checked_mul(stride)?)?;
@@ -387,7 +389,7 @@ fn import_rows<'a>(
     {
         return None;
     }
-    Some(bytes.get(start..end)?.chunks_exact(stride))
+    Some((start..end, stride))
 }
 
 #[derive(BinRead)]
@@ -466,6 +468,7 @@ fn is_editor_content_path(rel_path: &Utf8Path) -> bool {
 
 enum Refusal {
     Invalid(HeaderParseError),
+    MissingNames,
     Incomplete,
 }
 type Observation = Result<Imports, Refusal>;
@@ -482,6 +485,9 @@ fn extract_imports(prefix: &[u8]) -> Observation {
     let _span = tracing::info_span!("lintpile::package_imports").entered();
     let header = match parse_uasset_header(prefix) {
         Err(error) => return Err(Refusal::Invalid(error)),
+        Ok(header) if !header.import_table_complete && header.names.len() < header.name_count => {
+            return Err(Refusal::MissingNames)
+        }
         Ok(header) if !header.import_table_complete => return Err(Refusal::Incomplete),
         Ok(header) => header,
     };
@@ -621,10 +627,9 @@ fn collect_packages<'a>(
             if file.metadata.is_symlink {
                 return None;
             }
-            ctx.fs
-                .read_prefix(&file.rel_path, cfg.uasset_max_header_read_bytes)
-                .ok()
-                .map(|prefix| imports(&prefix, reuse))
+            prefix::observe_imports(cfg.uasset_max_header_read_bytes, reuse, |limit| {
+                ctx.fs.read_prefix(&file.rel_path, limit).ok()
+            })
         });
         let package = identities.remove(file.rel_path.as_path());
         let review_editor = editor && !is_editor_content_path(&file.rel_path);
