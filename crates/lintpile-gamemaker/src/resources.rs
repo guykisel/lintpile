@@ -33,7 +33,7 @@ fn extension(path: &Utf8Path, expected: &str) -> bool {
 }
 
 // Git uses forward slashes on Windows; working scans can use native separators.
-fn portable(path: &Utf8Path) -> String {
+pub(super) fn portable(path: &Utf8Path) -> String {
     path.as_str().replace(std::path::MAIN_SEPARATOR, "/")
 }
 
