@@ -69,6 +69,20 @@ Expect one source site. Arena is `listed`. Follow Sky's `parent` back through Ma
 - Supply a canonical ASCII `/Game/` package. Only single ordinary literals, optionally wrapped in `TEXT`, match; a simple object suffix is stripped. No macro evaluation, concatenation, decoding, redirect resolution, overload binding or proof of execution. A missing exact site, syntax error, ambiguous spelling, incompatible scope or invalid selection returns an error, not an empty success.
 - Membership compares exact strings, not package availability. An editor dependency outside the selection vocabulary (such as a name with `+`) is `unrepresentable`. The query rejects non-ASCII identities in the compared sets. A missing or null registry row stops that branch. Even known rows describe only the exported project edges, not external mounts. One shortest known path is retained per package; these are not instigator paths. Soft edges, editor-only edges and serialized imports cannot fill gaps.
 
+### Discover roots instead of naming one
+
+Replace `CPP PACKAGE` with `--all CPP...` to query every distinct exact root. For example, save `void Start() { LoadObject<T>(nullptr, path); FindObject<T>(nullptr, "/Game/Map"); }` as `Other.cpp` in the same sample directory:
+
+```sh
+mise exec -- cargo run --locked -p lintpile-unreal --example loader_selection -- --all ../sample/Arena.cpp ../sample/Other.cpp ../sample/editor.json ../sample/run.unreal-cook-selection.json 5.9.0 r7 Win64-Shipping arena-list-v1
+```
+
+Read JSON Lines: the first record identifies the scope, supplied sources, unresolved sites and root count (two here). Then expect one review per root in package order. Map occurs in both reviews, but only one site names it directly. Adding another Arena call adds a site, not another traversal. Check the exit status before using output.
+
+Native callers can use `loader_selection::occurrences` without either report. It parses each source once and groups exact sites by package. `unresolved()` includes recognized loader arguments such as `path` or nonportable literals, not every possible load. Zero roots does not prove the project has no loads. Pass the reports to `reviews` to validate all spellings and build one graph. Iterating runs a search per root, so output can grow as roots times packages.
+
+Use distinct canonical path labels for files from the pinned checkout. Repeated labels, syntax errors and incompatible snapshots fail the batch. The example does not resolve filesystem aliases or discover files; it limits source input to 8 MiB per file and 64 MiB total.
+
 ## Producer contract (version 1)
 
 - Freeze `planned` and `allowed` independently before the run. Bind `invocation` to the exact selectors, list format and contents, flags and fallback policy using a stable ID. Obtain `observed` from the actual run. Do not put secrets or raw commands in labels. Use separate budgets for intentionally broad jobs.

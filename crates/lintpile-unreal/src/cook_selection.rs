@@ -15,7 +15,7 @@ const MAX_STEPS: usize = 12;
 pub(super) mod preview;
 
 /// Independently expected identity of one cook.
-#[derive(Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {
     pub engine: String,
