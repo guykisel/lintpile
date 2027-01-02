@@ -254,6 +254,12 @@ impl FileContext {
     pub fn extension(&self) -> Option<&str> {
         self.rel_path.extension()
     }
+
+    /// Classify the final extension only, not the contents or parent directories.
+    pub fn is_markdown(&self) -> bool {
+        self.extension()
+            .is_some_and(crate::fs::is_markdown_extension)
+    }
 }
 
 /// Lightweight metadata for workspace-wide checks (case collisions, symlinks, dependency graphs).
@@ -320,6 +326,17 @@ impl<'a, K: Ord + ?Sized> SnapshotFiles<'a, K> {
         }
     }
 
+    /// Selected keys in order, including duplicates (once) and symlinks.
+    /// A key's presence is not evidence of a usable file.
+    pub fn keys(&self) -> impl Iterator<Item = &'a K> + '_ {
+        self.files.keys().copied()
+    }
+
+    /// Was a summary supplied, even if the lookup is ambiguous or a link?
+    pub fn contains_key(&self, path: &K) -> bool {
+        self.files.contains_key(path)
+    }
+
     /// Check all selected paths before reading any of them.
     pub fn has_duplicates(&self) -> bool {
         self.files
@@ -344,6 +361,19 @@ impl<'a, K: Ord + ?Sized> SnapshotFiles<'a, K> {
 }
 
 impl WorkspaceContext {
+    /// Index this linter's manifest summaries without reading their contents.
+    pub fn manifest_files<'a>(
+        &'a self,
+        config: &'a LintpileConfig,
+        linter: &dyn Linter,
+    ) -> SnapshotFiles<'a> {
+        SnapshotFiles::new(self, config, |path| {
+            linter
+                .needs_workspace_manifest(path, config)
+                .then_some(path)
+        })
+    }
+
     /// Read a bounded source for classification or decoding. Request one
     /// extra byte so a growing input cannot be mistaken for a complete file.
     pub fn read_source_bytes(
@@ -749,6 +779,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn markdown_uses_the_final_file_extension() {
+        for (path, expected) in [
+            ("guide.MD", true),
+            ("dir/guide.en.Markdown", true),
+            ("guide.md.bak", false),
+            ("guide.mdx", false),
+            (".md", false),
+            ("docs.md/README", false),
+        ] {
+            let ctx = FileContext::from_bytes(path.into(), path.into(), Vec::new());
+            assert_eq!(ctx.is_markdown(), expected, "{path}");
+        }
+    }
+
+    #[test]
     fn missing_maturity_is_not_evidence_of_stability() {
         let rule = RuleMetadata::new("test", "test/demo", "Demo", "Example", Severity::Warning);
         let mut json = serde_json::to_value(rule).unwrap();
@@ -820,6 +865,12 @@ mod tests {
         for _ in 0..2 {
             let paths = SnapshotFiles::new(&ws, &config, Some);
             assert!(paths.has_duplicates());
+            assert_eq!(
+                paths.keys().collect::<Vec<_>>(),
+                [Utf8Path::new("a/b"), Utf8Path::new("link")]
+            );
+            assert!(paths.contains_key(Utf8Path::new("a/b")));
+            assert!(!paths.contains_key(Utf8Path::new("absent")));
             assert_eq!(paths.text(Utf8Path::new("a/b")), Err(FileGap::Duplicate));
             let exact = SnapshotFiles::new(&ws, &config, |p| Some(p.as_str()));
             assert!(!exact.has_duplicates());
