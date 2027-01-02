@@ -47,7 +47,7 @@ pub fn workspace<'a>(inputs: impl IntoIterator<Item = (&'a str, Vec<u8>)>) -> Wo
 pub fn with_duplicate_summaries(
     ctx: &mut WorkspaceContext,
     path: &str,
-    check: impl Fn(&WorkspaceContext),
+    mut check: impl FnMut(&WorkspaceContext),
 ) {
     let original = ctx
         .files
@@ -70,6 +70,24 @@ pub fn with_duplicate_summaries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_summary_cases_exercise_both_conflict_orders() {
+        let mut ctx = workspace([("scene", vec![]), ("script", vec![])]);
+        let mut seen = Vec::new();
+        with_duplicate_summaries(&mut ctx, "scene", |case| {
+            let files = &case.files;
+            assert_eq!(files.len(), 3);
+            assert_eq!(files[1].rel_path, "script");
+            seen.push((files[0].metadata.is_symlink, files[2].metadata.is_symlink));
+        });
+        assert_eq!(
+            seen,
+            [(false, false), (false, false), (false, true), (true, false)]
+        );
+        assert_eq!(ctx.files.len(), 2);
+        assert_eq!(ctx.files[0].rel_path, "scene");
+    }
 
     #[test]
     fn summaries_and_reads_agree_for_text_and_binary() {

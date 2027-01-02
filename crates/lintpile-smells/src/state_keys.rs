@@ -353,6 +353,10 @@ mod tests {
                     .unwrap();
                 assert_eq!(scoped.inventory, expected);
                 assert_eq!(scoped.diagnostics.len(), count);
+                assert_eq!(
+                    linter.check_workspace_changes(ctx, &cfg, &selected),
+                    Some(scoped.diagnostics)
+                );
             }
         });
         Ok(())
