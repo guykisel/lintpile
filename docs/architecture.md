@@ -43,6 +43,21 @@ The `godot` feature selects `lintpile-godot` independently of `yaml`. Use the Go
 
 Engine adapters can supply generic checks without linking one rule pack to another. [Unity](../crates/lintpile-unity/src/lib.rs) owns the assembly and script readers; architecture checks consume assembly dependencies. [Unreal inputs](../crates/lintpile-unreal/src/inputs/src/lib.rs) owns the localization encoding exception and, with its `build` feature, plugin and module readers and the external dependency directory check. The architecture pack registers that check under its existing ID and shares a single module parse with the graph. A files-only build does not need the C# parser. The runner still owns host discovery and target configuration.
 
+To ask who refers to an assembly without enabling a ban, build one
+[`Assemblies`](../crates/lintpile-unity/src/unity_assemblies.rs) per selection
+and snapshot. Pass all active paths, including unreadable ones. Compare
+`declarations()` with the selected `.asmdef` paths to detect gaps. Iterate
+`references()` for the owner path, zero-based ordinal, decoded selector and
+local resolution. Match a unique provider by path for incoming references;
+keep ambiguous and incomplete answers separate. A missing name here says
+nothing about packages outside this selection. The caller supplies membership;
+this is not a player compilation graph.
+
+The architecture pack uses the same `UnityAsmdef::occurrences` on each parsed
+manifest but checks distinct selectors per owner and joins names only. Thus
+a repeated reference is two observations but one direct ban, and GUID lookup
+in the library does not change the CLI's name-based graph.
+
 The Cargo package is now `lintpile-smells`. The `yaml` CLI feature, linter key and `[linters.yaml]` settings still select the same checks and project overrides. Built-in origin names are logical pack paths, not checkout paths. `smells/unreal-unimplemented-macro` now originates in `unreal/unimplemented.yaml` and requires an Unreal target. Its category is `smell` and its tags include `unreal`: a single finding can belong to both groups. The category and tags describe the check; `requires` determines where it runs.
 
 ### Rule registration
