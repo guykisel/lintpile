@@ -206,8 +206,7 @@ fn insert_type(
     }
     let name = node.field("name").ok_or(Gap::Unsupported)?;
     let qualified = format!("{namespace}{}", id(&name)?);
-    let site =
-        Location::file(path).with_span(Span::new(name.range().start, name.range().end), None);
+    let site = Location::file(path).with_span(Span::from(name.range()), None);
     if local.insert(qualified, site).is_some() {
         return Err(Gap::Conflict);
     }

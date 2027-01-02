@@ -149,8 +149,7 @@ pub(super) fn check(ctx: &FileContext, root: &Py<'_>, out: &mut Vec<Diagnostic>)
         {
             continue;
         }
-        let range = call.range();
-        let loc = ctx.location(Span::new(range.start, range.end));
+        let loc = ctx.location(Span::from(call.range()));
         out.push(
             Diagnostic::new(
                 ID,

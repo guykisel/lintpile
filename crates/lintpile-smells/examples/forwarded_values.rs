@@ -23,11 +23,6 @@ struct Evidence {
     forwarded: Span,
 }
 
-fn span(node: &Py<'_>) -> Span {
-    let r = node.range();
-    Span::new(r.start, r.end)
-}
-
 fn name(node: &Py<'_>) -> Option<String> {
     (node.kind() == "identifier" && node.text().is_ascii()).then(|| node.text().into_owned())
 }
@@ -44,7 +39,7 @@ fn value(node: &Py<'_>, locals: &Values<String, Span>) -> Option<Span> {
         // This project uses single-quoted, plain ASCII IDs only.
         let key = text.strip_prefix('\'')?.strip_suffix('\'')?;
         return (!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-            .then(|| span(node));
+            .then(|| Span::from(node.range()));
     }
     locals.get(&name(node)?).copied()
 }
@@ -69,7 +64,7 @@ fn summarize(def: &Py<'_>) -> Option<Helper> {
     let formals = params
         .named_children()
         .filter(|p| !p.is_extra())
-        .map(|p| Some((name(&p)?, span(&p))))
+        .map(|p| Some((name(&p)?, Span::from(p.range()))))
         .collect::<Option<Vec<_>>>()?;
     let frame = Values::parameters(formals)?;
     let ret = single(&def.field("body")?)?;
@@ -87,7 +82,7 @@ fn summarize(def: &Py<'_>) -> Option<Helper> {
         _ => return None,
     };
     let forwarded = single(&call.node().field("arguments")?)?;
-    let projection = frame.forwarding(&name(&forwarded)?, span(&forwarded))?;
+    let projection = frame.forwarding(&name(&forwarded)?, Span::from(forwarded.range()))?;
 
     Some(Helper {
         name: helper,
@@ -148,7 +143,7 @@ fn trace(ctx: &FileContext) -> Option<Evidence> {
     let actuals = args
         .named_children()
         .filter(|n| !n.is_extra())
-        .map(|n| Some((span(&n), value(&n, &locals)?)))
+        .map(|n| Some((Span::from(n.range()), value(&n, &locals)?)))
         .collect::<Option<Vec<_>>>()?;
     let &(argument, token) = projection.select(&actuals)?;
     Some(Evidence {

@@ -189,7 +189,7 @@ fn collect_class(
                 && let Some([argument]) = arguments(call, text, "ExternalDependencies", "Add")
                 && let Some(target) = resolve(argument, text, parent, &aliases)
             {
-                let span = Span::new(call.start_byte(), call.end_byte());
+                let span = Span::from(call.byte_range());
                 found.push(Registration {
                     path: target,
                     site: Location::file(path.to_owned())

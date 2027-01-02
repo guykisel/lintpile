@@ -149,10 +149,10 @@ impl<'tree> ScriptCall<'tree> {
         if arg.kind() != "string" || !literal(&arg.text()) {
             return StringArgument::Other;
         }
-        let range = arg.range();
+        let token = Span::from(arg.range());
         StringArgument::Plain {
-            token: Span::new(range.start, range.end),
-            content: Span::new(range.start + 1, range.end - 1),
+            token,
+            content: Span::new(token.start + 1, token.end - 1),
         }
     }
 }
@@ -204,10 +204,7 @@ fn observations(root: &SyntaxNode<'_>, apis: &[&str]) -> Option<Vec<lintpile_cor
             .get_or_init(|| Bindings::collect(root))
             .as_ref()
             .and_then(|names| match names.lookup(&base) {
-                Binding::Parameter(id) | Binding::LoopTarget(id) => {
-                    let bytes = id.range();
-                    Some(Span::new(bytes.start, bytes.end))
-                }
+                Binding::Parameter(id) | Binding::LoopTarget(id) => Some(Span::from(id.range())),
                 Binding::Import(_)
                 | Binding::Assignment(_)
                 | Binding::Unknown

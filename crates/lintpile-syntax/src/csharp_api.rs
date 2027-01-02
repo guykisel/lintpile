@@ -156,8 +156,7 @@ fn imports(unit: &str, root: &SyntaxNode<'_>) -> Result<Imports, Gap> {
                 {
                     return Err(Gap::Unsupported);
                 }
-                let site = Location::file(unit)
-                    .with_span(Span::new(node.range().start, node.range().end), None);
+                let site = Location::file(unit).with_span(Span::from(node.range()), None);
                 let parts: Vec<_> = node
                     .named_children()
                     .filter(|n| n.kind() != "comment")

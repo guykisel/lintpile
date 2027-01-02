@@ -10,10 +10,7 @@ use lintpile_core::Span;
 use std::collections::BTreeMap;
 
 pub use crate::output::{Line, Stream, Trace, Write};
-use crate::{
-    output::span,
-    selected_path::{self, Step},
-};
+use crate::selected_path::{self, Step};
 
 fn standard<'a>(bindings: &Bindings<'a>, name: &Py<'a>, module: &str) -> bool {
     let Binding::Import(id) = bindings.lookup(name) else {
@@ -96,7 +93,7 @@ fn write<'a>(bindings: &Bindings<'a>, stmt: &Py<'a>) -> Option<Write> {
     {
         return None;
     }
-    let site = span(call.node());
+    let site = Span::from(call.node().range());
     let first = call.argument(0);
     let second = call.argument(1);
     let (arg, stream) = match (first, second) {

@@ -21,9 +21,8 @@ pub struct Site {
 
 impl Site {
     fn at(node: &SyntaxNode<'_>) -> Self {
-        let range = node.range();
         Self {
-            span: Span::new(range.start, range.end),
+            span: Span::from(node.range()),
             cleanup: false,
         }
     }

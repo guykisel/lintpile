@@ -220,7 +220,7 @@ pub(super) fn check(
         let Some(name) = pointer_type(field, text) else {
             continue;
         };
-        let span = Span::new(field.start_byte(), field.end_byte());
+        let span = Span::from(field.byte_range());
         match markers.get(&field.start_byte()) {
             // rule-source: unreal/cpp-transient-gc-note tree
             Some(Annotation::Property { transient: true }) => {
