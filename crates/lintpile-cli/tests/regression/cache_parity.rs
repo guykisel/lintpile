@@ -890,3 +890,67 @@ fn package_projection_reuses_imports_not_edges_or_policy() {
     let disk: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert!(disk.get("package_imports").is_none());
 }
+
+#[test]
+fn windowed_python_tools_follow_source_routing_not_archive_names() {
+    check_routes(
+        [
+            ("export.pyw", Some(SourceSuffix::Python)),
+            ("export.pyz", None),
+        ],
+        &[],
+        &Route {
+            grammar: [Some(SupportLang::Python), None],
+            text: "breakpoint()\n",
+            blocked: true,
+            labels: &[("export.pyw", "smells/python-breakpoint")],
+        },
+        &Route {
+            grammar: [Some(SupportLang::Python), None],
+            text: "print('abc')\n",
+            blocked: false,
+            labels: &[],
+        },
+    );
+}
+
+#[cfg(feature = "unreal")]
+#[test]
+fn selected_package_extraction_follows_effective_tag_and_id_demand() {
+    let path = "Content/Broken.uasset";
+    let dir = super::project_with(&[(path, [0; 512])]);
+    let root = dir.path();
+    let scan = |extra: &str, parses| {
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[targets]\nunreal='5.5'\n[rule_tags]\nuasset='off'\n{extra}"),
+        )
+        .unwrap();
+        let report = projection_scan(
+            root,
+            &[path, "--no-cache"],
+            parses,
+            "lintpile::package_imports",
+        );
+        assert_eq!(report["metrics"]["files_scanned"], 1);
+        report
+    };
+    let off = scan("", 0);
+    let validate = scan("[rules]\n'unreal/uasset-invalid-header'='hint'\n", 1);
+    assert_eq!(
+        validate["diagnostics"][0]["rule_id"],
+        "unreal/uasset-invalid-header"
+    );
+    assert_eq!(validate["diagnostics"][0]["severity"], "hint");
+    assert_eq!(
+        off["metrics"]["source_coverage"],
+        validate["metrics"]["source_coverage"]
+    );
+    let cycle = scan("[rules]\n'unreal/uasset-circular-reference'='hint'\n", 1);
+    assert_eq!(cycle["diagnostics"], off["diagnostics"]);
+    assert_eq!(off["metrics"]["source_coverage"]["partial_inventories"], 0);
+    assert_eq!(
+        cycle["metrics"]["source_coverage"]["partial_inventories"],
+        1
+    );
+}

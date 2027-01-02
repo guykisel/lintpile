@@ -347,8 +347,7 @@ fn function_name(node: &Node<'_, StrDoc<SupportLang>>) -> Option<(String, Span)>
     {
         return None;
     }
-    let range = name.range();
-    Some((text.into_owned(), Span::new(range.start, range.end)))
+    Some((text.into_owned(), Span::from(name.range())))
 }
 
 /// Probe a bounded set of edits per declaration instead of comparing all pairs.

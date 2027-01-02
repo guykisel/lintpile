@@ -557,3 +557,42 @@ fn unreadable_defold_scripts_count_only_for_declared_projects() {
         );
     }
 }
+
+#[test]
+fn windowed_python_gaps_protect_the_baseline_with_either_source_pack() {
+    for disabled in ["files", "yaml"] {
+        let dir = project();
+        let root = dir.path();
+        fs::write(
+            root.join("lintpile.toml"),
+            format!("[workspace]\nvcs='none'\n[linters.{disabled}]\nenabled=false\n"),
+        )
+        .unwrap();
+        let path = "export.PyW";
+        fs::write(root.join(path), b"\xff\n").unwrap();
+        let report = run_json(
+            root,
+            &[
+                "check",
+                "--no-cache",
+                "--format",
+                "json",
+                "--require-source",
+                path,
+            ],
+            1,
+        );
+        assert_eq!(
+            report["metrics"]["source_coverage"]["invalid_utf8"], 1,
+            "{disabled}"
+        );
+        let baseline = root.join("approved.json");
+        fs::write(&baseline, b"previous").unwrap();
+        run(
+            root,
+            &["check", path, "--write-baseline", "approved.json"],
+            2,
+        );
+        assert_eq!(fs::read(baseline).unwrap(), b"previous");
+    }
+}

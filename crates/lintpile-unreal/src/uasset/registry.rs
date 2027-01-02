@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{parse_uasset_header, HeaderParseError, PackageLayout, Ue4, Ue5};
 
+pub mod calibration;
+
 const EDITOR_QUERY_SETS_VERSION: u32 = 1;
 
 type Names = BTreeSet<String>;
@@ -26,7 +28,7 @@ struct Source {
     queries: Option<Queries>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Queries {
     all: Names,
@@ -41,15 +43,20 @@ struct Queries {
 // Saved package identities can contain `+`, even though it separates
 // entries in a cook command. Never treat a registry name as an argument.
 pub(super) fn saved_package(name: &str) -> bool {
-    let Some((mount, path)) = name.strip_prefix('/').and_then(|s| s.split_once('/')) else {
-        return false;
-    };
-    std::iter::once(mount).chain(path.split('/')).all(|part| {
-        !part.is_empty()
-            && part
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '+'))
-    })
+    package_parts(name).is_some()
+}
+
+fn package_parts(name: &str) -> Option<(&str, &str)> {
+    let (mount, path) = name.strip_prefix('/')?.split_once('/')?;
+    std::iter::once(mount)
+        .chain(path.split('/'))
+        .all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '+'))
+        })
+        .then_some((mount, path))
 }
 
 fn game(name: &str) -> bool {
@@ -61,6 +68,10 @@ impl Queries {
         if self.all.iter().any(|name| !game(name) || name == source) {
             return Err(format!("expected distinct /Game/ targets for {source}"));
         }
+        self.validate_unions(source)
+    }
+
+    fn validate_unions(&self, source: &str) -> Result<(), String> {
         if !self.all.iter().eq(self.hard.union(&self.soft))
             || !self.hard.iter().eq(self.hard_game.union(&self.hard_editor))
             || !self.soft.iter().eq(self.soft_game.union(&self.soft_editor))

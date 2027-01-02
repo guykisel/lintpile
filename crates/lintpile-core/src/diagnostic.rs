@@ -1,6 +1,7 @@
 use camino::Utf8PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 
 /// Severity level of a diagnostic finding.
 #[derive(
@@ -102,6 +103,12 @@ impl Confidence {
 pub struct Span {
     pub start: usize,
     pub end: usize,
+}
+
+impl From<Range<usize>> for Span {
+    fn from(range: Range<usize>) -> Self {
+        Self::new(range.start, range.end)
+    }
 }
 
 impl Span {
@@ -418,6 +425,17 @@ pub fn compute_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_ranges_keep_offsets_and_clamp_reversed_ends() {
+        let text = "é🎮";
+        let start = "é".len();
+        let end = text.len();
+        assert_eq!(Span::from(start..end), Span { start: 2, end: 6 });
+        for range in [end..end, end..start] {
+            assert_eq!(Span::from(range), Span { start: end, end });
+        }
+    }
 
     #[test]
     fn line_index_maps_offsets() {

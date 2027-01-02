@@ -32,7 +32,6 @@ use std::path::PathBuf;
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
 use ast_grep_config::{from_multiple, RuleConfig, SerializableRuleConfig, Severity as SgSeverity};
-use ast_grep_core::Language;
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::{Utf8Path, Utf8PathBuf};
 use lintpile_core::{
@@ -162,8 +161,7 @@ fn collect_syntax_spans(
             || kind.ends_with("_comment")
             || (rust_examples && rust_test_item(&node))
         {
-            let range = node.range();
-            spans.push(Span::new(range.start, range.end));
+            spans.push(Span::from(node.range()));
         } else {
             pending.extend(node.children());
         }
@@ -176,7 +174,7 @@ fn collect_syntax_spans(
 /// Checks whether a `tree-sitter`-supported file contains any parse/syntax `ERROR` nodes.
 /// Used for metamorphic post-fix parse validity testing (`fix` must never introduce syntax errors).
 pub fn file_has_syntax_errors(rel_path: &Utf8Path, text: &str) -> Option<bool> {
-    let lang = SupportLang::from_path(rel_path.as_std_path())?;
+    let lang = detect_with_target(rel_path, text, &LintpileConfig::default(), None)?;
     let grep = lang.ast_grep(text);
     Some(node_has_error(&grep.root()))
 }

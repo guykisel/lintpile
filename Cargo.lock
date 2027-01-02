@@ -865,7 +865,6 @@ dependencies = [
 name = "lintpile-godot"
 version = "0.2.0"
 dependencies = [
- "anyhow",
  "camino",
  "lintpile-app",
  "lintpile-core",
@@ -974,6 +973,8 @@ dependencies = [
 name = "lintpile-test-support"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
+ "camino",
  "lintpile-core",
 ]
 

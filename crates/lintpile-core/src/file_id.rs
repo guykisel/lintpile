@@ -87,7 +87,7 @@ impl SourceSuffix {
             "jsx" => Some(Self::Jsx),
             "ts" => Some(Self::TypeScript),
             "tsx" => Some(Self::Tsx),
-            "py" => Some(Self::Python),
+            "py" | "pyw" => Some(Self::Python),
             "gd" => Some(Self::GdScript),
             "lua" => Some(Self::Lua),
             "sh" => Some(Self::Sh),

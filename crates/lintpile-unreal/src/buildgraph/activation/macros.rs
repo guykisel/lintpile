@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use lintpile_core::Span;
 use roxmltree::Node;
 
-use super::super::{span, split_semicolon_list, GraphNodeInfo};
+use super::super::{split_semicolon_list, GraphNodeInfo};
 use super::{property_key, Properties, Scope, MAX_EXPANDED};
 
 const MAX_DEPTH: usize = 16;
@@ -77,7 +77,7 @@ impl<'a, 'input> Macros<'a, 'input> {
             }
         }
         caller.scopes.push(local);
-        trace.push(span(call));
+        trace.push(Span::from(call.range()));
         let result = self.instantiate(definition, caller, trace);
         trace.pop();
         caller.scopes.pop();
@@ -112,7 +112,7 @@ impl<'a, 'input> Macros<'a, 'input> {
                 name: name.trim().to_owned(),
                 kind,
                 span: trace[0],
-                origins: std::iter::once(span(elem))
+                origins: std::iter::once(Span::from(elem.range()))
                     .chain(trace.iter().skip(1).copied())
                     .collect(),
                 requires: list(local, elem, "Requires")?,
