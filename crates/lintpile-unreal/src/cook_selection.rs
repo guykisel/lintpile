@@ -14,13 +14,14 @@ const MAX_STEPS: usize = 12;
 
 pub(super) mod preview;
 
-#[derive(Deserialize, PartialEq, Eq)]
+/// Independently expected identity of one cook.
+#[derive(Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Scope {
-    engine: String,
-    revision: String,
-    target: String,
-    invocation: String,
+pub struct Scope {
+    pub engine: String,
+    pub revision: String,
+    pub target: String,
+    pub invocation: String,
 }
 
 #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,7 +66,7 @@ fn label(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && s.trim() == s && !s.chars().any(char::is_control)
 }
 
-fn package(s: &str) -> bool {
+pub(crate) fn package(s: &str) -> bool {
     label(s) && super::cook_list::package(s)
 }
 
@@ -151,8 +152,38 @@ fn validate_edges(edges: &[Instigator], actual: &Index<'_>) -> Result<(), &'stat
     Ok(())
 }
 
+/// Never use allowances, instigators or requested roots as selected packages.
+pub(crate) fn selected_game(
+    scope: &Scope,
+    ctx: &FileContext,
+) -> Result<(String, BTreeSet<String>), String> {
+    let report: Report = serde_json::from_slice(&ctx.bytes).map_err(|e| e.to_string())?;
+    let actual = report.actual.index(package)?;
+    validate(&report, &actual)?;
+    report.allowed.index(package)?;
+    instigator_tree(ctx, &actual, &report.instigators)?;
+    if &report.observed != scope
+        || !report.mounts.iter().any(|m| m == "/Game")
+        || report
+            .mounts
+            .iter()
+            .any(|m| m != "/Game" && m.eq_ignore_ascii_case("/Game"))
+    {
+        return Err("expected matching cook scope and /Game mount".into());
+    }
+    Ok((
+        report.config,
+        report
+            .actual
+            .selected
+            .into_iter()
+            .filter(|p| p.starts_with("/Game/"))
+            .collect(),
+    ))
+}
+
 // Walk the shared search tree, bounding output even for a long chain of additions.
-fn route<'a>(mut path: &'a str, parents: &BTreeMap<&str, (&'a str, &str)>) -> String {
+fn route<'a>(mut path: &'a str, parents: &Parents<'a>) -> String {
     let mut steps = Vec::new();
     for _ in 0..MAX_STEPS {
         let (from, reason) = parents[path];
@@ -185,6 +216,30 @@ fn differences(
     actual: &Index<'_>,
     edges: &[Instigator],
 ) -> Result<Vec<String>, &'static str> {
+    let parents = instigator_tree(ctx, actual, edges)?;
+    let mut findings = Vec::new();
+    for root in actual.roots.difference(&allowed.roots) {
+        findings.push(format!(
+            "Unexpected cook root {} from {}",
+            root.package, root.source
+        ));
+    }
+    for path in actual.selected.difference(&allowed.selected) {
+        findings.push(format!(
+            "Selected package {path} exceeds cook budget: {}",
+            route(path, &parents)
+        ));
+    }
+    Ok(findings)
+}
+
+type Parents<'a> = BTreeMap<&'a str, (&'a str, &'a str)>;
+
+fn instigator_tree<'a>(
+    ctx: &FileContext,
+    actual: &Index<'a>,
+    edges: &'a [Instigator],
+) -> Result<Parents<'a>, &'static str> {
     validate_edges(edges, actual)?;
     // The empty synthetic source cannot collide with a long package name.
     let roots = actual
@@ -213,20 +268,7 @@ fn differences(
     if parents.len() != actual.selected.len() {
         return Err("Selected package without an instigator path from a selected root");
     }
-    let mut findings = Vec::new();
-    for root in actual.roots.difference(&allowed.roots) {
-        findings.push(format!(
-            "Unexpected cook root {} from {}",
-            root.package, root.source
-        ));
-    }
-    for path in actual.selected.difference(&allowed.selected) {
-        findings.push(format!(
-            "Selected package {path} exceeds cook budget: {}",
-            route(path, &parents)
-        ));
-    }
-    Ok(findings)
+    Ok(parents)
 }
 
 pub(super) fn check(ctx: &FileContext, text: &str) -> Vec<Diagnostic> {

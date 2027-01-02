@@ -27,6 +27,36 @@ With default settings and caching off, I compared two synthetic Python files con
 
 The [detector](../crates/lintpile-smells/src/clones.rs) normalizes identifiers and numbers. It indexes selected UTF-8 sources up to 512 KiB, uses 75-token shingles by default and requires three control-flow keywords per eligible shingle. It reports at most one candidate per file pair. Small helpers, straight-line transformations and independently implemented algorithms can all escape it. A fingerprint match alone cannot establish interchangeable behavior.
 
+## Find a repeated decision
+
+Search for the operation, not just a repeated string. For example, before the
+[Markdown change](https://github.com/guykisel/lintpile/issues/1553), this query
+found three checks in two packs at `1d9c435`:
+
+```sh
+mise exec -- ast-grep run -l rust -p '$F.extension().is_some_and(|$E| $E.eq_ignore_ascii_case("md"))' crates
+```
+
+The repeated `$E` matters: a closure comparing another value is not the same
+check. The query misses extension tables and a separate check that already
+accepted `markdown` too. Search both spellings, then hold the bytes fixed and
+vary the filename. Compare source coverage and actual findings, not just the
+parser chosen. A two-space line break must survive in `guide.markdown` but
+`guide.markdown.txt` should still get the whitespace proposal.
+
+When the consumers agree, put the fact on a type they already use. Here the
+[file and smells checks](architecture.md#capability-inventory) can ask
+`ctx.is_markdown()`. Keep the response local: skip whitespace advice but still
+report a machine path. The [project check](../crates/lintpile-cli/rules/project/markdown-extension.yaml)
+points at the replacement in those packs. It does not infer Rust types or ban
+extension checks in general.
+
+For a counterexample, compare how the [cook list](../crates/lintpile-unreal/src/cook_list.rs)
+and [saved package reader](../crates/lintpile-unreal/src/uasset/registry.rs)
+split a mount from its path. They agree on `/Game/A`, but only the saved name
+can contain `+` in `/Game/A+B`. A common split does not justify a common
+validator. Keep a distinguishing input before recommending a replacement.
+
 ## Proposed discovery before editing
 
 See [search cost measurements](change-risks-and-search.md#does-discovery-need-a-persistent-index) before choosing a storage model.

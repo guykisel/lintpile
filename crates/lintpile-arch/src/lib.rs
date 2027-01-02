@@ -710,11 +710,13 @@ impl ModuleInventory {
             )
         } else if fname.ends_with(".asmdef") {
             let parsed = UnityAsmdef::parse(text)?;
-            (
-                Domain::Assembly,
-                parsed.name,
-                parsed.references.into_iter().collect(),
-            )
+            // Architecture policy checks distinct written selectors, including
+            // external names. Only graph edges require a unique local target.
+            let deps = parsed
+                .occurrences(rel_path)
+                .map(|reference| reference.selector.to_owned())
+                .collect();
+            (Domain::Assembly, parsed.name, deps)
         } else {
             let plugin = fname.strip_suffix(".uplugin")?;
             (
@@ -799,7 +801,11 @@ mod tests {
     #[test]
     fn namesakes_keep_separate_edges_and_one_workspace_budget() {
         let ws = workspace([
-            ("A.asmdef", br#"{"name":"A","references":["B"]}"#.to_vec()),
+            // Repetition must not multiply either bans or graph edges.
+            (
+                "A.asmdef",
+                br#"{"name":"A","references":["B","B"]}"#.to_vec(),
+            ),
             ("B.asmdef", br#"{"name":"B"}"#.to_vec()),
             ("A.uplugin", br#"{"Plugins":[{"Name":"B"}]}"#.to_vec()),
             ("B.Build.cs", b"class B {}".to_vec()),
