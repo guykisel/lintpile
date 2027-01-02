@@ -13,8 +13,7 @@ use std::collections::BTreeMap;
 type Namespace = Scope<String, String, String>;
 
 fn site(file: &FileContext, node: &Py<'_>) -> Location {
-    let r = node.range();
-    file.location(Span::new(r.start, r.end))
+    file.location(Span::from(node.range()))
 }
 
 fn name(node: &Py<'_>) -> Option<String> {

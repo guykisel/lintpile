@@ -78,7 +78,7 @@ impl<'tree, K, F: Fn(Site<'tree>) -> Option<Action<K>>> Builder<'_, F, K> {
                 to,
                 kind,
                 guard: Guard::Always,
-                site: Location::file(self.path).with_span(Span::new(range.start, range.end), None),
+                site: Location::file(self.path).with_span(Span::from(range), None),
             });
         }
         Some(())

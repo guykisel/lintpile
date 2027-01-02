@@ -162,8 +162,7 @@ fn collect_syntax_spans(
             || kind.ends_with("_comment")
             || (rust_examples && rust_test_item(&node))
         {
-            let range = node.range();
-            spans.push(Span::new(range.start, range.end));
+            spans.push(Span::from(node.range()));
         } else {
             pending.extend(node.children());
         }
