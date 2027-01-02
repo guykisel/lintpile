@@ -496,19 +496,63 @@ fn extract_imports(prefix: &[u8]) -> Observation {
     })
 }
 
+/// Decide once, before selected bytes can reach `observe`. The same decisions
+/// govern fallback reads, inventory obligations and reporting in `finish`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Demand {
+    validate: bool,
+    cycles: bool,
+    imports: ImportChecks,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ImportChecks {
+    budget: Option<usize>,
+    redirectors: bool,
+    editor: bool,
+}
+
+pub(super) fn cycles_enabled(config: &LintpileConfig) -> bool {
+    config
+        .effective_severity(RULE_UASSET_CIRCULAR_REF, Severity::Error)
+        .is_some()
+}
+
+impl Demand {
+    fn configured(config: &LintpileConfig) -> Self {
+        let cfg = &config.linters.unreal;
+        let enabled = |id, default| config.effective_severity(id, default).is_some();
+        Self {
+            validate: enabled(RULE_UASSET_INVALID_HEADER, Severity::Error),
+            cycles: cycles_enabled(config),
+            imports: ImportChecks {
+                budget: enabled(RULE_UASSET_EXCESSIVE_HARD_REFS, Severity::Warning)
+                    .then_some(cfg.uasset_max_hard_imports),
+                redirectors: cfg.forbid_object_redirectors
+                    && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning),
+                editor: cfg.report_editor_imports
+                    && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint),
+            },
+        }
+    }
+}
+
 pub(super) struct PackagePass<'a> {
+    demand: Demand,
     config: &'a LintpileConfig,
     reuse: Option<PackageImports>,
     observed: std::sync::Mutex<HashMap<Utf8PathBuf, Observation>>,
 }
 
 impl<'a> PackagePass<'a> {
-    pub(super) fn new(config: &'a LintpileConfig) -> Self {
-        Self {
+    pub(super) fn new(config: &'a LintpileConfig) -> Option<Self> {
+        let demand = Demand::configured(config);
+        (demand != Demand::default()).then(|| Self {
+            demand,
             config,
             observed: std::sync::Mutex::default(),
             reuse: None,
-        }
+        })
     }
 }
 
@@ -536,13 +580,7 @@ impl WorkspacePass for PackagePass<'_> {
             .observed
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        analyze(
-            ctx,
-            self.config,
-            observed,
-            self.reuse.as_ref(),
-            |id, default| self.config.effective_severity(id, default).is_some(),
-        )
+        analyze(ctx, self.config, observed, self.reuse.as_ref(), self.demand)
     }
 }
 
@@ -553,7 +591,14 @@ pub fn check_uasset_workspace(ctx: &WorkspaceContext, cfg: &UnrealLinterConfig) 
     }
     let mut config = LintpileConfig::default();
     config.linters.unreal = cfg.clone();
-    analyze(ctx, &config, HashMap::new(), None, |_, _| true).diagnostics
+    analyze(
+        ctx,
+        &config,
+        HashMap::new(),
+        None,
+        Demand::configured(&config),
+    )
+    .diagnostics
 }
 
 fn analyze(
@@ -561,10 +606,12 @@ fn analyze(
     config: &LintpileConfig,
     observed: HashMap<Utf8PathBuf, Observation>,
     reuse: Option<&PackageImports>,
-    enabled: impl Fn(&str, Severity) -> bool,
+    demand: Demand,
 ) -> WorkspaceAnalysis {
-    let (mut result, packages) = collect_packages(ctx, config, observed, reuse, enabled);
-    detect_uasset_cycles(&packages, &mut result.diagnostics);
+    let (mut result, packages) = collect_packages(ctx, config, observed, reuse, demand);
+    if demand.cycles {
+        detect_uasset_cycles(&packages, &mut result.diagnostics);
+    }
     result
 }
 
@@ -575,9 +622,16 @@ pub fn package_import_graph(
     ctx: &WorkspaceContext,
     config: &LintpileConfig,
 ) -> lintpile_core::graph::ConditionalGraph<String, cycles::Dependency, ()> {
-    let (result, packages) = collect_packages(ctx, config, HashMap::new(), None, |id, _| {
-        id == RULE_UASSET_CIRCULAR_REF
-    });
+    let (result, packages) = collect_packages(
+        ctx,
+        config,
+        HashMap::new(),
+        None,
+        Demand {
+            cycles: true,
+            ..Demand::default()
+        },
+    );
     let edges = packages.iter().flat_map(|(from, package)| {
         package
             .imports
@@ -599,18 +653,16 @@ fn collect_packages<'a>(
     config: &LintpileConfig,
     mut observed: HashMap<Utf8PathBuf, Observation>,
     reuse: Option<&PackageImports>,
-    enabled: impl Fn(&str, Severity) -> bool,
+    demand: Demand,
 ) -> (WorkspaceAnalysis, BTreeMap<String, Package<'a>>) {
     let cfg = &config.linters.unreal;
     let mut result = WorkspaceAnalysis::default();
-    let validate = enabled(RULE_UASSET_INVALID_HEADER, Severity::Error);
-    let budget = enabled(RULE_UASSET_EXCESSIVE_HARD_REFS, Severity::Warning)
-        .then_some(cfg.uasset_max_hard_imports);
-    let redirectors =
-        cfg.forbid_object_redirectors && enabled(RULE_UASSET_OBJECT_REDIRECTOR, Severity::Warning);
-    let cycles = enabled(RULE_UASSET_CIRCULAR_REF, Severity::Error);
-    let editor = cfg.report_editor_imports && enabled(RULE_UASSET_EDITOR_ONLY_REF, Severity::Hint);
-    let mut identities = if cycles {
+    let ImportChecks {
+        budget,
+        redirectors,
+        editor,
+    } = demand.imports;
+    let mut identities = if demand.cycles {
         mounts::identities(ctx, config, &mut result)
     } else {
         BTreeMap::new()
@@ -633,14 +685,14 @@ fn collect_packages<'a>(
         let package = identities.remove(file.rel_path.as_path());
         let review_editor = editor && !is_editor_content_path(&file.rel_path);
         let needs_imports = budget.is_some() || redirectors || package.is_some() || review_editor;
-        let observation = if validate {
+        let observation = if demand.validate {
             result.require(&file.rel_path, "unreal/package-header/v1", observation)
         } else {
             observation
         };
         let imports = match observation {
             Some(Ok(imports)) => Some(imports),
-            Some(Err(Refusal::Invalid(err))) if validate => {
+            Some(Err(Refusal::Invalid(err))) if demand.validate => {
                 result
                     .diagnostics
                     .push(invalid_header(&file.rel_path, &err));

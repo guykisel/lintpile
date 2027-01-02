@@ -630,12 +630,7 @@ impl Linter for UnrealLinter {
         config: &LintpileConfig,
     ) -> Option<lintpile_core::GraphInput> {
         let cfg = &config.linters.unreal;
-        if !cfg.enabled
-            || !cfg.check_uasset
-            || config
-                .effective_severity(RULE_UASSET_CIRCULAR_REF, Severity::Error)
-                .is_none()
-        {
+        if !cfg.enabled || !cfg.check_uasset || !uasset::cycles_enabled(config) {
             return None;
         }
         if uasset::is_uasset_path(path) && path.iter().any(|part| part == "Content") {
@@ -662,7 +657,7 @@ impl Linter for UnrealLinter {
     ) -> Option<Box<dyn lintpile_core::WorkspacePass + 'a>> {
         let cfg = &config.linters.unreal;
         if cfg.enabled && cfg.check_uasset {
-            Some(Box::new(uasset::PackagePass::new(config)))
+            Some(Box::new(uasset::PackagePass::new(config)?))
         } else {
             None
         }
