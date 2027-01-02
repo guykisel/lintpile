@@ -891,6 +891,29 @@ fn package_projection_reuses_imports_not_edges_or_policy() {
     assert!(disk.get("package_imports").is_none());
 }
 
+#[test]
+fn windowed_python_tools_follow_source_routing_not_archive_names() {
+    check_routes(
+        [
+            ("export.pyw", Some(SourceSuffix::Python)),
+            ("export.pyz", None),
+        ],
+        &[],
+        &Route {
+            grammar: [Some(SupportLang::Python), None],
+            text: "breakpoint()\n",
+            blocked: true,
+            labels: &[("export.pyw", "smells/python-breakpoint")],
+        },
+        &Route {
+            grammar: [Some(SupportLang::Python), None],
+            text: "print('abc')\n",
+            blocked: false,
+            labels: &[],
+        },
+    );
+}
+
 #[cfg(feature = "unreal")]
 #[test]
 fn selected_package_extraction_follows_effective_tag_and_id_demand() {
