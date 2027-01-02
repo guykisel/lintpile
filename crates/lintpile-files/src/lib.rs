@@ -394,6 +394,28 @@ mod tests {
     }
 
     #[test]
+    fn markdown_requires_text_but_preserves_hard_breaks() {
+        let cfg = LintpileConfig::default();
+        for path in ["guide.MD", "guide.MarkDown", "guide.markdown.txt"] {
+            let ctx = ctx_from(path, b"Line  \nnext\n");
+            assert_eq!(FilesLinter.file_input(&ctx.rel_path, &cfg), FileInput::Text);
+            let hits = FilesLinter.check_file(&ctx, &cfg);
+            let spaces = Span::new(4, 6);
+            let edits = [TextEdit {
+                span: spaces,
+                replacement: String::new(),
+            }];
+            let remove = [(spaces, Exact(FixSafety::Unsafe, &edits))];
+            let expected = if path == "guide.markdown.txt" {
+                &remove[..]
+            } else {
+                &[]
+            };
+            assert_proposals(&hits, path, RULE_NO_TRAILING_WHITESPACE, expected);
+        }
+    }
+
+    #[test]
     fn whitespace_edit_only_covers_the_suffix_after_unicode_and_crlf() {
         let ctx = ctx_from("config.txt", "λ\r\n\r\né \t\r\nend\r\n".as_bytes());
         let diags = FilesLinter::new().check_file(&ctx, &LintpileConfig::default());

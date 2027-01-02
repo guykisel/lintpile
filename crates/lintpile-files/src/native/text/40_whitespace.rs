@@ -18,11 +18,8 @@ pub(super) const RULE: Declaration = Declaration {
 
 // rule-source: files/no-trailing-whitespace scan
 fn check(ctx: &FileContext, report: &Report, diags: &mut Vec<Diagnostic>) {
-    // Markdown uses two trailing spaces for explicit line breaks; skip `.md` files.
-    if ctx
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-    {
+    // Two trailing spaces can be an explicit Markdown line break.
+    if ctx.is_markdown() {
         return;
     }
     let Some(file) = ctx.source() else { return };

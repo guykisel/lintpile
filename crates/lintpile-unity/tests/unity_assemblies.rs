@@ -205,3 +205,56 @@ fn sidecar_only_changes_affect_both_callers_without_changing_membership() {
     ));
     assert_eq!(restored.owner(path), original.owner(path));
 }
+
+#[test]
+fn occurrence_identity_precedes_resolution_and_policy() {
+    let ws = workspace([
+        (
+            CLIENT,
+            r#"{"name":"Game","references":["Été","Outside","Été","GUID:bad","Copy"]}"#
+                .as_bytes()
+                .to_vec(),
+        ),
+        (TARGET, r#"{"name":"Été"}"#.as_bytes().to_vec()),
+        (
+            "A.asmdef",
+            br#"{"name":"Copy","references":["Outside"]}"#.to_vec(),
+        ),
+        ("B.asmdef", br#"{"name":"Copy"}"#.to_vec()),
+        ("Bad.asmdef", b"{".to_vec()),
+    ]);
+    let mut paths = active(&[TARGET, CLIENT, "B.asmdef", "A.asmdef"]);
+    let config = LintpileConfig::default();
+    let index = Assemblies::new(&paths, &ws, &config).unwrap();
+    let rows: Vec<_> = index.references().collect();
+    assert_eq!(
+        rows.iter()
+            .map(|(r, _)| (r.owner.as_str(), r.ordinal, r.selector))
+            .collect::<Vec<_>>(),
+        [
+            ("A.asmdef", 0, "Outside"),
+            (CLIENT, 0, "Été"),
+            (CLIENT, 1, "Outside"),
+            (CLIENT, 2, "Été"),
+            (CLIENT, 3, "GUID:bad"),
+            (CLIENT, 4, "Copy")
+        ]
+    );
+    assert!(matches!(&rows[1].1, Resolution::Unique(hit) if hit.provider == TARGET));
+    assert_eq!(rows[1].1, rows[3].1);
+    assert_eq!(rows[2].1, Resolution::Missing);
+    assert_eq!(rows[4].1, Resolution::Unsupported);
+    assert!(
+        matches!(&rows[5].1, Resolution::Ambiguous { matches,.. } if matches.keys().cloned().collect::<BTreeSet<_>>() == active(&["A.asmdef","B.asmdef"]))
+    );
+    paths.insert("Bad.asmdef".into());
+    let partial = Assemblies::new(&paths, &ws, &config).unwrap();
+    let seen: BTreeSet<_> = partial.declarations().map(|(p, _)| p.to_owned()).collect();
+    assert_eq!(
+        paths.difference(&seen).cloned().collect::<BTreeSet<_>>(),
+        active(&["Bad.asmdef"])
+    );
+    assert!(
+        matches!(partial.references().nth(1).unwrap().1, Resolution::Incomplete{visible:Some(hit),..} if hit.provider == TARGET)
+    );
+}

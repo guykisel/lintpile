@@ -1,4 +1,5 @@
-//! Manifest-local `GameMaker` checks. Never infer disk presence from a scoped scan.
+//! `GameMaker` checks over descriptors and observed project resources.
+mod resources;
 use jsonc_parser::{errors::ParseError, parse_to_serde_value, ParseOptions};
 use lintpile_core::{
     Confidence, Diagnostic, FileContext, Hint, Linter, LintpileConfig, Location, RuleCategory,
@@ -23,8 +24,31 @@ impl Linter for GameMakerLinter {
         LINTER_NAME
     }
     fn expects_source(&self, path: &camino::Utf8Path, _: &LintpileConfig) -> bool {
+        self.is_workspace_manifest(path)
+    }
+    fn workspace_only(&self, rule_id: &str) -> bool {
+        matches!(rule_id, resources::NAME | resources::CASE)
+    }
+    fn is_workspace_manifest(&self, path: &camino::Utf8Path) -> bool {
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("yyp") || ext.eq_ignore_ascii_case("yy"))
+    }
+    fn needs_workspace_manifest(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
+        self.is_workspace_manifest(path) && resources::active(config)
+    }
+    fn check_workspace(
+        &self,
+        ctx: &lintpile_core::WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> Vec<Diagnostic> {
+        self.analyze_workspace(ctx, config).diagnostics
+    }
+    fn analyze_workspace(
+        &self,
+        ctx: &lintpile_core::WorkspaceContext,
+        config: &LintpileConfig,
+    ) -> lintpile_core::WorkspaceAnalysis {
+        resources::analyze(ctx, config)
     }
     fn check_file(&self, ctx: &FileContext, config: &LintpileConfig) -> Vec<Diagnostic> {
         let mut diags = Vec::new();
@@ -50,6 +74,16 @@ impl Linter for GameMakerLinter {
     }
     fn rules(&self) -> Vec<RuleMetadata> {
         let rules = [
+            (
+                resources::NAME,
+                "GameMaker resource name mismatch",
+                "Compares a registered name with the descriptor at the exact project-relative path.",
+            ),
+            (
+                resources::CASE,
+                "GameMaker resource path case mismatch",
+                "Reports a unique observed descriptor matching the registered name but differing in path case.",
+            ),
             (
                 INVALID,
                 "Unreadable GameMaker descriptor",
