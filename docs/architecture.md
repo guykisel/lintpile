@@ -43,6 +43,21 @@ The `godot` feature selects `lintpile-godot` independently of `yaml`. Use the Go
 
 Engine adapters can supply generic checks without linking one rule pack to another. [Unity](../crates/lintpile-unity/src/lib.rs) owns the assembly and script readers; architecture checks consume assembly dependencies. [Unreal inputs](../crates/lintpile-unreal/src/inputs/src/lib.rs) owns the localization encoding exception and, with its `build` feature, plugin and module readers and the external dependency directory check. The architecture pack registers that check under its existing ID and shares a single module parse with the graph. A files-only build does not need the C# parser. The runner still owns host discovery and target configuration.
 
+To ask who refers to an assembly without enabling a ban, build one
+[`Assemblies`](../crates/lintpile-unity/src/unity_assemblies.rs) per selection
+and snapshot. Pass all active paths, including unreadable ones. Compare
+`declarations()` with the selected `.asmdef` paths to detect gaps. Iterate
+`references()` for the owner path, zero-based ordinal, decoded selector and
+local resolution. Match a unique provider by path for incoming references;
+keep ambiguous and incomplete answers separate. A missing name here says
+nothing about packages outside this selection. The caller supplies membership;
+this is not a player compilation graph.
+
+The architecture pack uses the same `UnityAsmdef::occurrences` on each parsed
+manifest but checks distinct selectors per owner and joins names only. Thus
+a repeated reference is two observations but one direct ban, and GUID lookup
+in the library does not change the CLI's name-based graph.
+
 The Cargo package is now `lintpile-smells`. The `yaml` CLI feature, linter key and `[linters.yaml]` settings still select the same checks and project overrides. Built-in origin names are logical pack paths, not checkout paths. `smells/unreal-unimplemented-macro` now originates in `unreal/unimplemented.yaml` and requires an Unreal target. Its category is `smell` and its tags include `unreal`: a single finding can belong to both groups. The category and tags describe the check; `requires` determines where it runs.
 
 ### Rule registration
@@ -142,7 +157,7 @@ Use this lookup before designing infrastructure for a [new failure mode](failure
 | Validate host destinations against selected inputs | [`check_with_preflight`](../crates/lintpile-runner/src/lib.rs), [`SelectedInputs`](../crates/lintpile-engine/src/scope.rs) | The CLI checks artifact identity after workspace analysis but before cache publication or edits. Borrow selected working paths, graph companions and ignore policy paths recorded by the original directory walks, not diagnostic paths or a second walk. Git staged checks use the snapshot including companions and deletions. For VCS scopes, ask [`VcsProvider::index_paths`](../crates/lintpile-vcs/src/lib.rs) and [`reference_paths_for`](../crates/lintpile-vcs/src/references.rs) for index files and current revision storage rather than assuming a checkout layout. The runner maps target evidence from the policy snapshot to working paths in `Prepared::target_files`. Packs expose loaded policy paths through [`Linter::policy_files`](../crates/lintpile-core/src/rule.rs) so hosts can protect working files without reloading the pack or parsing display names. |
 | Git attributes | [`Submission::prepare_graphs`](../crates/lintpile-vcs/src/submission.rs) and [`PreparedSnapshot::git_attribute_files`](../crates/lintpile-vcs/src/submission/attributes.rs) | Share versioned attribute queries and selected raw blobs by ID. Keep text conversion (16-byte prefix) and named filter comparison (complete sub-KiB blobs) independent per path. Query Git for unmatched IDs. |
 | Carry file facts into a workspace check | [`Linter::workspace_pass` and `WorkspacePass`](../crates/lintpile-core/src/rule.rs) | [Unreal package checks](../crates/lintpile-unreal/src/uasset.rs) keep imports, redirector evidence or a parse error, not the package or name table. The [scene example](../crates/lintpile-engine/tests/authoring.rs) decodes one selected inventory. An unobserved path is not an empty file. |
-| Cross-file lookup | `Linter::check_workspace`, [`SnapshotFiles`](../crates/lintpile-core/src/rule.rs) for unique summaries and bounded reads, `WorkspaceContext.fs` and [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs) | Read the supplied snapshot, not disk. Include an unchanged neighbor and a conflicting working copy in tests |
+| Cross-file lookup | [`WorkspaceContext::manifest_files`](../crates/lintpile-core/src/rule.rs) indexes a pack’s manifests with `SnapshotFiles`. `keys` and `contains_key` include ambiguous inputs; `file` and `text` require a unique non-link summary. | Read the supplied snapshot, not disk. Test conflicting working copies and unchanged neighbors with [`MemoryReadOnlyFs`](../crates/lintpile-core/src/fs.rs). Check both summary orders with [`with_duplicate_summaries`](../crates/lintpile-test-support/src/lib.rs). |
 | Which declaration does an imported name denote? | [Scoped symbols](rule-authoring.md#follow-imports-to-a-declaration) | Resolve the nearest visible introduction, then follow exact export names through re-exports. Supply module identities and visibility layers, not a global collection of matching spellings. |
 | Can the reader discover a shipped asset? | [Reader traces](#trace-an-asset-lookup) | Compare listings, existence guards and ordered lookups by provider identity, not file count. |
 | Resolve a reference | [Shared provider index](#resolve-a-reference) | Given the active providers and their inspection results, find declarations or explain why the answer is uncertain. Only for additive inventories with one expected provider per key |
