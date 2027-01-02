@@ -1,9 +1,47 @@
-//! Evidence for immediate members of a bounded JSON object. Serde decodes
-//! keys before comparison. Nested values have ordinary JSON value semantics;
-//! do not use them to establish uniqueness inside a child object.
-use serde::de::{Deserializer, MapAccess, Visitor};
+//! Compare decoded, case-sensitive keys in one JSON object. Use [`Object`]
+//! to keep other fields when a key repeats, or [`unique_map`] to reject the map.
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::{collections::BTreeMap, fmt};
+
+/// Decode a typed map directly from the input, before a `Value` could discard
+/// repeated keys. Call from `deserialize_with` with the field's expected shape
+/// and duplicate-key error. Nested values follow their own `Deserialize` rules.
+pub fn unique_map<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+    deserializer: D,
+    expected: &'static str,
+    duplicate: &'static str,
+) -> Result<BTreeMap<String, V>, D::Error> {
+    struct Unique<V> {
+        expected: &'static str,
+        duplicate: &'static str,
+        value: std::marker::PhantomData<V>,
+    }
+
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.expected)
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if entries.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom(self.duplicate));
+                }
+            }
+            Ok(entries)
+        }
+    }
+
+    deserializer.deserialize_map(Unique {
+        expected,
+        duplicate,
+        value: std::marker::PhantomData,
+    })
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Member {
@@ -24,6 +62,7 @@ impl Member {
     }
 }
 
+/// Only immediate members retain repetitions. Child objects use ordinary JSON values.
 #[derive(Debug)]
 pub struct Object(BTreeMap<String, Member>);
 

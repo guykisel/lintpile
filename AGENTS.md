@@ -13,6 +13,7 @@ skill loader is required to read them.
   interfaces and check all intended changes together.
 - Match the [requested outcome](docs/roadmap.md#which-change-to-pick-next) before ranking issues. For shared capabilities that enable new rules, implement an analysis operation a rule can call. Use tests and audits to verify it, not as substitutes. Check claims and changes before starting.
 - When a defect or new analysis exposes a [rule opportunity](docs/rule-validation.md#when-a-change-reveals-a-rule-opportunity), implement and verify improvements that fit the authorized outcome. Track worthwhile independent work separately.
+- For discretionary work, recheck the gap against the tools people use today. Prefer configuring a tool or reusing its evidence over duplicating it. Feed [portfolio decisions](docs/roadmap.md#review-the-portfolio) back into work selection.
 - Before writing a parser, classifier, literal list or other recurring operation,
   search by the question and example values, not just a helper name. Check the
   [capability inventory](docs/architecture.md#capability-inventory), standard

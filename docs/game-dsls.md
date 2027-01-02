@@ -40,11 +40,15 @@ When upgrading from the initial preview, change `files/gamemaker-resource-collis
 
 `gamemaker/invalid-descriptor` reports a parser error at its original source location instead of checking a partial descriptor. The reader accepts comments, a UTF-8 BOM and trailing commas, but not unquoted keys, single quotes or missing commas. This is a reader policy, not a claim about IDE support. `.yy` also names unrelated grammars, so look for JSON-like input with a `"resourceType"` or `"$GM` marker. Other resource kinds and versions do not receive object or project schema checks.
 
+`gamemaker/event-sidecar` checks the other direction: given an observed script in `objects/Ship/`, does `objects/Ship/Ship.yy` declare a matching local event? It recognizes `Create_0.gml`, `Step_N.gml` and `Draw_N.gml` (canonical nonnegative decimal numbers), and `Collision_Target.gml` (ASCII identifier). Match the collision **name**, not its event number. For example, two collisions numbered zero can own different files. The warning links the script to the object. Preserve the script and review both sides of a rename before editing.
+
+The check requires a matching object name and an explicit `eventList` in version `2.0` data. An empty list is evidence; an omitted list is not. It never requires a child to copy inherited scripts, reads no GML code and cannot establish that a file is unused. It skips ambiguous targets: [GMEdit’s reader](https://github.com/YellowAfterlife/GMEdit/blob/6adfa6dfe234c41e89698ea7578852daeb73caff/src/yy/YyObjectEvent.hx#L42-L49) can interpret a null collision target as self. Its [filename mapping](https://github.com/YellowAfterlife/GMEdit/blob/6adfa6dfe234c41e89698ea7578852daeb73caff/src/yy/YyEvent.hx#L10-L17) and the Breakout sample are evidence for this convention, not compiler validation.
+
 Semantic messages use zero-based array indices. The checks do not verify room types or run GML.
 
 ### Proposed extensions
 
-Extend descriptor matches to event scripts and sprite frames. Require a complete inventory before diagnosing missing resources on a clean export. Diagnose mismatches between event declarations and available event code only for understood versions. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
+Extend descriptor matches to sprite frames. Require a complete inventory before diagnosing missing resources on a clean export. Check for missing event scripts only with version and compiler evidence. Include inherited events, optional files, dynamic asset references and generated resources as counterexamples. Unreferenced does not mean safe to delete.
 
 | Existing work | What to evaluate |
 |---|---|

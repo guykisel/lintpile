@@ -54,6 +54,31 @@ This reports `arch/stale-build-reuse` at the trial file. The invocation is new, 
 - For `consumed`, measure `output` at the consumer, not merely at the destination. Use `verification: {"kind":"none"}` for no check, `{"kind":"destination","expected":"x"}` for a circular reference measured from the retained artifact itself, or `{"kind":"independent","expected":"y","enforced":false}` for an independent current check whose failure did not prevent use. All three report the stale delivery above, with different advice. An enforced independent check cannot both fail and allow consumption.
 - If a current independent mismatch prevented use, replace the entire `delivery` with `{"kind":"blocked","expected":"y"}`. Use `{"kind":"unused"}` for proven non-consumption. Both are quiet for stale delivery, not proof of successful generation. Unknown ownership, a missing consumer trace or a record from the wrong transformation cannot establish the claim. Mark incomplete trials accordingly. For byte-preserving handoffs see [payload verification](game-analysis.md#verify-byte-preserving-deliveries).
 
+## When a sprite rename leaves an old atlas key
+
+A cooker combines `art/*.tile` into one atlas and uses each filename stem as a sprite key. Rename `red fox.tile` to `sky owl.tile` without changing its bytes (`11`) or modification time. The current build graph lists the new name, but the scheduler skips the cooker. Reading the `atlas` member of the warm package still yields `red fox:11`. Both clean packages contain `sky owl:11` instead.
+
+Record the requested **selection** as `source`. Here `fox-list` and `owl-list` stand for different selections, even though both have one tile with identical content. The `output` strings stand for the bytes read back from the packaged member, not the ZIP container.
+
+```json
+{
+  "version": 1,
+  "complete": true,
+  "factor": "source",
+  "decision": {"kind": "skipped"},
+  "seed":   {"context": "atlas", "input": "fox-list", "producer": "run1", "output": "red fox:11"},
+  "warm":   {"context": "atlas", "input": "owl-list", "producer": "run1", "output": "red fox:11"},
+  "clean":  {"context": "atlas", "input": "owl-list", "producer": "run2", "output": "sky owl:11"},
+  "repeat": {"context": "atlas", "input": "owl-list", "producer": "run3", "output": "sky owl:11"}
+}
+```
+
+This reports `arch/stale-build-reuse`. For this cooker, hash an unambiguous encoding of the sorted pairs of relative tile name and content digest. Include the empty list when the last tile disappears. If order affects the output, preserve the cooker's actual order instead. A count or a list of content digests alone hides this rename: identical `input` values across all four rows yield `arch/invalid-build-trial`.
+
+To test a repair, keep the individual tile dependencies and also make the atlas depend on a manifest of selected names. Refresh it before the scheduler decides whether to cook, writing only when its contents change. Repeat the rename and an unchanged build.
+
+As a control, try a cooker that packs only the tile bytes. Give that recipe its own context and keep the two distinct selections. With `11` in every `output`, the skip is quiet. Neither a glob nor a leftover file proves stale delivery. This trial concerns one consumed aggregate, not permission to remove individual products.
+
 ## Reproduce a local scheduler skip
 
 From a trusted checkout, [the offline experiment](../experiments/build_trial.py) compiles and runs only its own small Rust cooker and generated consumer in a temporary directory. Use a shell that redirects stdout as UTF-8, for example PowerShell 7.4+ or Bash:

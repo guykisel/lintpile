@@ -50,7 +50,7 @@ Give priority to missed failures and to proven checks that can reach an underser
 
 **The same finding can have different value.** If a saved scene names a missing asset, a designer might be able to fix the reference before waiting for a cook. A shared lookup can let rules for several languages resolve references without each author building a resolver. Reimplement a technique when the earlier feedback or work saved justifies maintaining it. Judge a novel technique by the same practical benefits when proposing it for use.
 
-Porting rules just to match another linter's catalog is a low priority today. Revisit that tradeoff as authoring and upkeep get cheaper. In the [rule review](rule-audit.md#review-a-proposed-rule), show who benefits now, especially when a rule generalizes to another context or connects evidence that separate tools miss.
+In a [rule review](rule-audit.md#review-a-proposed-rule), look for gaps **between tools** rather than gaps in a catalog. An asset registry can identify a texture and a build report can list the packaged files. A developer or agent still needs to know whether a level requires a texture missing from that target's package. Reuse the observations, match their identities, revision and target, and check that the inventory covers the package before claiming an omission. If the build already answers the question in time, point to that check instead of maintaining another one.
 
 ## Prefer broadly useful foundations
 

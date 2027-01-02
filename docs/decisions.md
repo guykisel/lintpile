@@ -12,7 +12,9 @@ Exercise the design first with [BuildGraph XML and C#](game-ci-research.md) and 
 
 ### Evidence for widening the interface
 
-Use the [static analysis experiments](research/static-analysis.md) to test the shared analysis direction. Keep the first implementation local to its pack. Before sharing a representation, show that two consumers agree on identity, snapshot, target and missing evidence. Before adding a query engine or persistent store, compare a specific workload with the existing implementation and verify identical findings and coverage. No storage format or query language has been selected.
+Use the [static analysis experiments](research/static-analysis.md) to test the shared analysis direction. Keep the first implementation local to its pack. Before sharing a representation, show that two consumers agree on identity, snapshot, target and missing evidence. Before adding a query engine or persistent store, compare a specific workload with the existing implementation and verify identical findings and coverage. No storage format or query language has been selected for a general fact store.
+
+Two examples illustrate the boundary. Reuse [Python call observations](incremental-analysis.md#reuse-python-calls-between-checks) or [Unreal header imports](incremental-analysis.md#reuse-unreal-header-imports-between-checks), not a verdict about the current project. In the [package regression](../crates/lintpile-cli/tests/regression/scoped_comparison/packages.rs), changing only C grows the cycle containing unchanged A and B. A proposal that saves work but reuses the old group fails even if the short witness still looks right. Compare [queryable occurrences](https://github.com/guykisel/lintpile/issues/1533) separately from [automatic persistence](https://github.com/guykisel/lintpile/issues/1534).
 
 ## 2026-12-23 · Two rule tiers
 
