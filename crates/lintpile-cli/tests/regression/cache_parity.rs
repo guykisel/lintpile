@@ -510,6 +510,45 @@ fn only_the_extensionless_sibling_depends_on_the_versioned_shebang() {
 }
 
 #[test]
+fn clone_candidates_include_cpp_headers_but_not_all_cpp_tagged_files() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let body = format!("void update() {{\n{}}}\n", clone_body());
+    fs::write(
+        root.join("lintpile.toml"),
+        "[linters.yaml.smells]\ndetect_clones=true\n",
+    )
+    .unwrap();
+    fs::write(root.join("A.hpp"), &body).unwrap();
+    let scan = |path: &str, text: &str| {
+        fs::write(root.join(path), text).unwrap();
+        let report = super::run_json(
+            root,
+            &["check", "--no-cache", "--format", "json", "A.hpp", path],
+            0,
+        );
+        assert_eq!(report["metrics"]["files_scanned"], 2);
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["rule_id"] == "smells/duplicate-code-clone")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    for path in ["B.hh", "B.hxx", "Mixed.HxX", "B.cpp"] {
+        let hits = scan(path, &body);
+        assert_eq!(hits.len(), 1, "{path}");
+        assert_eq!(hits[0]["location"]["path"], path);
+        assert_eq!(hits[0]["related"][0]["location"]["path"], "A.hpp");
+        assert_eq!(scan(path, "void update() {}\n"), Vec::<Value>::new());
+    }
+    for path in ["B.inl", "B.mm", "B.prefab", "B.weird"] {
+        assert!(scan(path, &body).is_empty(), "{path}");
+    }
+}
+
+#[test]
 fn cpp_header_route_survives_whitespace_changes() {
     let labels = [
         ("Game.h", "smells/cpp-empty-catch"),

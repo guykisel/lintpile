@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{ensure, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 
-use crate::{collect_files_recursive, YamlLinterConfig};
+use crate::{collect_files_recursive, file_id::ConfigSuffix, YamlLinterConfig};
 
 pub fn is_yaml(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+        .and_then(ConfigSuffix::from_extension)
+        == Some(ConfigSuffix::Yaml)
 }
 
 /// A single entry in `rule_dirs`. Duplicate names are scoped to one layer.

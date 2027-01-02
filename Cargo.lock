@@ -532,6 +532,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-identify"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "221050ff48a332844a6ef89dff2e802bd24dcf01ad7bde625e4b8f0ed22ca7ea"
+dependencies = [
+ "rustix",
+ "thiserror",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -764,6 +774,7 @@ dependencies = [
  "blake3",
  "camino",
  "content_inspector",
+ "file-identify",
  "globset",
  "roxmltree",
  "schemars 0.8.22",

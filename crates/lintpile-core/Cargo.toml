@@ -12,6 +12,7 @@ anyhow.workspace = true
 blake3.workspace = true
 camino.workspace = true
 content_inspector.workspace = true
+file-identify = "=0.5.0"
 globset.workspace = true
 schemars.workspace = true
 serde.workspace = true

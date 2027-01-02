@@ -107,10 +107,10 @@ impl Linter for FilesLinter {
 
     fn expects_source(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> bool {
         config.linters.files.enabled
-            && matches!(
+            && (matches!(
                 path.extension().and_then(FileKind::from_extension),
                 Some(FileKind::Text | FileKind::Script | FileKind::Shader)
-            )
+            ) || lintpile_core::file_id::has_text_name(path))
     }
 
     fn file_input(&self, path: &camino::Utf8Path, config: &LintpileConfig) -> FileInput {

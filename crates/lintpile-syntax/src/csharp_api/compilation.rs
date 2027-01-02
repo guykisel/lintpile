@@ -3,7 +3,10 @@
 use super::{id, qualified, Catalog, Gap, Identity, Surface, Target};
 use crate::SyntaxNode;
 use ast_grep_language::{LanguageExt, SupportLang};
-use lintpile_core::{Inventory, LintpileConfig, Location, SnapshotFiles, Span, WorkspaceContext};
+use lintpile_core::{
+    file_id::SourceSuffix, Inventory, LintpileConfig, Location, SnapshotFiles, Span,
+    WorkspaceContext,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Producer identity. `revision` must identify this exact set of inputs,
@@ -67,9 +70,7 @@ impl<'a> VisibleTypes<'a> {
         }
         let mut active = BTreeSet::new();
         for &path in sources.paths {
-            if !std::path::Path::new(path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("cs"))
+            if SourceSuffix::from_path(path) != Some(SourceSuffix::CSharp)
                 || path.contains(['\\', ':', '\0'])
                 || path.split('/').any(|s| matches!(s, "" | "." | ".."))
             {

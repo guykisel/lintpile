@@ -149,11 +149,8 @@ fn comment_ranges(tree: &tree_sitter::Tree) -> Vec<Span> {
 
 /// Source paths handled by the dedicated PowerShell parser, not ast-grep.
 pub(super) fn is_powershell(path: &camino::Utf8Path) -> bool {
-    path.extension().is_some_and(|ext| {
-        ["ps1", "psm1", "psd1"]
-            .iter()
-            .any(|e| ext.eq_ignore_ascii_case(e))
-    })
+    path.extension()
+        .is_some_and(lintpile_core::file_id::is_powershell_extension)
 }
 
 pub(super) fn fallback_comments(ctx: &FileContext, text: &str, diags: &mut Vec<Diagnostic>) {

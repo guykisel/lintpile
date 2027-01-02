@@ -2,13 +2,12 @@
 use ast_grep_core::Language;
 use ast_grep_language::{LanguageExt, SupportLang};
 use camino::Utf8Path;
-use lintpile_core::{FileContext, LintpileConfig};
+use lintpile_core::{file_id::SourceSuffix, FileContext, LintpileConfig};
 use lintpile_syntax::{FileGrammar, SyntaxNode};
 
 // Tiled uses .tsx for XML tilesets. A bare <tileset /> can also be valid JSX.
 pub(super) fn is_xml_tsx(path: &Utf8Path, text: &str) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tsx"))
+    SourceSuffix::from_path(path) == Some(SourceSuffix::Tsx)
         && text
             .trim_start_matches('\u{feff}')
             .trim_start()
